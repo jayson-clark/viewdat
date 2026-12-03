@@ -1,0 +1,52 @@
+{
+  "kind": "catalog-compat",
+  "description": "making an optional prop required is breaking",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "max": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "max": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "max"
+          ]
+        }
+      }
+    }
+  },
+  "expect": [
+    "made_required:Badge.max"
+  ]
+}

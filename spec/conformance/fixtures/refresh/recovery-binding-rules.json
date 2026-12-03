@@ -1,0 +1,152 @@
+{
+  "kind": "refresh",
+  "description": "only plain references in bindable props are bindings (eq/not and non-bindable props aren't); bindings in slots and fallbacks count; a bound key absent from the new state is still carried",
+  "catalog": {
+    "bindable": {
+      "TextField": [
+        "value"
+      ]
+    }
+  },
+  "trigger": "recovery",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "TextField",
+          "props": {
+            "value": {
+              "$state": "mode",
+              "eq": "a"
+            }
+          }
+        },
+        {
+          "type": "Text",
+          "props": {
+            "text": {
+              "$state": "label"
+            }
+          }
+        },
+        {
+          "type": "Form",
+          "slots": {
+            "footer": [
+              {
+                "type": "TextField",
+                "props": {
+                  "value": {
+                    "$state": "note"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "Fancy",
+          "fallback": {
+            "type": "TextField",
+            "props": {
+              "value": {
+                "$state": "fb"
+              }
+            }
+          }
+        },
+        {
+          "type": "TextField",
+          "props": {
+            "value": {
+              "$state": "gone"
+            }
+          }
+        }
+      ]
+    },
+    "state": {
+      "mode": "a",
+      "label": "",
+      "note": "",
+      "fb": "",
+      "gone": ""
+    }
+  },
+  "currentState": {
+    "mode": "b",
+    "label": "user?",
+    "note": "n",
+    "fb": "f",
+    "gone": "g"
+  },
+  "after": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "TextField",
+          "props": {
+            "value": {
+              "$state": "mode",
+              "eq": "a"
+            }
+          }
+        },
+        {
+          "type": "Text",
+          "props": {
+            "text": {
+              "$state": "label"
+            }
+          }
+        },
+        {
+          "type": "Form",
+          "slots": {
+            "footer": [
+              {
+                "type": "TextField",
+                "props": {
+                  "value": {
+                    "$state": "note"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "Fancy",
+          "fallback": {
+            "type": "TextField",
+            "props": {
+              "value": {
+                "$state": "fb"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "state": {
+      "mode": "a",
+      "label": "fresh"
+    }
+  },
+  "expect": {
+    "state": {
+      "mode": "a",
+      "label": "fresh",
+      "note": "n",
+      "fb": "f"
+    }
+  }
+}

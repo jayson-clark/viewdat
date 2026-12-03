@@ -1,0 +1,125 @@
+{
+  "name": "themed",
+  "version": 1,
+  "minProtocol": "1.0",
+  "tokens": {
+    "space": {
+      "none": 1,
+      "sm": 1,
+      "md": 1,
+      "lg": 1
+    },
+    "tone": {
+      "neutral": 1,
+      "primary": 1,
+      "info": 1
+    },
+    "radius": {
+      "none": 1,
+      "sm": 1,
+      "md": 1,
+      "lg": 1
+    },
+    "breakpoint": {
+      "sm": 1,
+      "md": 1,
+      "lg": 1
+    }
+  },
+  "breakpoints": [
+    "sm",
+    "md",
+    "lg"
+  ],
+  "$defs": {
+    "tokens.space": {
+      "enum": [
+        "none",
+        "sm",
+        "md",
+        "lg"
+      ]
+    },
+    "tokens.tone": {
+      "enum": [
+        "neutral",
+        "primary",
+        "info"
+      ]
+    },
+    "tokens.radius": {
+      "enum": [
+        "none",
+        "sm",
+        "md",
+        "lg"
+      ]
+    },
+    "tokens.breakpoint": {
+      "enum": [
+        "sm",
+        "md",
+        "lg"
+      ]
+    }
+  },
+  "components": {
+    "Stack": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "gap": {
+            "$ref": "#/$defs/tokens.space"
+          },
+          "columns": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "children": true
+    },
+    "Text": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/$defs/tokens.tone"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "children": false
+    },
+    "Button": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/$defs/tokens.tone"
+          }
+        },
+        "required": [
+          "label"
+        ]
+      },
+      "events": {
+        "press": {
+          "since": 1
+        }
+      },
+      "children": false
+    }
+  }
+}

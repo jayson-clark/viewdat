@@ -1,0 +1,22 @@
+{
+  "kind": "expand",
+  "description": "in development, an unknown section fails the response with unknown_section",
+  "mode": "development",
+  "sections": {},
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "section": "nope"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "error": "unknown_section"
+  }
+}

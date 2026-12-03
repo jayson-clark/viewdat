@@ -1,0 +1,25 @@
+[
+  {
+    "kind": "serialize",
+    "description": "A Stack visible from the md breakpoint up: an $env reference with min (the wire form of env('breakpoint', { min: 'md' }))",
+    "expect": {
+      "type": "Stack",
+      "visible": {
+        "$env": "breakpoint",
+        "min": "md"
+      }
+    }
+  },
+  {
+    "kind": "serialize",
+    "description": "A Stack visible below the lg breakpoint: min with not",
+    "expect": {
+      "type": "Stack",
+      "visible": {
+        "$env": "breakpoint",
+        "min": "lg",
+        "not": true
+      }
+    }
+  }
+]

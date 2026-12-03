@@ -1,0 +1,97 @@
+[
+  {
+    "kind": "breakpoint",
+    "description": "the largest minimum width that is at most the width wins",
+    "widths": {
+      "sm": 0,
+      "md": 600,
+      "lg": 1024
+    },
+    "cases": [
+      {
+        "width": 0,
+        "expect": "sm"
+      },
+      {
+        "width": 599,
+        "expect": "sm"
+      },
+      {
+        "width": 599.5,
+        "expect": "sm"
+      },
+      {
+        "width": 600,
+        "expect": "md"
+      },
+      {
+        "width": 1023,
+        "expect": "md"
+      },
+      {
+        "width": 1024,
+        "expect": "lg"
+      },
+      {
+        "width": 5000,
+        "expect": "lg"
+      }
+    ]
+  },
+  {
+    "kind": "breakpoint",
+    "description": "below every minimum width, the smallest breakpoint applies; the order of the map doesn't matter",
+    "widths": {
+      "lg": 1024,
+      "sm": 360,
+      "md": 768
+    },
+    "cases": [
+      {
+        "width": 100,
+        "expect": "sm"
+      },
+      {
+        "width": 359,
+        "expect": "sm"
+      },
+      {
+        "width": 360,
+        "expect": "sm"
+      },
+      {
+        "width": 767,
+        "expect": "sm"
+      },
+      {
+        "width": 768,
+        "expect": "md"
+      },
+      {
+        "width": 1023,
+        "expect": "md"
+      },
+      {
+        "width": 1024,
+        "expect": "lg"
+      }
+    ]
+  },
+  {
+    "kind": "breakpoint",
+    "description": "a single breakpoint is always the current one",
+    "widths": {
+      "base": 0
+    },
+    "cases": [
+      {
+        "width": 0,
+        "expect": "base"
+      },
+      {
+        "width": 10000,
+        "expect": "base"
+      }
+    ]
+  }
+]

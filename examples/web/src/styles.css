@@ -1,0 +1,28 @@
+/* Structure only: colors, radii, and text styles come from the theme (std's, plus the app's own), so a server theme restyles them. */
+:root { color-scheme: light dark; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+.screen { min-height: 100vh; }
+.screen-inner { max-width: 880px; margin: 0 auto; padding: 0 16px 48px; }
+dialog .screen, [role="dialog"] .screen { min-height: 0; }
+.home-header { max-width: 880px; margin: 0 auto; padding: 16px 16px 0; }
+.pressable { cursor: pointer; }
+.list { display: flex; flex-direction: column; }
+.list-item { display: flex; align-items: center; gap: 12px; }
+.list-item-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.list-item-text span { font-size: 14px; }
+.badge { display: inline-flex; min-width: 24px; height: 24px; padding: 0 8px; align-items: center; justify-content: center; border-radius: 12px; font-size: 13px; font-weight: 700; }
+.product-card { display: flex; flex-direction: column; gap: 8px; flex: 1 1 180px; max-width: 280px; padding: 8px; }
+.skeleton-line, .page-placeholder { border-radius: 8px; animation: shimmer 1.2s infinite; }
+.skeleton-failed { display: flex; gap: 8px; align-items: center; }
+.skeleton { display: flex; flex-direction: column; gap: 8px; } .skeleton-line { height: 14px; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.end-sentinel { height: 1px; }
+.loading, .error { padding: 48px 16px; text-align: center; opacity: 0.7; }
+.toasts { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 100; }
+.toast { padding: 10px 16px; border-radius: 10px; background: #18181b; color: #fafafa; font-weight: 600; box-shadow: 0 6px 24px rgb(0 0 0 / 0.2); }
+.toast.tone-success { background: #15803d; color: #fff; } .toast.tone-danger { background: #dc2626; color: #fff; }
+@media (prefers-color-scheme: dark) { .toast { background: #fafafa; color: #18181b; } }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line, .page-placeholder { animation: none; }
+}

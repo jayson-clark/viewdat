@@ -1,0 +1,80 @@
+{
+  "kind": "catalog-compat",
+  "description": "removing an event, a slot, an app action, or an action parameter is breaking",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "List": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "events": {
+          "endReached": {
+            "since": 1
+          }
+        },
+        "slots": {
+          "header": {
+            "since": 2
+          }
+        }
+      }
+    },
+    "actions": {
+      "toast.show": {
+        "since": 1,
+        "params": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "tone": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "haptics.impact": {
+        "since": 2
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "components": {
+      "List": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    },
+    "actions": {
+      "toast.show": {
+        "since": 1,
+        "params": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": [
+    "removed_action:haptics.impact",
+    "removed_event:List.endReached",
+    "removed_param:toast.show.tone",
+    "removed_slot:List.header"
+  ]
+}

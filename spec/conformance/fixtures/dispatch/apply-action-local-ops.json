@@ -1,0 +1,111 @@
+{
+  "kind": "dispatch",
+  "description": "apply runs ops locally: inserted nodes keep live references; setState values resolve when applied; an invalid batch recovers and fails the action",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "overlay"
+    },
+    "state": {
+      "size": "M"
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "apply",
+        "ops": [
+          {
+            "op": "insert",
+            "parent": "overlay",
+            "nodes": [
+              {
+                "type": "Text",
+                "id": "sel",
+                "props": {
+                  "text": {
+                    "$state": "size"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "op": "setState",
+            "values": {
+              "prev": {
+                "$state": "size"
+              },
+              "size": "L"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "check": {
+        "root": {
+          "type": "Stack",
+          "id": "overlay",
+          "children": [
+            {
+              "type": "Text",
+              "id": "sel",
+              "props": {
+                "text": {
+                  "$state": "size"
+                }
+              }
+            }
+          ]
+        },
+        "state": {
+          "size": "L",
+          "prev": "M"
+        }
+      }
+    },
+    {
+      "dispatch": {
+        "do": "sequence",
+        "actions": [
+          {
+            "do": "apply",
+            "ops": [
+              {
+                "op": "remove",
+                "id": "nope"
+              }
+            ]
+          },
+          {
+            "do": "toast.show",
+            "text": "after"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "state": {
+      "size": "L",
+      "prev": "M"
+    },
+    "log": [
+      {
+        "do": "refresh",
+        "recovery": true
+      }
+    ],
+    "diagnostics": [
+      "invalid_batch"
+    ]
+  }
+}

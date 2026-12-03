@@ -1,0 +1,21 @@
+{
+  "kind": "apply",
+  "description": "insert appends to children by default",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/feed",
+    "root": { "type": "List", "id": "feed", "children": [{ "type": "Post", "id": "p1" }] }
+  },
+  "ops": [{ "op": "insert", "parent": "feed", "nodes": [{ "type": "Post", "id": "p2" }, { "type": "Post", "id": "p3" }] }],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/feed",
+      "root": {
+        "type": "List",
+        "id": "feed",
+        "children": [{ "type": "Post", "id": "p1" }, { "type": "Post", "id": "p2" }, { "type": "Post", "id": "p3" }]
+      }
+    }
+  }
+}

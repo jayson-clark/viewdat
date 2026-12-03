@@ -1,0 +1,34 @@
+{
+  "kind": "apply",
+  "description": "moving a node under one of its descendants is invalid",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Group",
+          "id": "g",
+          "children": [
+            {
+              "type": "Group",
+              "id": "g2"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "move",
+      "id": "g",
+      "parent": "g2"
+    }
+  ],
+  "expect": {
+    "error": "move_into_self"
+  }
+}

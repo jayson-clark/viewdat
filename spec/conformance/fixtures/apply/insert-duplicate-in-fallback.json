@@ -1,0 +1,37 @@
+{
+  "kind": "apply",
+  "description": "ids inside an inserted node's fallback count toward uniqueness",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": [
+        {
+          "type": "Row",
+          "id": "a"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "nodes": [
+        {
+          "type": "Carousel",
+          "id": "car",
+          "fallback": {
+            "type": "Row",
+            "id": "a"
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "error": "duplicate_id"
+  }
+}

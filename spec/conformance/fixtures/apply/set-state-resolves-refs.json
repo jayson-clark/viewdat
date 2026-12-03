@@ -1,0 +1,22 @@
+{
+  "kind": "apply",
+  "description": "references in setState values resolve when the op is applied, against state before that op; ops apply in order",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/post/42",
+    "root": { "type": "LikeButton", "id": "like-42", "props": { "liked": { "$state": "liked" } } },
+    "state": { "liked": true }
+  },
+  "ops": [
+    { "op": "setState", "values": { "liked.prev": { "$state": "liked" }, "liked": false } },
+    { "op": "setState", "values": { "wasLiked": { "$state": "liked.prev", "eq": true } } }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/post/42",
+      "root": { "type": "LikeButton", "id": "like-42", "props": { "liked": { "$state": "liked" } } },
+      "state": { "liked": false, "liked.prev": true, "wasLiked": true }
+    }
+  }
+}

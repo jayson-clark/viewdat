@@ -1,0 +1,50 @@
+{
+  "kind": "dispatch",
+  "description": "a navigate action to a protocol-relative URL is not run: it reports invalid_action and stops its sequence",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "a"
+        },
+        {
+          "type": "Text",
+          "id": "b"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "sequence",
+        "actions": [
+          {
+            "do": "navigate",
+            "to": "//example.com/help"
+          },
+          {
+            "do": "toast.show",
+            "text": "after"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "log": [],
+    "diagnostics": [
+      "invalid_action"
+    ]
+  }
+}

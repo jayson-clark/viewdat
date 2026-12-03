@@ -1,0 +1,451 @@
+[
+  {
+    "kind": "encode",
+    "description": "A too-new app action used as a handler is removed, so the event has no handler",
+    "catalog": "fx",
+    "client": 7,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Button",
+        "id": "root",
+        "props": {
+          "label": "Buzz"
+        },
+        "on": {
+          "press": {
+            "do": "haptics.impact",
+            "style": "light"
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Button",
+          "id": "root",
+          "props": {
+            "label": "Buzz"
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A too-new app action in a sequence drops only that step; the rest still run",
+    "catalog": "fx",
+    "client": 7,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Button",
+        "id": "root",
+        "props": {
+          "label": "Like"
+        },
+        "on": {
+          "press": {
+            "do": "sequence",
+            "actions": [
+              {
+                "do": "haptics.impact",
+                "style": "light"
+              },
+              {
+                "do": "toast.show",
+                "text": "Liked"
+              },
+              {
+                "do": "server",
+                "event": "like"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Button",
+          "id": "root",
+          "props": {
+            "label": "Like"
+          },
+          "on": {
+            "press": {
+              "do": "sequence",
+              "actions": [
+                {
+                  "do": "toast.show",
+                  "text": "Liked"
+                },
+                {
+                  "do": "server",
+                  "event": "like"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A too-new onError is omitted; the server action stays",
+    "catalog": "fx",
+    "client": 7,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Button",
+        "id": "root",
+        "props": {
+          "label": "Go"
+        },
+        "on": {
+          "press": {
+            "do": "server",
+            "event": "go",
+            "onError": {
+              "do": "haptics.impact",
+              "style": "heavy"
+            }
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Button",
+          "id": "root",
+          "props": {
+            "label": "Go"
+          },
+          "on": {
+            "press": {
+              "do": "server",
+              "event": "go"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A too-new app-action parameter is removed, and so is a parameter whose token value is too new",
+    "catalog": "fx",
+    "client": 3,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Button",
+        "id": "root",
+        "props": {
+          "label": "Go"
+        },
+        "on": {
+          "press": {
+            "do": "toast.show",
+            "text": "Saved",
+            "seconds": 2,
+            "tone": "info"
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Button",
+          "id": "root",
+          "props": {
+            "label": "Go"
+          },
+          "on": {
+            "press": {
+              "do": "toast.show",
+              "text": "Saved"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "An action name the catalog doesn't contain is treated like a too-new one",
+    "catalog": "fx",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Button",
+        "id": "root",
+        "props": {
+          "label": "Go"
+        },
+        "on": {
+          "press": {
+            "do": "sequence",
+            "actions": [
+              {
+                "do": "share.open",
+                "url": "https://example.com"
+              },
+              {
+                "do": "server",
+                "event": "go"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Button",
+          "id": "root",
+          "props": {
+            "label": "Go"
+          },
+          "on": {
+            "press": {
+              "do": "sequence",
+              "actions": [
+                {
+                  "do": "server",
+                  "event": "go"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "once is kept on an app action that survives",
+    "catalog": "fx",
+    "client": 1,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Button",
+        "id": "root",
+        "props": {
+          "label": "Go"
+        },
+        "on": {
+          "press": {
+            "do": "toast.show",
+            "text": "Hi",
+            "once": true
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Button",
+          "id": "root",
+          "props": {
+            "label": "Go"
+          },
+          "on": {
+            "press": {
+              "do": "toast.show",
+              "text": "Hi",
+              "once": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Ops inside an apply action are checked like a batch: an op whose node is removed is dropped",
+    "catalog": "fx",
+    "client": 7,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Button",
+        "id": "root",
+        "props": {
+          "label": "More"
+        },
+        "on": {
+          "press": {
+            "do": "apply",
+            "ops": [
+              {
+                "op": "insert",
+                "parent": "list",
+                "nodes": [
+                  {
+                    "type": "Carousel"
+                  }
+                ]
+              },
+              {
+                "op": "setState",
+                "values": {
+                  "more": true
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Button",
+          "id": "root",
+          "props": {
+            "label": "More"
+          },
+          "on": {
+            "press": {
+              "do": "apply",
+              "ops": [
+                {
+                  "op": "setState",
+                  "values": {
+                    "more": true
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Optimistic ops of a server action are checked like a batch: an op whose node is removed is dropped",
+    "catalog": "fx",
+    "client": 7,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Button",
+        "id": "root",
+        "props": {
+          "label": "More"
+        },
+        "on": {
+          "press": {
+            "do": "server",
+            "event": "feed.more",
+            "optimistic": [
+              {
+                "op": "insert",
+                "parent": "list",
+                "nodes": [
+                  {
+                    "type": "Carousel"
+                  }
+                ]
+              },
+              {
+                "op": "setState",
+                "values": {
+                  "more": true
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Button",
+          "id": "root",
+          "props": {
+            "label": "More"
+          },
+          "on": {
+            "press": {
+              "do": "server",
+              "event": "feed.more",
+              "optimistic": [
+                {
+                  "op": "setState",
+                  "values": {
+                    "more": true
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Development: a too-new app action fails the response with 500 catalog_incompatible",
+    "catalog": "fx",
+    "client": 7,
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Button",
+        "id": "root",
+        "props": {
+          "label": "Buzz"
+        },
+        "on": {
+          "press": {
+            "do": "haptics.impact",
+            "style": "light"
+          }
+        }
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "catalog_incompatible"
+    }
+  }
+]

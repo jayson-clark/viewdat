@@ -1,0 +1,80 @@
+{
+  "kind": "catalog-compat",
+  "description": "narrowing the type is breaking: dropping null from a union is type_narrowed, number to integer is type_changed",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "b": {
+              "type": "number"
+            },
+            "c": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "e": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "string"
+            },
+            "b": {
+              "type": "integer"
+            },
+            "c": {
+              "type": "string"
+            },
+            "e": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": [
+    "type_narrowed:Item.a",
+    "type_changed:Item.b",
+    "type_changed:Item.c",
+    "type_narrowed:Item.e[]"
+  ]
+}

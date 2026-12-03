@@ -1,0 +1,94 @@
+{
+  "kind": "dispatch",
+  "description": "an invalid preview (an op that can't be taken back) is not applied at all, is reported, and the event is still sent",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Badge",
+          "id": "badge",
+          "props": {
+            "count": 2
+          }
+        },
+        {
+          "type": "List",
+          "id": "cart",
+          "children": [
+            {
+              "type": "Row",
+              "id": "item-A"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        },
+        "optimistic": [
+          {
+            "op": "remove",
+            "id": "item-A"
+          },
+          {
+            "op": "run",
+            "action": {
+              "do": "toast.show"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "check": {
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Badge",
+              "id": "badge",
+              "props": {
+                "count": 2
+              }
+            },
+            {
+              "type": "List",
+              "id": "cart",
+              "children": [
+                {
+                  "type": "Row",
+                  "id": "item-A"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "expect": {
+    "requests": [
+      {
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        }
+      }
+    ],
+    "diagnostics": [
+      "invalid_optimistic"
+    ]
+  }
+}

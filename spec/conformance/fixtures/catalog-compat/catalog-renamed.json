@@ -1,0 +1,19 @@
+{
+  "kind": "catalog-compat",
+  "description": "a catalog keeps its name",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {}
+  },
+  "new": {
+    "name": "store",
+    "version": 4,
+    "minProtocol": "1.0",
+    "components": {}
+  },
+  "expect": [
+    "catalog_renamed"
+  ]
+}

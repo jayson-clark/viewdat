@@ -1,0 +1,288 @@
+[
+  {
+    "kind": "encode",
+    "description": "a breakpoint map prop is sent as it is to a client that has every key",
+    "catalog": "responsive",
+    "client": 2,
+    "mode": "production",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "props": {
+          "gap": {
+            "base": "sm",
+            "md": "md",
+            "xl": "lg"
+          },
+          "direction": {
+            "base": "column",
+            "lg": "row"
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "props": {
+            "gap": {
+              "base": "sm",
+              "md": "md",
+              "xl": "lg"
+            },
+            "direction": {
+              "base": "column",
+              "lg": "row"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "production: a key naming a breakpoint newer than the client is removed from the map, and the prop keeps the rest",
+    "catalog": "responsive",
+    "client": 1,
+    "mode": "production",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "props": {
+          "gap": {
+            "base": "sm",
+            "md": "md",
+            "xl": "lg"
+          },
+          "direction": {
+            "base": "column",
+            "xl": "row"
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "props": {
+            "gap": {
+              "base": "sm",
+              "md": "md"
+            },
+            "direction": {
+              "base": "column"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "production: a too-new token value inside a map removes the prop",
+    "catalog": "responsive",
+    "client": 1,
+    "mode": "production",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "props": {
+          "gap": {
+            "base": "sm",
+            "md": "xl"
+          },
+          "direction": "row"
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "props": {
+            "direction": "row"
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "production: a plain value in a breakpoint map prop is checked like any token",
+    "catalog": "responsive",
+    "client": 1,
+    "mode": "production",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "props": {
+          "gap": "xl",
+          "direction": "row"
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "props": {
+            "direction": "row"
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: a too-new key in a map fails with catalog_incompatible",
+    "catalog": "responsive",
+    "client": 1,
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "props": {
+          "gap": {
+            "base": "sm",
+            "xl": "lg"
+          }
+        }
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "catalog_incompatible"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "a map whose values hold state references keeps them",
+    "catalog": "responsive",
+    "client": 1,
+    "mode": "production",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "props": {
+          "direction": {
+            "base": "column",
+            "md": {
+              "$state": "dir"
+            }
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "props": {
+            "direction": {
+              "base": "column",
+              "md": {
+                "$state": "dir"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "production: a key that isn't a breakpoint of the catalog is removed like a too-new one",
+    "catalog": "responsive",
+    "client": 2,
+    "mode": "production",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "props": {
+          "gap": {
+            "base": "sm",
+            "huge": "lg"
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "props": {
+            "gap": {
+              "base": "sm"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: a key that isn't a breakpoint fails with catalog_incompatible",
+    "catalog": "responsive",
+    "client": 2,
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "props": {
+          "gap": {
+            "base": "sm",
+            "huge": "lg"
+          }
+        }
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "catalog_incompatible"
+    }
+  }
+]

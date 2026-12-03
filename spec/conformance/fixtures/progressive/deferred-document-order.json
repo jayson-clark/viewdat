@@ -1,0 +1,206 @@
+{
+  "kind": "progressive",
+  "description": "deferred is in document order: a node, then its children, then its slots by name, then its fallback",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "List",
+      "id": "list",
+      "children": [
+        {
+          "defer": "c",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "C"
+              }
+            }
+          },
+          "order": 3
+        }
+      ],
+      "slots": {
+        "header": [
+          {
+            "defer": "h",
+            "placeholder": {
+              "type": "Text",
+              "props": {
+                "text": "..."
+              }
+            },
+            "render": {
+              "node": {
+                "type": "Text",
+                "props": {
+                  "text": "H"
+                }
+              }
+            },
+            "order": 1
+          }
+        ],
+        "empty": [
+          {
+            "defer": "e",
+            "placeholder": {
+              "type": "Text",
+              "props": {
+                "text": "..."
+              }
+            },
+            "render": {
+              "node": {
+                "type": "Text",
+                "props": {
+                  "text": "E"
+                }
+              }
+            },
+            "order": 2
+          }
+        ]
+      }
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "List",
+            "id": "list",
+            "children": [
+              {
+                "type": "Text",
+                "id": "c",
+                "props": {
+                  "text": "..."
+                }
+              }
+            ],
+            "slots": {
+              "header": [
+                {
+                  "type": "Text",
+                  "id": "h",
+                  "props": {
+                    "text": "..."
+                  }
+                }
+              ],
+              "empty": [
+                {
+                  "type": "Text",
+                  "id": "e",
+                  "props": {
+                    "text": "..."
+                  }
+                }
+              ]
+            }
+          },
+          "deferred": [
+            "c",
+            "e",
+            "h"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "h",
+              "node": {
+                "type": "Text",
+                "id": "h",
+                "props": {
+                  "text": "H"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "e",
+              "node": {
+                "type": "Text",
+                "id": "e",
+                "props": {
+                  "text": "E"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "c",
+              "node": {
+                "type": "Text",
+                "id": "c",
+                "props": {
+                  "text": "C"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "List",
+          "id": "list",
+          "children": [
+            {
+              "type": "Text",
+              "id": "c",
+              "props": {
+                "text": "C"
+              }
+            }
+          ],
+          "slots": {
+            "header": [
+              {
+                "type": "Text",
+                "id": "h",
+                "props": {
+                  "text": "H"
+                }
+              }
+            ],
+            "empty": [
+              {
+                "type": "Text",
+                "id": "e",
+                "props": {
+                  "text": "E"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "kind": "apply",
+  "description": "references inside inserted nodes are stored as references, not resolved at apply time",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/p",
+    "root": { "type": "Stack", "id": "overlay" },
+    "state": { "size": "M" }
+  },
+  "ops": [{ "op": "insert", "parent": "overlay", "nodes": [{ "type": "Text", "id": "sel", "props": { "text": { "$state": "size" } } }] }],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/p",
+      "root": { "type": "Stack", "id": "overlay", "children": [{ "type": "Text", "id": "sel", "props": { "text": { "$state": "size" } } }] },
+      "state": { "size": "M" }
+    }
+  }
+}

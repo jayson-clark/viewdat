@@ -1,0 +1,81 @@
+{
+  "kind": "expand",
+  "description": "references are expanded wherever a node may appear: children, slots, and fallbacks",
+  "sections": {
+    "title": {
+      "output": {
+        "type": "Text",
+        "props": {
+          "text": "Title"
+        }
+      }
+    },
+    "empty": {
+      "output": {
+        "type": "Text",
+        "props": {
+          "text": "Nothing here"
+        }
+      }
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "List",
+      "id": "root",
+      "slots": {
+        "header": [
+          {
+            "section": "title",
+            "id": "t"
+          }
+        ],
+        "empty": [
+          {
+            "section": "empty"
+          }
+        ]
+      },
+      "fallback": {
+        "section": "empty"
+      }
+    }
+  },
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "List",
+        "id": "root",
+        "slots": {
+          "header": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "Title"
+              }
+            }
+          ],
+          "empty": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "Nothing here"
+              }
+            }
+          ]
+        },
+        "fallback": {
+          "type": "Text",
+          "props": {
+            "text": "Nothing here"
+          }
+        }
+      }
+    }
+  }
+}

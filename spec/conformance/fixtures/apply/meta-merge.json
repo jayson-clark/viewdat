@@ -1,0 +1,56 @@
+{
+  "kind": "apply",
+  "description": "meta merges into document.meta; null deletes",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "meta": {
+      "title": "Cart",
+      "screen": "cart"
+    }
+  },
+  "ops": [
+    {
+      "op": "meta",
+      "values": {
+        "title": "Cart (2)",
+        "screen": null
+      }
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "meta": {
+        "title": "Cart (2)"
+      }
+    }
+  }
+}

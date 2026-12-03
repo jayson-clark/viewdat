@@ -1,0 +1,86 @@
+{
+  "kind": "dispatch",
+  "description": "navigate, back, openUrl, and refresh reach the host with references resolved and once stripped",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "next": "/orders/7",
+      "url": "https://example.com/help",
+      "modal": true
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "navigate",
+        "to": {
+          "$state": "next"
+        },
+        "replace": {
+          "$state": "modal"
+        },
+        "presentation": "sheet"
+      }
+    },
+    {
+      "dispatch": {
+        "do": "openUrl",
+        "url": {
+          "$state": "url"
+        },
+        "once": true
+      },
+      "node": "total"
+    },
+    {
+      "dispatch": {
+        "do": "back"
+      }
+    },
+    {
+      "dispatch": {
+        "do": "refresh",
+        "keep": [
+          "next"
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "log": [
+      {
+        "do": "navigate",
+        "to": "/orders/7",
+        "replace": true,
+        "presentation": "sheet"
+      },
+      {
+        "do": "openUrl",
+        "url": "https://example.com/help"
+      },
+      {
+        "do": "back"
+      },
+      {
+        "do": "refresh",
+        "keep": [
+          "next"
+        ]
+      }
+    ]
+  }
+}

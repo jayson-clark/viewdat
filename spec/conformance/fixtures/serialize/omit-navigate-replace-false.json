@@ -1,0 +1,12 @@
+{
+  "kind": "serialize",
+  "description": "A run op whose action navigates to '/orders' with replace false. replace is omitted.",
+  "as": "Op",
+  "expect": {
+    "op": "run",
+    "action": {
+      "do": "navigate",
+      "to": "/orders"
+    }
+  }
+}

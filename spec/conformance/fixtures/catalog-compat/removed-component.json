@@ -1,0 +1,50 @@
+{
+  "kind": "catalog-compat",
+  "description": "removing a component is breaking",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "Chip": {
+        "since": 2,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": [
+    "removed_component:Chip"
+  ]
+}

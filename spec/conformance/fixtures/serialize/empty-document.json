@@ -1,0 +1,16 @@
+{
+  "kind": "serialize",
+  "description": "An empty document at /regions/announcement subscribed to the channel announcements/site-42, with state key seen = false",
+  "as": "Document",
+  "expect": {
+    "viewdat": "1.0",
+    "path": "/regions/announcement",
+    "root": null,
+    "state": {
+      "seen": false
+    },
+    "channels": [
+      "announcements/site-42"
+    ]
+  }
+}

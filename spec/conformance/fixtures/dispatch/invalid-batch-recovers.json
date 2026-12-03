@@ -1,0 +1,89 @@
+{
+  "kind": "dispatch",
+  "description": "an invalid response batch is discarded, reported, recovered with a refresh, and counts as a failure (pending is cleared, onError runs)",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "busy": false
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.update",
+        "pending": "busy",
+        "onError": {
+          "do": "toast.show",
+          "text": "failed"
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "ops": [
+        {
+          "op": "update",
+          "id": "total",
+          "props": {
+            "text": "$1"
+          }
+        },
+        {
+          "op": "remove",
+          "id": "missing"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "busy": false
+    },
+    "log": [
+      {
+        "do": "refresh",
+        "recovery": true
+      },
+      {
+        "do": "toast.show",
+        "text": "failed"
+      }
+    ],
+    "diagnostics": [
+      "invalid_batch"
+    ]
+  }
+}

@@ -1,0 +1,147 @@
+{
+  "kind": "catalog-compat",
+  "description": "children and slots can accept more types, not fewer",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "A": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      "B": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      "Any": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "children": true
+      },
+      "Some": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "children": {
+          "types": [
+            "A",
+            "B"
+          ]
+        }
+      },
+      "Wide": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "children": {
+          "types": [
+            "A"
+          ]
+        }
+      },
+      "Slot": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "slots": {
+          "icon": {
+            "since": 1,
+            "types": [
+              "A",
+              "B"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "components": {
+      "A": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      "B": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      "Any": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "children": {
+          "types": [
+            "A"
+          ]
+        }
+      },
+      "Some": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "children": {
+          "types": [
+            "B"
+          ]
+        }
+      },
+      "Wide": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "children": true
+      },
+      "Slot": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "slots": {
+          "icon": {
+            "since": 1,
+            "types": [
+              "A"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "expect": [
+    "children_narrowed:Any",
+    "children_narrowed:Slot.icon",
+    "children_narrowed:Some"
+  ]
+}

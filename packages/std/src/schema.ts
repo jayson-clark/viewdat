@@ -1,0 +1,97 @@
+import { z } from "zod";
+import { breakpointMap } from "@viewdat/catalog";
+
+// ── Sizing ─────────────────────────────────────────────────────────────────
+
+/** How a node sizes itself along an axis inside its parent `Stack`: content (`hug`), the free space (`fill`), pixels, or a share of the parent. */
+const size = z.union([z.literal("hug"), z.literal("fill"), z.object({ fixed: z.number().min(0) }), z.object({ fraction: z.number().min(0).max(1) })]);
+export type Size = z.infer<typeof size>;
+
+const limit = breakpointMap(z.number().min(0)).optional();
+
+/** The sizing props (`width`, `height`, and their `min`/`max`) shared by the layout-aware std components; spread them into a custom component's props. */
+export const sizeProps = {
+  width: breakpointMap(size).optional(),
+  height: breakpointMap(size).optional(),
+  minWidth: limit,
+  maxWidth: limit,
+  minHeight: limit,
+  maxHeight: limit,
+};
+
+// ── Rich text ──────────────────────────────────────────────────────────────
+
+export const MARKS = ["bold", "italic", "underline", "strike", "code"] as const;
+export type Mark = (typeof MARKS)[number];
+
+/** A link target: any Viewdat action (`navigate`, `openUrl`, a server or app action, a sequence, ...), dispatched when the link is activated. */
+export interface LinkAction {
+  do: string;
+  [param: string]: unknown;
+}
+export interface Inline {
+  text: string;
+  marks?: Mark[];
+  link?: LinkAction;
+}
+export type Block =
+  | { type: "paragraph" | "quote"; content?: Inline[] }
+  | { type: "heading"; level: number; content?: Inline[] }
+  | { type: "code"; language?: string; content?: Inline[] }
+  | { type: "list"; ordered?: boolean; items: Block[][] };
+/** The rich text value: blocks of inline runs. */
+export interface RichText {
+  blocks: Block[];
+}
+
+const inline: z.ZodType<Inline> = z.object({
+  text: z.string(),
+  marks: z.array(z.enum(MARKS)).optional(),
+  link: z.looseObject({ do: z.string() }).optional(),
+}) as z.ZodType<Inline>;
+const content = z.array(inline).optional();
+
+/** Block schemas nest lists `depth` levels deep (the schema must be finite to export as JSON Schema). */
+function block(depth: number): z.ZodType<Block> {
+  const options: z.ZodType[] = [
+    z.object({ type: z.literal("paragraph"), content }),
+    z.object({ type: z.literal("heading"), level: z.number().int().min(1).max(6), content }),
+    z.object({ type: z.literal("quote"), content }),
+    z.object({ type: z.literal("code"), language: z.string().optional(), content }),
+  ];
+  if (depth > 0) options.push(z.object({ type: z.literal("list"), ordered: z.boolean().optional(), items: z.array(z.array(block(depth - 1))) }));
+  return z.discriminatedUnion("type", options as never) as unknown as z.ZodType<Block>;
+}
+
+const richTextSchema: z.ZodType<RichText> = z.object({ blocks: z.array(block(3)) }) as z.ZodType<RichText>;
+/** The schema of the std rich text value (`{ blocks }`); use it for a prop of a custom component that carries rich text. */
+export const richText = (): z.ZodType<RichText> => richTextSchema;
+
+// ── Media ──────────────────────────────────────────────────────────────────
+
+export interface Media {
+  src: string;
+  /** Intrinsic size of `src` in pixels; sets the aspect ratio before the image loads. */
+  width: number;
+  height: number;
+  alt: string;
+  /** The point to keep in view when the image is cropped, as fractions of its width and height. Default: the center. */
+  focal?: [number, number];
+  /** Shown until the image paints: a color, or a blurhash (its average color is used). */
+  placeholder?: { blurhash: string } | { color: string };
+  /** Alternate resolutions of the image; the smallest one that covers the rendered pixel width is used. */
+  sources?: { width: number; src: string }[];
+}
+
+const fraction = z.number().min(0).max(1);
+const mediaSchema: z.ZodType<Media> = z.object({
+  src: z.string(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  alt: z.string(),
+  focal: z.tuple([fraction, fraction]).optional(),
+  placeholder: z.union([z.object({ blurhash: z.string() }), z.object({ color: z.string() })]).optional(),
+  sources: z.array(z.object({ width: z.number().int().positive(), src: z.string() })).optional(),
+}) as z.ZodType<Media>;
+/** The schema of the std media value; use it for a prop of a custom component that shows an image. */
+export const media = (): z.ZodType<Media> => mediaSchema;

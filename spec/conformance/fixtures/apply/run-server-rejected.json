@@ -1,0 +1,33 @@
+{
+  "kind": "apply",
+  "description": "run with do: server is invalid",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "run",
+      "action": {
+        "do": "server",
+        "event": "x.y"
+      }
+    }
+  ],
+  "expect": {
+    "error": "invalid_op"
+  }
+}

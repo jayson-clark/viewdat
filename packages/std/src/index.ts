@@ -1,0 +1,5 @@
+// The std catalog and the schemas custom components can reuse, for defining catalogs (brings zod). Client code uses
+// "@viewdat/std/client" (the theme) and the registries at "@viewdat/std/web" and "@viewdat/std/native".
+export { std, type Std } from "./catalog.js";
+export { MARKS, media, richText, sizeProps, type Block, type Inline, type LinkAction, type Mark, type Media, type RichText, type Size } from "./schema.js";
+export type { IconGlyph, StdOptions } from "./types.js";

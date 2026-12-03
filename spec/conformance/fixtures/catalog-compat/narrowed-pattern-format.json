@@ -1,0 +1,70 @@
+{
+  "kind": "catalog-compat",
+  "description": "adding or changing a pattern or format is breaking",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "string"
+            },
+            "b": {
+              "type": "string",
+              "pattern": "^a"
+            },
+            "c": {
+              "type": "string"
+            },
+            "d": {
+              "type": "string",
+              "format": "uri"
+            }
+          }
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "string",
+              "pattern": "^a"
+            },
+            "b": {
+              "type": "string",
+              "pattern": "^b"
+            },
+            "c": {
+              "type": "string",
+              "format": "email"
+            },
+            "d": {
+              "type": "string",
+              "format": "email"
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": [
+    "type_narrowed:Item.a",
+    "type_narrowed:Item.b",
+    "type_narrowed:Item.c",
+    "type_narrowed:Item.d"
+  ]
+}

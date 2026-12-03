@@ -1,0 +1,12 @@
+{
+  "kind": "serialize",
+  "description": "A Button with id 'remove-B', label 'Remove', whose press sends server event 'cart.remove' with args {sku: 'B'}, sending no state, with concurrency 'drop' and concurrencyKey 'remove-B'. Default-valued fields (send) are omitted.",
+  "expect": {
+    "type": "Button",
+    "id": "remove-B",
+    "props": { "label": "Remove" },
+    "on": {
+      "press": { "do": "server", "event": "cart.remove", "args": { "sku": "B" }, "concurrency": "drop", "concurrencyKey": "remove-B" }
+    }
+  }
+}

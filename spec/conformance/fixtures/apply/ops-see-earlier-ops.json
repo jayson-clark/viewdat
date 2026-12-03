@@ -1,0 +1,62 @@
+{
+  "kind": "apply",
+  "description": "each op sees the tree left by the ops before it",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": []
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "a"
+        },
+        {
+          "type": "Row",
+          "id": "b"
+        }
+      ]
+    },
+    {
+      "op": "update",
+      "id": "a",
+      "props": {
+        "n": 1
+      }
+    },
+    {
+      "op": "move",
+      "id": "b",
+      "parent": "l",
+      "at": "start"
+    },
+    {
+      "op": "remove",
+      "id": "a"
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "List",
+        "id": "l",
+        "children": [
+          {
+            "type": "Row",
+            "id": "b"
+          }
+        ]
+      }
+    }
+  }
+}

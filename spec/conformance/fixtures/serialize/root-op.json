@@ -1,0 +1,16 @@
+{
+  "kind": "serialize",
+  "description": "A root op that sets the tree to a Text with id flash and text 'Sale', animated",
+  "as": "Op",
+  "expect": {
+    "op": "root",
+    "node": {
+      "type": "Text",
+      "id": "flash",
+      "props": {
+        "text": "Sale"
+      }
+    },
+    "animate": true
+  }
+}

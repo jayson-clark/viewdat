@@ -1,0 +1,54 @@
+{
+  "kind": "dispatch",
+  "description": "a 409 without ops performs a recovery refresh, then runs onError",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.checkout",
+        "onError": {
+          "do": "toast.show",
+          "text": "failed"
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "status": 409
+    }
+  ],
+  "expect": {
+    "log": [
+      {
+        "do": "refresh",
+        "recovery": true
+      },
+      {
+        "do": "toast.show",
+        "text": "failed"
+      }
+    ]
+  }
+}

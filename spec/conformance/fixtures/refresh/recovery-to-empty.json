@@ -1,0 +1,40 @@
+{
+  "kind": "refresh",
+  "description": "a recovery refresh to an empty document carries nothing over: an empty tree binds no keys",
+  "catalog": {
+    "bindable": {
+      "TextField": [
+        "value"
+      ]
+    }
+  },
+  "trigger": "recovery",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "TextField",
+      "props": {
+        "value": {
+          "$state": "email"
+        }
+      }
+    }
+  },
+  "currentState": {
+    "email": "a@b.c"
+  },
+  "after": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": null,
+    "state": {
+      "x": 1
+    }
+  },
+  "expect": {
+    "state": {
+      "x": 1
+    }
+  }
+}

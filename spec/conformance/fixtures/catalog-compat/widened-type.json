@@ -1,0 +1,98 @@
+{
+  "kind": "catalog-compat",
+  "description": "widening the type is compatible: nullable (anyOf with null, or a type list), integer to number, a single type to a union",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "string"
+            },
+            "b": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "c": {
+              "type": "string",
+              "enum": [
+                "x"
+              ]
+            },
+            "d": {
+              "type": "boolean"
+            },
+            "e": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "b": {
+              "type": "number",
+              "minimum": 0
+            },
+            "c": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "x",
+                "y",
+                null
+              ]
+            },
+            "d": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "e": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": []
+}

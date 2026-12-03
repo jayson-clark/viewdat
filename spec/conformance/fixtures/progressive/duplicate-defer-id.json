@@ -1,0 +1,59 @@
+{
+  "kind": "progressive",
+  "description": "Development: two defers with one id fail the response (invalid_output): when collected for streaming, and as duplicate ids in plain JSON",
+  "mode": "development",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "a",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "1"
+              }
+            }
+          },
+          "order": 1
+        },
+        {
+          "defer": "a",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "2"
+              }
+            }
+          },
+          "order": 2
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "error": "invalid_output"
+    },
+    "plain": {
+      "error": "invalid_output"
+    }
+  }
+}

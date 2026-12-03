@@ -1,0 +1,180 @@
+import { createContext } from "react";
+import type { Responsive, ThemeValues } from "@viewdat/catalog";
+import { isBreakpointMap, levelsIn } from "@viewdat/catalog/runtime";
+import { stdTheme, type TextStyleValue, type ToneValue } from "./theme.js";
+
+// Layout shared by the web and native registries: breakpoint maps resolve to one flat style object per level
+// (React Native style keys are CSS's in camelCase, so one object serves both), and the registries apply it
+// (web: inline, or as media queries when a prop is a breakpoint map; native: for the current window width).
+
+export type Style = Record<string, string | number>;
+type Dir = "row" | "column";
+type Props = Record<string, any>;
+
+export interface BoxSize {
+  width: number;
+  height: number;
+}
+
+/** The flex container a node is in: what the node needs to size itself. */
+export interface FlexParent {
+  direction: Responsive<Dir>;
+  /** The gap between children (a `space` token), which fractions leave room for. */
+  gap?: Responsive<string> | undefined;
+  /** How it aligns its children, which a node that hugs its content keeps. */
+  align?: Responsive<keyof typeof ALIGN> | undefined;
+  /** Native only (CSS has `calc`): the container's content size, null until it is measured. */
+  content?: BoxSize | null;
+  /** Native only: measures the content while something follows it. */
+  follow?: (onSize: (size: BoxSize) => void) => () => void;
+}
+
+/** The nearest `Stack` or `Scroll`. Null: no flex parent. */
+export const ParentContext = createContext<FlexParent | null>(null);
+
+// ── Breakpoint maps ──
+
+/**
+ * A layout level: the breakpoints in effect, narrowest first, in the catalog's order (`[]` is `base`). A
+ * breakpoint map's value at a level is that of the widest breakpoint in it the map has a key for, else `base`.
+ */
+export type Level = readonly string[];
+export const BASE: Level = Object.freeze([]);
+
+/** The value of a breakpoint map prop at `level` (a plain value is returned as it is). */
+export function at<T>(value: Responsive<T> | undefined, level: Level): T | undefined {
+  if (!isBreakpointMap(value)) return value as T | undefined;
+  for (let i = level.length - 1; i >= 0; i--) {
+    const v = value[level[i]!];
+    if (v !== undefined) return v as T;
+  }
+  return value.base as T;
+}
+
+const levelCache = new WeakMap<readonly string[], Level[]>();
+/** The level of `index` breakpoints in effect (0 is `base`) for the catalog's breakpoint `order`. */
+export function levelAt(order: readonly string[], index: number): Level {
+  let levels = levelCache.get(order);
+  if (!levels) levelCache.set(order, (levels = order.map((_, i) => order.slice(0, i + 1))));
+  return index <= 0 ? BASE : (levels[Math.min(index, order.length) - 1] ?? BASE);
+}
+
+/** The levels above `base` (indices into `order`, plus one; ascending) at which a prop of the node, or one of its parent's it depends on, has its own value. */
+export function levelsOf(props: Props, parent: FlexParent | null, order: readonly string[]): number[] {
+  const found = new Set<number>();
+  for (const v of Object.values(props)) for (const l of levelsIn(v, order)) found.add(l);
+  for (const v of [parent?.direction, parent?.align]) for (const l of levelsIn(v, order)) found.add(l);
+  if (hasFraction(props)) for (const l of levelsIn(parent?.gap, order)) found.add(l);
+  return [...found].sort((a, b) => a - b);
+}
+
+// ── Theme values (a theme without a group or value falls back to the default theme's) ──
+
+export function themeValue<T>(theme: ThemeValues, group: string, name: string): T {
+  return ((theme[group] as Props | undefined)?.[name] ?? (stdTheme as Props)[group]?.[name]) as T;
+}
+export const spacing = (theme: ThemeValues, name: string | undefined): number | undefined =>
+  name === undefined ? undefined : Number(themeValue(theme, "space", name) ?? 0);
+export const toneOf = (theme: ThemeValues, name: string | undefined): ToneValue => themeValue(theme, "tone", name ?? "neutral");
+export const textStyleOf = (theme: ThemeValues, name: string | undefined): TextStyleValue => themeValue(theme, "textStyle", name ?? "body");
+export const surfaceOf = (theme: ThemeValues, name: string): string => themeValue(theme, "surface", name);
+export const radiusOf = (theme: ThemeValues, name: string | undefined): number | undefined =>
+  name === undefined ? undefined : Number(themeValue(theme, "radius", name));
+
+// ── Styles ──
+
+const put = (style: Style, key: string, value: string | number | undefined) => {
+  if (value !== undefined) style[key] = value;
+};
+
+const ALIGN = { start: "flex-start", center: "center", end: "flex-end", stretch: "stretch" } as const;
+const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end", between: "space-between", around: "space-around" } as const;
+
+/** Padding, from `padding`, `paddingX`, and `paddingY`. */
+export function paddingStyle(p: Props, theme: ThemeValues, level: Level): Style {
+  const style: Style = {};
+  const all = spacing(theme, at(p.padding, level));
+  const x = spacing(theme, at(p.paddingX, level)) ?? all;
+  const y = spacing(theme, at(p.paddingY, level)) ?? all;
+  put(style, "paddingTop", y);
+  put(style, "paddingBottom", y);
+  put(style, "paddingLeft", x);
+  put(style, "paddingRight", x);
+  return style;
+}
+
+/** The same edge in a reversed container, whose main axis starts at the other one. */
+const FLIPPED: Record<string, string> = { "flex-start": "flex-end", "flex-end": "flex-start" };
+
+/** The flex container of a `Stack`. Its shadow falls on what is `around` it, which may be in another color scheme. */
+export function stackStyle(p: Props, theme: ThemeValues, level: Level, around = theme): Style {
+  const direction: string = at(p.direction, level) ?? "column";
+  const reverse = at(p.reverse, level);
+  const style: Style = { display: "flex", flexDirection: reverse ? `${direction}-reverse` : direction, ...paddingStyle(p, theme, level) };
+  put(style, "gap", spacing(theme, at(p.gap, level)));
+  const align = at<keyof typeof ALIGN>(p.align, level);
+  if (align) style.alignItems = ALIGN[align];
+  // `reverse` changes the order of the children, not the edge they are packed at.
+  const justify = JUSTIFY[at<keyof typeof JUSTIFY>(p.justify, level) ?? "start"];
+  if (reverse) style.justifyContent = FLIPPED[justify] ?? justify;
+  else if (p.justify) style.justifyContent = justify;
+  if (at(p.wrap, level)) style.flexWrap = "wrap";
+  if (p.background) style.backgroundColor = surfaceOf(theme, p.background);
+  if (p.border) Object.assign(style, { borderWidth: 1, borderStyle: "solid", borderColor: surfaceOf(theme, p.border) });
+  if (p.shadow) style.boxShadow = themeValue<string>(around, "shadow", p.shadow);
+  put(style, "borderRadius", radiusOf(theme, p.radius));
+  if (p.clip) style.overflow = "hidden";
+  return style;
+}
+
+const isFraction = (v: unknown): boolean => typeof v === "object" && v !== null && "fraction" in v;
+
+/** Whether a node's `width` or `height` is a fraction of its parent, at any level. */
+export const hasFraction = (p: Props): boolean =>
+  [p.width, p.height].some((v) => isFraction(v) || (isBreakpointMap(v) && Object.values(v as Props).some(isFraction)));
+
+/**
+ * A share of the parent along its axis. The gaps come out of the shares, so fractions that add up to 1 fill the
+ * line exactly: each is `fraction * (size + gap) - gap`, as if it spanned that many columns of a grid.
+ */
+function share(fraction: number, gap: number, content: number | null | undefined): string {
+  const percent = fraction * 100;
+  const less = (1 - fraction) * gap;
+  if (less <= 0 || content === null || content === 0) return `${percent}%`;
+  if (content === undefined) return `calc(${percent}% - ${less}px)`;
+  // Rounded down, so that rounding never pushes the last child onto the next line.
+  return `${Math.max(0, Math.floor((percent - (less / content) * 100) * 1000) / 1000)}%`;
+}
+
+/**
+ * Keeps a node that clips its content from being squashed in a full column: the browser may shrink it to nothing, as
+ * its content doesn't hold it open. (React Native never shrinks by default.)
+ */
+export const keepHeight = (parent: FlexParent | null, level: Level): Style => (parent && at(parent.direction, level) === "column" ? { flexShrink: 0 } : {});
+
+/** The size of a node along its parent's axis (`width`, `height`, and the `min`/`max` props). */
+export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValues, level: Level): Style {
+  const style: Style = {};
+  const axis = at(parent?.direction, level);
+  for (const dim of ["width", "height"] as const) {
+    const size = at<unknown>(p[dim], level);
+    if (size === undefined) continue;
+    const main = axis === (dim === "width" ? "row" : "column");
+    if (size === "hug") {
+      // Not stretched, but still where the parent aligns it.
+      const align = at(parent?.align, level);
+      if (axis && !main) style.alignSelf = ALIGN[align && align !== "stretch" ? align : "start"];
+    } else if (size === "fill") {
+      if (!axis) style[dim] = "100%";
+      else if (main) Object.assign(style, { flexGrow: 1, flexShrink: 1, flexBasis: 0, [dim === "width" ? "minWidth" : "minHeight"]: 0 });
+      else style.alignSelf = "stretch";
+    } else {
+      const s = size as { fixed?: number; fraction?: number };
+      const gap = main ? (spacing(theme, at(parent?.gap, level)) ?? 0) : 0;
+      style[dim] = s.fixed ?? share(s.fraction ?? 0, gap, parent?.content === null ? null : parent?.content?.[dim]);
+      if (main) style.flexShrink = 0;
+    }
+  }
+  for (const key of ["minWidth", "maxWidth", "minHeight", "maxHeight"]) put(style, key, at<number>(p[key], level));
+  return style;
+}

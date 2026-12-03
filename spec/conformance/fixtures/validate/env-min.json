@@ -1,0 +1,70 @@
+[
+  {
+    "kind": "validate",
+    "description": "min names a breakpoint",
+    "schema": "protocol",
+    "def": "EnvRef",
+    "input": {
+      "$env": "breakpoint",
+      "min": "md"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "min combines with not",
+    "schema": "protocol",
+    "def": "EnvRef",
+    "input": {
+      "$env": "breakpoint",
+      "min": "lg",
+      "not": true
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "min only on breakpoint",
+    "schema": "protocol",
+    "def": "EnvRef",
+    "input": {
+      "$env": "orientation",
+      "min": "portrait"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "min never with eq",
+    "schema": "protocol",
+    "def": "EnvRef",
+    "input": {
+      "$env": "breakpoint",
+      "min": "md",
+      "eq": "md"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "min is a string",
+    "schema": "protocol",
+    "def": "EnvRef",
+    "input": {
+      "$env": "breakpoint",
+      "min": 2
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "min may not be empty",
+    "schema": "protocol",
+    "def": "EnvRef",
+    "input": {
+      "$env": "breakpoint",
+      "min": ""
+    },
+    "valid": false
+  }
+]

@@ -1,0 +1,37 @@
+{
+  "kind": "apply",
+  "description": "two inserted nodes with the same id are a duplicate",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": [
+        {
+          "type": "Row",
+          "id": "a"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "x"
+        },
+        {
+          "type": "Row",
+          "id": "x"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "error": "duplicate_id"
+  }
+}

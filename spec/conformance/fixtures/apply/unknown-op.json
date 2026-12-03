@@ -1,0 +1,37 @@
+{
+  "kind": "apply",
+  "description": "an unknown op rejects the batch",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "update",
+      "id": "total",
+      "props": {
+        "text": "$1"
+      }
+    },
+    {
+      "op": "explode",
+      "id": "total"
+    }
+  ],
+  "expect": {
+    "error": "invalid_op"
+  }
+}

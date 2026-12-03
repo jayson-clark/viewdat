@@ -1,0 +1,85 @@
+{
+  "kind": "progressive",
+  "description": "Production: a part that times out without a fallback stays unresolved, and is removed from the plain JSON document",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "slow",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "timeout": true
+          }
+        },
+        {
+          "type": "Text",
+          "id": "rest",
+          "props": {
+            "text": "rest"
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "root",
+            "children": [
+              {
+                "type": "Text",
+                "id": "slow",
+                "props": {
+                  "text": "..."
+                }
+              },
+              {
+                "type": "Text",
+                "id": "rest",
+                "props": {
+                  "text": "rest"
+                }
+              }
+            ]
+          },
+          "deferred": [
+            "slow"
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "rest",
+              "props": {
+                "text": "rest"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

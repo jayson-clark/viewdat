@@ -1,0 +1,45 @@
+{
+  "name": "@viewdat/protocol",
+  "version": "0.1.0-rc.1",
+  "description": "Viewdat protocol types and constants: documents, nodes, ops, actions, and the wire version.",
+  "keywords": [
+    "viewdat",
+    "server-driven-ui",
+    "protocol",
+    "types"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jayson-clark/viewdat.git",
+    "directory": "packages/protocol"
+  },
+  "homepage": "https://jayson-clark.github.io/viewdat/",
+  "bugs": {
+    "url": "https://github.com/jayson-clark/viewdat/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\""
+  }
+}

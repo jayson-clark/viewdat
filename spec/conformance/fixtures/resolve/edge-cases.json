@@ -1,0 +1,198 @@
+[
+  {
+    "kind": "resolve",
+    "description": "unset is falsy",
+    "state": {},
+    "value": {
+      "$state": "x",
+      "not": true
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "unset resolves to null",
+    "state": {},
+    "value": {
+      "$state": "x",
+      "eq": null
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "false is not null",
+    "state": {
+      "x": false
+    },
+    "value": {
+      "$state": "x",
+      "eq": null
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "key order is ignored",
+    "state": {
+      "o": {
+        "a": 1,
+        "b": [
+          1,
+          2
+        ]
+      }
+    },
+    "value": {
+      "$state": "o",
+      "eq": {
+        "b": [
+          1,
+          2
+        ],
+        "a": 1
+      }
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "a missing key is not a null key",
+    "state": {
+      "o": {
+        "a": 1
+      }
+    },
+    "value": {
+      "$state": "o",
+      "eq": {
+        "a": 1,
+        "b": null
+      }
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "empty string is falsy",
+    "state": {
+      "s": ""
+    },
+    "value": {
+      "$state": "s",
+      "not": true
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "non-empty string is truthy",
+    "state": {
+      "s": "0"
+    },
+    "value": {
+      "$state": "s",
+      "not": true
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "empty array is truthy",
+    "state": {
+      "a": []
+    },
+    "value": {
+      "$state": "a",
+      "not": true
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "empty object is truthy",
+    "state": {
+      "o": {}
+    },
+    "value": {
+      "$state": "o",
+      "not": true
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "numbers compare by value",
+    "state": {
+      "n": 2
+    },
+    "value": {
+      "$state": "n",
+      "eq": 2.0
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "a literal inside an array is not resolved",
+    "state": {
+      "q": "hi"
+    },
+    "value": [
+      {
+        "$literal": {
+          "$state": "q"
+        }
+      },
+      {
+        "$state": "q"
+      }
+    ],
+    "expect": [
+      {
+        "$state": "q"
+      },
+      "hi"
+    ]
+  },
+  {
+    "kind": "resolve",
+    "description": "deeply nested references resolve",
+    "state": {
+      "q": "hi"
+    },
+    "value": {
+      "a": {
+        "b": {
+          "c": {
+            "$state": "q",
+            "eq": "hi",
+            "not": true
+          }
+        }
+      }
+    },
+    "expect": {
+      "a": {
+        "b": {
+          "c": false
+        }
+      }
+    }
+  },
+  {
+    "kind": "resolve",
+    "description": "a resolved value is never resolved again",
+    "state": {
+      "q": {
+        "$state": "inner"
+      }
+    },
+    "value": {
+      "$state": "q"
+    },
+    "expect": {
+      "$state": "inner"
+    }
+  }
+]

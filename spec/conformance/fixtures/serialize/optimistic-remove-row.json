@@ -1,0 +1,22 @@
+{
+  "kind": "serialize",
+  "description": "A Button with id 'remove-A' and label 'Remove' whose press sends server event 'cart.remove' with args {sku: 'A'}, concurrency 'drop', concurrencyKey 'remove-A', and optimistic ops: remove 'item-A' with animate true, then update 'cart-badge' props {count: 1}.",
+  "expect": {
+    "type": "Button",
+    "id": "remove-A",
+    "props": { "label": "Remove" },
+    "on": {
+      "press": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": { "sku": "A" },
+        "concurrency": "drop",
+        "concurrencyKey": "remove-A",
+        "optimistic": [
+          { "op": "remove", "id": "item-A", "animate": true },
+          { "op": "update", "id": "cart-badge", "props": { "count": 1 } }
+        ]
+      }
+    }
+  }
+}

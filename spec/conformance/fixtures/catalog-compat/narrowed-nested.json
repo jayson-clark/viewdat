@@ -1,0 +1,173 @@
+{
+  "kind": "catalog-compat",
+  "description": "newly required nested fields, nested enum/bound narrowing, and closed objects are breaking, recursing through properties and items; a token $ref is unchanged",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "o": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "string"
+                },
+                "y": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "x"
+              ]
+            },
+            "list": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "qty": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "deep": {
+              "type": "object",
+              "properties": {
+                "inner": {
+                  "type": "object",
+                  "properties": {
+                    "k": {
+                      "type": "string",
+                      "enum": [
+                        "a",
+                        "b"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "open": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "string"
+                }
+              }
+            },
+            "tok": {
+              "$ref": "#/$defs/tokens.size"
+            }
+          }
+        }
+      }
+    },
+    "$defs": {
+      "tokens.size": {
+        "enum": [
+          "s"
+        ]
+      }
+    },
+    "tokens": {
+      "size": {
+        "s": 1
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "o": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "string"
+                },
+                "y": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ]
+            },
+            "list": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "qty": {
+                    "type": "number",
+                    "minimum": 1
+                  }
+                }
+              }
+            },
+            "deep": {
+              "type": "object",
+              "properties": {
+                "inner": {
+                  "type": "object",
+                  "properties": {
+                    "k": {
+                      "type": "string",
+                      "enum": [
+                        "a"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "open": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "tok": {
+              "$ref": "#/$defs/tokens.size"
+            }
+          }
+        }
+      }
+    },
+    "$defs": {
+      "tokens.size": {
+        "enum": [
+          "s"
+        ]
+      }
+    },
+    "tokens": {
+      "size": {
+        "s": 1
+      }
+    }
+  },
+  "expect": [
+    "type_narrowed:Item.o.y",
+    "type_narrowed:Item.list[].qty",
+    "type_narrowed:Item.deep.inner.k",
+    "type_narrowed:Item.open"
+  ]
+}

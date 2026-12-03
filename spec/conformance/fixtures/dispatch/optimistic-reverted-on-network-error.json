@@ -1,0 +1,108 @@
+{
+  "kind": "dispatch",
+  "description": "a transport failure removes the preview",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Badge",
+          "id": "badge",
+          "props": {
+            "count": 2
+          }
+        },
+        {
+          "type": "List",
+          "id": "cart",
+          "children": [
+            {
+              "type": "Row",
+              "id": "item-A"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        },
+        "concurrency": "drop",
+        "concurrencyKey": "remove-A",
+        "optimistic": [
+          {
+            "op": "remove",
+            "id": "item-A"
+          },
+          {
+            "op": "update",
+            "id": "badge",
+            "props": {
+              "count": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "check": {
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Badge",
+              "id": "badge",
+              "props": {
+                "count": 1
+              }
+            },
+            {
+              "type": "List",
+              "id": "cart",
+              "children": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "networkError": true
+    }
+  ],
+  "expect": {
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Badge",
+          "id": "badge",
+          "props": {
+            "count": 2
+          }
+        },
+        {
+          "type": "List",
+          "id": "cart",
+          "children": [
+            {
+              "type": "Row",
+              "id": "item-A"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

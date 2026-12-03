@@ -1,0 +1,65 @@
+{
+  "name": "@viewdat/client",
+  "version": "0.1.0-rc.1",
+  "description": "Platform-neutral Viewdat client core: view store, op application, action dispatch, refresh, progressive loads, and live channels.",
+  "keywords": [
+    "viewdat",
+    "server-driven-ui",
+    "client",
+    "sse",
+    "ndjson"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jayson-clark/viewdat.git",
+    "directory": "packages/client"
+  },
+  "homepage": "https://jayson-clark.github.io/viewdat/",
+  "bugs": {
+    "url": "https://github.com/jayson-clark/viewdat/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./internal": {
+      "types": "./dist/internal.d.ts",
+      "default": "./dist/internal.js"
+    },
+    "./persistence": {
+      "types": "./dist/persistence.d.ts",
+      "default": "./dist/persistence.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@viewdat/protocol": "workspace:*",
+    "@viewdat/catalog": "workspace:*"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0",
+    "esbuild": "^0.28.2",
+    "zod": "^4.6.7"
+  },
+  "scripts": {
+    "build": "node scripts/gen-validators.mjs && tsc -b",
+    "gen:validators": "node scripts/gen-validators.mjs",
+    "check:validators": "node scripts/gen-validators.mjs --check",
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\""
+  }
+}

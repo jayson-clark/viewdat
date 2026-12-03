@@ -1,0 +1,97 @@
+{
+  "kind": "dispatch",
+  "description": "once fires at most once per node instance; update and move keep the instance; replace creates a new one",
+  "catalog": {
+    "actions": [
+      "analytics.impression"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Promo",
+          "id": "promo"
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "analytics.impression",
+        "item": "p1",
+        "once": true
+      },
+      "node": "promo"
+    },
+    {
+      "dispatch": {
+        "do": "analytics.impression",
+        "item": "p1",
+        "once": true
+      },
+      "node": "promo"
+    },
+    {
+      "dispatch": {
+        "do": "apply",
+        "ops": [
+          {
+            "op": "update",
+            "id": "promo",
+            "props": {
+              "v": 2
+            }
+          }
+        ]
+      }
+    },
+    {
+      "dispatch": {
+        "do": "analytics.impression",
+        "item": "p1",
+        "once": true
+      },
+      "node": "promo"
+    },
+    {
+      "dispatch": {
+        "do": "apply",
+        "ops": [
+          {
+            "op": "replace",
+            "id": "promo",
+            "node": {
+              "type": "Promo"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "dispatch": {
+        "do": "analytics.impression",
+        "item": "p1",
+        "once": true
+      },
+      "node": "promo"
+    }
+  ],
+  "expect": {
+    "log": [
+      {
+        "do": "analytics.impression",
+        "item": "p1"
+      },
+      {
+        "do": "analytics.impression",
+        "item": "p1"
+      }
+    ]
+  }
+}

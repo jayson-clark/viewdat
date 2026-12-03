@@ -1,0 +1,149 @@
+{
+  "name": "responsive",
+  "version": 2,
+  "minProtocol": "1.0",
+  "tokens": {
+    "space": {
+      "none": 1,
+      "sm": 1,
+      "md": 1,
+      "lg": 1,
+      "xl": 2
+    },
+    "breakpoint": {
+      "sm": 1,
+      "md": 1,
+      "lg": 1,
+      "xl": 2
+    }
+  },
+  "breakpoints": [
+    "sm",
+    "md",
+    "lg",
+    "xl"
+  ],
+  "$defs": {
+    "tokens.space": {
+      "enum": [
+        "none",
+        "sm",
+        "md",
+        "lg",
+        "xl"
+      ]
+    },
+    "tokens.breakpoint": {
+      "enum": [
+        "sm",
+        "md",
+        "lg",
+        "xl"
+      ]
+    }
+  },
+  "components": {
+    "Stack": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "gap": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.space"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.space"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.space"
+                }
+              }
+            ]
+          },
+          "direction": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "row",
+                  "column"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "string",
+                    "enum": [
+                      "row",
+                      "column"
+                    ]
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "row",
+                    "column"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "children": true
+    },
+    "Text": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "children": false
+    }
+  }
+}

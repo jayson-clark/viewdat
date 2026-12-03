@@ -1,0 +1,88 @@
+{
+  "kind": "dispatch",
+  "description": "a non-2xx response's ops are applied before onError runs",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.checkout",
+        "onError": {
+          "do": "toast.show",
+          "text": "failed"
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "status": 404,
+      "body": {
+        "error": {
+          "code": "cart.not_found"
+        },
+        "ops": [
+          {
+            "op": "update",
+            "id": "total",
+            "props": {
+              "text": "gone"
+            }
+          },
+          {
+            "op": "run",
+            "action": {
+              "do": "toast.show",
+              "text": "from error batch"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "gone"
+          }
+        }
+      ]
+    },
+    "log": [
+      {
+        "do": "toast.show",
+        "text": "from error batch"
+      },
+      {
+        "do": "toast.show",
+        "text": "failed"
+      }
+    ]
+  }
+}

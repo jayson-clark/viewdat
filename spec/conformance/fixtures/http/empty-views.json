@@ -1,0 +1,465 @@
+[
+  {
+    "kind": "http",
+    "description": "An empty view is 204 with no body, and the ETag, Cache-Control, and Vary of a document (HTTP §3.2)",
+    "catalog": "fx",
+    "events": [
+      {
+        "path": "/empty",
+        "name": "x.go",
+        "result": {
+          "ops": [
+            {
+              "op": "meta",
+              "values": {
+                "ok": true
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "views": {
+      "/empty": {
+        "render": {
+          "empty": true
+        },
+        "varies": [
+          "locale"
+        ],
+        "cache": "public, max-age=60"
+      },
+      "/empty-private": {
+        "render": {
+          "empty": true
+        }
+      },
+      "/empty-versioned": {
+        "render": {
+          "empty": true
+        },
+        "version": "v1"
+      },
+      "/doc": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/doc",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "hello"
+              }
+            }
+          }
+        },
+        "varies": [
+          "locale"
+        ],
+        "cache": "public, max-age=60"
+      }
+    },
+    "requests": [
+      {
+        "description": "a view that produces nothing is 204: no body, no Content-Type, no Content-Encoding",
+        "method": "GET",
+        "path": "/empty",
+        "headers": {
+          "Accept-Encoding": "gzip, br"
+        },
+        "expect": {
+          "status": 204,
+          "headers": {
+            "ETag": {
+              "capture": "e"
+            },
+            "Cache-Control": "public, max-age=60",
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale",
+            "Viewdat-Protocol": "1.0",
+            "Content-Type": null,
+            "Content-Encoding": null
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "a document's ETag is a different one",
+        "method": "GET",
+        "path": "/doc",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "ETag": {
+              "differs": "e"
+            }
+          }
+        }
+      },
+      {
+        "description": "a matching If-None-Match is a 304 with the same ETag, Cache-Control, and Vary",
+        "method": "GET",
+        "path": "/empty",
+        "headers": {
+          "If-None-Match": "{{e}}"
+        },
+        "expect": {
+          "status": 304,
+          "headers": {
+            "ETag": {
+              "equals": "e"
+            },
+            "Cache-Control": "public, max-age=60",
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale",
+            "Content-Type": null
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "a stale If-None-Match gets the 204 again",
+        "method": "GET",
+        "path": "/empty",
+        "headers": {
+          "If-None-Match": "\"stale\""
+        },
+        "expect": {
+          "status": 204,
+          "headers": {
+            "ETag": {
+              "equals": "e"
+            }
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "an empty view's ETag doesn't match a document's: If-None-Match with it on another view is a 200",
+        "method": "GET",
+        "path": "/doc",
+        "headers": {
+          "If-None-Match": "{{e}}"
+        },
+        "expect": {
+          "status": 200
+        }
+      },
+      {
+        "description": "a progressive request gets the same plain 204",
+        "method": "GET",
+        "path": "/empty",
+        "headers": {
+          "Accept": "application/vnd.viewdat+ndjson, application/vnd.viewdat+json;q=0.9"
+        },
+        "expect": {
+          "status": 204,
+          "headers": {
+            "ETag": {
+              "equals": "e"
+            },
+            "Content-Type": null
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "a progressive request with If-None-Match gets a 304",
+        "method": "GET",
+        "path": "/empty",
+        "headers": {
+          "Accept": "application/vnd.viewdat+ndjson, application/vnd.viewdat+json;q=0.9",
+          "If-None-Match": "{{e}}"
+        },
+        "expect": {
+          "status": 304,
+          "body": null
+        }
+      },
+      {
+        "description": "HEAD gets the headers of GET and no body",
+        "method": "HEAD",
+        "path": "/empty",
+        "expect": {
+          "status": 204,
+          "headers": {
+            "ETag": {
+              "equals": "e"
+            }
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "without varies or cache the defaults apply: private, no-cache",
+        "method": "GET",
+        "path": "/empty-private",
+        "expect": {
+          "status": 204,
+          "headers": {
+            "Cache-Control": "private, no-cache",
+            "ETag": {
+              "capture": "p"
+            }
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "a version function applies to an empty view: its ETag is captured",
+        "method": "GET",
+        "path": "/empty-versioned",
+        "expect": {
+          "status": 204,
+          "headers": {
+            "ETag": {
+              "capture": "v"
+            }
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "and a matching If-None-Match is a 304",
+        "method": "GET",
+        "path": "/empty-versioned",
+        "headers": {
+          "If-None-Match": "{{v}}"
+        },
+        "expect": {
+          "status": 304,
+          "headers": {
+            "ETag": {
+              "equals": "v"
+            }
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "events posted to an empty view's path are routed as usual",
+        "method": "POST",
+        "path": "/empty",
+        "body": {
+          "event": "x.go"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "ops": [
+              {
+                "op": "meta",
+                "values": {
+                  "ok": true
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "An empty view is still subject to authentication, and unknown paths are still 404",
+    "catalog": "fx",
+    "auth": true,
+    "views": {
+      "/empty": {
+        "render": {
+          "empty": true
+        },
+        "varies": [
+          "user"
+        ]
+      }
+    },
+    "requests": [
+      {
+        "description": "without credentials: 401 as for any view",
+        "method": "GET",
+        "path": "/empty",
+        "expect": {
+          "status": 401,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unauthorized"
+            }
+          }
+        }
+      },
+      {
+        "description": "with credentials: 204",
+        "method": "GET",
+        "path": "/empty",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "expect": {
+          "status": 204,
+          "body": null
+        }
+      },
+      {
+        "description": "a path with no view is 404, not 204",
+        "method": "GET",
+        "path": "/nope",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "A document whose root is null is 204 when it has nothing else, and a 200 document otherwise (HTTP §3.2)",
+    "catalog": "fx",
+    "views": {
+      "/empty": {
+        "render": {
+          "empty": true
+        }
+      },
+      "/empty-doc": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/empty-doc",
+            "root": null
+          }
+        }
+      },
+      "/empty-defaults": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/empty-defaults",
+            "root": null,
+            "state": {},
+            "channels": [],
+            "meta": {},
+            "options": {
+              "offline": false
+            }
+          }
+        }
+      },
+      "/live": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/live",
+            "root": null,
+            "state": {
+              "seen": false
+            },
+            "channels": [
+              "announcements"
+            ]
+          }
+        }
+      },
+      "/moved": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/elsewhere",
+            "root": null
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "description": "a view that produces nothing: 204",
+        "method": "GET",
+        "path": "/empty",
+        "expect": {
+          "status": 204,
+          "headers": {
+            "ETag": {
+              "capture": "e"
+            }
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "an empty document with nothing else is the same 204, with the same ETag",
+        "method": "GET",
+        "path": "/empty-doc",
+        "expect": {
+          "status": 204,
+          "headers": {
+            "ETag": {
+              "equals": "e"
+            },
+            "Content-Type": null
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "fields equal to their defaults are omitted first, so this is the 204 too",
+        "method": "GET",
+        "path": "/empty-defaults",
+        "expect": {
+          "status": 204,
+          "body": null
+        }
+      },
+      {
+        "description": "an empty document with state or channels is a 200 document",
+        "method": "GET",
+        "path": "/live",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "ETag": {
+              "differs": "e"
+            }
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/live",
+            "root": null,
+            "state": {
+              "seen": false
+            },
+            "channels": [
+              "announcements"
+            ]
+          }
+        }
+      },
+      {
+        "description": "an empty document whose path isn't the request's is a 200 document",
+        "method": "GET",
+        "path": "/moved",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/elsewhere",
+            "root": null
+          }
+        }
+      }
+    ]
+  }
+]

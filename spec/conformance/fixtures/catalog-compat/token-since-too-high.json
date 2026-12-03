@@ -1,0 +1,45 @@
+{
+  "kind": "catalog-compat",
+  "description": "a token value whose since is above the catalog version is invalid",
+  "old": {
+    "name": "shop",
+    "version": 11,
+    "minProtocol": "1.0",
+    "tokens": {
+      "tone": {
+        "neutral": 1
+      }
+    },
+    "$defs": {
+      "tokens.tone": {
+        "enum": [
+          "neutral"
+        ]
+      }
+    },
+    "components": {}
+  },
+  "new": {
+    "name": "shop",
+    "version": 12,
+    "minProtocol": "1.0",
+    "tokens": {
+      "tone": {
+        "neutral": 1,
+        "info": 13
+      }
+    },
+    "$defs": {
+      "tokens.tone": {
+        "enum": [
+          "neutral",
+          "info"
+        ]
+      }
+    },
+    "components": {}
+  },
+  "expect": [
+    "token_since_too_high:tone.info"
+  ]
+}

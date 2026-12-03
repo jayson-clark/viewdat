@@ -1,0 +1,71 @@
+{
+  "kind": "apply",
+  "description": "insert into a declared named slot",
+  "catalog": {
+    "slots": {
+      "List": [
+        "children",
+        "header",
+        "empty"
+      ],
+      "Text": []
+    }
+  },
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": [
+        {
+          "type": "Row",
+          "id": "a"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "slot": "header",
+      "nodes": [
+        {
+          "type": "Text",
+          "id": "h",
+          "props": {
+            "text": "Title"
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "List",
+        "id": "l",
+        "children": [
+          {
+            "type": "Row",
+            "id": "a"
+          }
+        ],
+        "slots": {
+          "header": [
+            {
+              "type": "Text",
+              "id": "h",
+              "props": {
+                "text": "Title"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "kind": "expand",
+  "description": "server actions in a section's output get `section` set to the innermost reference id; existing values and id-less references leave it alone",
+  "sections": {
+    "recs": { "output": { "type": "Stack", "children": [
+      { "type": "Button", "props": { "label": "Dismiss" }, "on": { "press": { "do": "server", "event": "recs.dismiss", "args": { "sku": "A" } } } },
+      { "type": "Button", "props": { "label": "More" }, "on": { "press": { "do": "sequence", "actions": [ { "do": "server", "event": "recs.more" } ] } } },
+      { "section": "rating", "id": "recs-rating" }
+    ] } },
+    "rating": { "output": { "type": "Stack", "children": [
+      { "type": "Button", "props": { "label": "Rate" }, "on": { "press": { "do": "server", "event": "recs.rate" } } },
+      { "type": "Button", "props": { "label": "Report" }, "on": { "press": { "do": "server", "event": "recs.report", "sectionId": "custom" } } }
+    ] } },
+    "plain": { "output": { "type": "Button", "props": { "label": "Go" }, "on": { "press": { "do": "server", "event": "plain.go" } } } }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": { "type": "Stack", "id": "root", "children": [
+      { "section": "recs", "id": "home-recs" },
+      { "section": "plain" }
+    ] }
+  },
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": { "type": "Stack", "id": "root", "children": [
+        { "type": "Stack", "id": "home-recs", "children": [
+          { "type": "Button", "props": { "label": "Dismiss" }, "on": { "press": { "do": "server", "event": "recs.dismiss", "args": { "sku": "A" }, "sectionId": "home-recs" } } },
+          { "type": "Button", "props": { "label": "More" }, "on": { "press": { "do": "sequence", "actions": [ { "do": "server", "event": "recs.more", "sectionId": "home-recs" } ] } } },
+          { "type": "Stack", "id": "recs-rating", "children": [
+            { "type": "Button", "props": { "label": "Rate" }, "on": { "press": { "do": "server", "event": "recs.rate", "sectionId": "recs-rating" } } },
+            { "type": "Button", "props": { "label": "Report" }, "on": { "press": { "do": "server", "event": "recs.report", "sectionId": "custom" } } }
+          ] }
+        ] },
+        { "type": "Button", "props": { "label": "Go" }, "on": { "press": { "do": "server", "event": "plain.go" } } }
+      ] }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "kind": "progressive",
+  "description": "Development: a failing section in the document itself fails the response in both modes",
+  "mode": "development",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "a",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "A"
+              }
+            }
+          },
+          "order": 1
+        },
+        {
+          "section": "missing"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "error": "unknown_section"
+    },
+    "plain": {
+      "error": "unknown_section"
+    }
+  }
+}

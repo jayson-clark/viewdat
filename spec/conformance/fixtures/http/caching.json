@@ -1,0 +1,244 @@
+[
+  {
+    "kind": "http",
+    "description": "Vary and Cache-Control from a view's varies and cache (HTTP §7)",
+    "catalog": "fx",
+    "views": {
+      "/default": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/default",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      },
+      "/none": {
+        "varies": [],
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/none",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      },
+      "/locale": {
+        "varies": [
+          "locale"
+        ],
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/locale",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      },
+      "/tz-platform": {
+        "varies": [
+          "timezone",
+          "platform"
+        ],
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/tz-platform",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      },
+      "/public": {
+        "varies": [
+          "locale",
+          "catalog"
+        ],
+        "cache": "public, max-age=60",
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/public",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      },
+      "/user-public": {
+        "varies": [
+          "user"
+        ],
+        "cache": "public, max-age=60, s-maxage=300",
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/user-public",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "description": "no varies: varies on everything, including the user",
+        "method": "GET",
+        "path": "/default",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Viewdat-Timezone, Viewdat-Platform, Viewdat-Catalog",
+            "Cache-Control": "private, no-cache"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/default",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "varies: [] is shared-cacheable and revalidated",
+        "method": "GET",
+        "path": "/none",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding",
+            "Cache-Control": "no-cache"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/none",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "locale adds Viewdat-Locale",
+        "method": "GET",
+        "path": "/locale",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale",
+            "Cache-Control": "no-cache"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/locale",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "timezone and platform",
+        "method": "GET",
+        "path": "/tz-platform",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Timezone, Viewdat-Platform",
+            "Cache-Control": "no-cache"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/tz-platform",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a view's cache is used as is when it doesn't vary on user",
+        "method": "GET",
+        "path": "/public",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Viewdat-Catalog",
+            "Cache-Control": "public, max-age=60"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/public",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "user forces private and drops shared-cache directives",
+        "method": "GET",
+        "path": "/user-public",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding",
+            "Cache-Control": "private, max-age=60"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/user-public",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+]

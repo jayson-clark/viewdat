@@ -1,0 +1,91 @@
+{
+  "name": "@viewdat/react-native",
+  "version": "0.1.0-rc.1",
+  "description": "Viewdat for React Native: native provider and appear, streaming through expo/fetch or XMLHttpRequest, AppState visibility, a Modal presenter, layout animations, and Expo Router and React Navigation adapters.",
+  "keywords": [
+    "viewdat",
+    "server-driven-ui",
+    "react",
+    "react-native",
+    "expo",
+    "expo-router",
+    "react-navigation"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jayson-clark/viewdat.git",
+    "directory": "packages/react-native"
+  },
+  "homepage": "https://jayson-clark.github.io/viewdat/",
+  "bugs": {
+    "url": "https://github.com/jayson-clark/viewdat/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./expo-router": {
+      "types": "./dist/expo-router.d.ts",
+      "default": "./dist/expo-router.js"
+    },
+    "./animate": {
+      "types": "./dist/animate.d.ts",
+      "default": "./dist/animate.js"
+    },
+    "./react-navigation": {
+      "types": "./dist/react-navigation.d.ts",
+      "default": "./dist/react-navigation.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@viewdat/catalog": "workspace:*",
+    "@viewdat/client": "workspace:*",
+    "@viewdat/protocol": "workspace:*"
+  },
+  "peerDependencies": {
+    "@viewdat/react": "workspace:^",
+    "react": "^19.0.0",
+    "react-native": ">=0.78 <1",
+    "expo-router": ">=5",
+    "@react-navigation/native": ">=7",
+    "expo-font": ">=13"
+  },
+  "peerDependenciesMeta": {
+    "expo-router": {
+      "optional": true
+    },
+    "@react-navigation/native": {
+      "optional": true
+    },
+    "expo-font": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@viewdat/react": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\""
+  }
+}

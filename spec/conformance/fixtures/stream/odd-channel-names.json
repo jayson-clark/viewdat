@@ -1,0 +1,97 @@
+{
+  "kind": "stream",
+  "description": "Names are percent-encoded one by one: commas, colons, slashes, spaces, percent signs, and non-ASCII survive",
+  "authorized": [
+    "a,b",
+    "x:y:z",
+    "café/☕",
+    "50% off",
+    "deep/a/b/c",
+    "plus+sign"
+  ],
+  "history": [
+    {
+      "channel": "a,b",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "channel": "x:y:z",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "channel": "x:y:z",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 2
+          }
+        }
+      ]
+    },
+    {
+      "channel": "café/☕",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    }
+  ],
+  "connect": {
+    "channels": "a%2Cb,x%3Ay%3Az,caf%C3%A9%2F%E2%98%95,50%25%20off,deep%2Fa%2Fb%2Fc,plus%2Bsign"
+  },
+  "expect": [
+    {
+      "channel": "a,b",
+      "seq": 1,
+      "ops": []
+    },
+    {
+      "channel": "x:y:z",
+      "seq": 2,
+      "ops": []
+    },
+    {
+      "channel": "café/☕",
+      "seq": 1,
+      "ops": []
+    },
+    {
+      "channel": "50% off",
+      "seq": 0,
+      "ops": []
+    },
+    {
+      "channel": "deep/a/b/c",
+      "seq": 0,
+      "ops": []
+    },
+    {
+      "channel": "plus+sign",
+      "seq": 0,
+      "ops": []
+    }
+  ]
+}

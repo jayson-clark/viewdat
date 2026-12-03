@@ -1,0 +1,27 @@
+{
+  "kind": "refresh",
+  "description": "an explicit refresh carries over only the keys in keep, even if they are absent from the new document's state",
+  "catalog": { "bindable": { "TextField": ["value"] } },
+  "trigger": "explicit",
+  "keep": ["draft"],
+  "before": {
+    "viewdat": "1.0",
+    "path": "/compose",
+    "root": { "type": "Stack", "id": "root", "children": [
+      { "type": "TextField", "props": { "value": { "$state": "draft" } } },
+      { "type": "TextField", "props": { "value": { "$state": "subject" } } }
+    ] },
+    "state": { "draft": "", "subject": "" }
+  },
+  "currentState": { "draft": "Hello", "subject": "Hi", "tab": "b" },
+  "after": {
+    "viewdat": "1.0",
+    "path": "/compose",
+    "root": { "type": "Stack", "id": "root", "children": [
+      { "type": "TextField", "props": { "value": { "$state": "draft" } } },
+      { "type": "TextField", "props": { "value": { "$state": "subject" } } }
+    ] },
+    "state": { "subject": "" }
+  },
+  "expect": { "state": { "subject": "", "draft": "Hello" } }
+}

@@ -1,0 +1,453 @@
+[
+  {
+    "kind": "diff",
+    "description": "Equal trees give no ops",
+    "before": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "text": "a"
+          }
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "text": "a"
+          }
+        }
+      ]
+    },
+    "expect": []
+  },
+  {
+    "kind": "diff",
+    "description": "Changed and removed props are one update, keys sorted; removed keys are null",
+    "before": {
+      "type": "Button",
+      "id": "b",
+      "props": {
+        "label": "Apply",
+        "busy": true,
+        "tone": "primary"
+      }
+    },
+    "after": {
+      "type": "Button",
+      "id": "b",
+      "props": {
+        "tone": "danger",
+        "label": "Applied"
+      }
+    },
+    "expect": [
+      {
+        "op": "update",
+        "id": "b",
+        "props": {
+          "busy": null,
+          "label": "Applied",
+          "tone": "danger"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "Handlers and visibility go in the same update; an absent visible is true",
+    "before": {
+      "type": "Button",
+      "id": "b",
+      "props": {
+        "label": "Go"
+      },
+      "visible": false,
+      "on": {
+        "press": {
+          "do": "back"
+        },
+        "longPress": {
+          "do": "back"
+        }
+      }
+    },
+    "after": {
+      "type": "Button",
+      "id": "b",
+      "props": {
+        "label": "Go"
+      },
+      "on": {
+        "press": {
+          "do": "navigate",
+          "to": "/next"
+        }
+      }
+    },
+    "expect": [
+      {
+        "op": "update",
+        "id": "b",
+        "on": {
+          "longPress": null,
+          "press": {
+            "do": "navigate",
+            "to": "/next"
+          }
+        },
+        "visible": true
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "An after root without an id takes the before root's id",
+    "before": {
+      "type": "Text",
+      "id": "t",
+      "props": {
+        "text": "a"
+      }
+    },
+    "after": {
+      "type": "Text",
+      "props": {
+        "text": "b"
+      }
+    },
+    "expect": [
+      {
+        "op": "update",
+        "id": "t",
+        "props": {
+          "text": "b"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "A different type replaces the node",
+    "before": {
+      "type": "Text",
+      "id": "total",
+      "props": {
+        "text": "$12.00"
+      }
+    },
+    "after": {
+      "type": "Spinner",
+      "id": "total"
+    },
+    "expect": [
+      {
+        "op": "replace",
+        "id": "total",
+        "node": {
+          "type": "Spinner",
+          "id": "total"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "A different fallback replaces the node",
+    "before": {
+      "type": "Badge",
+      "id": "badge",
+      "props": {
+        "count": 2
+      },
+      "fallback": {
+        "type": "Text",
+        "props": {
+          "text": "(2)"
+        }
+      }
+    },
+    "after": {
+      "type": "Badge",
+      "id": "badge",
+      "props": {
+        "count": 3
+      },
+      "fallback": {
+        "type": "Text",
+        "props": {
+          "text": "(3)"
+        }
+      }
+    },
+    "expect": [
+      {
+        "op": "replace",
+        "id": "badge",
+        "node": {
+          "type": "Badge",
+          "id": "badge",
+          "props": {
+            "count": 3
+          },
+          "fallback": {
+            "type": "Text",
+            "props": {
+              "text": "(3)"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "A before root without an id is an error",
+    "before": {
+      "type": "Text",
+      "props": {
+        "text": "a"
+      }
+    },
+    "after": {
+      "type": "Text",
+      "props": {
+        "text": "b"
+      }
+    },
+    "error": true
+  },
+  {
+    "kind": "diff",
+    "description": "Roots with different ids are an error",
+    "before": {
+      "type": "Text",
+      "id": "a",
+      "props": {
+        "text": "a"
+      }
+    },
+    "after": {
+      "type": "Text",
+      "id": "b",
+      "props": {
+        "text": "a"
+      }
+    },
+    "error": true
+  },
+  {
+    "kind": "diff",
+    "description": "Actions compare by canonical encoding: spelled-out defaults, in sequence steps and apply ops too, are no change",
+    "before": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Button",
+          "id": "b",
+          "props": {
+            "label": "Go"
+          },
+          "on": {
+            "press": {
+              "do": "sequence",
+              "actions": [
+                {
+                  "do": "server",
+                  "event": "cart.add"
+                },
+                {
+                  "do": "apply",
+                  "ops": [
+                    {
+                      "op": "remove",
+                      "id": "hint"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Button",
+          "id": "b",
+          "props": {
+            "label": "Go"
+          },
+          "on": {
+            "press": {
+              "do": "sequence",
+              "once": false,
+              "actions": [
+                {
+                  "do": "server",
+                  "event": "cart.add",
+                  "concurrency": "queue",
+                  "send": "none",
+                  "concurrencyKey": "cart.add"
+                },
+                {
+                  "do": "apply",
+                  "ops": [
+                    {
+                      "op": "remove",
+                      "id": "hint",
+                      "animate": false
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "expect": [],
+    "afterCanonical": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Button",
+          "id": "b",
+          "props": {
+            "label": "Go"
+          },
+          "on": {
+            "press": {
+              "do": "sequence",
+              "actions": [
+                {
+                  "do": "server",
+                  "event": "cart.add"
+                },
+                {
+                  "do": "apply",
+                  "ops": [
+                    {
+                      "op": "remove",
+                      "id": "hint"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "kind": "diff",
+    "description": "A change inside a sequence step updates the handler",
+    "before": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Button",
+          "id": "b",
+          "props": {
+            "label": "Go"
+          },
+          "on": {
+            "press": {
+              "do": "sequence",
+              "actions": [
+                {
+                  "do": "server",
+                  "event": "cart.add"
+                },
+                {
+                  "do": "apply",
+                  "ops": [
+                    {
+                      "op": "remove",
+                      "id": "hint"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Button",
+          "id": "b",
+          "props": {
+            "label": "Go"
+          },
+          "on": {
+            "press": {
+              "do": "sequence",
+              "actions": [
+                {
+                  "do": "server",
+                  "event": "cart.add",
+                  "concurrency": "drop"
+                },
+                {
+                  "do": "apply",
+                  "ops": [
+                    {
+                      "op": "remove",
+                      "id": "hint"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "expect": [
+      {
+        "op": "update",
+        "id": "b",
+        "on": {
+          "press": {
+            "do": "sequence",
+            "actions": [
+              {
+                "do": "server",
+                "event": "cart.add",
+                "concurrency": "drop"
+              },
+              {
+                "do": "apply",
+                "ops": [
+                  {
+                    "op": "remove",
+                    "id": "hint"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,28 @@
+{
+  "kind": "serialize",
+  "description": "A SearchField whose value is bound to state 'q'. Its change event sends server event 'search' with send ['q'], debounce 250, and concurrency 'latest'. Its submit event navigates to '/search' with presentation 'sheet'.",
+  "expect": {
+    "type": "SearchField",
+    "props": {
+      "value": {
+        "$state": "q"
+      }
+    },
+    "on": {
+      "change": {
+        "do": "server",
+        "event": "search",
+        "send": [
+          "q"
+        ],
+        "debounce": 250,
+        "concurrency": "latest"
+      },
+      "submit": {
+        "do": "navigate",
+        "to": "/search",
+        "presentation": "sheet"
+      }
+    }
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "kind": "dispatch",
+  "description": "app action parameters are resolved at dispatch",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "msg": "Saved!",
+      "tone": "success"
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "toast.show",
+        "text": {
+          "$state": "msg"
+        },
+        "meta": {
+          "tone": {
+            "$state": "tone"
+          },
+          "raw": {
+            "$literal": {
+              "$state": "x"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "expect": {
+    "log": [
+      {
+        "do": "toast.show",
+        "text": "Saved!",
+        "meta": {
+          "tone": "success",
+          "raw": {
+            "$state": "x"
+          }
+        }
+      }
+    ]
+  }
+}

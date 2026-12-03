@@ -1,0 +1,63 @@
+{
+  "name": "@viewdat/cli",
+  "version": "0.1.0-rc.1",
+  "description": "The viewdat command: generate typed Python and Rust builders from a catalog, check and diff catalogs, export catalog.json, and run devtools.",
+  "keywords": [
+    "viewdat",
+    "server-driven-ui",
+    "cli",
+    "codegen"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jayson-clark/viewdat.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://jayson-clark.github.io/viewdat/",
+  "bugs": {
+    "url": "https://github.com/jayson-clark/viewdat/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "viewdat": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@viewdat/catalog": "workspace:*",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@viewdat/devtools": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\""
+  },
+  "peerDependencies": {
+    "@viewdat/devtools": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@viewdat/devtools": {
+      "optional": true
+    }
+  }
+}

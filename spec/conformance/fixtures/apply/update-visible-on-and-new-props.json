@@ -1,0 +1,80 @@
+{
+  "kind": "apply",
+  "description": "update can set visible, add handlers, and create props on a node that had none; visible: true is the default",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Button",
+          "id": "b"
+        },
+        {
+          "type": "Text",
+          "id": "t",
+          "visible": {
+            "$state": "show"
+          }
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "update",
+      "id": "b",
+      "props": {
+        "label": "Go"
+      },
+      "on": {
+        "press": {
+          "do": "navigate",
+          "to": "/go"
+        }
+      },
+      "visible": {
+        "$state": "ready"
+      }
+    },
+    {
+      "op": "update",
+      "id": "t",
+      "visible": true
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Button",
+            "id": "b",
+            "props": {
+              "label": "Go"
+            },
+            "on": {
+              "press": {
+                "do": "navigate",
+                "to": "/go"
+              }
+            },
+            "visible": {
+              "$state": "ready"
+            }
+          },
+          {
+            "type": "Text",
+            "id": "t"
+          }
+        ]
+      }
+    }
+  }
+}

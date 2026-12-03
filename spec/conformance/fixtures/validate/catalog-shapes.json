@@ -1,0 +1,105 @@
+[
+  {
+    "kind": "validate",
+    "description": "a minimal catalog is valid",
+    "schema": "catalog",
+    "input": {
+      "name": "shop",
+      "version": 3,
+      "minProtocol": "1.0",
+      "components": {}
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "component names are PascalCase",
+    "schema": "catalog",
+    "input": {
+      "name": "shop",
+      "version": 3,
+      "minProtocol": "1.0",
+      "components": {
+        "button": {
+          "since": 1,
+          "props": {}
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "app action names are namespaced",
+    "schema": "catalog",
+    "input": {
+      "name": "shop",
+      "version": 3,
+      "minProtocol": "1.0",
+      "components": {},
+      "actions": {
+        "toast": {
+          "since": 1
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "$defs keys are tokens.<group>",
+    "schema": "catalog",
+    "input": {
+      "name": "shop",
+      "version": 3,
+      "minProtocol": "1.0",
+      "components": {},
+      "$defs": {
+        "tone": {
+          "enum": [
+            "a"
+          ]
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a full component definition is valid",
+    "schema": "catalog",
+    "input": {
+      "name": "shop",
+      "version": 3,
+      "minProtocol": "1.0",
+      "components": {
+        "List": {
+          "since": 1,
+          "props": {
+            "type": "object"
+          },
+          "bindable": [],
+          "events": {
+            "endReached": {
+              "since": 2
+            }
+          },
+          "children": {
+            "types": [
+              "Row"
+            ]
+          },
+          "slots": {
+            "header": {
+              "since": 2
+            }
+          },
+          "meta": {
+            "category": "Layout"
+          }
+        }
+      }
+    },
+    "valid": true
+  }
+]

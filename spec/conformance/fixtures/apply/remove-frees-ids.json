@@ -1,0 +1,56 @@
+{
+  "kind": "apply",
+  "description": "removing a subtree frees every id in it",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Card",
+          "id": "card",
+          "children": [
+            {
+              "type": "Text",
+              "id": "title"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "remove",
+      "id": "card"
+    },
+    {
+      "op": "insert",
+      "parent": "root",
+      "nodes": [
+        {
+          "type": "Text",
+          "id": "title"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "title"
+          }
+        ]
+      }
+    }
+  }
+}

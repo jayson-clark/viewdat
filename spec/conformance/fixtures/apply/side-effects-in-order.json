@@ -1,0 +1,143 @@
+{
+  "kind": "apply",
+  "description": "side-effect ops don't change the tree; they are executed after tree and state changes, in batch order; subscribe/unsubscribe change the subscription list",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "channels": [
+      "order/1"
+    ]
+  },
+  "ops": [
+    {
+      "op": "run",
+      "action": {
+        "do": "toast.show",
+        "text": "Saved"
+      }
+    },
+    {
+      "op": "subscribe",
+      "channel": "order/2"
+    },
+    {
+      "op": "update",
+      "id": "total",
+      "props": {
+        "text": "$11"
+      }
+    },
+    {
+      "op": "unsubscribe",
+      "channel": "order/1"
+    },
+    {
+      "op": "subscribe",
+      "channel": "order/2"
+    },
+    {
+      "op": "run",
+      "action": {
+        "do": "navigate",
+        "to": "/orders/2",
+        "presentation": "sheet"
+      }
+    },
+    {
+      "op": "run",
+      "action": {
+        "do": "back"
+      }
+    },
+    {
+      "op": "run",
+      "action": {
+        "do": "refresh",
+        "keep": [
+          "draft"
+        ],
+        "within": 1000
+      }
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$11"
+            }
+          }
+        ]
+      },
+      "channels": [
+        "order/2"
+      ]
+    },
+    "effects": [
+      {
+        "op": "run",
+        "action": {
+          "do": "toast.show",
+          "text": "Saved"
+        }
+      },
+      {
+        "op": "subscribe",
+        "channel": "order/2"
+      },
+      {
+        "op": "unsubscribe",
+        "channel": "order/1"
+      },
+      {
+        "op": "subscribe",
+        "channel": "order/2"
+      },
+      {
+        "op": "run",
+        "action": {
+          "do": "navigate",
+          "to": "/orders/2",
+          "presentation": "sheet"
+        }
+      },
+      {
+        "op": "run",
+        "action": {
+          "do": "back"
+        }
+      },
+      {
+        "op": "run",
+        "action": {
+          "do": "refresh",
+          "keep": [
+            "draft"
+          ],
+          "within": 1000
+        }
+      }
+    ]
+  }
+}

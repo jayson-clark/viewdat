@@ -1,0 +1,37 @@
+{
+  "kind": "expand",
+  "description": "section output inherits the reference id; a failing section uses its fallback; nested references expand",
+  "sections": {
+    "greeting": { "output": { "type": "Text", "props": { "text": "Hi, Ada" } } },
+    "promoRow": { "output": { "type": "Stack", "children": [{ "section": "greeting" }] } },
+    "broken": { "error": "render_failed" }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        { "section": "greeting", "id": "hello" },
+        { "section": "promoRow", "id": "promo" },
+        { "section": "broken", "fallback": { "type": "Text", "props": { "text": "" } } }
+      ]
+    }
+  },
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          { "type": "Text", "id": "hello", "props": { "text": "Hi, Ada" } },
+          { "type": "Stack", "id": "promo", "children": [{ "type": "Text", "props": { "text": "Hi, Ada" } }] },
+          { "type": "Text", "props": { "text": "" } }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,86 @@
+{
+  "kind": "apply",
+  "description": "move reorders within the same parent; position is computed after removal",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Column",
+          "id": "todo",
+          "children": [
+            {
+              "type": "Task",
+              "id": "t1"
+            },
+            {
+              "type": "Task",
+              "id": "t2"
+            },
+            {
+              "type": "Task",
+              "id": "t3"
+            }
+          ]
+        },
+        {
+          "type": "Column",
+          "id": "done"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "move",
+      "id": "t3",
+      "parent": "todo",
+      "at": "start"
+    },
+    {
+      "op": "move",
+      "id": "t1",
+      "parent": "todo",
+      "at": {
+        "after": "t2"
+      }
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Column",
+            "id": "todo",
+            "children": [
+              {
+                "type": "Task",
+                "id": "t3"
+              },
+              {
+                "type": "Task",
+                "id": "t2"
+              },
+              {
+                "type": "Task",
+                "id": "t1"
+              }
+            ]
+          },
+          {
+            "type": "Column",
+            "id": "done"
+          }
+        ]
+      }
+    }
+  }
+}

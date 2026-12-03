@@ -1,0 +1,17 @@
+{
+  "kind": "stream",
+  "description": "A replay of several batches larger than half of maxBufferedBytes becomes a gap, or it would be cut off again after every reconnect; a single batch is always replayed",
+  "limits": { "maxBufferedBytes": 400 },
+  "authorized": ["a", "b"],
+  "history": [
+    { "channel": "a", "ops": [{ "op": "update", "id": "n", "props": { "count": 1 } }] },
+    { "channel": "a", "ops": [{ "op": "update", "id": "n", "props": { "count": 2 } }] },
+    { "channel": "a", "ops": [{ "op": "update", "id": "n", "props": { "count": 3 } }] },
+    { "channel": "b", "ops": [{ "op": "update", "id": "m", "props": { "count": 1 } }] }
+  ],
+  "connect": { "channels": "a,b", "lastEventId": "a:0,b:0" },
+  "expect": [
+    { "channel": "a", "seq": 3, "ops": [] },
+    { "channel": "b", "seq": 1, "ops": [{ "op": "update", "id": "m", "props": { "count": 1 } }] }
+  ]
+}

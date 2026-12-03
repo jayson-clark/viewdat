@@ -1,0 +1,67 @@
+{
+  "kind": "apply",
+  "description": "move with ifExists and a missing id is skipped",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Column",
+          "id": "todo",
+          "children": [
+            {
+              "type": "Task",
+              "id": "t1"
+            }
+          ]
+        },
+        {
+          "type": "Column",
+          "id": "done"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "move",
+      "id": "gone",
+      "parent": "done",
+      "ifExists": true
+    },
+    {
+      "op": "move",
+      "id": "t1",
+      "parent": "done"
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Column",
+            "id": "todo"
+          },
+          {
+            "type": "Column",
+            "id": "done",
+            "children": [
+              {
+                "type": "Task",
+                "id": "t1"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

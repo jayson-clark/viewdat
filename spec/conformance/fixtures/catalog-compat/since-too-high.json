@@ -1,0 +1,55 @@
+{
+  "kind": "catalog-compat",
+  "description": "anything whose since is above the catalog version is invalid",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "max": {
+              "type": "integer",
+              "x-viewdat-since": 9
+            }
+          }
+        }
+      },
+      "Chip": {
+        "since": 5,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    }
+  },
+  "expect": [
+    "since_too_high:Badge.max",
+    "since_too_high:Chip"
+  ]
+}

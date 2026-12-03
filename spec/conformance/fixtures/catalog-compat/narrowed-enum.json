@@ -1,0 +1,71 @@
+{
+  "kind": "catalog-compat",
+  "description": "removing an enum value, or adding an enum where there was none, is breaking",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "string",
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            "b": {
+              "type": "string"
+            },
+            "c": {
+              "type": "string",
+              "const": "x"
+            }
+          }
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "string",
+              "enum": [
+                "x",
+                "y"
+              ]
+            },
+            "b": {
+              "type": "string",
+              "enum": [
+                "x"
+              ]
+            },
+            "c": {
+              "type": "string",
+              "const": "y"
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": [
+    "type_narrowed:Item.a",
+    "type_narrowed:Item.b",
+    "type_narrowed:Item.c"
+  ]
+}

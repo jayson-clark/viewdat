@@ -1,0 +1,163 @@
+# Publishes every package at the version in VERSION: npm (@viewdat/*), PyPI (viewdat) and crates.io (viewdat),
+# then creates the GitHub release. Runs only when the owner pushes a `v*` tag, and each publish job waits
+# for approval in its GitHub environment (npm, pypi, crates). Process: docs/contributing/releasing.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the tag, versions, and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # the CI run lookup below
+      checks: read # the commit's check suites, for the same lookup
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # full history, for the main-branch check below
+      - name: The tagged commit is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: CI passed for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The commit's check suites, not `gh run list --commit`: the run search can lag a finished run by many minutes.
+        run: |
+          n=$(gh api graphql -f owner="${GITHUB_REPOSITORY%/*}" -f repo="${GITHUB_REPOSITORY#*/}" -f sha="$GITHUB_SHA" -f query='
+            query($owner: String!, $repo: String!, $sha: GitObjectID!) {
+              repository(owner: $owner, name: $repo) { object(oid: $sha) { ... on Commit {
+                checkSuites(first: 50) { nodes { conclusion workflowRun { event workflow { name } } } }
+              } } }
+            }' --jq '[.data.repository.object.checkSuites.nodes[] | select(.workflowRun.workflow.name == "CI" and .workflowRun.event == "push" and .conclusion == "SUCCESS")] | length')
+          test "$n" -gt 0 || { echo "::error::no successful CI run for $GITHUB_SHA"; exit 1; }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Tag matches VERSION, and every package agrees
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node scripts/version.mjs check
+      - name: The CHANGELOG has an entry for this version
+        run: grep -q "^## \[$(node scripts/version.mjs get)\]" CHANGELOG.md
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm spec:check
+      - run: pnpm build
+      - run: pnpm test
+
+  npm:
+    name: Publish to npm
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: npm
+      url: https://www.npmjs.com/org/viewdat
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC); provenance is attached automatically
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # No registry-url: it writes an .npmrc that expects a token. Each package trusts this workflow and
+      # environment on npmjs.com, so no token is stored.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # A prerelease (a version with a hyphen, like 0.1.0-rc.1) goes to the `next` dist-tag, so `latest` is
+      # never a release candidate.
+      - name: pnpm publish -r
+        run: |
+          tag=latest
+          case "$(cat VERSION)" in *-*) tag=next ;; esac
+          pnpm publish -r --access public --no-git-checks --tag "$tag"
+
+  pypi:
+    name: Publish to PyPI
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/viewdat/
+    permissions:
+      contents: read
+      id-token: write # PyPI trusted publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - name: Build sdist and wheel
+        working-directory: sdks/python
+        run: uv build --out-dir dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: sdks/python/dist
+
+  crates:
+    name: Publish to crates.io
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: crates
+      url: https://crates.io/crates/viewdat
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: cargo publish
+        working-directory: sdks/rust
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish --locked
+
+  github-release:
+    name: GitHub release
+    needs: [npm, pypi, crates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="$(node scripts/version.mjs get)"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[[^]]+\]: / { next }
+            on { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          pre=()
+          case "$TAG" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "${pre[@]}"

@@ -1,0 +1,67 @@
+{
+  "name": "@viewdat/server",
+  "version": "0.1.0-rc.1",
+  "description": "Viewdat server SDK for TypeScript: typed JSX/function builders from your catalog, routing, section expansion, progressive documents, and live channels over the Fetch API and node:http.",
+  "keywords": [
+    "viewdat",
+    "server-driven-ui",
+    "server",
+    "jsx",
+    "sse",
+    "ndjson"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jayson-clark/viewdat.git",
+    "directory": "sdks/typescript"
+  },
+  "homepage": "https://jayson-clark.github.io/viewdat/",
+  "bugs": {
+    "url": "https://github.com/jayson-clark/viewdat/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./channels": { "types": "./dist/channels.d.ts", "default": "./dist/channels.js" },
+    "./testing": { "types": "./dist/testing.d.ts", "default": "./dist/testing.js" },
+    "./node": { "types": "./dist/node.d.ts", "default": "./dist/node.js" },
+    "./redis": { "types": "./dist/redis.d.ts", "default": "./dist/redis.js" },
+    "./jsx-runtime": { "types": "./dist/jsx-runtime.d.ts", "default": "./dist/jsx-runtime.js" },
+    "./jsx-dev-runtime": { "types": "./dist/jsx-dev-runtime.d.ts", "default": "./dist/jsx-dev-runtime.js" },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@viewdat/protocol": "workspace:*"
+  },
+  "peerDependencies": {
+    "@viewdat/catalog": "workspace:^",
+    "redis": "^6.4.0",
+    "zod": "^4.6.7"
+  },
+  "peerDependenciesMeta": {
+    "redis": { "optional": true }
+  },
+  "devDependencies": {
+    "@viewdat/catalog": "workspace:*",
+    "@viewdat/client": "workspace:*",
+    "redis": "^6.4.0",
+    "zod": "^4.6.7"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\""
+  }
+}

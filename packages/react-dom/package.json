@@ -1,0 +1,91 @@
+{
+  "name": "@viewdat/react-dom",
+  "version": "0.1.0-rc.1",
+  "description": "Viewdat for the web: React DOM provider, IntersectionObserver appear, an accessible dialog presenter, React Router and Next.js adapters, View Transitions, and SSR helpers.",
+  "keywords": [
+    "viewdat",
+    "server-driven-ui",
+    "react",
+    "react-dom",
+    "react-router",
+    "nextjs",
+    "ssr"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jayson-clark/viewdat.git",
+    "directory": "packages/react-dom"
+  },
+  "homepage": "https://jayson-clark.github.io/viewdat/",
+  "bugs": {
+    "url": "https://github.com/jayson-clark/viewdat/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./react-router": {
+      "types": "./dist/react-router.d.ts",
+      "default": "./dist/react-router.js"
+    },
+    "./animate": {
+      "types": "./dist/animate.d.ts",
+      "default": "./dist/animate.js"
+    },
+    "./next": {
+      "types": "./dist/next.d.ts",
+      "default": "./dist/next.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@viewdat/catalog": "workspace:*",
+    "@viewdat/client": "workspace:*",
+    "@viewdat/protocol": "workspace:*"
+  },
+  "peerDependencies": {
+    "@viewdat/react": "workspace:^",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-router": ">=7 <9",
+    "next": ">=15"
+  },
+  "peerDependenciesMeta": {
+    "react-router": {
+      "optional": true
+    },
+    "next": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@viewdat/react": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\""
+  }
+}

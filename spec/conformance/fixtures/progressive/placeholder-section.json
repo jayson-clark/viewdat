@@ -1,0 +1,109 @@
+{
+  "kind": "progressive",
+  "description": "The placeholder may be a section reference: it is expanded into line 1 and gets the defer id",
+  "sections": {
+    "skeleton": {
+      "output": {
+        "type": "Box",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "Loading..."
+            }
+          }
+        ]
+      }
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "recs",
+          "placeholder": {
+            "section": "skeleton"
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "Recs"
+              }
+            }
+          },
+          "order": 1
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "root",
+            "children": [
+              {
+                "type": "Box",
+                "id": "recs",
+                "children": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Loading..."
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "deferred": [
+            "recs"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "recs",
+              "node": {
+                "type": "Text",
+                "id": "recs",
+                "props": {
+                  "text": "Recs"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "recs",
+              "props": {
+                "text": "Recs"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

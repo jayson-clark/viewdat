@@ -1,0 +1,38 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", ":semanticCommitsDisabled"],
+  "timezone": "America/Toronto",
+  "schedule": ["before 6am on monday"],
+  "minimumReleaseAge": "3 days",
+  "rangeStrategy": "bump",
+  "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday"] },
+  "enabledManagers": ["npm", "github-actions", "cargo", "pep621", "custom.regex"],
+  "packageRules": [
+    {
+      "description": "One PR for all non-major updates per ecosystem.",
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "groupName": "{{manager}} non-major",
+      "groupSlug": "{{manager}}-non-major"
+    },
+    {
+      "description": "Expo and React Native move together; Expo pins exact versions per SDK.",
+      "matchPackageNames": ["expo", "expo-*", "react-native", "react-native-*", "@expo/*"],
+      "groupName": "Expo SDK"
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "Exact tool versions run through npx/uvx in the CI workflow.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "matchStrings": ["npx --yes (?<depName>@?[a-z0-9@/._-]+?)@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "matchStrings": ["uvx (?<depName>[a-z0-9_-]+)@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "datasourceTemplate": "pypi"
+    }
+  ]
+}

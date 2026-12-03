@@ -1,0 +1,18 @@
+{
+  "kind": "serialize",
+  "description": "A Text whose text is the literal object {$state: 'not a ref'} (escaped with $literal), visible when state 'hidden' is falsy (not: true).",
+  "expect": {
+    "type": "Text",
+    "props": {
+      "text": {
+        "$literal": {
+          "$state": "not a ref"
+        }
+      }
+    },
+    "visible": {
+      "$state": "hidden",
+      "not": true
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "kind": "dispatch",
+  "description": "a cancelled step skips the rest of its sequence without running onError",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "sequence",
+        "actions": [
+          {
+            "do": "server",
+            "event": "search",
+            "concurrency": "latest",
+            "onError": {
+              "do": "toast.show",
+              "text": "failed"
+            }
+          },
+          {
+            "do": "toast.show",
+            "text": "first done"
+          }
+        ]
+      }
+    },
+    {
+      "dispatch": {
+        "do": "sequence",
+        "actions": [
+          {
+            "do": "server",
+            "event": "search",
+            "concurrency": "latest"
+          },
+          {
+            "do": "toast.show",
+            "text": "second done"
+          }
+        ]
+      }
+    },
+    {
+      "respond": 1,
+      "ops": []
+    },
+    {
+      "respond": 0,
+      "ops": []
+    }
+  ],
+  "expect": {
+    "cancelled": [
+      0
+    ],
+    "log": [
+      {
+        "do": "toast.show",
+        "text": "second done"
+      }
+    ]
+  }
+}

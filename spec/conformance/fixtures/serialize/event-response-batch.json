@@ -1,0 +1,61 @@
+{
+  "kind": "serialize",
+  "description": "A batch of: remove 'item-A' with ifExists; insert into parent 'feed' (default slot and position, so both omitted) a Post with id 'p9'; insert into the 'header' slot of 'feed' at start a Text with text 'New'; replace 'total' with a Text whose text is '$8' (the replacement has no id of its own); setState {applying: false}; run the app action toast.show with text 'Removed'.",
+  "as": "Batch",
+  "expect": {
+    "ops": [
+      {
+        "op": "remove",
+        "id": "item-A",
+        "ifExists": true
+      },
+      {
+        "op": "insert",
+        "parent": "feed",
+        "nodes": [
+          {
+            "type": "Post",
+            "id": "p9"
+          }
+        ]
+      },
+      {
+        "op": "insert",
+        "parent": "feed",
+        "slot": "header",
+        "at": "start",
+        "nodes": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "New"
+            }
+          }
+        ]
+      },
+      {
+        "op": "replace",
+        "id": "total",
+        "node": {
+          "type": "Text",
+          "props": {
+            "text": "$8"
+          }
+        }
+      },
+      {
+        "op": "setState",
+        "values": {
+          "applying": false
+        }
+      },
+      {
+        "op": "run",
+        "action": {
+          "do": "toast.show",
+          "text": "Removed"
+        }
+      }
+    ]
+  }
+}

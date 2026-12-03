@@ -1,0 +1,18 @@
+{
+  "kind": "serialize",
+  "description": "A Button with id 'remove-A', label 'Remove', busy bound to state 'removing-A', whose press sends server event 'cart.remove' with args {sku: 'A'}, sending no state (the default, so `send` is omitted), with pending key 'removing-A' and concurrency 'drop'.",
+  "expect": {
+    "type": "Button",
+    "id": "remove-A",
+    "props": { "label": "Remove", "busy": { "$state": "removing-A" } },
+    "on": {
+      "press": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": { "sku": "A" },
+        "pending": "removing-A",
+        "concurrency": "drop"
+      }
+    }
+  }
+}

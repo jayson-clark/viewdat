@@ -1,0 +1,37 @@
+{
+  "kind": "catalog-compat",
+  "description": "a component that accepted children can't stop accepting them",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Box": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "children": true
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "components": {
+      "Box": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "children": false
+      }
+    }
+  },
+  "expect": [
+    "children_removed:Box"
+  ]
+}

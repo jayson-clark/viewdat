@@ -1,0 +1,761 @@
+[
+  {
+    "kind": "diff",
+    "description": "A changed list without ids replaces its parent, and nothing else is diffed below it",
+    "before": {
+      "type": "Stack",
+      "id": "s",
+      "props": {
+        "gap": 8
+      },
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "text": "a"
+          }
+        },
+        {
+          "type": "Text",
+          "props": {
+            "text": "b"
+          }
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "s",
+      "props": {
+        "gap": 12
+      },
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "text": "a"
+          }
+        },
+        {
+          "type": "Text",
+          "props": {
+            "text": "c"
+          }
+        }
+      ]
+    },
+    "expect": [
+      {
+        "op": "replace",
+        "id": "s",
+        "node": {
+          "type": "Stack",
+          "id": "s",
+          "props": {
+            "gap": 12
+          },
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            },
+            {
+              "type": "Text",
+              "props": {
+                "text": "c"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "An unchanged list without ids doesn't stop the parent's update",
+    "before": {
+      "type": "Stack",
+      "id": "s",
+      "props": {
+        "gap": 8
+      },
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "text": "a"
+          }
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "s",
+      "props": {
+        "gap": 12
+      },
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "text": "a"
+          }
+        }
+      ]
+    },
+    "expect": [
+      {
+        "op": "update",
+        "id": "s",
+        "props": {
+          "gap": 12
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "A list where only some children have ids is not keyed",
+    "before": {
+      "type": "Stack",
+      "id": "s",
+      "children": [
+        {
+          "type": "Text",
+          "id": "t",
+          "props": {
+            "text": "a"
+          }
+        },
+        {
+          "type": "Divider"
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "s",
+      "children": [
+        {
+          "type": "Text",
+          "id": "t",
+          "props": {
+            "text": "b"
+          }
+        },
+        {
+          "type": "Divider"
+        }
+      ]
+    },
+    "expect": [
+      {
+        "op": "replace",
+        "id": "s",
+        "node": {
+          "type": "Stack",
+          "id": "s",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "b"
+              }
+            },
+            {
+              "type": "Divider"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "A node that moves to another parent replaces the root",
+    "before": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Stack",
+          "id": "left",
+          "children": [
+            {
+              "type": "Text",
+              "id": "x",
+              "props": {
+                "text": "x"
+              }
+            }
+          ]
+        },
+        {
+          "type": "Stack",
+          "id": "right"
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Stack",
+          "id": "left"
+        },
+        {
+          "type": "Stack",
+          "id": "right",
+          "children": [
+            {
+              "type": "Text",
+              "id": "x",
+              "props": {
+                "text": "x"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expect": [
+      {
+        "op": "replace",
+        "id": "root",
+        "node": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Stack",
+              "id": "left"
+            },
+            {
+              "type": "Stack",
+              "id": "right",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "x",
+                  "props": {
+                    "text": "x"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "A node that moves from children to a slot of the same parent replaces the root",
+    "before": {
+      "type": "Card",
+      "id": "card",
+      "children": [
+        {
+          "type": "Button",
+          "id": "go",
+          "props": {
+            "label": "Go"
+          }
+        }
+      ]
+    },
+    "after": {
+      "type": "Card",
+      "id": "card",
+      "slots": {
+        "footer": [
+          {
+            "type": "Button",
+            "id": "go",
+            "props": {
+              "label": "Go"
+            }
+          }
+        ]
+      }
+    },
+    "expect": [
+      {
+        "op": "replace",
+        "id": "card",
+        "node": {
+          "type": "Card",
+          "id": "card",
+          "slots": {
+            "footer": [
+              {
+                "type": "Button",
+                "id": "go",
+                "props": {
+                  "label": "Go"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "An id that moves out of a fallback replaces the root",
+    "before": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Chart",
+          "id": "chart",
+          "fallback": {
+            "type": "Text",
+            "id": "summary",
+            "props": {
+              "text": "3 sales"
+            }
+          }
+        },
+        {
+          "type": "Stack",
+          "id": "side"
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Chart",
+          "id": "chart"
+        },
+        {
+          "type": "Stack",
+          "id": "side",
+          "children": [
+            {
+              "type": "Text",
+              "id": "summary",
+              "props": {
+                "text": "3 sales"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expect": [
+      {
+        "op": "replace",
+        "id": "root",
+        "node": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Chart",
+              "id": "chart"
+            },
+            {
+              "type": "Stack",
+              "id": "side",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "summary",
+                  "props": {
+                    "text": "3 sales"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "A changed section reference with an id is replaced; its siblings are diffed",
+    "before": {
+      "type": "Stack",
+      "id": "home",
+      "children": [
+        {
+          "section": "promo",
+          "id": "promo",
+          "params": {
+            "limit": 4
+          }
+        },
+        {
+          "type": "Text",
+          "id": "t",
+          "props": {
+            "text": "a"
+          }
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "home",
+      "children": [
+        {
+          "section": "promo",
+          "id": "promo",
+          "params": {
+            "limit": 8
+          }
+        },
+        {
+          "type": "Text",
+          "id": "t",
+          "props": {
+            "text": "b"
+          }
+        }
+      ]
+    },
+    "expect": [
+      {
+        "op": "replace",
+        "id": "promo",
+        "node": {
+          "section": "promo",
+          "id": "promo",
+          "params": {
+            "limit": 8
+          }
+        }
+      },
+      {
+        "op": "update",
+        "id": "t",
+        "props": {
+          "text": "b"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "An equal section reference is left alone",
+    "before": {
+      "type": "Stack",
+      "id": "home",
+      "props": {
+        "gap": 8
+      },
+      "children": [
+        {
+          "section": "promo",
+          "params": {
+            "limit": 4
+          }
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "home",
+      "props": {
+        "gap": 4
+      },
+      "children": [
+        {
+          "section": "promo",
+          "params": {
+            "limit": 4
+          }
+        }
+      ]
+    },
+    "expect": [
+      {
+        "op": "update",
+        "id": "home",
+        "props": {
+          "gap": 4
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "A move to another parent replaces only the deepest node containing the old and new parents; the rest is diffed",
+    "before": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "title",
+          "props": {
+            "text": "Board"
+          }
+        },
+        {
+          "type": "Stack",
+          "id": "board",
+          "children": [
+            {
+              "type": "Stack",
+              "id": "todo",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "a",
+                  "props": {
+                    "text": "a"
+                  }
+                },
+                {
+                  "type": "Text",
+                  "id": "b",
+                  "props": {
+                    "text": "b"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "Stack",
+              "id": "done",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "c",
+                  "props": {
+                    "text": "c"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "title",
+          "props": {
+            "text": "Board (1 moved)"
+          }
+        },
+        {
+          "type": "Stack",
+          "id": "board",
+          "children": [
+            {
+              "type": "Stack",
+              "id": "todo",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "a",
+                  "props": {
+                    "text": "a"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "Stack",
+              "id": "done",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "c",
+                  "props": {
+                    "text": "c"
+                  }
+                },
+                {
+                  "type": "Text",
+                  "id": "b",
+                  "props": {
+                    "text": "b"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expect": [
+      {
+        "op": "update",
+        "id": "title",
+        "props": {
+          "text": "Board (1 moved)"
+        }
+      },
+      {
+        "op": "replace",
+        "id": "board",
+        "node": {
+          "type": "Stack",
+          "id": "board",
+          "children": [
+            {
+              "type": "Stack",
+              "id": "todo",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "a",
+                  "props": {
+                    "text": "a"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "Stack",
+              "id": "done",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "c",
+                  "props": {
+                    "text": "c"
+                  }
+                },
+                {
+                  "type": "Text",
+                  "id": "b",
+                  "props": {
+                    "text": "b"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "A node's parent is its nearest ancestor with an id, so a move between id-less wrappers under different parents is a move",
+    "before": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Stack",
+          "id": "p2",
+          "children": [
+            {
+              "type": "Stack"
+            }
+          ]
+        },
+        {
+          "type": "Stack",
+          "id": "p1",
+          "children": [
+            {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "x",
+                  "props": {
+                    "text": "x"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "after": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Stack",
+          "id": "p2",
+          "children": [
+            {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "x",
+                  "props": {
+                    "text": "x"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "Stack",
+          "id": "p1",
+          "children": [
+            {
+              "type": "Stack"
+            }
+          ]
+        }
+      ]
+    },
+    "expect": [
+      {
+        "op": "replace",
+        "id": "root",
+        "node": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Stack",
+              "id": "p2",
+              "children": [
+                {
+                  "type": "Stack",
+                  "children": [
+                    {
+                      "type": "Text",
+                      "id": "x",
+                      "props": {
+                        "text": "x"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "Stack",
+              "id": "p1",
+              "children": [
+                {
+                  "type": "Stack"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

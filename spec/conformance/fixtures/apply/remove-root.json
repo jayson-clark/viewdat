@@ -1,0 +1,30 @@
+{
+  "kind": "apply",
+  "description": "removing the root is invalid",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "remove",
+      "id": "root"
+    }
+  ],
+  "expect": {
+    "error": "remove_root"
+  }
+}

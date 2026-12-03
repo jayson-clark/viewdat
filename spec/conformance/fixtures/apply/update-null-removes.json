@@ -1,0 +1,21 @@
+{
+  "kind": "apply",
+  "description": "update merges props shallowly; null removes; children untouched",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Card", "id": "c", "props": { "title": "A", "badge": 3 },
+      "on": { "press": { "do": "navigate", "to": "/a" } },
+      "children": [{ "type": "Text", "props": { "text": "body" } }]
+    }
+  },
+  "ops": [{ "op": "update", "id": "c", "props": { "title": "B", "badge": null }, "on": { "press": null } }],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": { "type": "Card", "id": "c", "props": { "title": "B" }, "children": [{ "type": "Text", "props": { "text": "body" } }] }
+    }
+  }
+}

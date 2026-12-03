@@ -1,0 +1,21 @@
+{
+  "kind": "apply",
+  "description": "ops marked ifExists whose target is missing are skipped; the rest of the batch applies",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": { "type": "Stack", "id": "root", "children": [{ "type": "Text", "id": "total", "props": { "text": "$10" } }] }
+  },
+  "ops": [
+    { "op": "remove", "id": "item-A", "ifExists": true },
+    { "op": "update", "id": "badge", "props": { "count": 1 }, "ifExists": true },
+    { "op": "replace", "id": "total", "node": { "type": "Text", "props": { "text": "$8" } } }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/cart",
+      "root": { "type": "Stack", "id": "root", "children": [{ "type": "Text", "id": "total", "props": { "text": "$8" } }] }
+    }
+  }
+}

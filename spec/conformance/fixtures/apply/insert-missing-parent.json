@@ -1,0 +1,33 @@
+{
+  "kind": "apply",
+  "description": "insert into a missing parent is rejected; insert has no ifExists",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": [
+        {
+          "type": "Row",
+          "id": "a"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "nope",
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "b"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "error": "missing_target"
+  }
+}

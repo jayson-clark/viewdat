@@ -1,0 +1,60 @@
+{
+  "kind": "dispatch",
+  "description": "without connectivity a server event is not sent or queued; it fails at once and runs onError",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "busy": false
+    }
+  },
+  "steps": [
+    {
+      "online": false
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.update",
+        "pending": "busy",
+        "onError": {
+          "do": "toast.show",
+          "text": "offline"
+        }
+      }
+    },
+    {
+      "online": true
+    }
+  ],
+  "expect": {
+    "requests": [],
+    "state": {
+      "busy": false
+    },
+    "log": [
+      {
+        "do": "toast.show",
+        "text": "offline"
+      }
+    ]
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "kind": "catalog-compat",
+  "description": "breakpoints must list exactly the values of the breakpoint group",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "tokens": {
+      "breakpoint": {
+        "sm": 1,
+        "md": 1,
+        "lg": 1
+      }
+    },
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg"
+    ],
+    "$defs": {
+      "tokens.breakpoint": {
+        "enum": [
+          "sm",
+          "md",
+          "lg"
+        ]
+      }
+    },
+    "components": {}
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "tokens": {
+      "breakpoint": {
+        "sm": 1,
+        "md": 1,
+        "lg": 1,
+        "xl": 4
+      }
+    },
+    "breakpoints": [
+      "sm",
+      "md"
+    ],
+    "$defs": {
+      "tokens.breakpoint": {
+        "enum": [
+          "sm",
+          "md",
+          "lg",
+          "xl"
+        ]
+      }
+    },
+    "components": {}
+  },
+  "expect": [
+    "breakpoints_mismatch"
+  ]
+}

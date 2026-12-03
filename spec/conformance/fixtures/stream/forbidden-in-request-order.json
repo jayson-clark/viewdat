@@ -1,0 +1,49 @@
+{
+  "kind": "stream",
+  "description": "Denied channels and channels no rule names are both reported as forbidden, in request order among the others",
+  "authorized": [
+    "order/1",
+    "order/3"
+  ],
+  "history": [
+    {
+      "channel": "order/3",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    }
+  ],
+  "connect": {
+    "channels": "order%2F1,order%2F2,secret%2Fx,order%2F3"
+  },
+  "expect": [
+    {
+      "channel": "order/1",
+      "seq": 0,
+      "ops": []
+    },
+    {
+      "channel": "order/2",
+      "error": {
+        "code": "forbidden"
+      }
+    },
+    {
+      "channel": "secret/x",
+      "error": {
+        "code": "forbidden"
+      }
+    },
+    {
+      "channel": "order/3",
+      "seq": 1,
+      "ops": []
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "kind": "dispatch",
+  "description": "a preview that no longer applies after a batch (its node id now exists) is discarded and reported",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": {
+      "type": "List",
+      "id": "chat"
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "chat.send",
+        "optimistic": [
+          {
+            "op": "insert",
+            "parent": "chat",
+            "nodes": [
+              {
+                "type": "Message",
+                "id": "m-temp"
+              }
+            ]
+          },
+          {
+            "op": "setState",
+            "values": {
+              "sending": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "check": {
+        "root": {
+          "type": "List",
+          "id": "chat",
+          "children": [
+            {
+              "type": "Message",
+              "id": "m-temp"
+            }
+          ]
+        },
+        "state": {
+          "sending": true
+        }
+      }
+    },
+    {
+      "channel": [
+        {
+          "op": "insert",
+          "parent": "chat",
+          "nodes": [
+            {
+              "type": "Message",
+              "id": "m-temp"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "root": {
+      "type": "List",
+      "id": "chat",
+      "children": [
+        {
+          "type": "Message",
+          "id": "m-temp"
+        }
+      ]
+    },
+    "state": {},
+    "diagnostics": [
+      "optimistic_conflict"
+    ]
+  }
+}

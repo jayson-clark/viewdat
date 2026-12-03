@@ -1,0 +1,96 @@
+{
+  "kind": "dispatch",
+  "description": "parallel sends immediately and applies batches in arrival order",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "x": null
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "e.set",
+        "args": {
+          "v": 0
+        },
+        "concurrency": "parallel"
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "e.set",
+        "args": {
+          "v": 1
+        },
+        "concurrency": "parallel"
+      }
+    },
+    {
+      "check": {
+        "requests": [
+          {
+            "event": "e.set",
+            "args": {
+              "v": 0
+            }
+          },
+          {
+            "event": "e.set",
+            "args": {
+              "v": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "respond": 1,
+      "ops": [
+        {
+          "op": "setState",
+          "values": {
+            "x": 1
+          }
+        }
+      ]
+    },
+    {
+      "respond": 0,
+      "ops": [
+        {
+          "op": "setState",
+          "values": {
+            "x": 0
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "state": {
+      "x": 0
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "kind": "apply",
+  "description": "inserting children into a component that accepts none is unknown_slot",
+  "catalog": {
+    "slots": {
+      "List": [
+        "children",
+        "header",
+        "empty"
+      ],
+      "Text": []
+    }
+  },
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "t",
+          "props": {
+            "text": "x"
+          }
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "t",
+      "nodes": [
+        {
+          "type": "Text"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "error": "unknown_slot"
+  }
+}

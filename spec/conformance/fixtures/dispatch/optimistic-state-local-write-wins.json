@@ -1,0 +1,63 @@
+{
+  "kind": "dispatch",
+  "description": "a local write to a key a preview holds takes it out of the preview, so the preview ending doesn't revert it",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "state": {
+      "liked": false,
+      "note": ""
+    },
+    "root": {
+      "type": "LikeButton",
+      "id": "like",
+      "props": {
+        "liked": {
+          "$state": "liked"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "post.setLike",
+        "args": {
+          "id": 42
+        },
+        "send": [
+          "liked"
+        ],
+        "concurrency": "latest",
+        "optimistic": [
+          {
+            "op": "setState",
+            "values": {
+              "liked": true,
+              "note": "saving"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "dispatch": {
+        "do": "setState",
+        "values": {
+          "note": "typed"
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "status": 500
+    }
+  ],
+  "expect": {
+    "state": {
+      "liked": false,
+      "note": "typed"
+    }
+  }
+}

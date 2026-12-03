@@ -1,0 +1,222 @@
+[
+  {
+    "kind": "validate",
+    "description": "a node's visible may be an $env reference",
+    "schema": "protocol",
+    "def": "Node",
+    "input": {
+      "type": "Text",
+      "visible": {
+        "$env": "breakpoint",
+        "eq": "md"
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "props hold $env references at any depth",
+    "schema": "protocol",
+    "def": "Node",
+    "input": {
+      "type": "Stack",
+      "props": {
+        "a": {
+          "$env": "colorScheme"
+        },
+        "b": [
+          {
+            "$env": "orientation",
+            "eq": "portrait"
+          }
+        ],
+        "c": {
+          "d": {
+            "$env": "reducedMotion",
+            "not": true
+          }
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "eq and not together",
+    "schema": "protocol",
+    "def": "Value",
+    "input": {
+      "$env": "breakpoint",
+      "eq": "sm",
+      "not": true
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "every key of the closed set is valid",
+    "schema": "protocol",
+    "def": "Value",
+    "input": [
+      {
+        "$env": "breakpoint"
+      },
+      {
+        "$env": "orientation"
+      },
+      {
+        "$env": "colorScheme"
+      },
+      {
+        "$env": "reducedMotion"
+      }
+    ],
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "an unknown key is invalid",
+    "schema": "protocol",
+    "def": "Value",
+    "input": {
+      "$env": "viewport"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a key that isn't a string is invalid",
+    "schema": "protocol",
+    "def": "Value",
+    "input": {
+      "$env": 5
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "another member is invalid",
+    "schema": "protocol",
+    "def": "Value",
+    "input": {
+      "$env": "breakpoint",
+      "default": "md"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "not is only ever true",
+    "schema": "protocol",
+    "def": "Value",
+    "input": {
+      "$env": "breakpoint",
+      "not": false
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "$state and $env in one object are invalid",
+    "schema": "protocol",
+    "def": "Value",
+    "input": {
+      "$state": "a",
+      "$env": "breakpoint"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "an $env reference is not a literal",
+    "schema": "protocol",
+    "def": "Value",
+    "input": {
+      "$literal": {
+        "$env": "breakpoint"
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "initial state is plain JSON: no $env reference",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "x"
+        }
+      },
+      "state": {
+        "bp": {
+          "$env": "breakpoint"
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a setState op may hold an $env value",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "setState",
+      "values": {
+        "bp": {
+          "$env": "breakpoint"
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "an update op's visible may be an $env reference",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "update",
+      "id": "a",
+      "visible": {
+        "$env": "breakpoint",
+        "eq": "lg"
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "an action parameter may be an $env reference",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "server",
+      "event": "x.go",
+      "args": {
+        "bp": {
+          "$env": "breakpoint"
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "navigate's `to` may be an $env reference",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "navigate",
+      "to": {
+        "$env": "breakpoint"
+      }
+    },
+    "valid": true
+  }
+]

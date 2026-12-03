@@ -1,0 +1,63 @@
+{
+  "kind": "refresh",
+  "description": "an explicit refresh without keep carries nothing over, not even bound input",
+  "catalog": {
+    "bindable": {
+      "TextField": [
+        "value"
+      ]
+    }
+  },
+  "trigger": "explicit",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "TextField",
+          "props": {
+            "value": {
+              "$state": "q"
+            }
+          }
+        }
+      ]
+    },
+    "state": {
+      "q": ""
+    }
+  },
+  "currentState": {
+    "q": "typed",
+    "x": 1
+  },
+  "after": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "TextField",
+          "props": {
+            "value": {
+              "$state": "q"
+            }
+          }
+        }
+      ]
+    },
+    "state": {
+      "q": ""
+    }
+  },
+  "expect": {
+    "state": {
+      "q": ""
+    }
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "kind": "catalog-compat",
+  "description": "anything new needs a since above the old version, or servers send it to apps that don't have it",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "tokens": {
+      "tone": {
+        "neutral": 1
+      }
+    },
+    "$defs": {
+      "tokens.tone": {
+        "enum": [
+          "neutral"
+        ]
+      }
+    },
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "tokens": {
+      "tone": {
+        "neutral": 1,
+        "danger": 1
+      }
+    },
+    "$defs": {
+      "tokens.tone": {
+        "enum": [
+          "neutral",
+          "danger"
+        ]
+      }
+    },
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "max": {
+              "type": "string"
+            }
+          }
+        },
+        "events": {
+          "press": {
+            "since": 1
+          }
+        },
+        "slots": {
+          "icon": {
+            "since": 3
+          }
+        }
+      },
+      "Chip": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    },
+    "actions": {
+      "toast.show": {
+        "since": 2
+      }
+    }
+  },
+  "expect": [
+    "since_too_low:Badge.icon",
+    "since_too_low:Badge.max",
+    "since_too_low:Badge.press",
+    "since_too_low:Chip",
+    "since_too_low:tone.danger",
+    "since_too_low:toast.show"
+  ]
+}

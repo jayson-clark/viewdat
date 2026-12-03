@@ -1,0 +1,239 @@
+[
+  {
+    "kind": "dispatch",
+    "description": "a server action's args are resolved at dispatch, $env references included",
+    "env": {
+      "breakpoint": "md",
+      "orientation": "portrait",
+      "colorScheme": "dark",
+      "reducedMotion": false
+    },
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "state": {
+        "msg": "hi"
+      }
+    },
+    "steps": [
+      {
+        "dispatch": {
+          "do": "server",
+          "event": "x.go",
+          "args": {
+            "bp": {
+              "$env": "breakpoint"
+            },
+            "dark": {
+              "$env": "colorScheme",
+              "eq": "dark"
+            },
+            "m": {
+              "$state": "msg"
+            }
+          }
+        }
+      }
+    ],
+    "expect": {
+      "requests": [
+        {
+          "event": "x.go",
+          "args": {
+            "bp": "md",
+            "dark": true,
+            "m": "hi"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "kind": "dispatch",
+    "description": "an app action's parameters are resolved at dispatch",
+    "env": {
+      "breakpoint": "md",
+      "orientation": "portrait",
+      "colorScheme": "dark",
+      "reducedMotion": false
+    },
+    "catalog": {
+      "actions": [
+        "toast.show"
+      ]
+    },
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "state": {
+        "msg": "hi"
+      }
+    },
+    "steps": [
+      {
+        "dispatch": {
+          "do": "toast.show",
+          "text": {
+            "$env": "orientation"
+          },
+          "quiet": {
+            "$env": "reducedMotion"
+          }
+        }
+      }
+    ],
+    "expect": {
+      "log": [
+        {
+          "do": "toast.show",
+          "text": "portrait",
+          "quiet": false
+        }
+      ]
+    }
+  },
+  {
+    "kind": "dispatch",
+    "description": "a setState action copies the fact into state, which then keeps it",
+    "env": {
+      "breakpoint": "md",
+      "orientation": "portrait",
+      "colorScheme": "dark",
+      "reducedMotion": false
+    },
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "state": {
+        "msg": "hi"
+      }
+    },
+    "steps": [
+      {
+        "dispatch": {
+          "do": "setState",
+          "values": {
+            "bp": {
+              "$env": "breakpoint"
+            }
+          }
+        }
+      }
+    ],
+    "expect": {
+      "state": {
+        "msg": "hi",
+        "bp": "md"
+      }
+    }
+  },
+  {
+    "kind": "dispatch",
+    "description": "a sequence resolves each step when it runs, so earlier steps' state is visible",
+    "env": {
+      "breakpoint": "md",
+      "orientation": "portrait",
+      "colorScheme": "dark",
+      "reducedMotion": false
+    },
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "state": {
+        "msg": "hi"
+      }
+    },
+    "steps": [
+      {
+        "dispatch": {
+          "do": "sequence",
+          "actions": [
+            {
+              "do": "setState",
+              "values": {
+                "scheme": {
+                  "$env": "colorScheme"
+                }
+              }
+            },
+            {
+              "do": "server",
+              "event": "x.go",
+              "args": {
+                "s": {
+                  "$state": "scheme"
+                },
+                "o": {
+                  "$env": "orientation"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "expect": {
+      "requests": [
+        {
+          "event": "x.go",
+          "args": {
+            "s": "dark",
+            "o": "portrait"
+          }
+        }
+      ]
+    }
+  }
+]

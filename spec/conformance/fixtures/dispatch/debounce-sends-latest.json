@@ -1,0 +1,143 @@
+{
+  "kind": "dispatch",
+  "description": "debounce waits until no dispatch in the scope has happened for N ms, then sends the latest one with the state captured at its dispatch; superseded dispatches are cancelled, not failed",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "results"
+    },
+    "state": {
+      "q": "",
+      "searching": false
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "setState",
+        "values": {
+          "q": "h"
+        }
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "search",
+        "send": [
+          "q"
+        ],
+        "debounce": 300,
+        "concurrency": "latest",
+        "pending": "searching"
+      }
+    },
+    {
+      "check": {
+        "state": {
+          "q": "h",
+          "searching": true
+        },
+        "requests": []
+      }
+    },
+    {
+      "advance": 100
+    },
+    {
+      "dispatch": {
+        "do": "setState",
+        "values": {
+          "q": "he"
+        }
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "search",
+        "send": [
+          "q"
+        ],
+        "debounce": 300,
+        "concurrency": "latest",
+        "pending": "searching"
+      }
+    },
+    {
+      "advance": 100
+    },
+    {
+      "dispatch": {
+        "do": "setState",
+        "values": {
+          "q": "hel"
+        }
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "search",
+        "send": [
+          "q"
+        ],
+        "debounce": 300,
+        "concurrency": "latest",
+        "pending": "searching"
+      }
+    },
+    {
+      "advance": 299
+    },
+    {
+      "check": {
+        "requests": []
+      }
+    },
+    {
+      "advance": 1
+    },
+    {
+      "check": {
+        "requests": [
+          {
+            "event": "search",
+            "state": {
+              "q": "hel"
+            }
+          }
+        ],
+        "state": {
+          "q": "hel",
+          "searching": true
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "ops": []
+    }
+  ],
+  "expect": {
+    "requests": [
+      {
+        "event": "search",
+        "state": {
+          "q": "hel"
+        }
+      }
+    ],
+    "state": {
+      "q": "hel",
+      "searching": false
+    }
+  }
+}

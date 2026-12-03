@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "noEmit": true, "composite": false, "declaration": false, "declarationMap": false, "jsx": "react-jsx", "jsxImportSource": "@viewdat/server", "types": ["node"], "lib": ["ES2022", "DOM"], "allowImportingTsExtensions": true },
+  "include": ["src"]
+}

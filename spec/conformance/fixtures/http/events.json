@@ -1,0 +1,192 @@
+[
+  {
+    "kind": "http",
+    "description": "Events are routed by (path, event) first, then to a global event of that name (HTTP §4)",
+    "catalog": "fx",
+    "views": {
+      "/a": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/a",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      {
+        "path": "/a",
+        "name": "x.go",
+        "result": {
+          "ops": [
+            {
+              "op": "meta",
+              "values": {
+                "handler": "path"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "x.go",
+        "result": {
+          "ops": [
+            {
+              "op": "meta",
+              "values": {
+                "handler": "global"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "path": "/a",
+        "name": "x.only",
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/items/:id",
+        "name": "x.item",
+        "result": {
+          "ops": [
+            {
+              "op": "meta",
+              "values": {
+                "handler": "item"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "requests": [
+      {
+        "description": "the path's own handler wins",
+        "method": "POST",
+        "path": "/a",
+        "body": {
+          "event": "x.go"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "ops": [
+              {
+                "op": "meta",
+                "values": {
+                  "handler": "path"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "on another path the global handler answers",
+        "method": "POST",
+        "path": "/b",
+        "body": {
+          "event": "x.go"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": [
+              {
+                "op": "meta",
+                "values": {
+                  "handler": "global"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "a path-scoped event isn't routed on other paths",
+        "method": "POST",
+        "path": "/b",
+        "body": {
+          "event": "x.only"
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "unknown_event"
+            }
+          }
+        }
+      },
+      {
+        "description": "an empty batch is a valid response",
+        "method": "POST",
+        "path": "/a",
+        "body": {
+          "event": "x.only"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "path patterns match event paths too",
+        "method": "POST",
+        "path": "/items/42",
+        "body": {
+          "event": "x.item"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": [
+              {
+                "op": "meta",
+                "values": {
+                  "handler": "item"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "the query string isn't part of routing",
+        "method": "POST",
+        "path": "/a?tab=2",
+        "body": {
+          "event": "x.go"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": [
+              {
+                "op": "meta",
+                "values": {
+                  "handler": "path"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+]

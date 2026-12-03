@@ -1,0 +1,21 @@
+{
+  "kind": "args",
+  "description": "Event args for shape `Filter`: arrays with length bounds, an enum, a nested object, and a boolean, all without coercion.",
+  "shape": "Filter",
+  "cases": [
+    { "name": "minimal", "args": { "tags": ["a"] }, "valid": true },
+    { "name": "full", "args": { "tags": ["a", "b", "c"], "sort": "name", "range": { "min": 1.5, "max": 10 }, "exact": false }, "valid": true },
+    { "name": "tags-empty", "args": { "tags": [] }, "valid": false },
+    { "name": "tags-too-many", "args": { "tags": ["a", "b", "c", "d"] }, "valid": false },
+    { "name": "tags-not-array", "args": { "tags": "a" }, "valid": false },
+    { "name": "tags-item-number", "args": { "tags": ["a", 1] }, "valid": false },
+    { "name": "tags-missing", "args": { "sort": "name" }, "valid": false },
+    { "name": "sort-not-in-enum", "args": { "tags": ["a"], "sort": "date" }, "valid": false },
+    { "name": "sort-wrong-case", "args": { "tags": ["a"], "sort": "Price" }, "valid": false },
+    { "name": "range-min-string", "args": { "tags": ["a"], "range": { "min": "1", "max": 2 } }, "valid": false },
+    { "name": "range-missing-max", "args": { "tags": ["a"], "range": { "min": 1 } }, "valid": false },
+    { "name": "range-not-object", "args": { "tags": ["a"], "range": [1, 2] }, "valid": false },
+    { "name": "exact-string", "args": { "tags": ["a"], "exact": "true" }, "valid": false },
+    { "name": "exact-number", "args": { "tags": ["a"], "exact": 1 }, "valid": false }
+  ]
+}

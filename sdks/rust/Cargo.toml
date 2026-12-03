@@ -1,0 +1,75 @@
+[package]
+name = "viewdat"
+version = "0.1.0-rc.1"
+edition = "2024"
+rust-version = "1.88"
+description = "Viewdat server SDK: server-driven UI documents, ops, sections, progressive documents, live channels, and an HTTP router with an axum adapter."
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/jayson-clark/viewdat"
+homepage = "https://jayson-clark.github.io/viewdat/"
+documentation = "https://docs.rs/viewdat"
+keywords = ["server-driven-ui", "sdui", "viewdat", "axum", "ui"]
+categories = ["web-programming::http-server", "gui"]
+# Tests and benchmarks read the conformance fixtures in ../../spec, so the package ships only the library.
+include = ["src/**/*.rs", "Cargo.toml", "README.md", "LICENSE"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["compression", "schema", "sealing"]
+## gzip/brotli for responses over 1 KiB (http.md §8): gzip below 4 KiB, brotli from 4 KiB. Turn off when a proxy compresses.
+## SSE compresses against shared history (streaming §2.6), which needs flate2's `zlib` feature.
+compression = ["dep:flate2", "dep:brotli"]
+## `Args<A>` event args and `Ctx::state_validated`: checks them against the JSON Schema
+## `schemars` derives from the type (ranges, patterns, lengths, formats) before serde runs.
+schema = ["dep:schemars"]
+## `AppHandle::serve` (graceful shutdown on ctrl-c/SIGTERM), `into_service()` and `into_router()` for axum 0.8.
+axum = ["dep:axum", "dep:tower", "tokio/net", "tokio/signal", "tokio/macros"]
+## Sealed args (protocol §7.3.1): `server(event).seal()`, `App::seal_keys`, and `sealed(handler)`.
+## HMAC-SHA256 through the `hmac` and `sha2` crates.
+sealing = ["dep:hmac", "dep:sha2"]
+## `RedisBackend`, the Redis channel backend of streaming Appendix A, through the `redis` crate (tokio, connection manager).
+redis = ["dep:redis", "dep:sha2", "tokio/macros"]
+## `RedisBackend::reconnect_subscriber`, which drops the subscriber connection as if Redis had gone away (for tests).
+test-util = []
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+serde_path_to_error = "0.1.20"
+fancy-regex = "0.20.2"
+futures = { version = "0.3.34", default-features = false, features = ["std", "async-await"] }
+http = "1.6.0"
+bytes = "1.12.2"
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+schemars = { version = "1.2.3", optional = true }
+flate2 = { version = "1.1.11", optional = true, default-features = false, features = ["zlib"] }
+brotli = { version = "9.1.3", optional = true }
+tokio = { version = "1.54.1", features = ["rt", "time", "sync"] }
+http-body = "1.1.0"
+getrandom = "0.4.3"
+axum = { version = "0.8.9", optional = true, default-features = false, features = ["tokio", "http1"] }
+tower = { version = "0.5.3", optional = true, default-features = false }
+hmac = { version = "0.13.0", optional = true }
+sha2 = { version = "0.11.3", optional = true }
+redis = { version = "1.8.3", optional = true, default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time", "net", "io-util", "test-util"] }
+axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1"] }
+tower = { version = "0.5.3", features = ["util"] }
+http-body-util = "0.1.5"
+proptest = "1.12.0"
+sha1 = "0.11.0"
+
+[[bench]]
+name = "budgets"
+harness = false
+
+# Tests run the C zlib and brotli paths a lot (property tests): optimize them even in debug builds.
+[profile.dev.package.libz-sys]
+opt-level = 3
+[profile.dev.package.brotli]
+opt-level = 3

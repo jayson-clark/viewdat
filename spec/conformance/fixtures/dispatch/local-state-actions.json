@@ -1,0 +1,64 @@
+{
+  "kind": "dispatch",
+  "description": "setState resolves references at dispatch and deletes on null; toggleState negates truthiness",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "a": "x",
+      "flag": 0,
+      "gone": 1
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "setState",
+        "values": {
+          "copy": {
+            "$state": "a"
+          },
+          "isX": {
+            "$state": "a",
+            "eq": "x"
+          },
+          "gone": null
+        }
+      }
+    },
+    {
+      "dispatch": {
+        "do": "toggleState",
+        "key": "flag"
+      }
+    },
+    {
+      "dispatch": {
+        "do": "toggleState",
+        "key": "unset"
+      }
+    }
+  ],
+  "expect": {
+    "state": {
+      "a": "x",
+      "flag": true,
+      "copy": "x",
+      "isX": true,
+      "unset": true
+    }
+  }
+}

@@ -1,0 +1,37 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`renderMatrix > snapshots > 390px breakpoint=sm orientation=portrait theme=brand 1`] = `
+"<style data-href="viewdat-breakpoints-0-600-900" data-precedence="viewdat">
+  @media (max-width:599.98px){.viewdat-hide-0{display:none!important}}@media (min-width:600px) and (max-width:899.98px){.viewdat-hide-1{display:none!important}}@media (min-width:900px){.viewdat-hide-2{display:none!important}}
+</style>
+<div>
+  <div data-gap="8">
+    <p style="color:#00f">
+      sm
+    </p>
+    <div class="viewdat-hide-0 viewdat-hide-1" style="display:contents">
+      <p style="color:#00f">
+        wide only
+      </p>
+    </div>
+  </div>
+</div>"
+`;
+
+exports[`renderMatrix > snapshots > 1000px breakpoint=lg orientation=landscape theme=brand 1`] = `
+"<style data-href="viewdat-breakpoints-0-600-900" data-precedence="viewdat">
+  @media (max-width:599.98px){.viewdat-hide-0{display:none!important}}@media (min-width:600px) and (max-width:899.98px){.viewdat-hide-1{display:none!important}}@media (min-width:900px){.viewdat-hide-2{display:none!important}}
+</style>
+<div>
+  <div data-gap="8">
+    <p style="color:#00f">
+      lg
+    </p>
+    <div class="viewdat-hide-0 viewdat-hide-1" style="display:contents">
+      <p style="color:#00f">
+        wide only
+      </p>
+    </div>
+  </div>
+</div>"
+`;

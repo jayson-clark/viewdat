@@ -1,0 +1,351 @@
+[
+  {
+    "kind": "encode",
+    "description": "A too-new prop is removed from its node; the node stays",
+    "catalog": "fx",
+    "client": 2,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a",
+              "lines": 2
+            }
+          },
+          {
+            "type": "Button",
+            "id": "b",
+            "props": {
+              "label": "Go",
+              "busy": true
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              }
+            },
+            {
+              "type": "Button",
+              "id": "b",
+              "props": {
+                "label": "Go"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A too-new token value removes the prop that uses it; an older value of the same group is kept",
+    "catalog": "fx",
+    "client": 5,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "props": {
+          "gap": "lg"
+        },
+        "children": [
+          {
+            "type": "Text",
+            "id": "t1",
+            "props": {
+              "text": "a",
+              "tone": "info"
+            }
+          },
+          {
+            "type": "Text",
+            "id": "t2",
+            "props": {
+              "text": "b",
+              "tone": "primary"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "props": {
+            "gap": "lg"
+          },
+          "children": [
+            {
+              "type": "Text",
+              "id": "t1",
+              "props": {
+                "text": "a"
+              }
+            },
+            {
+              "type": "Text",
+              "id": "t2",
+              "props": {
+                "text": "b",
+                "tone": "primary"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A token prop holding a state reference is sent unchanged (the client resolves and checks it)",
+    "catalog": "fx",
+    "client": 1,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Text",
+        "id": "root",
+        "props": {
+          "text": "a",
+          "tone": {
+            "$state": "tone"
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Text",
+          "id": "root",
+          "props": {
+            "text": "a",
+            "tone": {
+              "$state": "tone"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A prop the catalog doesn't declare is removed in production",
+    "catalog": "fx",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Text",
+        "id": "root",
+        "props": {
+          "text": "a",
+          "colour": "red"
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Text",
+          "id": "root",
+          "props": {
+            "text": "a"
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A too-new event handler is removed; older handlers are kept",
+    "catalog": "fx",
+    "client": 4,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Button",
+        "id": "root",
+        "props": {
+          "label": "Go"
+        },
+        "on": {
+          "press": {
+            "do": "server",
+            "event": "go"
+          },
+          "longPress": {
+            "do": "server",
+            "event": "more"
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Button",
+          "id": "root",
+          "props": {
+            "label": "Go"
+          },
+          "on": {
+            "press": {
+              "do": "server",
+              "event": "go"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A too-new slot is removed with its contents; older slots and children are kept",
+    "catalog": "fx",
+    "client": 5,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "List",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "row"
+            }
+          }
+        ],
+        "slots": {
+          "header": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "head"
+              }
+            }
+          ],
+          "footer": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "foot"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "List",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "row"
+              }
+            }
+          ],
+          "slots": {
+            "header": [
+              {
+                "type": "Text",
+                "props": {
+                  "text": "head"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Development: a too-new prop fails the response with 500 catalog_incompatible",
+    "catalog": "fx",
+    "client": 2,
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Button",
+        "id": "root",
+        "props": {
+          "label": "Go",
+          "busy": true
+        }
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "catalog_incompatible"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Development: a too-new token value fails the response with 500 catalog_incompatible",
+    "catalog": "fx",
+    "client": 5,
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Text",
+        "id": "root",
+        "props": {
+          "text": "a",
+          "tone": "info"
+        }
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "catalog_incompatible"
+    }
+  }
+]

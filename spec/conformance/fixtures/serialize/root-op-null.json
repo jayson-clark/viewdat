@@ -1,0 +1,9 @@
+{
+  "kind": "serialize",
+  "description": "A root op that empties the view (node null is kept)",
+  "as": "Op",
+  "expect": {
+    "op": "root",
+    "node": null
+  }
+}

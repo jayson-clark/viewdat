@@ -1,0 +1,106 @@
+{
+  "kind": "catalog-compat",
+  "description": "lowering a since sends the item to apps that don't have it; raising one is safe",
+  "old": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "tokens": {
+      "tone": {
+        "neutral": 1,
+        "danger": 4
+      }
+    },
+    "$defs": {
+      "tokens.tone": {
+        "enum": [
+          "neutral",
+          "danger"
+        ]
+      }
+    },
+    "components": {
+      "Badge": {
+        "since": 3,
+        "props": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "max": {
+              "type": "string",
+              "x-viewdat-since": 4
+            }
+          }
+        },
+        "events": {
+          "press": {
+            "since": 4
+          }
+        }
+      },
+      "Chip": {
+        "since": 2,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 5,
+    "minProtocol": "1.0",
+    "tokens": {
+      "tone": {
+        "neutral": 1,
+        "danger": 2
+      }
+    },
+    "$defs": {
+      "tokens.tone": {
+        "enum": [
+          "neutral",
+          "danger"
+        ]
+      }
+    },
+    "components": {
+      "Badge": {
+        "since": 2,
+        "props": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "max": {
+              "type": "string",
+              "x-viewdat-since": 3
+            }
+          }
+        },
+        "events": {
+          "press": {
+            "since": 2
+          }
+        }
+      },
+      "Chip": {
+        "since": 4,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    }
+  },
+  "expect": [
+    "since_lowered:Badge",
+    "since_lowered:Badge.max",
+    "since_lowered:Badge.press",
+    "since_lowered:tone.danger"
+  ]
+}

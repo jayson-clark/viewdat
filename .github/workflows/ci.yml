@@ -1,0 +1,448 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CI: true
+
+# Actions are pinned by commit SHA (Renovate keeps the SHAs and the version comments current).
+jobs:
+  check:
+    name: TypeScript (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    env:
+      REDIS_URL: redis://localhost:6379
+    services:
+      redis:
+        image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Versions agree (npm, Python, Rust)
+        run: pnpm version:check
+      - name: Spec (schemas, fixtures, canonical oracles)
+        run: pnpm spec:check
+      - name: Build
+        run: pnpm build
+      - name: Build the devtools UI (the devtools and CLI tests serve it; the package job packs it)
+        run: pnpm --filter @viewdat/devtools build:ui
+      - name: Generated validators are current
+        run: pnpm --filter @viewdat/client check:validators
+      - name: Typecheck (sources, tests, examples)
+        run: pnpm typecheck
+      - name: Tests (unit + conformance, with the Redis backend against a real Redis)
+        run: pnpm test
+      - name: Performance budgets
+        run: pnpm bench:budgets
+      - name: Example catalog is exported and valid
+        run: |
+          node packages/cli/dist/bin.js export examples/catalog/src/catalog.ts > "$RUNNER_TEMP/catalog.json"
+          diff "$RUNNER_TEMP/catalog.json" examples/catalog/catalog.json
+          node packages/cli/dist/bin.js check examples/catalog/catalog.json
+      - name: Share the build with later jobs
+        if: matrix.node == 24
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ts-dist
+          path: |
+            packages/*/dist
+            sdks/typescript/dist
+          retention-days: 3
+          if-no-files-found: error
+
+  lint:
+    name: Lint (Biome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec biome ci --reporter=github .
+
+  package:
+    name: npm packages (pack, publint, attw, install smoke test)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ts-dist
+      - name: Pack
+        run: pnpm -r --filter './packages/*' --filter '!./packages/bench' --filter '!./packages/conformance' --filter ./sdks/typescript pack --pack-destination "$RUNNER_TEMP/packs"
+      - name: publint and Are the Types Wrong
+        run: |
+          for t in "$RUNNER_TEMP"/packs/*.tgz; do
+            echo "::group::$(basename "$t")"
+            npx --yes publint@0.3.25 --strict "$t"
+            npx --yes @arethetypeswrong/cli@0.18.5 --profile esm-only "$t"
+            echo "::endgroup::"
+          done
+      - name: Install the tarballs into a fresh project and import every entry point
+        run: node .github/scripts/pack-smoke.mjs "$RUNNER_TEMP/packs"
+
+  native:
+    name: Expo export (iOS, Android)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ts-dist
+      - name: Bundle for iOS
+        working-directory: examples/native
+        run: pnpm exec expo export --platform ios --output-dir "$RUNNER_TEMP/expo-ios"
+      - name: Bundle for Android
+        working-directory: examples/native
+        run: pnpm exec expo export --platform android --output-dir "$RUNNER_TEMP/expo-android"
+
+  python:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14", "3.15"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+      REDIS_URL: redis://localhost:6379
+    services:
+      redis:
+        image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+      - name: SDK tests (unit + conformance, with the Redis backend against a real Redis)
+        working-directory: sdks/python
+        run: uv run --frozen pytest -q
+      - name: Lint and format (ruff)
+        if: matrix.python == '3.12'
+        working-directory: sdks/python
+        run: |
+          uv run --frozen ruff check . ../../examples/server-python
+          uv run --frozen ruff format --check . ../../examples/server-python
+      - name: Typecheck (pyright)
+        if: matrix.python == '3.12'
+        working-directory: sdks/python
+        run: uv run --frozen pyright
+      - name: Example server tests
+        working-directory: examples/server-python
+        run: uv run --frozen pytest -q
+
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    # Cold-cache runs hit 30 minutes when this job also built the crate without default features and the budgets.
+    timeout-minutes: 45
+    env:
+      REDIS_URL: redis://localhost:6379
+    services:
+      redis:
+        image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable (master)
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            sdks/rust
+            examples/server-rust
+      - name: SDK tests (unit + conformance, with the Redis backend against a real Redis)
+        working-directory: sdks/rust
+        run: cargo test --all-features --locked
+      - name: Lint
+        working-directory: sdks/rust
+        run: |
+          cargo clippy --all-features --all-targets --locked -- -D warnings
+          cargo fmt --check
+          RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps --locked
+      - name: Example server
+        working-directory: examples/server-rust
+        run: |
+          cargo test --locked
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo fmt --check
+
+  rust-minimal:
+    name: Rust (no default features)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable (master)
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: sdks/rust
+      - name: SDK tests
+        working-directory: sdks/rust
+        run: cargo test --no-default-features --locked
+      - name: Lint
+        working-directory: sdks/rust
+        run: cargo clippy --no-default-features --all-targets --locked -- -D warnings
+
+  rust-budgets:
+    name: Rust performance budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable (master)
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: sdks/rust
+      - name: Budgets
+        working-directory: sdks/rust
+        run: cargo bench --all-features --locked
+
+  rust-msrv:
+    name: Rust MSRV
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read rust-version from Cargo.toml
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' sdks/rust/Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: sdks/rust
+          key: msrv
+      - name: Check with the declared MSRV
+        working-directory: sdks/rust
+        run: |
+          cargo check --all-features --locked
+          cargo check --no-default-features --locked
+
+  e2e:
+    name: Web e2e (${{ matrix.server }} server)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - server: typescript
+            port: 8787
+            web: 5173
+            cdp: 9333
+          - server: python
+            port: 8788
+            web: 5174
+            cdp: 9334
+          - server: rust
+            port: 8789
+            web: 5175
+            cdp: 9335
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ts-dist
+      - if: matrix.server == 'python'
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: examples/server-python/uv.lock
+      - if: matrix.server == 'rust'
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable (master)
+        with:
+          toolchain: stable
+      - if: matrix.server == 'rust'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: examples/server-rust
+      - name: Build the Rust server
+        if: matrix.server == 'rust'
+        working-directory: examples/server-rust
+        run: cargo build --locked
+      - uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        id: chrome
+        with:
+          chrome-version: stable
+      - name: Start the ${{ matrix.server }} server and the web client
+        env:
+          SERVER: ${{ matrix.server }}
+          WEB_PORT: ${{ matrix.web }}
+          SERVER_PORT: ${{ matrix.port }}
+        run: |
+          case "$SERVER" in
+            typescript) pnpm --filter @example/server start > "$RUNNER_TEMP/server.log" 2>&1 & ;;
+            python) (cd examples/server-python && uv run --frozen python -m app) > "$RUNNER_TEMP/server.log" 2>&1 & ;;
+            rust) (cd examples/server-rust && cargo run --locked) > "$RUNNER_TEMP/server.log" 2>&1 & ;;
+          esac
+          (cd examples/web && VITE_VIEWDAT_URL="http://localhost:$SERVER_PORT" pnpm exec vite --port "$WEB_PORT" --strictPort) > "$RUNNER_TEMP/web.log" 2>&1 &
+          pnpm exec wait-on --timeout 120000 "http://localhost:$SERVER_PORT" "http://localhost:$WEB_PORT" \
+            || { cat "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/web.log"; exit 1; }
+      - name: End to end (headless Chrome)
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+          SERVER_PORT: ${{ matrix.port }}
+          CDP_PORT: ${{ matrix.cdp }}
+          WEB_PORT: ${{ matrix.web }}
+        run: node examples/web/scripts/e2e.mjs "http://localhost:$WEB_PORT"
+      - name: Server and web logs
+        if: failure()
+        run: cat "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/web.log"
+
+  interop:
+    name: Cross-SDK Redis interop (TypeScript, Python, Rust)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      REDIS_URL: redis://localhost:6379
+    services:
+      redis:
+        image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ts-dist
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: sdks/python/uv.lock
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable (master)
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: sdks/rust
+      - name: One server per SDK on one Redis; every ordered pair (spec/streaming.md A.8)
+        run: pnpm test:interop
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: npm (pnpm audit)
+        run: pnpm audit --audit-level high
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - name: Python (pip-audit)
+        run: |
+          (cd sdks/python && uv export --frozen --format requirements-txt --no-emit-project --all-extras --all-groups -o "$RUNNER_TEMP/req-sdk.txt")
+          (cd examples/server-python && uv export --frozen --format requirements-txt --no-emit-project --no-emit-local -o "$RUNNER_TEMP/req-example.txt")
+          uvx pip-audit@2.10.1 --disable-pip --require-hashes -r "$RUNNER_TEMP/req-sdk.txt" -r "$RUNNER_TEMP/req-example.txt"
+      - name: Rust SDK (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: sdks/rust/Cargo.toml
+          command: check
+          command-arguments: advisories bans sources
+      - name: Rust example (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: examples/server-rust/Cargo.toml
+          command: check
+          command-arguments: advisories bans sources

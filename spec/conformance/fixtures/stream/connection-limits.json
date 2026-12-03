@@ -1,0 +1,38 @@
+[
+  {
+    "kind": "stream",
+    "description": "Connections per user: with maxConnectionsPerUser 1, a second connection by the same user gets 429 too_many_connections without Retry-After, while another user still connects",
+    "limits": { "maxConnectionsPerUser": 1 },
+    "authorized": [],
+    "connect": {},
+    "expect": [],
+    "others": [
+      { "user": "u1", "expect": { "status": 429, "error": "too_many_connections" } },
+      { "user": "u2", "expect": [] }
+    ]
+  },
+  {
+    "kind": "stream",
+    "description": "Connections per user: anonymous connections (an app without authentication) are never counted per user, so maxConnectionsPerUser 1 refuses none of them",
+    "anonymous": true,
+    "limits": { "maxConnectionsPerUser": 1 },
+    "authorized": [],
+    "connect": {},
+    "expect": [],
+    "others": [
+      { "expect": [] },
+      { "expect": [] }
+    ]
+  },
+  {
+    "kind": "stream",
+    "description": "Connections per process: with maxConnections 1, a second connection gets 503 overloaded with Retry-After 5, whoever it is",
+    "limits": { "maxConnections": 1 },
+    "authorized": [],
+    "connect": {},
+    "expect": [],
+    "others": [
+      { "user": "u2", "expect": { "status": 503, "error": "overloaded", "retryAfter": "5" } }
+    ]
+  }
+]

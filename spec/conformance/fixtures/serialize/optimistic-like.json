@@ -1,0 +1,19 @@
+{
+  "kind": "serialize",
+  "description": "A LikeButton with id 'like-42' whose liked prop reads state 'liked-42'. Its press sends server event 'post.setLike' with args {id: 42}, sending ['liked-42'], concurrency 'latest', and one optimistic op: setState 'liked-42' to the negation of state 'liked-42'.",
+  "expect": {
+    "type": "LikeButton",
+    "id": "like-42",
+    "props": { "liked": { "$state": "liked-42" } },
+    "on": {
+      "press": {
+        "do": "server",
+        "event": "post.setLike",
+        "args": { "id": 42 },
+        "send": ["liked-42"],
+        "concurrency": "latest",
+        "optimistic": [{ "op": "setState", "values": { "liked-42": { "$state": "liked-42", "not": true } } }]
+      }
+    }
+  }
+}

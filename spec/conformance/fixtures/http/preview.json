@@ -1,0 +1,1352 @@
+[
+  {
+    "kind": "http",
+    "description": "Whole-document preview: the source document is expanded with the request's context, always with $src (sections §6.3)",
+    "catalog": "fx",
+    "sectionsEndpoint": {
+      "authorize": "allow"
+    },
+    "sealKeys": [
+      {
+        "kid": "k1",
+        "secret": "viewdat-test-secret-0123456789abcdef0123456789"
+      }
+    ],
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "rec"
+              }
+            },
+            {
+              "type": "Button",
+              "props": {
+                "label": "Dismiss"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "recs.dismiss",
+                  "args": {
+                    "sku": "A"
+                  },
+                  "seal": true
+                }
+              }
+            }
+          ]
+        }
+      },
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "plain"
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      }
+    },
+    "requests": [
+      {
+        "description": "references are expanded; $src carries the section, the reference's id, and its path in the source (indexes are the source's); fallbacks and omissions follow the normal rules; actions keep plain args, and the document's other members pass through",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "body": {
+          "document": {
+            "path": "/home",
+            "root": {
+              "type": "Stack",
+              "id": "root",
+              "children": [
+                {
+                  "section": "recs",
+                  "id": "r1"
+                },
+                {
+                  "section": "outer"
+                },
+                {
+                  "section": "boom",
+                  "fallback": {
+                    "type": "Text",
+                    "props": {
+                      "text": "fb"
+                    }
+                  }
+                },
+                {
+                  "section": "boom"
+                },
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "stale"
+                  },
+                  "$src": {
+                    "section": "old",
+                    "path": "root.children.9"
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "direct",
+                  "props": {
+                    "label": "Go"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "x.go",
+                      "args": {
+                        "a": 1
+                      },
+                      "seal": true
+                    }
+                  }
+                }
+              ]
+            },
+            "state": {
+              "n": 1
+            },
+            "meta": {
+              "title": "T"
+            },
+            "theme": "brand@7"
+          }
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "document": {
+              "viewdat": "1.0",
+              "path": "/home",
+              "root": {
+                "type": "Stack",
+                "id": "root",
+                "children": [
+                  {
+                    "type": "Stack",
+                    "id": "r1",
+                    "children": [
+                      {
+                        "type": "Text",
+                        "props": {
+                          "text": "rec"
+                        }
+                      },
+                      {
+                        "type": "Button",
+                        "props": {
+                          "label": "Dismiss"
+                        },
+                        "on": {
+                          "press": {
+                            "do": "server",
+                            "event": "recs.dismiss",
+                            "args": {
+                              "sku": "A"
+                            },
+                            "sectionId": "r1"
+                          }
+                        }
+                      }
+                    ],
+                    "$src": {
+                      "section": "recs",
+                      "path": "root.children.0",
+                      "ref": "r1"
+                    }
+                  },
+                  {
+                    "type": "Stack",
+                    "children": [
+                      {
+                        "type": "Text",
+                        "props": {
+                          "text": "plain"
+                        },
+                        "$src": {
+                          "section": "plain",
+                          "path": "children.0"
+                        }
+                      }
+                    ],
+                    "$src": {
+                      "section": "outer",
+                      "path": "root.children.1"
+                    }
+                  },
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "fb"
+                    }
+                  },
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "stale"
+                    }
+                  },
+                  {
+                    "type": "Button",
+                    "id": "direct",
+                    "props": {
+                      "label": "Go"
+                    },
+                    "on": {
+                      "press": {
+                        "do": "server",
+                        "event": "x.go",
+                        "args": {
+                          "a": 1
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "state": {
+                "n": 1
+              },
+              "meta": {
+                "title": "T"
+              },
+              "theme": "brand@7"
+            }
+          }
+        }
+      },
+      {
+        "description": "a reference as the root has the path `root`; `viewdat` need not be given",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "body": {
+          "document": {
+            "path": "/x",
+            "root": {
+              "section": "plain"
+            }
+          }
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "document": {
+              "viewdat": "1.0",
+              "path": "/x",
+              "root": {
+                "type": "Text",
+                "props": {
+                  "text": "plain"
+                },
+                "$src": {
+                  "section": "plain",
+                  "path": "root"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a document with no references is returned canonical, and a stale $src in it is dropped",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "body": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/y",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              },
+              "$src": {
+                "section": "old",
+                "path": "root"
+              }
+            },
+            "state": {}
+          }
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "document": {
+              "viewdat": "1.0",
+              "path": "/y",
+              "root": {
+                "type": "Text",
+                "props": {
+                  "text": "a"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a section id is inherited by the output, and ids and `section` follow the expansion rules",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "body": {
+          "document": {
+            "path": "/z",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "section": "outer",
+                  "id": "o"
+                }
+              ]
+            }
+          }
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "document": {
+              "viewdat": "1.0",
+              "path": "/z",
+              "root": {
+                "type": "Stack",
+                "children": [
+                  {
+                    "type": "Stack",
+                    "id": "o",
+                    "children": [
+                      {
+                        "type": "Text",
+                        "props": {
+                          "text": "plain"
+                        },
+                        "$src": {
+                          "section": "plain",
+                          "path": "children.0"
+                        }
+                      }
+                    ],
+                    "$src": {
+                      "section": "outer",
+                      "path": "root.children.0",
+                      "ref": "o"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Development: a failing reference without a fallback fails the preview like a view load; a preview adds $src in every mode (sections §6.3)",
+    "catalog": "fx",
+    "mode": "development",
+    "sectionsEndpoint": {
+      "authorize": "allow"
+    },
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "rec"
+              }
+            },
+            {
+              "type": "Button",
+              "props": {
+                "label": "Dismiss"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "recs.dismiss",
+                  "args": {
+                    "sku": "A"
+                  },
+                  "seal": true
+                }
+              }
+            }
+          ]
+        }
+      },
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "plain"
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      }
+    },
+    "sealKeys": [
+      {
+        "kid": "k1",
+        "secret": "viewdat-test-secret-0123456789abcdef0123456789"
+      }
+    ],
+    "requests": [
+      {
+        "description": "a failing section without a fallback: 500 render_failed, with its message in development",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "body": {
+          "document": {
+            "path": "/home",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "section": "boom"
+                }
+              ]
+            }
+          }
+        },
+        "expect": {
+          "status": 500,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "render_failed",
+              "message": true
+            }
+          }
+        }
+      },
+      {
+        "description": "a failing section with a fallback is used, with no $src",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "body": {
+          "document": {
+            "path": "/home",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "section": "boom",
+                  "fallback": {
+                    "type": "Text",
+                    "props": {
+                      "text": "fb"
+                    }
+                  }
+                },
+                {
+                  "section": "plain"
+                }
+              ]
+            }
+          }
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "document": {
+              "viewdat": "1.0",
+              "path": "/home",
+              "root": {
+                "type": "Stack",
+                "children": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "fb"
+                    }
+                  },
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "plain"
+                    },
+                    "$src": {
+                      "section": "plain",
+                      "path": "root.children.1"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "an unknown section without a fallback is unknown_section in development",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "body": {
+          "document": {
+            "path": "/home",
+            "root": {
+              "section": "nope"
+            }
+          }
+        },
+        "expect": {
+          "status": 500,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unknown_section",
+              "message": true
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Whole-document preview: the checks run in the order of sections §6.2, then the body is checked",
+    "catalog": "fx",
+    "auth": true,
+    "sectionsEndpoint": {
+      "authorize": "allow"
+    },
+    "maxBodyBytes": 256,
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "rec"
+              }
+            },
+            {
+              "type": "Button",
+              "props": {
+                "label": "Dismiss"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "recs.dismiss",
+                  "args": {
+                    "sku": "A"
+                  },
+                  "seal": true
+                }
+              }
+            }
+          ]
+        }
+      },
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "plain"
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      }
+    },
+    "sealKeys": [
+      {
+        "kid": "k1",
+        "secret": "viewdat-test-secret-0123456789abcdef0123456789"
+      }
+    ],
+    "requests": [
+      {
+        "description": "a method other than POST: 405 with Allow, before authentication",
+        "method": "GET",
+        "path": "/_viewdat/preview",
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Cache-Control": "no-store",
+            "Allow": "POST"
+          },
+          "body": {
+            "error": {
+              "code": "method_not_allowed"
+            }
+          }
+        }
+      },
+      {
+        "description": "authentication runs next",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "document": {
+            "path": "/x",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            }
+          }
+        },
+        "expect": {
+          "status": 401,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unauthorized"
+            }
+          }
+        }
+      },
+      {
+        "description": "then the envelope: Viewdat-Protocol",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1",
+          "Viewdat-Protocol": null
+        },
+        "body": {
+          "document": {
+            "path": "/x",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            }
+          }
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "missing_protocol"
+            }
+          }
+        }
+      },
+      {
+        "description": "a Content-Type that isn't JSON",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1",
+          "Content-Type": "text/plain"
+        },
+        "body": "{}",
+        "expect": {
+          "status": 415,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unsupported_media_type"
+            }
+          }
+        }
+      },
+      {
+        "description": "a body over the limit",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": "{\"document\": {\"path\": \"/x\", \"root\": {\"type\": \"Text\", \"props\": {\"text\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}}}",
+        "expect": {
+          "status": 413,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "payload_too_large"
+            }
+          }
+        }
+      },
+      {
+        "description": "a valid minimal document",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": {
+          "document": {
+            "path": "/x",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            }
+          }
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "document": {
+              "viewdat": "1.0",
+              "path": "/x",
+              "root": {
+                "type": "Text",
+                "props": {
+                  "text": "a"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a body that isn't JSON",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": "not json",
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "a body that isn't an object",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": "[]",
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "no document",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": "{}",
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "a document that isn't an object",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": {
+          "document": []
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "another member next to document",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": {
+          "document": {
+            "path": "/x",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            }
+          },
+          "context": {
+            "locale": "fr"
+          }
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "a document without a path",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": {
+          "document": {
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            }
+          }
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "a path that doesn't start with /",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": {
+          "document": {
+            "path": "x",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            }
+          }
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "a document without a root",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": {
+          "document": {
+            "path": "/x"
+          }
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "a root that isn't an object",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": {
+          "document": {
+            "path": "/x",
+            "root": 5
+          }
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "a null root is an empty document: 200",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": {
+          "document": {
+            "path": "/x",
+            "root": null
+          }
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "document": {
+              "viewdat": "1.0",
+              "path": "/x",
+              "root": null
+            }
+          }
+        }
+      },
+      {
+        "description": "a root with neither a type nor a section",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "body": {
+          "document": {
+            "path": "/x",
+            "root": {
+              "props": {}
+            }
+          }
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "an unknown catalog name is checked as for a view",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "headers": {
+          "Authorization": "Bearer u1",
+          "Viewdat-Catalog": "other@1"
+        },
+        "body": {
+          "document": {
+            "path": "/x",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            }
+          }
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "catalog_mismatch"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Whole-document preview: authorize denies before the body is looked at",
+    "catalog": "fx",
+    "sectionsEndpoint": {
+      "authorize": "deny"
+    },
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "rec"
+              }
+            },
+            {
+              "type": "Button",
+              "props": {
+                "label": "Dismiss"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "recs.dismiss",
+                  "args": {
+                    "sku": "A"
+                  },
+                  "seal": true
+                }
+              }
+            }
+          ]
+        }
+      },
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "plain"
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      }
+    },
+    "sealKeys": [
+      {
+        "kid": "k1",
+        "secret": "viewdat-test-secret-0123456789abcdef0123456789"
+      }
+    ],
+    "requests": [
+      {
+        "description": "a valid body",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "body": {
+          "document": {
+            "path": "/x",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            }
+          }
+        },
+        "expect": {
+          "status": 403,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "forbidden"
+            }
+          }
+        }
+      },
+      {
+        "description": "an invalid body is 403 too, not 400",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "body": {
+          "document": 5
+        },
+        "expect": {
+          "status": 403,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "forbidden"
+            }
+          }
+        }
+      },
+      {
+        "description": "GET is still 405",
+        "method": "GET",
+        "path": "/_viewdat/preview",
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Cache-Control": "no-store",
+            "Allow": "POST"
+          },
+          "body": {
+            "error": {
+              "code": "method_not_allowed"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Whole-document preview is disabled by default: 404 not_found, whatever the request",
+    "catalog": "fx",
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "rec"
+              }
+            },
+            {
+              "type": "Button",
+              "props": {
+                "label": "Dismiss"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "recs.dismiss",
+                  "args": {
+                    "sku": "A"
+                  },
+                  "seal": true
+                }
+              }
+            }
+          ]
+        }
+      },
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "plain"
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      }
+    },
+    "sealKeys": [
+      {
+        "kid": "k1",
+        "secret": "viewdat-test-secret-0123456789abcdef0123456789"
+      }
+    ],
+    "requests": [
+      {
+        "description": "a valid body",
+        "method": "POST",
+        "path": "/_viewdat/preview",
+        "body": {
+          "document": {
+            "path": "/x",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            }
+          }
+        },
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      },
+      {
+        "description": "GET",
+        "method": "GET",
+        "path": "/_viewdat/preview",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      },
+      {
+        "description": "DELETE",
+        "method": "DELETE",
+        "path": "/_viewdat/preview",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      }
+    ]
+  }
+]

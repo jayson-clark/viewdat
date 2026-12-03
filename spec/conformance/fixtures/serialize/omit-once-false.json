@@ -1,0 +1,9 @@
+{
+  "kind": "serialize",
+  "description": "A server action for event 'impression' with once false. once is omitted.",
+  "as": "Action",
+  "expect": {
+    "do": "server",
+    "event": "impression"
+  }
+}

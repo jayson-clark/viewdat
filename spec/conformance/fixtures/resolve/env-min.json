@@ -1,0 +1,227 @@
+[
+  {
+    "kind": "resolve",
+    "description": "min is true at the named breakpoint",
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg",
+      "xl"
+    ],
+    "state": {},
+    "env": {
+      "breakpoint": "md"
+    },
+    "value": {
+      "$env": "breakpoint",
+      "min": "md"
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "min is true at every wider breakpoint",
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg",
+      "xl"
+    ],
+    "state": {},
+    "env": {
+      "breakpoint": "xl"
+    },
+    "value": {
+      "$env": "breakpoint",
+      "min": "md"
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "min is false at a narrower breakpoint",
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg",
+      "xl"
+    ],
+    "state": {},
+    "env": {
+      "breakpoint": "sm"
+    },
+    "value": {
+      "$env": "breakpoint",
+      "min": "md"
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "not negates: narrower than lg",
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg",
+      "xl"
+    ],
+    "state": {},
+    "env": {
+      "breakpoint": "md"
+    },
+    "value": {
+      "$env": "breakpoint",
+      "min": "lg",
+      "not": true
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "not negates: md is not narrower than md",
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg",
+      "xl"
+    ],
+    "state": {},
+    "env": {
+      "breakpoint": "md"
+    },
+    "value": {
+      "$env": "breakpoint",
+      "min": "md",
+      "not": true
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "with no breakpoint, min is null",
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg",
+      "xl"
+    ],
+    "state": {},
+    "env": {},
+    "value": {
+      "$env": "breakpoint",
+      "min": "md"
+    },
+    "expect": null
+  },
+  {
+    "kind": "resolve",
+    "description": "with no breakpoint, not makes min true (null is falsy)",
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg",
+      "xl"
+    ],
+    "state": {},
+    "env": {},
+    "value": {
+      "$env": "breakpoint",
+      "min": "md",
+      "not": true
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "a min the catalog doesn't have is null",
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg",
+      "xl"
+    ],
+    "state": {},
+    "env": {
+      "breakpoint": "md"
+    },
+    "value": {
+      "$env": "breakpoint",
+      "min": "2xl"
+    },
+    "expect": null
+  },
+  {
+    "kind": "resolve",
+    "description": "min resolves in props at any depth",
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg",
+      "xl"
+    ],
+    "state": {},
+    "env": {
+      "breakpoint": "lg"
+    },
+    "value": {
+      "wide": {
+        "$env": "breakpoint",
+        "min": "lg"
+      },
+      "narrow": [
+        {
+          "$env": "breakpoint",
+          "min": "lg",
+          "not": true
+        }
+      ]
+    },
+    "expect": {
+      "wide": true,
+      "narrow": [
+        false
+      ]
+    }
+  },
+  {
+    "kind": "resolve",
+    "description": "min on a key other than breakpoint is invalid and resolves to null",
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg",
+      "xl"
+    ],
+    "state": {},
+    "env": {
+      "colorScheme": "dark"
+    },
+    "invalid": true,
+    "value": {
+      "$env": "colorScheme",
+      "min": "dark"
+    },
+    "expect": null
+  },
+  {
+    "kind": "resolve",
+    "description": "min with eq is invalid and resolves to null",
+    "breakpoints": [
+      "sm",
+      "md",
+      "lg",
+      "xl"
+    ],
+    "state": {},
+    "env": {
+      "breakpoint": "md"
+    },
+    "invalid": true,
+    "value": {
+      "$env": "breakpoint",
+      "eq": "md",
+      "min": "sm"
+    },
+    "expect": null
+  }
+]

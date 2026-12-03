@@ -1,0 +1,528 @@
+[
+  {
+    "kind": "apply",
+    "description": "root fills an empty view and keeps its state, channels, and meta",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": null,
+      "state": {
+        "seen": false
+      },
+      "channels": [
+        "announcements"
+      ],
+      "meta": {
+        "title": "x"
+      }
+    },
+    "ops": [
+      {
+        "op": "root",
+        "node": {
+          "type": "Banner",
+          "id": "flash",
+          "props": {
+            "text": "Sale"
+          }
+        }
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Banner",
+          "id": "flash",
+          "props": {
+            "text": "Sale"
+          }
+        },
+        "state": {
+          "seen": false
+        },
+        "channels": [
+          "announcements"
+        ],
+        "meta": {
+          "title": "x"
+        }
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "root with null empties a view",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "state": {
+        "a": 1
+      }
+    },
+    "ops": [
+      {
+        "op": "root",
+        "node": null
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": null,
+        "state": {
+          "a": 1
+        }
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "root frees every id of the old tree, so the new tree may reuse them",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "root",
+        "node": {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$12"
+          }
+        }
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$12"
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "ops after root null in the same batch find no target",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "root",
+        "node": null
+      },
+      {
+        "op": "update",
+        "id": "total",
+        "props": {
+          "text": "$0"
+        }
+      }
+    ],
+    "expect": {
+      "error": "missing_target"
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "ops after root see the new tree",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": null
+    },
+    "ops": [
+      {
+        "op": "root",
+        "node": {
+          "type": "List",
+          "id": "l"
+        }
+      },
+      {
+        "op": "insert",
+        "parent": "l",
+        "nodes": [
+          {
+            "type": "Row",
+            "id": "a"
+          }
+        ]
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "List",
+          "id": "l",
+          "children": [
+            {
+              "type": "Row",
+              "id": "a"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "root without node is invalid_op",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "root"
+      }
+    ],
+    "expect": {
+      "error": "invalid_op"
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "root whose node is not a node is invalid_op",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "root",
+        "node": "Banner"
+      }
+    ],
+    "expect": {
+      "error": "invalid_op"
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "a root node with duplicate ids inside it is duplicate_id",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": null
+    },
+    "ops": [
+      {
+        "op": "root",
+        "node": {
+          "type": "Stack",
+          "id": "s",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t"
+            },
+            {
+              "type": "Text",
+              "id": "t"
+            }
+          ]
+        }
+      }
+    ],
+    "expect": {
+      "error": "duplicate_id"
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "root counts toward the payload node limit",
+    "limits": {
+      "nodes": 2
+    },
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": null
+    },
+    "ops": [
+      {
+        "op": "root",
+        "node": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text"
+            },
+            {
+              "type": "Text"
+            }
+          ]
+        }
+      }
+    ],
+    "expect": {
+      "error": "limit_exceeded",
+      "limit": "nodes"
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "root accepts an animate hint",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": null
+    },
+    "ops": [
+      {
+        "op": "root",
+        "node": {
+          "type": "Banner",
+          "id": "flash",
+          "props": {
+            "text": "Sale"
+          }
+        },
+        "animate": true
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Banner",
+          "id": "flash",
+          "props": {
+            "text": "Sale"
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "on an empty view, an op that names a node is missing_target",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": null
+    },
+    "ops": [
+      {
+        "op": "update",
+        "id": "flash",
+        "props": {
+          "text": "x"
+        }
+      }
+    ],
+    "expect": {
+      "error": "missing_target"
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "on an empty view, ifExists skips and the other ops apply",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": null,
+      "state": {
+        "n": 1
+      }
+    },
+    "ops": [
+      {
+        "op": "remove",
+        "id": "flash",
+        "ifExists": true
+      },
+      {
+        "op": "setState",
+        "values": {
+          "n": 2
+        }
+      },
+      {
+        "op": "meta",
+        "values": {
+          "title": "t"
+        }
+      },
+      {
+        "op": "theme",
+        "theme": "brand@7"
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": null,
+        "state": {
+          "n": 2
+        },
+        "meta": {
+          "title": "t"
+        },
+        "theme": "brand@7"
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "on an empty view, a channel batch skips ops that name a node and applies root",
+    "mode": "channel",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": null,
+      "channels": [
+        "announcements"
+      ]
+    },
+    "ops": [
+      {
+        "op": "update",
+        "id": "flash",
+        "props": {
+          "text": "old"
+        }
+      },
+      {
+        "op": "root",
+        "node": {
+          "type": "Banner",
+          "id": "flash",
+          "props": {
+            "text": "Sale"
+          }
+        }
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Banner",
+          "id": "flash",
+          "props": {
+            "text": "Sale"
+          }
+        },
+        "channels": [
+          "announcements"
+        ]
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "subscribe and unsubscribe apply to an empty view",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": null,
+      "channels": [
+        "a"
+      ]
+    },
+    "ops": [
+      {
+        "op": "subscribe",
+        "channel": "b"
+      },
+      {
+        "op": "unsubscribe",
+        "channel": "a"
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": null,
+        "channels": [
+          "b"
+        ]
+      }
+    }
+  }
+]

@@ -1,0 +1,7 @@
+{
+  "kind": "validate",
+  "schema": "protocol",
+  "description": "objects with unknown $-prefixed keys are invalid values",
+  "input": { "viewdat": "1.0", "path": "/x", "root": { "type": "Text", "props": { "text": { "$path": "user.name" } } } },
+  "valid": false
+}

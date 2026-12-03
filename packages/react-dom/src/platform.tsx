@@ -1,0 +1,167 @@
+import { useEffect, useRef, type ReactNode } from "react";
+import type { ViewdatPlatform } from "@viewdat/react";
+import type { ThemeFont } from "@viewdat/catalog/runtime";
+
+const hasWindow = () => typeof window !== "undefined";
+const query = (q: string) => (hasWindow() && typeof window.matchMedia === "function" ? window.matchMedia(q) : null);
+
+const DARK = "(prefers-color-scheme: dark)";
+const REDUCED = "(prefers-reduced-motion: reduce)";
+
+// ── Breakpoint CSS ──
+
+const cssCache = new WeakMap<readonly number[], string>();
+
+/**
+ * Hides `.viewdat-hide-{i}` while the viewport width is in breakpoint i's range (it starts at its minimum width and ends
+ * before the next one's; the first reaches down to 0, the last up). `!important` beats the wrapper's inline `display: contents`.
+ */
+function breakpointCss(widths: readonly number[]): string {
+  let css = cssCache.get(widths);
+  if (css === undefined) {
+    css = widths
+      .map((min, i) => {
+        const next = widths[i + 1];
+        const conditions = [i > 0 ? `(min-width:${min}px)` : "", next !== undefined ? `(max-width:${next - 0.02}px)` : ""].filter(Boolean);
+        const rule = `.viewdat-hide-${i}{display:none!important}`;
+        return conditions.length ? `@media ${conditions.join(" and ")}{${rule}}` : rule;
+      })
+      .join("");
+    cssCache.set(widths, css);
+  }
+  return css;
+}
+
+/**
+ * The element that stays mounted: `display: contents` (no box of its own) and one class per breakpoint it is hidden at.
+ * CSS decides, so server and client render the same markup, and a hidden element has no box, so nothing in it
+ * appears (an IntersectionObserver sees nothing). The stylesheet is a React `<style href precedence>`: emitted
+ * once however many nodes use it, in the server output as well as on the client.
+ */
+function hideByBreakpoint(element: ReactNode, hidden: readonly number[], widths: readonly number[]): ReactNode {
+  return (
+    <div style={{ display: "contents" }} className={hidden.map((i) => `viewdat-hide-${i}`).join(" ")}>
+      <style href={`viewdat-breakpoints-${widths.join("-")}`} precedence="viewdat">
+        {breakpointCss(widths)}
+      </style>
+      {element}
+    </div>
+  );
+}
+
+// ── Regions ──
+
+/** A block that sizes to its content and reports whether it intersects the viewport (IntersectionObserver). */
+function Region({ onViewport, children }: { onViewport(inViewport: boolean): void; children?: ReactNode }): ReactNode {
+  const ref = useRef<HTMLDivElement>(null);
+  const report = useRef(onViewport);
+  useEffect(() => {
+    report.current = onViewport;
+  });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((entries) => {
+      const last = entries[entries.length - 1];
+      if (last) report.current(last.isIntersecting);
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return <div ref={ref}>{children}</div>;
+}
+
+// ── Fonts ──
+
+const registered = new Set<string>();
+
+function loadFonts(fonts: Readonly<Record<string, ThemeFont>>, report: Parameters<NonNullable<ViewdatPlatform["loadFonts"]>>[1]): void {
+  if (typeof document === "undefined") return;
+  if (typeof FontFace === "undefined" || !document.fonts) {
+    report({ code: "font_unsupported", message: "this browser can't load theme fonts (no FontFace)" });
+    return;
+  }
+  for (const font of Object.values(fonts)) {
+    for (const [key, url] of Object.entries(font.files)) {
+      const id = `${font.family}|${key}|${url}`;
+      if (registered.has(id)) continue;
+      registered.add(id);
+      const match = /^(\d00)(italic)?$/.exec(key);
+      if (!match) continue;
+      const face = new FontFace(font.family, `url(${JSON.stringify(url)})`, { weight: match[1]!, style: match[2] ? "italic" : "normal", display: "swap" });
+      face.load().then(
+        () => void document.fonts.add(face),
+        (e: unknown) => {
+          registered.delete(id);
+          report({ code: "font_failed", message: `theme font ${JSON.stringify(font.family)} ${key}: ${(e as Error)?.message ?? String(e)}`, detail: { url } });
+        },
+      );
+    }
+  }
+}
+
+const cssString = (s: string) => `"${s.replace(/["\\<\n\r\f]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `)}"`;
+
+/** `@font-face` rules in server-rendered markup, so the browser loads a theme's fonts with the page. */
+function serverFonts(fonts: Readonly<Record<string, ThemeFont>>) {
+  if (hasWindow()) return null;
+  const css: string[] = [];
+  for (const font of Object.values(fonts)) {
+    for (const [key, url] of Object.entries(font.files)) {
+      const match = /^(\d00)(italic)?$/.exec(key);
+      if (match)
+        css.push(
+          `@font-face{font-family:${cssString(font.family)};src:url(${cssString(url)});font-weight:${match[1]};font-style:${match[2] ?? "normal"};font-display:swap}`,
+        );
+    }
+  }
+  const text = css.join("");
+  return (
+    <style href={`viewdat-fonts-${text.replace(/[^A-Za-z0-9]+/g, "-")}`} precedence="viewdat">
+      {text}
+    </style>
+  );
+}
+
+/** What `@viewdat/react-dom`'s `ViewdatProvider` adds: device facts, breakpoint CSS, regions, fonts. */
+export const webPlatform: ViewdatPlatform = {
+  readEnv() {
+    if (!hasWindow()) return {};
+    const dark = query(DARK);
+    const reduced = query(REDUCED);
+    return {
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      ...(dark && { colorScheme: dark.matches ? ("dark" as const) : ("light" as const) }),
+      ...(reduced && { reducedMotion: reduced.matches }),
+    };
+  },
+  watchEnv(set) {
+    if (!hasWindow()) return () => {};
+    // Resizes are applied once per frame.
+    let frame: number | null = null;
+    const onResize = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        set({ viewport: { width: window.innerWidth, height: window.innerHeight } });
+      });
+    };
+    window.addEventListener("resize", onResize);
+    const dark = query(DARK);
+    const reduced = query(REDUCED);
+    const onDark = () => set({ colorScheme: dark?.matches ? "dark" : "light" });
+    const onReduced = () => set({ reducedMotion: reduced?.matches ?? false });
+    dark?.addEventListener("change", onDark);
+    reduced?.addEventListener("change", onReduced);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      if (frame !== null) cancelAnimationFrame(frame);
+      dark?.removeEventListener("change", onDark);
+      reduced?.removeEventListener("change", onReduced);
+    };
+  },
+  hideByBreakpoint,
+  Region,
+  serverFonts,
+  loadFonts,
+};

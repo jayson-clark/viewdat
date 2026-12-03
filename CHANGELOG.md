@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to Viewdat are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Every package (npm `@viewdat/*`, PyPI `viewdat`, crates.io `viewdat`) is released together at the same version. The wire protocol is versioned separately ([protocol §8](spec/protocol.md#8-versioning)).
+
+## [Unreleased]
+
+## [0.1.0-rc.1] - 2026-12-07
+
+The first release candidate. Until 1.0, a minor version may include breaking changes; patch versions won't.
+
+Included: protocol 1.0, clients for web and React Native, and server SDKs for TypeScript, Python, and Rust.
+
+- **Protocol:** documents, atomic op batches, server events with optimistic previews, sealed args, section references, server themes, and live channels over SSE. JSON Schemas and a conformance suite every implementation passes.
+- **Clients:** `@viewdat/client` with `@viewdat/react-dom` and `@viewdat/react-native`: typed registries, server rendering, offline persistence, animation, and adapters for React Router, Next.js, Expo Router, and React Navigation.
+- **Servers:** `@viewdat/server` (TypeScript), `viewdat` on PyPI (FastAPI or Starlette), and `viewdat` on crates.io (axum), with channels in memory or on Redis.
+- **Catalogs:** `@viewdat/catalog` to define one, and `@viewdat/std` for ready-made components.
+- **Tools:** `@viewdat/cli` (builders for Python and Rust, catalog checks) and `@viewdat/devtools`.
+
+### Known limitations
+
+- The default channel backend is in memory, so more than one stream instance needs Redis (a single primary; Redis Cluster is not supported).
+
+[Unreleased]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.1...HEAD
+[0.1.0-rc.1]: https://github.com/jayson-clark/viewdat/releases/tag/v0.1.0-rc.1

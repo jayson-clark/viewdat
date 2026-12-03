@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping, Sequence
+from typing import Any, Protocol
+
+
+class ViewdatError(Exception):
+    """An error with a protocol error code, rendered as ``{"error": {"code", "message"}, "ops"?}``
+    (http.md §6). Raise it from a handler, the ``auth`` hook, or a section to choose the status
+    and recovery ops::
+
+        raise ViewdatError("cart.not_found", status=404, ops=[refresh()])
+    """
+
+    code: str
+    status: int
+    message: str
+    ops: list[dict[str, Any]] | None
+    headers: dict[str, str] | None
+
+    def __init__(
+        self,
+        code: str,
+        message: str | None = None,
+        *,
+        status: int = 500,
+        ops: Sequence[Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
+        self.code = code
+        self.status = status
+        self.message = message if message is not None else code
+        self.ops = list(ops) if ops else None
+        self.headers = dict(headers) if headers else None
+        super().__init__(self.message)
+
+    def __repr__(self) -> str:
+        return f"ViewdatError({self.code!r}, {self.message!r}, status={self.status})"
+
+
+class Logger(Protocol):
+    """What the SDK logs to. A stdlib ``logging.Logger`` satisfies it."""
+
+    def info(self, msg: str, /) -> Any: ...
+    def warning(self, msg: str, /) -> Any: ...
+    def error(self, msg: str, /, *, exc_info: Any = ...) -> Any: ...
+
+
+default_logger: Logger = logging.getLogger("viewdat")
+
+
+class PrefixedLogger:
+    """A logger that prefixes every line (the channel, seq, and variant of a channel render)."""
+
+    __slots__ = ("_l", "_p")
+
+    def __init__(self, logger: Logger, prefix: str) -> None:
+        self._l = logger
+        self._p = prefix
+
+    def info(self, msg: str, /) -> Any:
+        return self._l.info(f"{self._p}: {msg}")
+
+    def warning(self, msg: str, /) -> Any:
+        return self._l.warning(f"{self._p}: {msg}")
+
+    def error(self, msg: str, /, *, exc_info: Any = None) -> Any:
+        return self._l.error(f"{self._p}: {msg}", exc_info=exc_info)

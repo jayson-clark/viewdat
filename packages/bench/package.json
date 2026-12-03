@@ -1,0 +1,20 @@
+{
+  "name": "@viewdat/bench",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Real-socket benchmark suite: the performance.md budget table against server processes over TCP, and the wire encoding study.",
+  "type": "module",
+  "scripts": {
+    "bench": "node src/run.mjs",
+    "encoding": "node src/encoding/run.mjs"
+  },
+  "dependencies": {
+    "@example/catalog": "workspace:*",
+    "@viewdat/server": "workspace:*",
+    "autocannon": "^9.0.0",
+    "cbor-x": "^1.6.9",
+    "msgpackr": "^2.1.4",
+    "redis": "^6.4.0",
+    "zod": "^4.6.7"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "kind": "apply",
+  "description": "nodes inside a fallback are indexed and targetable",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Carousel",
+          "id": "c",
+          "fallback": {
+            "type": "Text",
+            "id": "c-fb",
+            "props": {
+              "text": "old"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "update",
+      "id": "c-fb",
+      "props": {
+        "text": "new"
+      }
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Carousel",
+            "id": "c",
+            "fallback": {
+              "type": "Text",
+              "id": "c-fb",
+              "props": {
+                "text": "new"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

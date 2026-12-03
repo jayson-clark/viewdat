@@ -1,0 +1,29 @@
+{
+  "kind": "apply",
+  "description": "move a node into another parent before a sibling",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/board",
+    "root": {
+      "type": "Stack", "id": "root",
+      "children": [
+        { "type": "Column", "id": "todo", "children": [{ "type": "Task", "id": "t1" }, { "type": "Task", "id": "t2" }] },
+        { "type": "Column", "id": "done", "children": [{ "type": "Task", "id": "t3" }] }
+      ]
+    }
+  },
+  "ops": [{ "op": "move", "id": "t2", "parent": "done", "at": { "before": "t3" } }],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/board",
+      "root": {
+        "type": "Stack", "id": "root",
+        "children": [
+          { "type": "Column", "id": "todo", "children": [{ "type": "Task", "id": "t1" }] },
+          { "type": "Column", "id": "done", "children": [{ "type": "Task", "id": "t2" }, { "type": "Task", "id": "t3" }] }
+        ]
+      }
+    }
+  }
+}

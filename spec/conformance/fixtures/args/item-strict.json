@@ -1,0 +1,17 @@
+{
+  "kind": "args",
+  "description": "Event args for shape `Item` = { sku: string matching ^[A-Z]+$ (required), qty: integer >= 1 (required), note?: string of at most 10 characters }, validated in development mode. Validation is strict: no type coercion.",
+  "shape": "Item",
+  "cases": [
+    { "name": "valid", "args": { "sku": "AB", "qty": 2 }, "valid": true },
+    { "name": "valid-with-note", "args": { "sku": "AB", "qty": 1, "note": "gift" }, "valid": true },
+    { "name": "qty-numeric-string", "args": { "sku": "AB", "qty": "3" }, "valid": false },
+    { "name": "qty-fraction", "args": { "sku": "AB", "qty": 2.5 }, "valid": false },
+    { "name": "qty-boolean", "args": { "sku": "AB", "qty": true }, "valid": false },
+    { "name": "qty-below-minimum", "args": { "sku": "AB", "qty": 0 }, "valid": false },
+    { "name": "sku-number", "args": { "sku": 5, "qty": 1 }, "valid": false },
+    { "name": "sku-pattern", "args": { "sku": "ab", "qty": 1 }, "valid": false },
+    { "name": "note-too-long", "args": { "sku": "AB", "qty": 1, "note": "12345678901" }, "valid": false },
+    { "name": "missing-qty", "args": { "sku": "AB" }, "valid": false }
+  ]
+}

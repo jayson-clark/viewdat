@@ -1,0 +1,9 @@
+{
+  "kind": "serialize",
+  "description": "A server action for event 'cart.remove' with concurrencyKey 'cart.remove', the event name, which is the default key. The key is omitted.",
+  "as": "Action",
+  "expect": {
+    "do": "server",
+    "event": "cart.remove"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "kind": "dispatch",
+  "description": "an unknown action does nothing, reports unknown_action, and stops its sequence",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "sequence",
+        "actions": [
+          {
+            "do": "confetti.burst"
+          },
+          {
+            "do": "toast.show",
+            "text": "after"
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "log": [],
+    "diagnostics": [
+      "unknown_action"
+    ]
+  }
+}

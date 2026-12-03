@@ -1,0 +1,2540 @@
+[
+  {
+    "kind": "http",
+    "catalog": "fx",
+    "sealKeys": [
+      {
+        "kid": "k1",
+        "secret": "viewdat-test-secret-0123456789abcdef0123456789"
+      }
+    ],
+    "description": "Sealed args: documents and event responses are sealed (protocol §7.3.1)",
+    "views": {
+      "/cart": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/cart",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "args": {
+                        "sku": "A",
+                        "qty": 2
+                      },
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "/other": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/other",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "args": {
+                        "sku": "A",
+                        "qty": 2
+                      },
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "/any": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/any",
+            "root": {
+              "type": "Button",
+              "id": "any",
+              "props": {
+                "label": "any"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "cart.remove",
+                  "args": {
+                    "sku": {
+                      "$state": "sku"
+                    },
+                    "price": 1.5,
+                    "é": [
+                      null,
+                      true,
+                      {
+                        "$literal": "x"
+                      }
+                    ],
+                    "s": "a\u0001\"\\ 😀"
+                  },
+                  "seal": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "/badutf8": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/caf%E9",
+            "root": {
+              "type": "Button",
+              "id": "bad",
+              "props": {
+                "label": "bad"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "cart.remove",
+                  "args": {
+                    "sku": "A",
+                    "qty": 2
+                  },
+                  "seal": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [],
+    "requests": [
+      {
+        "description": "a document has sealed in place of args on the actions that asked for it",
+        "method": "GET",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Viewdat-Protocol": "1.0"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/cart",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.remove",
+                        "a": {
+                          "sku": "A",
+                          "qty": 2
+                        },
+                        "p": "/cart"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.clear",
+                        "a": {},
+                        "p": "/cart"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "the path is part of the seal: the same actions on /other are sealed for /other",
+        "method": "GET",
+        "path": "/other",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Viewdat-Protocol": "1.0"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/other",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.remove",
+                        "a": {
+                          "sku": "A",
+                          "qty": 2
+                        },
+                        "p": "/other"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.clear",
+                        "a": {},
+                        "p": "/other"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "a client of a later minor is sealed for too",
+        "method": "GET",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.7"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Viewdat-Protocol": "1.0"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/cart",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.remove",
+                        "a": {
+                          "sku": "A",
+                          "qty": 2
+                        },
+                        "p": "/cart"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.clear",
+                        "a": {},
+                        "p": "/cart"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "a view load without Viewdat-Protocol is sealed for",
+        "method": "GET",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": null
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Viewdat-Protocol": "1.0"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/cart",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.remove",
+                        "a": {
+                          "sku": "A",
+                          "qty": 2
+                        },
+                        "p": "/cart"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.clear",
+                        "a": {},
+                        "p": "/cart"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "any JSON is sealed as is, with no restriction: references, floats, non-ASCII keys, escapes",
+        "method": "GET",
+        "path": "/any",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Viewdat-Protocol": "1.0"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/any",
+            "root": {
+              "type": "Button",
+              "id": "any",
+              "props": {
+                "label": "any"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "cart.remove",
+                  "sealed": {
+                    "kid": "k1",
+                    "e": "cart.remove",
+                    "a": {
+                      "sku": {
+                        "$state": "sku"
+                      },
+                      "price": 1.5,
+                      "é": [
+                        null,
+                        true,
+                        {
+                          "$literal": "x"
+                        }
+                      ],
+                      "s": "a\u0001\"\\ 😀"
+                    },
+                    "p": "/any"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a document path that doesn't decode (invalid UTF-8) can't be sealed: the encoding fails",
+        "method": "GET",
+        "path": "/badutf8",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 500,
+          "body": {
+            "error": {
+              "code": "internal",
+              "message": false
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "catalog": "fx",
+    "sealKeys": [
+      {
+        "kid": "k1",
+        "secret": "viewdat-test-secret-0123456789abcdef0123456789"
+      }
+    ],
+    "description": "Sealed args: a sealed handler opens the seal and checks event and path (protocol §7.3.1)",
+    "views": {
+      "/cart": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/cart",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "args": {
+                        "sku": "A",
+                        "qty": 2
+                      },
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "/other": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/other",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "args": {
+                        "sku": "A",
+                        "qty": 2
+                      },
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      {
+        "path": "/cart",
+        "name": "cart.remove",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cart",
+        "name": "cart.clear",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cart",
+        "name": "cart.note",
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/other",
+        "name": "cart.remove",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/other",
+        "name": "cart.clear",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/other",
+        "name": "cart.note",
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cart",
+        "name": "item.add",
+        "args": "Item",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cart",
+        "name": "cart.show",
+        "result": {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "remove",
+              "node": {
+                "type": "Button",
+                "id": "remove",
+                "props": {
+                  "label": "remove"
+                },
+                "on": {
+                  "press": {
+                    "do": "sequence",
+                    "actions": [
+                      {
+                        "do": "server",
+                        "event": "cart.remove",
+                        "args": {
+                          "sku": "A",
+                          "qty": 2
+                        },
+                        "seal": true
+                      },
+                      {
+                        "do": "server",
+                        "event": "cart.clear",
+                        "seal": true,
+                        "onError": {
+                          "do": "server",
+                          "event": "cart.recover",
+                          "args": {
+                            "reason": "x"
+                          },
+                          "seal": true
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "requests": [
+      {
+        "description": "a genuine seal: the handler runs",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "the request's own args are ignored when sealed is present",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "args": {
+            "sku": "Z"
+          },
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "the query string isn't part of the sealed path",
+        "method": "POST",
+        "path": "/cart?ref=1",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "an action without args is sealed over {}",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.clear",
+          "sealed": "k1.eyJlIjoiY2FydC5jbGVhciIsImEiOnt9LCJwIjoiL2NhcnQifQ.ElrDCmlJns8bwGBPo2mY-GXCIuecEHA7VNAFKPSXZLI"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "a changed payload under the original mac",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkIiLCJxdHkiOjF9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a changed mac",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXAAc"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a changed payload",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQiAQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "plain args on a sealed handler",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "args": {
+            "sku": "A",
+            "qty": 2
+          }
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "no seal and no args",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "an empty sealed",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": ""
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a malformed sealed",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "garbage"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a sealed with two parts",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a mac of the wrong length",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a right mac under an unknown kid",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k9.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a seal made for another event",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.clear",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a seal made for another path",
+        "method": "POST",
+        "path": "/other",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "the same event sealed for its own path",
+        "method": "POST",
+        "path": "/other",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL290aGVyIn0.udjnW0hAPh_XyJ-Af5bnh2VGhoWvwVF3MrnFcb5_EoM"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "a bad seal is reported before the args are validated",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "item.add",
+          "sealed": "k1.eyJlIjoiaXRlbS5hZGQiLCJhIjp7InNrdSI6IkFCIiwicXR5IjoiMyJ9LCJwIjoiL2NhcnQifQ.zNRcitd3GfrzVR3CGQ06oPiOdE-drPiF7x_wFKTyfA4"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a genuine seal on args that fail the schema is invalid_args",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "item.add",
+          "sealed": "k1.eyJlIjoiaXRlbS5hZGQiLCJhIjp7InNrdSI6IkFCIiwicXR5IjoiMyJ9LCJwIjoiL2NhcnQifQ.zNRcitd3GfrzVR3CGQ06oPiOdE-drPiF7x_wFKTyfX4"
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "invalid_args"
+            }
+          }
+        }
+      },
+      {
+        "description": "a genuine seal on valid args",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "item.add",
+          "sealed": "k1.eyJlIjoiaXRlbS5hZGQiLCJhIjp7InNrdSI6IkFCIiwicXR5IjozfSwicCI6Ii9jYXJ0In0.0piEJp_xDxEkhO7nAKoaGRuTgj_xV1FzFUkoS85OChg"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "a sealed sent to a handler that isn't registered sealed is refused, even a malformed one",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.note",
+          "args": {
+            "text": "hi"
+          },
+          "sealed": "garbage"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a request without Viewdat-Protocol is refused first (CSRF defense)",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": null
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "missing_protocol"
+            }
+          }
+        }
+      },
+      {
+        "description": "a sealed that isn't a string is a malformed request",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": 5
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "the ops of an event response are sealed with the request's path: in a node, a sequence, and an onError",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.show"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": [
+              {
+                "op": "replace",
+                "id": "remove",
+                "node": {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "sequence",
+                      "actions": [
+                        {
+                          "do": "server",
+                          "event": "cart.remove",
+                          "sealed": {
+                            "kid": "k1",
+                            "e": "cart.remove",
+                            "a": {
+                              "sku": "A",
+                              "qty": 2
+                            },
+                            "p": "/cart"
+                          }
+                        },
+                        {
+                          "do": "server",
+                          "event": "cart.clear",
+                          "sealed": {
+                            "kid": "k1",
+                            "e": "cart.clear",
+                            "a": {},
+                            "p": "/cart"
+                          },
+                          "onError": {
+                            "do": "server",
+                            "event": "cart.recover",
+                            "sealed": {
+                              "kid": "k1",
+                              "e": "cart.recover",
+                              "a": {
+                                "reason": "x"
+                              },
+                              "p": "/cart"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "and with the path of that request, query removed",
+        "method": "POST",
+        "path": "/cart?ref=1",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.show"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": [
+              {
+                "op": "replace",
+                "id": "remove",
+                "node": {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "sequence",
+                      "actions": [
+                        {
+                          "do": "server",
+                          "event": "cart.remove",
+                          "sealed": {
+                            "kid": "k1",
+                            "e": "cart.remove",
+                            "a": {
+                              "sku": "A",
+                              "qty": 2
+                            },
+                            "p": "/cart"
+                          }
+                        },
+                        {
+                          "do": "server",
+                          "event": "cart.clear",
+                          "sealed": {
+                            "kid": "k1",
+                            "e": "cart.clear",
+                            "a": {},
+                            "p": "/cart"
+                          },
+                          "onError": {
+                            "do": "server",
+                            "event": "cart.recover",
+                            "sealed": {
+                              "kid": "k1",
+                              "e": "cart.recover",
+                              "a": {
+                                "reason": "x"
+                              },
+                              "p": "/cart"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "catalog": "fx",
+    "sealKeys": [
+      {
+        "kid": "k1",
+        "secret": "viewdat-test-secret-0123456789abcdef0123456789"
+      }
+    ],
+    "description": "Sealed args: the path is the routed path, percent-decoded as UTF-8, whatever the document spells (protocol §7.3.1)",
+    "views": {
+      "/café": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/café",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "args": {
+                        "sku": "A",
+                        "qty": 2
+                      },
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "/cafés": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/caf%C3%A9s",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "args": {
+                        "sku": "A",
+                        "qty": 2
+                      },
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      {
+        "path": "/café",
+        "name": "cart.remove",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/café",
+        "name": "cart.clear",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/café",
+        "name": "cart.note",
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cafés",
+        "name": "cart.remove",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cafés",
+        "name": "cart.clear",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cafés",
+        "name": "cart.note",
+        "result": {
+          "ops": []
+        }
+      }
+    ],
+    "requests": [
+      {
+        "description": "a document spelling its path decoded is sealed over the decoded path",
+        "method": "GET",
+        "path": "/caf%C3%A9",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Viewdat-Protocol": "1.0"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/café",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.remove",
+                        "a": {
+                          "sku": "A",
+                          "qty": 2
+                        },
+                        "p": "/café"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.clear",
+                        "a": {},
+                        "p": "/café"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "a document spelling its path percent-encoded is sealed over the same decoded path",
+        "method": "GET",
+        "path": "/caf%C3%A9s",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Viewdat-Protocol": "1.0"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/caf%C3%A9s",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.remove",
+                        "a": {
+                          "sku": "A",
+                          "qty": 2
+                        },
+                        "p": "/cafés"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.clear",
+                        "a": {},
+                        "p": "/cafés"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "an event posted to the escaped path verifies against the decoded one",
+        "method": "POST",
+        "path": "/caf%C3%A9",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhZsOpIn0.u8Fq5r5j5l8NVc763jHmmMFw405Y-ggv0AH3ybTAALY"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "with a query string too",
+        "method": "POST",
+        "path": "/caf%C3%A9?x=1",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhZsOpIn0.u8Fq5r5j5l8NVc763jHmmMFw405Y-ggv0AH3ybTAALY"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "the other view",
+        "method": "POST",
+        "path": "/caf%C3%A9s",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhZsOpcyJ9.7d5zMuaVOWQmQLcFP5nGeZBbu-ZTpy4l1GkhFtLxYho"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "a seal over the escaped text doesn't verify",
+        "method": "POST",
+        "path": "/caf%C3%A9",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhZiVDMyVBOSJ9.X3cMbXAw8aIbbE1AOpE7ftcthCFqQOPsEXjTgbeZWTg"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "catalog": "fx",
+    "sealKeys": [
+      {
+        "kid": "k1",
+        "secret": "viewdat-test-secret-0123456789abcdef0123456789"
+      }
+    ],
+    "description": "Sealed args: a mounted app seals the path relative to its mount (protocol §7.3.1)",
+    "basePath": "/api",
+    "views": {
+      "/cart": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/cart",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "args": {
+                        "sku": "A",
+                        "qty": 2
+                      },
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      {
+        "path": "/cart",
+        "name": "cart.remove",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cart",
+        "name": "cart.clear",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cart",
+        "name": "cart.note",
+        "result": {
+          "ops": []
+        }
+      }
+    ],
+    "requests": [
+      {
+        "description": "the document's path and its seals are relative to the mount",
+        "method": "GET",
+        "path": "/api/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Viewdat-Protocol": "1.0"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/cart",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.remove",
+                        "a": {
+                          "sku": "A",
+                          "qty": 2
+                        },
+                        "p": "/cart"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "sealed": {
+                        "kid": "k1",
+                        "e": "cart.clear",
+                        "a": {},
+                        "p": "/cart"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "an event verifies against the path without the mount",
+        "method": "POST",
+        "path": "/api/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "a seal over the full request path doesn't",
+        "method": "POST",
+        "path": "/api/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2FwaS9jYXJ0In0.p2Tds-omeTLoc9lotYIN2-bf0x-LuZvoqy0S8c4aVH0"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a path outside the mount isn't the app's",
+        "method": "GET",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 404,
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "catalog": "fx",
+    "sealKeys": [
+      {
+        "kid": "k2",
+        "secret": "viewdat-test-secret-rotated-fedcba9876543210"
+      },
+      {
+        "kid": "k1",
+        "secret": "viewdat-test-secret-0123456789abcdef0123456789"
+      }
+    ],
+    "description": "Sealed args: the first key seals and every key opens, so keys can be rotated",
+    "views": {
+      "/cart": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/cart",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "args": {
+                        "sku": "A",
+                        "qty": 2
+                      },
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "/other": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/other",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "args": {
+                        "sku": "A",
+                        "qty": 2
+                      },
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "seal": true
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      {
+        "path": "/cart",
+        "name": "cart.remove",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cart",
+        "name": "cart.clear",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cart",
+        "name": "cart.note",
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/other",
+        "name": "cart.remove",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/other",
+        "name": "cart.clear",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/other",
+        "name": "cart.note",
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cart",
+        "name": "item.add",
+        "args": "Item",
+        "sealed": true,
+        "result": {
+          "ops": []
+        }
+      },
+      {
+        "path": "/cart",
+        "name": "cart.show",
+        "result": {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "remove",
+              "node": {
+                "type": "Button",
+                "id": "remove",
+                "props": {
+                  "label": "remove"
+                },
+                "on": {
+                  "press": {
+                    "do": "sequence",
+                    "actions": [
+                      {
+                        "do": "server",
+                        "event": "cart.remove",
+                        "args": {
+                          "sku": "A",
+                          "qty": 2
+                        },
+                        "seal": true
+                      },
+                      {
+                        "do": "server",
+                        "event": "cart.clear",
+                        "seal": true,
+                        "onError": {
+                          "do": "server",
+                          "event": "cart.recover",
+                          "args": {
+                            "reason": "x"
+                          },
+                          "seal": true
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "requests": [
+      {
+        "description": "documents are sealed with the first key, k2",
+        "method": "GET",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Viewdat-Protocol": "1.0"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/cart",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Button",
+                  "id": "remove",
+                  "props": {
+                    "label": "remove"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.remove",
+                      "sealed": {
+                        "kid": "k2",
+                        "e": "cart.remove",
+                        "a": {
+                          "sku": "A",
+                          "qty": 2
+                        },
+                        "p": "/cart"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "clear",
+                  "props": {
+                    "label": "clear"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.clear",
+                      "sealed": {
+                        "kid": "k2",
+                        "e": "cart.clear",
+                        "a": {},
+                        "p": "/cart"
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "Button",
+                  "id": "note",
+                  "props": {
+                    "label": "note"
+                  },
+                  "on": {
+                    "press": {
+                      "do": "server",
+                      "event": "cart.note",
+                      "args": {
+                        "text": "hi"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "a seal of the first key verifies",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k2.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.vE8GwBCsa66gc0705PW63cKNSvEKACYNX_5STP99GYc"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "a seal made earlier with the old key k1 still verifies",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": []
+          }
+        }
+      },
+      {
+        "description": "a key that was removed (k3) doesn't",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k3.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.wqjyXG1nTyuiz3B3ffJZEF32kmVzE_R7Zw0rmNKcmD8"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      },
+      {
+        "description": "a kid with another key's secret doesn't",
+        "method": "POST",
+        "path": "/cart",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "event": "cart.remove",
+          "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.bo2i4j7IgmdzRbIIkybEP8wKKeryTUyoKdoowb_m5RQ"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_seal"
+            }
+          }
+        }
+      }
+    ]
+  }
+]

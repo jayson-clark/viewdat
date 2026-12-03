@@ -1,0 +1,39 @@
+{
+  "kind": "apply",
+  "description": "a batch adding more nodes than the payload limit is rejected (slots and fallbacks count)",
+  "limits": {
+    "nodes": 2
+  },
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": []
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "a",
+          "fallback": {
+            "type": "Text"
+          }
+        },
+        {
+          "type": "Row",
+          "id": "b"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "error": "limit_exceeded",
+    "limit": "nodes"
+  }
+}

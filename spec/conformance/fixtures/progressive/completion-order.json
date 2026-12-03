@@ -1,0 +1,197 @@
+{
+  "kind": "progressive",
+  "description": "Line 1 lists deferred ids in document order; parts follow in completion order, one replace per line",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "hdr",
+          "props": {
+            "text": "Hi"
+          }
+        },
+        {
+          "defer": "recs",
+          "placeholder": {
+            "type": "Text",
+            "id": "recs",
+            "props": {
+              "text": "Loading recommendations"
+            }
+          },
+          "render": {
+            "node": {
+              "type": "List",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "Shoes"
+                  }
+                }
+              ]
+            }
+          },
+          "order": 2
+        },
+        {
+          "defer": "deals",
+          "placeholder": {
+            "type": "Text",
+            "id": "deals",
+            "props": {
+              "text": "Loading deals"
+            }
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "id": "deals",
+              "props": {
+                "text": "50% off"
+              }
+            }
+          },
+          "order": 1
+        }
+      ]
+    },
+    "state": {
+      "q": ""
+    },
+    "meta": {
+      "title": "Home"
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "root",
+            "children": [
+              {
+                "type": "Text",
+                "id": "hdr",
+                "props": {
+                  "text": "Hi"
+                }
+              },
+              {
+                "type": "Text",
+                "id": "recs",
+                "props": {
+                  "text": "Loading recommendations"
+                }
+              },
+              {
+                "type": "Text",
+                "id": "deals",
+                "props": {
+                  "text": "Loading deals"
+                }
+              }
+            ]
+          },
+          "state": {
+            "q": ""
+          },
+          "meta": {
+            "title": "Home"
+          },
+          "deferred": [
+            "recs",
+            "deals"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "deals",
+              "node": {
+                "type": "Text",
+                "id": "deals",
+                "props": {
+                  "text": "50% off"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "recs",
+              "node": {
+                "type": "List",
+                "id": "recs",
+                "children": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Shoes"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "hdr",
+              "props": {
+                "text": "Hi"
+              }
+            },
+            {
+              "type": "List",
+              "id": "recs",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "Shoes"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "Text",
+              "id": "deals",
+              "props": {
+                "text": "50% off"
+              }
+            }
+          ]
+        },
+        "state": {
+          "q": ""
+        },
+        "meta": {
+          "title": "Home"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "kind": "apply",
+  "description": "ifExists covers only the op's own id; a missing move parent still rejects the batch",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/board",
+    "root": { "type": "Column", "id": "todo", "children": [{ "type": "Task", "id": "t1" }] }
+  },
+  "ops": [{ "op": "move", "id": "t1", "parent": "done", "ifExists": true }],
+  "expect": { "error": "missing_target" }
+}

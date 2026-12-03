@@ -1,0 +1,109 @@
+{
+  "kind": "catalog-compat",
+  "description": "children, slots, and deprecations can only name components and actions of the catalog",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      "List": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "children": {
+          "types": [
+            "Item"
+          ]
+        },
+        "slots": {
+          "header": {
+            "since": 1,
+            "types": []
+          }
+        }
+      },
+      "Old": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    },
+    "actions": {
+      "toast.old": {
+        "since": 1
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "components": {
+      "Item": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      "List": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "children": {
+          "types": [
+            "Item",
+            "Itm"
+          ]
+        },
+        "slots": {
+          "header": {
+            "since": 1,
+            "types": [
+              "Title"
+            ]
+          }
+        }
+      },
+      "Old": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {}
+        },
+        "deprecated": {
+          "since": 4,
+          "use": "New"
+        }
+      }
+    },
+    "actions": {
+      "toast.old": {
+        "since": 1,
+        "deprecated": {
+          "since": 4,
+          "use": "toast.new"
+        }
+      }
+    }
+  },
+  "expect": [
+    "unknown_action:toast.old.toast.new",
+    "unknown_component:List.Itm",
+    "unknown_component:List.header.Title",
+    "unknown_component:Old.New"
+  ]
+}

@@ -1,0 +1,1129 @@
+[
+  {
+    "kind": "http",
+    "description": "Section endpoints are off by default: 404 not_found, whatever the request (sections §6.2)",
+    "catalog": "fx",
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "recs"
+          }
+        },
+        "params": "Limit",
+        "meta": {
+          "label": "Recommended products",
+          "category": "Commerce"
+        }
+      },
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "recs",
+              "params": {
+                "limit": 2
+              },
+              "id": "inner"
+            }
+          ]
+        }
+      },
+      "withFallback": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "boom",
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "fb"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      }
+    },
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "description": "the manifest",
+        "method": "GET",
+        "path": "/_viewdat/sections",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      },
+      {
+        "description": "a preview of a section that exists",
+        "method": "POST",
+        "path": "/_viewdat/sections/recs/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        },
+        "body": {
+          "params": {
+            "limit": 4
+          }
+        }
+      },
+      {
+        "description": "a preview of one that doesn't",
+        "method": "POST",
+        "path": "/_viewdat/sections/nope/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        },
+        "body": {}
+      },
+      {
+        "description": "a method that isn't served is the same 404",
+        "method": "DELETE",
+        "path": "/_viewdat/sections",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Section endpoints: authorize denies with 403 forbidden before revealing anything (sections §6.2)",
+    "catalog": "fx",
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "recs"
+          }
+        },
+        "params": "Limit",
+        "meta": {
+          "label": "Recommended products",
+          "category": "Commerce"
+        }
+      },
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "recs",
+              "params": {
+                "limit": 2
+              },
+              "id": "inner"
+            }
+          ]
+        }
+      },
+      "withFallback": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "boom",
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "fb"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      }
+    },
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      }
+    },
+    "sectionsEndpoint": {
+      "authorize": "deny"
+    },
+    "requests": [
+      {
+        "description": "the manifest",
+        "method": "GET",
+        "path": "/_viewdat/sections",
+        "expect": {
+          "status": 403,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "forbidden"
+            }
+          }
+        }
+      },
+      {
+        "description": "a preview of a section that exists",
+        "method": "POST",
+        "path": "/_viewdat/sections/recs/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 403,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "forbidden"
+            }
+          }
+        },
+        "body": {
+          "params": {
+            "limit": 4
+          }
+        }
+      },
+      {
+        "description": "a preview of one that doesn't exist is 403 too",
+        "method": "POST",
+        "path": "/_viewdat/sections/nope/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 403,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "forbidden"
+            }
+          }
+        },
+        "body": {}
+      },
+      {
+        "description": "a method that isn't served is 405 before authorize is asked",
+        "method": "POST",
+        "path": "/_viewdat/sections",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {},
+        "expect": {
+          "status": 405
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Section endpoints: the manifest, and previews with the request's expansion rules (sections §6)",
+    "catalog": "fx",
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "recs"
+          }
+        },
+        "params": "Limit",
+        "meta": {
+          "label": "Recommended products",
+          "category": "Commerce"
+        }
+      },
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "recs",
+              "params": {
+                "limit": 2
+              },
+              "id": "inner"
+            }
+          ]
+        }
+      },
+      "withFallback": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "boom",
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "fb"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      },
+      "sealedBtn": {
+        "output": {
+          "type": "Button",
+          "props": {
+            "label": "Remove"
+          },
+          "on": {
+            "press": {
+              "do": "server",
+              "event": "cart.remove",
+              "args": {
+                "sku": {
+                  "$state": "sku"
+                }
+              },
+              "seal": true
+            }
+          }
+        }
+      }
+    },
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      }
+    },
+    "sectionsEndpoint": {
+      "authorize": "allow"
+    },
+    "requests": [
+      {
+        "description": "the manifest lists every section, as compact JSON with sorted keys",
+        "method": "GET",
+        "path": "/_viewdat/sections",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+          },
+          "bodyContains": {
+            "sections": {
+              "recs": {
+                "meta": {
+                  "label": "Recommended products",
+                  "category": "Commerce"
+                },
+                "params": {
+                  "type": "object",
+                  "properties": {
+                    "limit": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 24
+                    }
+                  },
+                  "required": [
+                    "limit"
+                  ]
+                }
+              },
+              "plain": {
+                "params": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "bodySorted": true
+        }
+      },
+      {
+        "description": "a preview returns the section's node",
+        "method": "POST",
+        "path": "/_viewdat/sections/recs/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "recs"
+              }
+            }
+          }
+        },
+        "body": {
+          "params": {
+            "limit": 4
+          }
+        }
+      },
+      {
+        "description": "a section without params needs no params in the body",
+        "method": "POST",
+        "path": "/_viewdat/sections/plain/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "plain"
+              }
+            }
+          }
+        },
+        "body": {}
+      },
+      {
+        "description": "nested references are expanded, and the inner id is kept",
+        "method": "POST",
+        "path": "/_viewdat/sections/outer/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "node": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "inner",
+                  "props": {
+                    "text": "recs"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "body": {}
+      },
+      {
+        "description": "a nested failure with a fallback uses it, as in any document",
+        "method": "POST",
+        "path": "/_viewdat/sections/withFallback/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "node": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "fb"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "body": {}
+      },
+      {
+        "description": "an unknown section",
+        "method": "POST",
+        "path": "/_viewdat/sections/nope/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        },
+        "body": {}
+      },
+      {
+        "description": "params that fail the schema",
+        "method": "POST",
+        "path": "/_viewdat/sections/recs/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_params"
+            }
+          }
+        },
+        "body": {
+          "params": {
+            "limit": "4"
+          }
+        }
+      },
+      {
+        "description": "required params that are missing",
+        "method": "POST",
+        "path": "/_viewdat/sections/recs/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_params"
+            }
+          }
+        },
+        "body": {}
+      },
+      {
+        "description": "a failure of the previewed section has no fallback: 500, with no message in production",
+        "method": "POST",
+        "path": "/_viewdat/sections/boom/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 500,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "render_failed",
+              "message": false
+            }
+          }
+        },
+        "body": {}
+      },
+      {
+        "description": "a preview without Viewdat-Protocol",
+        "method": "POST",
+        "path": "/_viewdat/sections/plain/preview",
+        "headers": {
+          "Viewdat-Protocol": null
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "missing_protocol"
+            }
+          }
+        },
+        "body": {}
+      },
+      {
+        "description": "a preview that isn't JSON",
+        "method": "POST",
+        "path": "/_viewdat/sections/plain/preview",
+        "headers": {
+          "Content-Type": "text/plain",
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 415,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unsupported_media_type"
+            }
+          }
+        },
+        "body": "{}"
+      },
+      {
+        "description": "a body whose params aren't an object",
+        "method": "POST",
+        "path": "/_viewdat/sections/recs/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        },
+        "body": {
+          "params": 3
+        }
+      },
+      {
+        "description": "the manifest is GET only",
+        "method": "POST",
+        "path": "/_viewdat/sections",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "method_not_allowed"
+            }
+          }
+        },
+        "body": {}
+      },
+      {
+        "description": "a preview is POST only",
+        "method": "GET",
+        "path": "/_viewdat/sections/plain/preview",
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "method_not_allowed"
+            }
+          }
+        }
+      },
+      {
+        "description": "a preview never seals: the action keeps its plain args (here they hold a reference)",
+        "method": "POST",
+        "path": "/_viewdat/sections/sealedBtn/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {},
+        "expect": {
+          "status": 200,
+          "body": {
+            "node": {
+              "type": "Button",
+              "props": {
+                "label": "Remove"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "cart.remove",
+                  "args": {
+                    "sku": {
+                      "$state": "sku"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "the envelope is checked before the section: no Viewdat-Protocol on an unknown section",
+        "method": "POST",
+        "path": "/_viewdat/sections/nope/preview",
+        "headers": {
+          "Viewdat-Protocol": null
+        },
+        "body": {},
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "missing_protocol"
+            }
+          }
+        }
+      },
+      {
+        "description": "a content type that isn't JSON, on an unknown section",
+        "method": "POST",
+        "path": "/_viewdat/sections/nope/preview",
+        "headers": {
+          "Content-Type": "text/plain",
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": "{}",
+        "expect": {
+          "status": 415,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unsupported_media_type"
+            }
+          }
+        }
+      },
+      {
+        "description": "a malformed body, on an unknown section",
+        "method": "POST",
+        "path": "/_viewdat/sections/nope/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {
+          "params": 3
+        },
+        "expect": {
+          "status": 400,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      }
+    ],
+    "sealKeys": [
+      {
+        "kid": "k1",
+        "secret": "viewdat-test-secret-0123456789abcdef0123456789"
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Section endpoints: the app's authentication runs before authorize (sections §6.2)",
+    "catalog": "fx",
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "recs"
+          }
+        },
+        "params": "Limit",
+        "meta": {
+          "label": "Recommended products",
+          "category": "Commerce"
+        }
+      },
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "recs",
+              "params": {
+                "limit": 2
+              },
+              "id": "inner"
+            }
+          ]
+        }
+      },
+      "withFallback": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "boom",
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "fb"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      }
+    },
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": true,
+    "sectionsEndpoint": {
+      "authorize": "allow"
+    },
+    "requests": [
+      {
+        "description": "no credentials",
+        "method": "GET",
+        "path": "/_viewdat/sections",
+        "expect": {
+          "status": 401,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unauthorized"
+            }
+          }
+        }
+      },
+      {
+        "description": "with credentials",
+        "method": "GET",
+        "path": "/_viewdat/sections",
+        "headers": {
+          "Authorization": "Bearer admin"
+        },
+        "expect": {
+          "status": 200,
+          "bodyContains": {
+            "sections": {
+              "plain": {
+                "params": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a preview without credentials",
+        "method": "POST",
+        "path": "/_viewdat/sections/plain/preview",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "expect": {
+          "status": 401,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unauthorized"
+            }
+          }
+        },
+        "body": {}
+      },
+      {
+        "description": "the method is checked before authentication: POST to the manifest without credentials",
+        "method": "POST",
+        "path": "/_viewdat/sections",
+        "headers": {
+          "Viewdat-Protocol": "1.0"
+        },
+        "body": {},
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "method_not_allowed"
+            }
+          }
+        }
+      },
+      {
+        "description": "and GET to a preview",
+        "method": "GET",
+        "path": "/_viewdat/sections/plain/preview",
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "method_not_allowed"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Section endpoints: authentication also runs first when authorize denies",
+    "catalog": "fx",
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "recs"
+          }
+        },
+        "params": "Limit",
+        "meta": {
+          "label": "Recommended products",
+          "category": "Commerce"
+        }
+      },
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "recs",
+              "params": {
+                "limit": 2
+              },
+              "id": "inner"
+            }
+          ]
+        }
+      },
+      "withFallback": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "boom",
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "fb"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      }
+    },
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": true,
+    "sectionsEndpoint": {
+      "authorize": "deny"
+    },
+    "requests": [
+      {
+        "description": "no credentials is 401, not 403",
+        "method": "GET",
+        "path": "/_viewdat/sections",
+        "expect": {
+          "status": 401,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unauthorized"
+            }
+          }
+        }
+      },
+      {
+        "description": "with credentials, authorize denies",
+        "method": "GET",
+        "path": "/_viewdat/sections",
+        "headers": {
+          "Authorization": "Bearer admin"
+        },
+        "expect": {
+          "status": 403,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "forbidden"
+            }
+          }
+        }
+      }
+    ]
+  }
+]

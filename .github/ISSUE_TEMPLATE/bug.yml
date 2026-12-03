@@ -1,0 +1,48 @@
+name: Bug report
+description: Something doesn't behave as the spec or docs say.
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Spec / conformance fixtures
+        - Client (@viewdat/client)
+        - React / React DOM / React Native
+        - TypeScript server SDK (@viewdat/server)
+        - Python server SDK
+        - Rust server SDK
+        - CLI (catalog export/check, gen)
+        - Examples
+        - Docs
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Link the spec section or doc that describes the expected behavior if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The document, ops, or request/response involved. A failing conformance fixture is the best reproduction.
+      render: jsonc
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Viewdat package versions, runtime (Node/Python/Rust), platform (web/iOS/Android).
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options: [production, development, not sure]

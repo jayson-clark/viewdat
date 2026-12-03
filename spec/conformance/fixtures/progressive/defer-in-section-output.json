@@ -1,0 +1,170 @@
+{
+  "kind": "progressive",
+  "description": "A defer inside a section's output is streamed; server actions in the deferred node get the section reference's id",
+  "sections": {
+    "recs": {
+      "output": {
+        "type": "Stack",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "Recommended"
+            }
+          },
+          {
+            "defer": "recs-list",
+            "placeholder": {
+              "type": "Text",
+              "props": {
+                "text": "..."
+              }
+            },
+            "render": {
+              "node": {
+                "type": "List",
+                "children": [
+                  {
+                    "type": "Button",
+                    "props": {
+                      "label": "More"
+                    },
+                    "on": {
+                      "press": {
+                        "do": "server",
+                        "event": "recs.more"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "order": 1
+          }
+        ]
+      }
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "section": "recs",
+          "id": "home-recs"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "root",
+            "children": [
+              {
+                "type": "Stack",
+                "id": "home-recs",
+                "children": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Recommended"
+                    }
+                  },
+                  {
+                    "type": "Text",
+                    "id": "recs-list",
+                    "props": {
+                      "text": "..."
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "deferred": [
+            "recs-list"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "recs-list",
+              "node": {
+                "type": "List",
+                "id": "recs-list",
+                "children": [
+                  {
+                    "type": "Button",
+                    "props": {
+                      "label": "More"
+                    },
+                    "on": {
+                      "press": {
+                        "do": "server",
+                        "event": "recs.more",
+                        "sectionId": "home-recs"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Stack",
+              "id": "home-recs",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "Recommended"
+                  }
+                },
+                {
+                  "type": "List",
+                  "id": "recs-list",
+                  "children": [
+                    {
+                      "type": "Button",
+                      "props": {
+                        "label": "More"
+                      },
+                      "on": {
+                        "press": {
+                          "do": "server",
+                          "event": "recs.more",
+                          "sectionId": "home-recs"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

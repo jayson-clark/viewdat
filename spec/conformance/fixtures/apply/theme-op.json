@@ -1,0 +1,509 @@
+[
+  {
+    "kind": "apply",
+    "description": "theme sets the view's theme id",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "theme",
+        "theme": "brand@7"
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "total",
+              "props": {
+                "text": "$10"
+              }
+            }
+          ]
+        },
+        "theme": "brand@7"
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "theme replaces the id the document named",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "theme": "brand@7"
+    },
+    "ops": [
+      {
+        "op": "theme",
+        "theme": "brand@8"
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "total",
+              "props": {
+                "text": "$10"
+              }
+            }
+          ]
+        },
+        "theme": "brand@8"
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "theme with null removes the id: the client's default theme applies again",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "theme": "brand@7"
+    },
+    "ops": [
+      {
+        "op": "theme",
+        "theme": null
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "total",
+              "props": {
+                "text": "$10"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "theme with null on a view without a theme changes nothing",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "theme",
+        "theme": null
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "total",
+              "props": {
+                "text": "$10"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "the last theme op in a batch wins",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "theme",
+        "theme": "a"
+      },
+      {
+        "op": "theme",
+        "theme": "b"
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "total",
+              "props": {
+                "text": "$10"
+              }
+            }
+          ]
+        },
+        "theme": "b"
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "theme leaves the tree, state, and meta alone",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "state": {
+        "n": 1
+      },
+      "meta": {
+        "title": "T"
+      }
+    },
+    "ops": [
+      {
+        "op": "theme",
+        "theme": "x.y-z_1"
+      },
+      {
+        "op": "setState",
+        "values": {
+          "n": 2
+        }
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "total",
+              "props": {
+                "text": "$10"
+              }
+            }
+          ]
+        },
+        "state": {
+          "n": 2
+        },
+        "meta": {
+          "title": "T"
+        },
+        "theme": "x.y-z_1"
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "theme applies in a channel batch",
+    "mode": "channel",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "theme",
+        "theme": "seasonal.2026"
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "total",
+              "props": {
+                "text": "$10"
+              }
+            }
+          ]
+        },
+        "theme": "seasonal.2026"
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "an invalid id is invalid_op",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "theme",
+        "theme": "has space"
+      }
+    ],
+    "expect": {
+      "error": "invalid_op"
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "an id over 128 characters is invalid_op",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "theme": "a"
+    },
+    "ops": [
+      {
+        "op": "theme",
+        "theme": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "expect": {
+      "error": "invalid_op"
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "an id that isn't a string or null is invalid_op",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "theme",
+        "theme": 7
+      }
+    ],
+    "expect": {
+      "error": "invalid_op"
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "a theme op without id is invalid_op",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "theme"
+      }
+    ],
+    "expect": {
+      "error": "invalid_op"
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "a batch with an invalid later op is discarded, theme included",
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "theme": "a"
+    },
+    "ops": [
+      {
+        "op": "theme",
+        "theme": "b"
+      },
+      {
+        "op": "remove",
+        "id": "missing"
+      }
+    ],
+    "expect": {
+      "error": "missing_target"
+    }
+  }
+]

@@ -1,0 +1,49 @@
+{
+  "kind": "serialize",
+  "description": "A Stack, visible (the default, so omitted), with no props. Its children: a Button labelled 'Orders' whose press navigates to '/orders' with presentation 'push' and replace false (both defaults, omitted); a Button labelled 'Pay' whose press sends server event 'pay.submit' with send 'none' and concurrency 'queue' (both defaults, omitted); and a Text with text 'Pro only', visible when state 'plan' equals 'pro', whose fallback is a Text with text ''.",
+  "expect": {
+    "type": "Stack",
+    "children": [
+      {
+        "type": "Button",
+        "props": {
+          "label": "Orders"
+        },
+        "on": {
+          "press": {
+            "do": "navigate",
+            "to": "/orders"
+          }
+        }
+      },
+      {
+        "type": "Button",
+        "props": {
+          "label": "Pay"
+        },
+        "on": {
+          "press": {
+            "do": "server",
+            "event": "pay.submit"
+          }
+        }
+      },
+      {
+        "type": "Text",
+        "props": {
+          "text": "Pro only"
+        },
+        "visible": {
+          "$state": "plan",
+          "eq": "pro"
+        },
+        "fallback": {
+          "type": "Text",
+          "props": {
+            "text": ""
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,397 @@
+[
+  {
+    "kind": "encode",
+    "description": "A replace whose node is too new (without a valid fallback) is dropped; the rest of the batch is sent",
+    "catalog": "fx",
+    "client": 7,
+    "as": "Batch",
+    "input": {
+      "ops": [
+        {
+          "op": "replace",
+          "id": "a",
+          "node": {
+            "type": "Carousel",
+            "id": "a"
+          }
+        },
+        {
+          "op": "replace",
+          "id": "b",
+          "node": {
+            "type": "Carousel",
+            "id": "b",
+            "fallback": {
+              "type": "Text",
+              "props": {
+                "text": "Update the app"
+              }
+            }
+          }
+        },
+        {
+          "op": "remove",
+          "id": "c"
+        }
+      ]
+    },
+    "expect": {
+      "batch": {
+        "ops": [
+          {
+            "op": "replace",
+            "id": "b",
+            "node": {
+              "type": "Carousel",
+              "id": "b",
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "Update the app"
+                }
+              }
+            }
+          },
+          {
+            "op": "remove",
+            "id": "c"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "An insert keeps the nodes that survive, and is dropped when none do",
+    "catalog": "fx",
+    "client": 7,
+    "as": "Batch",
+    "input": {
+      "ops": [
+        {
+          "op": "insert",
+          "parent": "feed",
+          "nodes": [
+            {
+              "type": "Carousel"
+            },
+            {
+              "type": "Text",
+              "props": {
+                "text": "ok"
+              }
+            }
+          ]
+        },
+        {
+          "op": "insert",
+          "parent": "feed",
+          "nodes": [
+            {
+              "type": "Carousel"
+            }
+          ]
+        }
+      ]
+    },
+    "expect": {
+      "batch": {
+        "ops": [
+          {
+            "op": "insert",
+            "parent": "feed",
+            "nodes": [
+              {
+                "type": "Text",
+                "props": {
+                  "text": "ok"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A run op whose action is too new is dropped",
+    "catalog": "fx",
+    "client": 7,
+    "as": "Batch",
+    "input": {
+      "ops": [
+        {
+          "op": "run",
+          "action": {
+            "do": "haptics.impact",
+            "style": "light"
+          }
+        },
+        {
+          "op": "run",
+          "action": {
+            "do": "toast.show",
+            "text": "Done"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "batch": {
+        "ops": [
+          {
+            "op": "run",
+            "action": {
+              "do": "toast.show",
+              "text": "Done"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A refresh keeps its keys and its spread (`within`)",
+    "catalog": "fx",
+    "client": 7,
+    "as": "Batch",
+    "input": {
+      "ops": [
+        {
+          "op": "run",
+          "action": {
+            "do": "refresh",
+            "keep": [
+              "draft"
+            ],
+            "within": 30000
+          }
+        }
+      ]
+    },
+    "expect": {
+      "batch": {
+        "ops": [
+          {
+            "op": "run",
+            "action": {
+              "do": "refresh",
+              "keep": [
+                "draft"
+              ],
+              "within": 30000
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "An update op's props aren't version-checked (the op names no type); its handlers' actions are, and null removals are kept",
+    "catalog": "fx",
+    "client": 1,
+    "as": "Batch",
+    "input": {
+      "ops": [
+        {
+          "op": "update",
+          "id": "t",
+          "props": {
+            "lines": 2,
+            "tone": "info"
+          },
+          "on": {
+            "press": {
+              "do": "haptics.impact",
+              "style": "light"
+            },
+            "longPress": null,
+            "change": {
+              "do": "server",
+              "event": "x"
+            }
+          }
+        }
+      ]
+    },
+    "expect": {
+      "batch": {
+        "ops": [
+          {
+            "op": "update",
+            "id": "t",
+            "props": {
+              "lines": 2,
+              "tone": "info"
+            },
+            "on": {
+              "longPress": null,
+              "change": {
+                "do": "server",
+                "event": "x"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A too-new or unknown transition name becomes true (the platform default); known names and true are kept",
+    "catalog": "fx",
+    "client": 6,
+    "as": "Batch",
+    "input": {
+      "ops": [
+        {
+          "op": "remove",
+          "id": "a",
+          "animate": "scale"
+        },
+        {
+          "op": "remove",
+          "id": "b",
+          "animate": "spin"
+        },
+        {
+          "op": "remove",
+          "id": "c",
+          "animate": "fade"
+        },
+        {
+          "op": "move",
+          "id": "d",
+          "parent": "p",
+          "animate": true
+        }
+      ]
+    },
+    "expect": {
+      "batch": {
+        "ops": [
+          {
+            "op": "remove",
+            "id": "a",
+            "animate": true
+          },
+          {
+            "op": "remove",
+            "id": "b",
+            "animate": true
+          },
+          {
+            "op": "remove",
+            "id": "c",
+            "animate": "fade"
+          },
+          {
+            "op": "move",
+            "id": "d",
+            "parent": "p",
+            "animate": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Nodes in an event's ops are checked like a document's: too-new props, handlers, and slots are stripped",
+    "catalog": "fx",
+    "client": 2,
+    "as": "Batch",
+    "input": {
+      "ops": [
+        {
+          "op": "replace",
+          "id": "l",
+          "node": {
+            "type": "List",
+            "id": "l",
+            "children": [
+              {
+                "type": "Text",
+                "props": {
+                  "text": "a",
+                  "lines": 3
+                }
+              }
+            ],
+            "slots": {
+              "footer": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "f"
+                  }
+                }
+              ]
+            },
+            "on": {
+              "endReached": {
+                "do": "server",
+                "event": "more"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "expect": {
+      "batch": {
+        "ops": [
+          {
+            "op": "replace",
+            "id": "l",
+            "node": {
+              "type": "List",
+              "id": "l",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "a"
+                  }
+                }
+              ],
+              "on": {
+                "endReached": {
+                  "do": "server",
+                  "event": "more"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Development: a too-new node in an event's ops is a 500 catalog_incompatible",
+    "catalog": "fx",
+    "client": 7,
+    "mode": "development",
+    "as": "Batch",
+    "input": {
+      "ops": [
+        {
+          "op": "replace",
+          "id": "a",
+          "node": {
+            "type": "Carousel",
+            "id": "a"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "status": 500,
+      "error": "catalog_incompatible"
+    }
+  }
+]

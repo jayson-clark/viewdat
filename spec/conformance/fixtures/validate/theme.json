@@ -1,0 +1,440 @@
+[
+  {
+    "kind": "validate",
+    "description": "a document may name a theme",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "x"
+        }
+      },
+      "theme": "brand@7"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a theme id is 128 characters at most",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "x"
+        }
+      },
+      "theme": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a theme id may not be empty",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "x"
+        }
+      },
+      "theme": ""
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a theme id is at most 128 characters",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "x"
+        }
+      },
+      "theme": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a theme id has no spaces",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "x"
+        }
+      },
+      "theme": "brand 7"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a theme id has no slash",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "x"
+        }
+      },
+      "theme": "a/b"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a theme id is a string",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "x"
+        }
+      },
+      "theme": 7
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a document's theme can't be null",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "x"
+        }
+      },
+      "theme": null
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "the theme op sets an id",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "theme",
+      "theme": "brand@7"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "the theme op with null goes back to the default",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "theme",
+      "theme": null
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "the theme op needs an id",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "theme"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "the theme op's id follows the id form",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "theme",
+      "theme": "has space"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "the theme op's id is a string or null",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "theme",
+      "theme": 3
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "the theme op has no other members",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "theme",
+      "theme": "a",
+      "animate": true
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a batch may hold a theme op",
+    "schema": "protocol",
+    "def": "Batch",
+    "input": {
+      "ops": [
+        {
+          "op": "theme",
+          "theme": "brand@8"
+        },
+        {
+          "op": "meta",
+          "values": {
+            "title": "x"
+          }
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "theme can't be optimistic",
+    "schema": "protocol",
+    "def": "OptimisticOp",
+    "input": {
+      "op": "theme",
+      "theme": "a"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a theme resource with tokens, dark, and fonts",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {
+      "tokens": {
+        "tone": {
+          "primary": "#1D4ED8"
+        },
+        "radius": {
+          "md": 12
+        }
+      },
+      "dark": {
+        "tone": {
+          "primary": "#93C5FD"
+        }
+      },
+      "fonts": {
+        "display": {
+          "family": "Fraunces",
+          "files": {
+            "400": "https://cdn.example.com/f-400.woff2",
+            "700italic": "https://cdn.example.com/f-700i.woff2"
+          }
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "an empty theme is valid",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {},
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "token values are any JSON",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {
+      "tokens": {
+        "space": {
+          "sm": [
+            4,
+            8
+          ],
+          "md": {
+            "x": 1
+          },
+          "lg": null
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a font file must be https",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {
+      "fonts": {
+        "a": {
+          "family": "A",
+          "files": {
+            "400": "http://cdn.example.com/a.woff2"
+          }
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a font file must be absolute",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {
+      "fonts": {
+        "a": {
+          "family": "A",
+          "files": {
+            "400": "/fonts/a.woff2"
+          }
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a font file key is a weight",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {
+      "fonts": {
+        "a": {
+          "family": "A",
+          "files": {
+            "450": "https://cdn.example.com/a.woff2"
+          }
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a font file key may not be a name",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {
+      "fonts": {
+        "a": {
+          "family": "A",
+          "files": {
+            "bold": "https://cdn.example.com/a.woff2"
+          }
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a font needs a file",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {
+      "fonts": {
+        "a": {
+          "family": "A",
+          "files": {}
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a font needs a family",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {
+      "fonts": {
+        "a": {
+          "files": {
+            "400": "https://cdn.example.com/a.woff2"
+          }
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a theme has no other members",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {
+      "tokens": {},
+      "extra": 1
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a token group is a name",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {
+      "tokens": {
+        "1x": {
+          "a": 1
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a token group may not be empty",
+    "schema": "protocol",
+    "def": "Theme",
+    "input": {
+      "tokens": {
+        "tone": {}
+      }
+    },
+    "valid": false
+  }
+]

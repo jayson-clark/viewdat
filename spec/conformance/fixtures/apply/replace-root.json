@@ -1,0 +1,56 @@
+{
+  "kind": "apply",
+  "description": "replace may target the root; the replacement inherits the root id",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "replace",
+      "id": "root",
+      "node": {
+        "type": "Column",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "new"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Column",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "new"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

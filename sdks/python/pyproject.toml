@@ -1,0 +1,101 @@
+[project]
+name = "viewdat"
+version = "0.1.0-rc.1"
+description = "Viewdat server SDK for Python: server-driven UI documents, ops, sections, progressive documents, live channels, and an ASGI adapter."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Viewdat contributors" }]
+keywords = ["server-driven-ui", "sdui", "viewdat", "asgi", "fastapi", "ui"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Framework :: AsyncIO",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+    "Topic :: Software Development :: User Interfaces",
+    "Typing :: Typed",
+]
+# Floors are the oldest versions with the APIs the SDK uses, not the newest releases: a library
+# shouldn't force upgrades on the apps that install it. CI tests the newest (uv.lock).
+dependencies = [
+    "pydantic>=2.7",
+    "orjson>=3.10",
+    "xxhash>=3.4",
+]
+
+[project.urls]
+Homepage = "https://jayson-clark.github.io/viewdat/"
+Documentation = "https://jayson-clark.github.io/viewdat/guide/server#python"
+Repository = "https://github.com/jayson-clark/viewdat"
+Issues = "https://github.com/jayson-clark/viewdat/issues"
+Source = "https://github.com/jayson-clark/viewdat/tree/main/sdks/python"
+
+[project.optional-dependencies]
+# The ASGI adapter has no dependencies; these extras pull in the frameworks it mounts into.
+fastapi = ["fastapi>=0.110"]
+starlette = ["starlette>=0.37"]
+# Brotli responses (gzip is always available).
+brotli = ["brotli>=1.1"]
+# Full JSON Schema validation of props and app-action params in development and tests.
+validate = ["jsonschema>=4.18"]
+redis = [
+    "redis>=8.2",
+]
+# app.serve(): uvicorn, with graceful stream shutdown.
+serve = ["uvicorn>=0.30"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "httpx>=0.29",
+    "starlette>=1.10",
+    "fastapi>=0.165",
+    "brotli>=1.2",
+    "jsonschema>=4.26",
+    "pyright>=1.1.414",
+    "ruff>=0.17",
+    "uvicorn>=0.55",
+    "redis>=8.2",
+]
+
+[build-system]
+requires = ["hatchling>=1.33"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/viewdat"]
+
+# The sdist is the library: the tests read ../../spec and the generator lives in the monorepo.
+[tool.hatch.build.targets.sdist]
+include = ["src/viewdat", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The viewdat fixture plugin is opt-in (it isn't registered as a pytest11 entry point).
+addopts = "-p no:cacheprovider -p viewdat.pytest_plugin"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"

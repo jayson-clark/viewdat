@@ -1,0 +1,140 @@
+{
+  "kind": "progressive",
+  "description": "A part that never finishes times out (runners use a short defer timeout) and is replaced by its fallback; it completes after the others",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "slow",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "timeout": true
+          },
+          "fallback": {
+            "type": "Text",
+            "props": {
+              "text": "Taking too long"
+            }
+          }
+        },
+        {
+          "defer": "fast",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "Fast"
+              }
+            }
+          },
+          "order": 1
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "root",
+            "children": [
+              {
+                "type": "Text",
+                "id": "slow",
+                "props": {
+                  "text": "..."
+                }
+              },
+              {
+                "type": "Text",
+                "id": "fast",
+                "props": {
+                  "text": "..."
+                }
+              }
+            ]
+          },
+          "deferred": [
+            "slow",
+            "fast"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "fast",
+              "node": {
+                "type": "Text",
+                "id": "fast",
+                "props": {
+                  "text": "Fast"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "slow",
+              "node": {
+                "type": "Text",
+                "id": "slow",
+                "props": {
+                  "text": "Taking too long"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "slow",
+              "props": {
+                "text": "Taking too long"
+              }
+            },
+            {
+              "type": "Text",
+              "id": "fast",
+              "props": {
+                "text": "Fast"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

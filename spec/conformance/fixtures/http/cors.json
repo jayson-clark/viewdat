@@ -1,0 +1,686 @@
+[
+  {
+    "kind": "http",
+    "description": "CORS helper: exact origins, preflight, exposed headers, Vary: Origin (HTTP §9)",
+    "catalog": "fx",
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        },
+        "varies": [
+          "locale"
+        ]
+      }
+    },
+    "events": [
+      {
+        "path": "/",
+        "name": "cart.add",
+        "result": {
+          "ops": []
+        }
+      }
+    ],
+    "cors": {
+      "origins": [
+        "https://app.example.com",
+        "http://localhost:5173"
+      ],
+      "headers": [
+        "X-Tenant"
+      ]
+    },
+    "requests": [
+      {
+        "description": "a preflight from a listed origin is answered with 204 and the fixed header list, whatever the browser asks for",
+        "method": "OPTIONS",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com",
+          "Access-Control-Request-Method": "POST",
+          "Access-Control-Request-Headers": "content-type, viewdat-protocol, x-evil"
+        },
+        "expect": {
+          "status": 204,
+          "headers": {
+            "Access-Control-Allow-Origin": "https://app.example.com",
+            "Access-Control-Allow-Methods": "GET, HEAD, POST",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization, Viewdat-Protocol, Viewdat-Catalog, Viewdat-Platform, Viewdat-App-Version, Viewdat-Locale, Viewdat-Timezone, Viewdat-Idempotency-Key, If-None-Match, Last-Event-ID, X-Tenant",
+            "Access-Control-Max-Age": "600",
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Vary": "Origin"
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "the second listed origin",
+        "method": "OPTIONS",
+        "path": "/",
+        "headers": {
+          "Origin": "http://localhost:5173",
+          "Access-Control-Request-Method": "POST"
+        },
+        "expect": {
+          "status": 204,
+          "headers": {
+            "Access-Control-Allow-Origin": "http://localhost:5173",
+            "Access-Control-Max-Age": "600"
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "a preflight is answered before routing: any path",
+        "method": "OPTIONS",
+        "path": "/nowhere",
+        "headers": {
+          "Origin": "https://app.example.com",
+          "Access-Control-Request-Method": "POST"
+        },
+        "expect": {
+          "status": 204,
+          "headers": {
+            "Access-Control-Allow-Origin": "https://app.example.com",
+            "Access-Control-Allow-Methods": "GET, HEAD, POST"
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "a view load from a listed origin gets the origin, the exposed headers, and Vary: Origin",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": "https://app.example.com",
+            "Access-Control-Expose-Headers": "ETag, Viewdat-Protocol, Retry-After",
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Max-Age": null,
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Origin"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "an event from a listed origin",
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Origin": "http://localhost:5173"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": "http://localhost:5173",
+            "Access-Control-Expose-Headers": "ETag, Viewdat-Protocol, Retry-After"
+          },
+          "body": {
+            "ops": []
+          }
+        },
+        "body": {
+          "event": "cart.add"
+        }
+      },
+      {
+        "description": "an error response carries the CORS headers too, so the client can read it",
+        "method": "GET",
+        "path": "/nowhere",
+        "headers": {
+          "Origin": "https://app.example.com"
+        },
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Access-Control-Allow-Origin": "https://app.example.com",
+            "Access-Control-Expose-Headers": "ETag, Viewdat-Protocol, Retry-After"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      },
+      {
+        "description": "an origin that isn't listed gets no CORS headers, and the request is still served",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Origin": "https://evil.example.com"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Allow-Headers": null,
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Access-Control-Max-Age": null,
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Origin"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a lookalike with a longer host is not listed",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com.evil.test"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Allow-Headers": null,
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Access-Control-Max-Age": null
+          }
+        }
+      },
+      {
+        "description": "a different scheme is not listed",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Origin": "http://app.example.com"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Allow-Headers": null,
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Access-Control-Max-Age": null
+          }
+        }
+      },
+      {
+        "description": "a different port is not listed",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com:8443"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Allow-Headers": null,
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Access-Control-Max-Age": null
+          }
+        }
+      },
+      {
+        "description": "the opaque origin is not listed",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Origin": "null"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Allow-Headers": null,
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Access-Control-Max-Age": null
+          }
+        }
+      },
+      {
+        "description": "a request without Origin gets no CORS headers, but still Vary: Origin",
+        "method": "GET",
+        "path": "/",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Allow-Headers": null,
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Access-Control-Max-Age": null,
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Origin"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a preflight from an origin that isn't listed is not answered: the app's normal answer, without CORS headers",
+        "method": "OPTIONS",
+        "path": "/",
+        "headers": {
+          "Origin": "https://evil.example.com",
+          "Access-Control-Request-Method": "POST"
+        },
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Access-Control-Allow-Origin": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Allow-Headers": null,
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Access-Control-Max-Age": null,
+            "Allow": "GET, HEAD, POST",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "method_not_allowed"
+            }
+          }
+        }
+      },
+      {
+        "description": "an OPTIONS from a listed origin that isn't a preflight (no Access-Control-Request-Method) is the app's 405, with the origin header of any response",
+        "method": "OPTIONS",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com"
+        },
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Allow": "GET, HEAD, POST",
+            "Access-Control-Allow-Origin": "https://app.example.com",
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Max-Age": null
+          },
+          "body": {
+            "error": {
+              "code": "method_not_allowed"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "CORS helper: preflights and authentication (HTTP §9)",
+    "catalog": "fx",
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        },
+        "varies": [
+          "locale"
+        ]
+      }
+    },
+    "events": [
+      {
+        "path": "/",
+        "name": "cart.add",
+        "result": {
+          "ops": []
+        }
+      }
+    ],
+    "auth": true,
+    "cors": {
+      "origins": [
+        "https://app.example.com"
+      ]
+    },
+    "requests": [
+      {
+        "description": "a preflight carries no credentials and is answered before authentication",
+        "method": "OPTIONS",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com",
+          "Access-Control-Request-Method": "POST"
+        },
+        "expect": {
+          "status": 204,
+          "headers": {
+            "Access-Control-Allow-Origin": "https://app.example.com",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization, Viewdat-Protocol, Viewdat-Catalog, Viewdat-Platform, Viewdat-App-Version, Viewdat-Locale, Viewdat-Timezone, Viewdat-Idempotency-Key, If-None-Match, Last-Event-ID"
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "an unauthenticated request from a listed origin is 401, with the CORS headers",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com"
+        },
+        "expect": {
+          "status": 401,
+          "headers": {
+            "Access-Control-Allow-Origin": "https://app.example.com",
+            "Access-Control-Expose-Headers": "ETag, Viewdat-Protocol, Retry-After"
+          },
+          "body": {
+            "error": {
+              "code": "unauthorized"
+            }
+          }
+        }
+      },
+      {
+        "description": "an authenticated one is served",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com",
+          "Authorization": "Bearer u1"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": "https://app.example.com"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "CORS helper: Allow-Credentials only when configured, and never with a wildcard origin (HTTP §9)",
+    "catalog": "fx",
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        },
+        "varies": [
+          "locale"
+        ]
+      }
+    },
+    "events": [
+      {
+        "path": "/",
+        "name": "cart.add",
+        "result": {
+          "ops": []
+        }
+      }
+    ],
+    "cors": {
+      "origins": [
+        "https://app.example.com"
+      ],
+      "credentials": true
+    },
+    "requests": [
+      {
+        "description": "a preflight says credentials are allowed, for the exact origin",
+        "method": "OPTIONS",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com",
+          "Access-Control-Request-Method": "POST"
+        },
+        "expect": {
+          "status": 204,
+          "headers": {
+            "Access-Control-Allow-Origin": "https://app.example.com",
+            "Access-Control-Allow-Credentials": "true",
+            "Access-Control-Allow-Methods": "GET, HEAD, POST",
+            "Access-Control-Max-Age": "600"
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "a response to a listed origin carries Allow-Credentials",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com",
+          "Cookie": "sid=1"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": "https://app.example.com",
+            "Access-Control-Allow-Credentials": "true",
+            "Access-Control-Expose-Headers": "ETag, Viewdat-Protocol, Retry-After"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "an origin that isn't listed gets neither the origin nor credentials",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Origin": "https://evil.example.com",
+          "Cookie": "sid=1"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Allow-Headers": null,
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Access-Control-Max-Age": null
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a preflight from an origin that isn't listed gets no credentials header",
+        "method": "OPTIONS",
+        "path": "/",
+        "headers": {
+          "Origin": "https://evil.example.com",
+          "Access-Control-Request-Method": "POST"
+        },
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Access-Control-Allow-Origin": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Allow-Headers": null,
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Access-Control-Max-Age": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "CORS helper: off by default, an app without it adds no CORS headers (HTTP §9)",
+    "catalog": "fx",
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        },
+        "varies": [
+          "locale"
+        ]
+      }
+    },
+    "events": [
+      {
+        "path": "/",
+        "name": "cart.add",
+        "result": {
+          "ops": []
+        }
+      }
+    ],
+    "requests": [
+      {
+        "description": "a cross-origin GET gets no CORS headers and no Vary: Origin",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Allow-Headers": null,
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Access-Control-Max-Age": null,
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a preflight is the app's 405",
+        "method": "OPTIONS",
+        "path": "/",
+        "headers": {
+          "Origin": "https://app.example.com",
+          "Access-Control-Request-Method": "POST"
+        },
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Access-Control-Allow-Origin": null,
+            "Access-Control-Allow-Methods": null,
+            "Access-Control-Allow-Headers": null,
+            "Access-Control-Allow-Credentials": null,
+            "Access-Control-Expose-Headers": null,
+            "Access-Control-Max-Age": null,
+            "Allow": "GET, HEAD, POST"
+          },
+          "body": {
+            "error": {
+              "code": "method_not_allowed"
+            }
+          }
+        }
+      }
+    ]
+  }
+]

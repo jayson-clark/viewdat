@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "dist", "inlineSources": true, "lib": ["ES2022", "DOM"] },
+  "references": [{ "path": "../protocol" }, { "path": "../catalog" }],
+  "include": ["src"]
+}

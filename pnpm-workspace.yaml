@@ -1,0 +1,9 @@
+packages:
+  - "packages/*"
+  - "sdks/typescript"
+  - "examples/*"
+  - "docs"
+allowBuilds:
+  esbuild: false
+  cbor-extract: false
+  msgpackr-extract: false

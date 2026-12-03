@@ -1,0 +1,50 @@
+{
+  "kind": "dispatch",
+  "description": "a failed step skips the rest of the sequence; a network error is a failure",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "sequence",
+        "actions": [
+          {
+            "do": "server",
+            "event": "e.save"
+          },
+          {
+            "do": "toast.show",
+            "text": "after"
+          }
+        ]
+      }
+    },
+    {
+      "respond": 0,
+      "networkError": true
+    }
+  ],
+  "expect": {
+    "log": []
+  }
+}

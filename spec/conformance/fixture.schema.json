@@ -1,0 +1,948 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://viewdat.dev/schema/conformance/1.0.json",
+  "title": "Viewdat conformance fixture",
+  "description": "A fixture file holds one fixture or an array of fixtures. Embedded protocol payloads are validated against protocol.schema.json by `pnpm spec:check`. Prose: README.md.",
+  "anyOf": [
+    { "$ref": "#/$defs/Fixture" },
+    { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Fixture" } }
+  ],
+  "$defs": {
+    "Fixture": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": { "kind": { "enum": ["apply", "refresh", "resolve", "validate", "serialize", "expand", "catalog-compat", "dispatch", "args", "progressive", "stream", "encode", "http", "diff", "breakpoint"] } },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "apply" } } }, "then": { "$ref": "#/$defs/Apply" } },
+        { "if": { "properties": { "kind": { "const": "refresh" } } }, "then": { "$ref": "#/$defs/Refresh" } },
+        { "if": { "properties": { "kind": { "const": "resolve" } } }, "then": { "$ref": "#/$defs/Resolve" } },
+        { "if": { "properties": { "kind": { "const": "validate" } } }, "then": { "$ref": "#/$defs/Validate" } },
+        { "if": { "properties": { "kind": { "const": "serialize" } } }, "then": { "$ref": "#/$defs/Serialize" } },
+        { "if": { "properties": { "kind": { "const": "diff" } } }, "then": { "$ref": "#/$defs/Diff" } },
+        { "if": { "properties": { "kind": { "const": "expand" } } }, "then": { "$ref": "#/$defs/Expand" } },
+        { "if": { "properties": { "kind": { "const": "catalog-compat" } } }, "then": { "$ref": "#/$defs/CatalogCompat" } },
+        { "if": { "properties": { "kind": { "const": "dispatch" } } }, "then": { "$ref": "#/$defs/Dispatch" } },
+        { "if": { "properties": { "kind": { "const": "args" } } }, "then": { "$ref": "#/$defs/Args" } },
+        { "if": { "properties": { "kind": { "const": "progressive" } } }, "then": { "$ref": "#/$defs/Progressive" } },
+        { "if": { "properties": { "kind": { "const": "stream" } } }, "then": { "$ref": "#/$defs/Stream" } },
+        { "if": { "properties": { "kind": { "const": "encode" } } }, "then": { "$ref": "#/$defs/Encode" } },
+        { "if": { "properties": { "kind": { "const": "http" } } }, "then": { "$ref": "#/$defs/Http" } },
+        { "if": { "properties": { "kind": { "const": "breakpoint" } } }, "then": { "$ref": "#/$defs/Breakpoint" } }
+      ]
+    },
+    "ErrorCode": {
+      "enum": ["missing_target", "duplicate_id", "invalid_position", "remove_root", "move_into_self", "invalid_op", "unknown_slot", "limit_exceeded"]
+    },
+    "LimitName": { "enum": ["payloadBytes", "nodes", "depth", "ops", "liveTreeNodes"] },
+    "MiniCatalog": {
+      "description": "Just enough catalog for client-core fixtures. `slots`: component type → slot names it accepts (\"children\" included when it accepts children); types not listed accept any slot. `bindable`: component type → bindable prop names. `actions`: app action names the app implements.",
+      "type": "object",
+      "properties": {
+        "slots": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" }, "uniqueItems": true } },
+        "bindable": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" }, "uniqueItems": true } },
+        "actions": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+      },
+      "additionalProperties": false
+    },
+    "Limits": {
+      "type": "object",
+      "properties": {
+        "ops": { "type": "integer", "minimum": 1 },
+        "nodes": { "type": "integer", "minimum": 1 },
+        "depth": { "type": "integer", "minimum": 1 },
+        "largeTreeNodes": { "type": "integer", "minimum": 1 },
+        "liveTreeNodes": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "Apply": {
+      "type": "object",
+      "required": ["kind", "description", "before", "ops", "expect"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "catalog": { "$ref": "#/$defs/MiniCatalog" },
+        "limits": { "$ref": "#/$defs/Limits" },
+        "mode": { "enum": ["request", "channel"], "description": "\"channel\" applies the batch with channel tolerance (streaming §2.4). Default \"request\"." },
+        "before": { "type": "object" },
+        "ops": { "type": "array" },
+        "env": { "$ref": "#/$defs/Env", "description": "The client's environment, for `$env` references in `setState` values. Default: no facts." },
+        "expect": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["document"],
+              "properties": {
+                "document": { "type": "object" },
+                "effects": { "type": "array", "description": "Side-effect ops in execution order. Omitted means not checked." }
+              },
+              "additionalProperties": false
+            },
+            { "type": "object", "required": ["error"], "properties": { "error": { "$ref": "#/$defs/ErrorCode" }, "limit": { "$ref": "#/$defs/LimitName", "description": "For `limit_exceeded`: which limit was hit. Omitted means not checked." } }, "additionalProperties": false }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Args": {
+      "type": "object",
+      "required": ["kind", "shape", "cases"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "shape": { "type": "string", "description": "Name of the shape, defined in prose in README.md." },
+        "cases": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "args", "valid"],
+            "properties": { "name": { "type": "string" }, "args": { "type": "object" }, "valid": { "type": "boolean" } },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "CatalogRef": {
+      "description": "The server's catalog: the name of a file in spec/conformance/catalogs/ (without .json), or an inline catalog.json document.",
+      "oneOf": [
+        { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        { "type": "object", "required": ["catalog", "version"] }
+      ]
+    },
+    "Encode": {
+      "type": "object",
+      "required": ["kind", "description", "catalog", "input", "expect"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "catalog": { "$ref": "#/$defs/CatalogRef" },
+        "client": { "type": "integer", "minimum": 1, "description": "The client's catalog version, sent as `Viewdat-Catalog: <name>@<client>`. Absent: no header, so the client has the server's version." },
+        "mode": { "enum": ["production", "development"], "description": "Default \"production\"." },
+        "as": { "enum": ["Document", "Batch"], "description": "What `input` is. Default \"Document\"." },
+        "input": { "type": "object", "description": "A wire-shaped Document (returned by a view at its `path`) or Batch (returned by an event handler)." },
+        "expect": {
+          "oneOf": [
+            { "type": "object", "required": ["document"], "properties": { "document": { "type": "object" } }, "additionalProperties": false },
+            { "type": "object", "required": ["batch"], "properties": { "batch": { "type": "object" } }, "additionalProperties": false },
+            {
+              "type": "object",
+              "required": ["status", "error"],
+              "properties": { "status": { "type": "integer", "minimum": 400, "maximum": 599 }, "error": { "type": "string" } },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "as": { "const": "Batch" } }, "required": ["as"] }, "then": { "properties": { "expect": { "not": { "required": ["document"] } } } }, "else": { "properties": { "expect": { "not": { "required": ["batch"] } } } } }
+      ],
+      "additionalProperties": false
+    },
+    "Env": {
+      "description": "The client's environment facts that `$env` references read (protocol §4.4). A key that is absent is a fact the client can't determine: it resolves to null.",
+      "type": "object",
+      "properties": {
+        "breakpoint": { "type": "string" },
+        "orientation": { "enum": ["portrait", "landscape"] },
+        "colorScheme": { "enum": ["light", "dark"] },
+        "reducedMotion": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "ThemeStubs": {
+      "description": "Theme id → what the stub resolver does for it: return the theme resource, or throw an unexpected exception whose text is `throw`. An id that is not listed is one the resolver doesn't know (it returns null).",
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z0-9._@-]{1,128}$" },
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "object", "required": ["theme"], "properties": { "theme": { "type": "object" } }, "additionalProperties": false },
+          { "type": "object", "required": ["throw"], "properties": { "throw": { "type": "string" } }, "additionalProperties": false }
+        ]
+      }
+    },
+    "Breakpoint": {
+      "type": "object",
+      "required": ["kind", "description", "widths", "cases"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "widths": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Breakpoint value → its minimum width in px (the app's configuration). The widths are distinct.",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "cases": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["width", "expect"],
+            "properties": { "width": { "type": "number", "minimum": 0 }, "expect": { "type": "string" } },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "StubResult": {
+      "description": "What a stub view render or event handler does: return `document` (views) or `ops` (events), throw an unexpected exception whose text is `throw`, or raise the SDK's error type with `error`.",
+      "oneOf": [
+        { "type": "object", "required": ["document"], "properties": { "document": { "type": "object" } }, "additionalProperties": false },
+        { "type": "object", "required": ["empty"], "properties": { "empty": { "const": true, "description": "Views only: the handler produces no content (protocol §2.1): `null` in TypeScript, `None` in Python, `Document::empty()` in Rust." } }, "additionalProperties": false },
+        { "type": "object", "required": ["ops"], "properties": { "ops": { "type": "array" } }, "additionalProperties": false },
+        { "type": "object", "required": ["throw"], "properties": { "throw": { "type": "string" } }, "additionalProperties": false },
+        {
+          "type": "object",
+          "required": ["error"],
+          "properties": {
+            "error": {
+              "type": "object",
+              "required": ["code", "status"],
+              "properties": {
+                "code": { "type": "string" },
+                "status": { "type": "integer", "minimum": 400, "maximum": 599 },
+                "message": { "type": "string" },
+                "ops": { "type": "array" }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "HttpHeaderExpect": {
+      "description": "null: absent. A string: equal (Vary, Cache-Control, and Allow compared as sets of comma-separated, case-insensitive items). `capture`: present, remembered under that name. `equals`/`differs`: equal to / different from (or absent instead of) a captured value.",
+      "oneOf": [
+        { "type": "null" },
+        { "type": "string" },
+        { "type": "object", "required": ["capture"], "properties": { "capture": { "type": "string" } }, "additionalProperties": false },
+        { "type": "object", "required": ["equals"], "properties": { "equals": { "type": "string" } }, "additionalProperties": false },
+        { "type": "object", "required": ["differs"], "properties": { "differs": { "type": "string" } }, "additionalProperties": false }
+      ]
+    },
+    "Http": {
+      "type": "object",
+      "required": ["kind", "description", "catalog", "requests"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "catalog": { "$ref": "#/$defs/CatalogRef" },
+        "mode": { "enum": ["production", "development"], "description": "Default \"production\"." },
+        "auth": { "enum": [true, "idless"], "description": "The app has an auth hook. `true`: `Authorization: Bearer <id>` yields the user { \"id\": \"<id>\" }, and without it the hook fails with 401 unauthorized. `\"idless\"`: the hook yields the user { \"name\": \"x\" } for every request, a user without an identity (protocol §14: a configuration error, raised only where an identity is needed). Absent: no auth hook (anonymous)." },
+        "maxBodyBytes": { "type": "integer", "minimum": 1, "description": "The app's event body limit. Default: the SDK's (1 MiB)." },
+        "sealKeys": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Sealed args: the app's keys, in order. The first seals, every one opens (protocol §7.3.1). Absent: the app has no keys.",
+          "items": {
+            "type": "object",
+            "required": ["kid", "secret"],
+            "properties": {
+              "kid": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" },
+              "secret": { "type": "string", "minLength": 1 }
+            },
+            "additionalProperties": false
+          }
+        },
+        "basePath": {
+          "type": "string",
+          "pattern": "^/[^?#]*[^/?#]$",
+          "description": "The app is mounted under this path: request paths start with it, and view and event paths, document paths, and the sealed path are relative to it (HTTP §1). Default: mounted at the root."
+        },
+        "cors": {
+          "type": "object",
+          "required": ["origins"],
+          "description": "The app uses the CORS helper with these settings (HTTP §9). Absent: no CORS.",
+          "properties": {
+            "origins": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^(https://(?![^/]*:443$)|http://(?![^/]*:80$))[^/?#\\s]+$" }, "uniqueItems": true },
+            "credentials": { "type": "boolean", "description": "Default false." },
+            "headers": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9-]+$" }, "uniqueItems": true, "description": "Extra request headers allowed after the fixed list (HTTP §9)." }
+          },
+          "additionalProperties": false
+        },
+        "sectionsEndpoint": {
+          "type": "object",
+          "required": ["authorize"],
+          "description": "The section manifest and preview endpoints are enabled (sections §6.2), with an authorize hook that returns true (`allow`) or false (`deny`) for every request. Absent: the endpoints are disabled (the default).",
+          "properties": { "authorize": { "enum": ["allow", "deny"] } },
+          "additionalProperties": false
+        },
+        "sections": { "$ref": "#/$defs/StubSections" },
+        "themes": { "$ref": "#/$defs/ThemeStubs", "description": "The app registers a theme resolver (HTTP §10) that behaves as listed. Absent: no resolver, and the theme endpoint doesn't exist." },
+        "views": {
+          "type": "object",
+          "description": "Path pattern → stub view.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["render"],
+            "properties": {
+              "render": { "$ref": "#/$defs/StubResult" },
+              "varies": { "type": "array", "items": { "enum": ["locale", "timezone", "catalog", "platform", "user"] }, "uniqueItems": true },
+              "cache": { "type": "string", "description": "The view's Cache-Control." },
+              "version": { "type": "string", "description": "The view has a version function returning this value (HTTP §3.1)." },
+              "reads": { "$ref": "#/$defs/Dimensions", "description": "The dimensions the stub render reads from the request context (user via ctx.user, locale via ctx.client.locale, catalog via supports(), and so on). Development mode checks them against `varies` (HTTP §7)." }
+            },
+            "additionalProperties": false
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "result"],
+            "properties": {
+              "path": { "type": "string", "description": "Path pattern. Absent: a global event." },
+              "name": { "type": "string" },
+              "args": { "type": "string", "description": "An args shape of the `args` kind (README) the handler validates against." },
+              "sealed": { "const": true, "description": "The handler is registered as sealed (protocol §7.3.1). Needs `sealKeys`." },
+              "result": { "$ref": "#/$defs/StubResult" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "requests": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/HttpRequest" } }
+      },
+      "additionalProperties": false
+    },
+    "HttpRequest": {
+      "type": "object",
+      "required": ["method", "path", "expect"],
+      "properties": {
+        "description": { "type": "string" },
+        "method": { "enum": ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"] },
+        "path": { "type": "string", "pattern": "^/", "description": "Path and query, relative to the app." },
+        "headers": {
+          "type": "object",
+          "description": "Added to (or, with null, removed from) the default headers. `{{name}}` is replaced with a captured header value.",
+          "additionalProperties": { "type": ["string", "null"] }
+        },
+        "body": { "description": "A string is sent as is; anything else as its JSON." },
+        "expect": {
+          "type": "object",
+          "required": ["status"],
+          "properties": {
+            "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+            "headers": { "type": "object", "additionalProperties": { "$ref": "#/$defs/HttpHeaderExpect" } },
+            "body": {
+              "description": "The decoded body: null for an empty one, else its JSON, compared exactly except in `error` (see README). Absent: not checked.",
+              "type": ["object", "null"]
+            },
+            "bodyContains": {
+              "type": "object",
+              "description": "The decoded body JSON contains this: every object member given is present in the body with a value that contains the given one; arrays and scalars must be equal. Other members are ignored. Used where SDKs legitimately differ (generated JSON Schemas). Not with `body`."
+            },
+            "bodySorted": {
+              "const": true,
+              "description": "The raw (decoded) response body is compact JSON with the keys of every object sorted by UTF-16 code unit: re-serializing its parse that way gives the same text."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Refresh": {
+      "type": "object",
+      "required": ["kind", "description", "trigger", "before", "currentState", "after", "expect"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "catalog": { "$ref": "#/$defs/MiniCatalog" },
+        "trigger": { "enum": ["recovery", "explicit"] },
+        "keep": { "type": "array", "items": { "type": "string" } },
+        "before": { "type": "object" },
+        "currentState": { "type": "object" },
+        "after": { "type": "object" },
+        "expect": { "type": "object", "required": ["state"], "properties": { "state": { "type": "object" } }, "additionalProperties": false }
+      },
+      "additionalProperties": false
+    },
+    "Resolve": {
+      "type": "object",
+      "required": ["kind", "state", "value", "expect"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "state": { "type": "object" },
+        "breakpoints": { "type": "array", "items": { "type": "string" }, "description": "The catalog's breakpoint order, narrowest first (catalog-format §2), for `min` (protocol §4.4). Default: none, so every `min` resolves to null." },
+        "env": { "$ref": "#/$defs/Env", "description": "Default: no facts (every `$env` resolves to null)." },
+        "invalid": { "const": true, "description": "The `value` is not schema-valid on purpose (an unknown `$env` key): clients resolve it as specified without crashing." },
+        "value": true,
+        "expect": true
+      },
+      "additionalProperties": false
+    },
+    "Validate": {
+      "type": "object",
+      "required": ["kind", "schema", "input", "valid"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "schema": { "enum": ["protocol", "catalog"] },
+        "def": { "type": "string", "description": "Validate against this $defs entry instead of the schema root (e.g. \"Op\", \"Action\", \"Node\")." },
+        "input": true,
+        "valid": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "Diff": {
+      "type": "object",
+      "required": ["kind", "description", "before", "after"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "before": { "type": "object" },
+        "after": { "type": "object" },
+        "afterCanonical": { "type": "object", "description": "The canonical form of `after`, given when `after` is a source tree with spelled-out defaults (diff compares canonical encodings)." },
+        "expect": { "type": "array", "items": { "type": "object" } },
+        "error": { "const": true }
+      },
+      "oneOf": [{ "required": ["expect"] }, { "required": ["error"] }],
+      "additionalProperties": false
+    },
+    "Serialize": {
+      "type": "object",
+      "required": ["kind", "description", "expect"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "as": { "enum": ["Node", "Document", "Op", "Batch", "Action"], "description": "What `expect` is. Default \"Node\"." },
+        "expect": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "Expand": {
+      "type": "object",
+      "required": ["kind", "description", "sections", "source", "expect"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "mode": { "enum": ["production", "development"], "description": "Default \"production\"." },
+        "sections": { "$ref": "#/$defs/StubSections" },
+        "source": { "type": "object" },
+        "expect": {
+          "oneOf": [
+            { "type": "object", "required": ["document"], "properties": { "document": { "type": "object" } }, "additionalProperties": false },
+            { "type": "object", "required": ["error"], "properties": { "error": { "type": "string" } }, "additionalProperties": false }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "CatalogCompat": {
+      "type": "object",
+      "required": ["kind", "old", "new", "expect"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "old": { "type": "object" },
+        "new": { "type": "object" },
+        "expect": { "type": "array", "items": { "type": "string", "pattern": "^[a-z_]+(:.+)?$" } }
+      },
+      "additionalProperties": false
+    },
+    "Dispatch": {
+      "type": "object",
+      "required": ["kind", "description", "document", "steps"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "catalog": { "$ref": "#/$defs/MiniCatalog" },
+        "env": { "$ref": "#/$defs/Env", "description": "The client's environment, for `$env` references. Default: no facts." },
+        "document": { "type": "object" },
+        "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/DispatchStep" } },
+        "expect": { "$ref": "#/$defs/DispatchCheck" }
+      },
+      "additionalProperties": false
+    },
+    "DispatchStep": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["dispatch"],
+          "properties": { "dispatch": { "type": "object" }, "node": { "type": "string", "description": "Id of the node whose event dispatched the action (for `once`)." } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["respond", "ops"],
+          "properties": { "respond": { "type": "integer", "minimum": 0 }, "ops": { "type": "array" } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["respond", "status"],
+          "properties": { "respond": { "type": "integer", "minimum": 0 }, "status": { "type": "integer", "minimum": 300, "maximum": 599 }, "body": { "type": "object" } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["respond", "networkError"],
+          "properties": { "respond": { "type": "integer", "minimum": 0 }, "networkError": { "const": true } },
+          "additionalProperties": false
+        },
+        { "type": "object", "required": ["advance"], "properties": { "advance": { "type": "integer", "minimum": 0 } }, "additionalProperties": false },
+        { "type": "object", "required": ["online"], "properties": { "online": { "type": "boolean" } }, "additionalProperties": false },
+        { "type": "object", "required": ["channel"], "properties": { "channel": { "type": "array", "description": "A channel batch to apply (streaming §2.4)." } }, "additionalProperties": false },
+        { "type": "object", "required": ["check"], "properties": { "check": { "$ref": "#/$defs/DispatchCheck" } }, "additionalProperties": false }
+      ]
+    },
+    "DispatchCheck": {
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "array",
+          "description": "Every event request sent so far, in send order: the POST body ({ event, args?, state?, sectionId? }).",
+          "items": { "type": "object" }
+        },
+        "cancelled": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "Indices (into requests) cancelled so far." },
+        "state": { "type": "object", "description": "The full state map." },
+        "root": { "type": "object", "description": "The full tree." },
+        "log": {
+          "type": "array",
+          "description": "Everything handed to the host so far, in order: resolved app actions and navigate/back/openUrl/refresh actions (`do` form, `once` stripped). A recovery refresh is logged as { \"do\": \"refresh\", \"recovery\": true }.",
+          "items": { "type": "object" }
+        },
+        "diagnostics": { "type": "array", "items": { "type": "string" }, "description": "Diagnostic codes reported so far, in order." }
+      },
+      "additionalProperties": false
+    },
+    "Dimensions": {
+      "type": "array",
+      "items": { "enum": ["locale", "timezone", "catalog", "platform", "user"] },
+      "uniqueItems": true
+    },
+    "StubSections": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "output"
+            ],
+            "properties": {
+              "output": {
+                "type": "object"
+              },
+              "varies": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "locale",
+                    "timezone",
+                    "catalog",
+                    "platform",
+                    "user"
+                  ]
+                },
+                "uniqueItems": true,
+                "description": "The section's declared `varies` (default: everything). In stream fixtures, `{user}` and `{locale}` in the output's strings are replaced from the render context."
+              },
+              "reads": { "$ref": "#/$defs/Dimensions", "description": "`http` fixtures: the dimensions the stub render reads from the context (checked against `varies` in development, sections §2)." },
+              "params": { "type": "string", "description": "`http` fixtures: an args shape (README, `args` kind) the section's params validate against, and its manifest `params` schema is generated from. Absent: the section takes no params." },
+              "meta": { "type": "object", "description": "`http` fixtures: the section's registered `meta` (sections §2)." }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "error": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "description": "Section name → stub: `output` (a Node or SectionRef the stub returns) or `error` (the stub throws). Names not listed are unregistered."
+    },
+    "DeferMarker": {
+      "description": "Stands where a node may appear in a `progressive` fixture's source (and in section stub outputs and other markers' render output). The runner turns it into the SDK's defer(id, placeholder, render, { fallback }).",
+      "type": "object",
+      "required": [
+        "defer",
+        "placeholder",
+        "render"
+      ],
+      "properties": {
+        "defer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "The defer id."
+        },
+        "placeholder": {
+          "type": "object",
+          "description": "A Node or SectionRef (it gets the defer id when it has none)."
+        },
+        "render": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "node"
+              ],
+              "properties": {
+                "node": {
+                  "type": "object",
+                  "description": "What the render returns: a Node or SectionRef, which may contain further markers."
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "error"
+              ],
+              "properties": {
+                "error": {
+                  "const": true,
+                  "description": "The render throws."
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "timeout"
+              ],
+              "properties": {
+                "timeout": {
+                  "const": true,
+                  "description": "The render never finishes; the runner's short defer timeout fails it, after every ordered part."
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "fallback": {
+          "type": "object",
+          "description": "The defer's fallback Node."
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Completion rank among the streamed parts: the runner lets the part with the lowest order finish first, and the next only once the previous line (if any) was written. Ignored for timeout parts and for markers awaited inline."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Progressive": {
+      "type": "object",
+      "required": [
+        "kind",
+        "description",
+        "source",
+        "expect"
+      ],
+      "properties": {
+        "kind": true,
+        "description": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "production",
+            "development"
+          ],
+          "description": "Default \"production\"."
+        },
+        "sections": {
+          "$ref": "#/$defs/StubSections"
+        },
+        "source": {
+          "type": "object",
+          "description": "The Document a view returns; any node position may hold a DeferMarker."
+        },
+        "expect": {
+          "type": "object",
+          "required": [
+            "progressive",
+            "plain"
+          ],
+          "properties": {
+            "progressive": {
+              "description": "The response to a client that accepts NDJSON.",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "lines"
+                  ],
+                  "properties": {
+                    "lines": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "object"
+                      },
+                      "description": "Every NDJSON line: the Document with `deferred`, then one Batch per deferred part in completion order."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "plain"
+                  ],
+                  "properties": {
+                    "plain": {
+                      "const": true,
+                      "description": "Answered with a plain JSON document instead (nothing deferred)."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "plain": {
+              "description": "The response to a client that accepts only plain JSON.",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "document"
+                  ],
+                  "properties": {
+                    "document": {
+                      "type": "object"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Stream": {
+      "type": "object",
+      "required": [
+        "kind",
+        "description",
+        "authorized",
+        "expect"
+      ],
+      "properties": {
+        "kind": true,
+        "description": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "production",
+            "development"
+          ],
+          "description": "Default \"production\". Channel expansion follows production rules either way (streaming §2.2.2)."
+        },
+        "retain": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The replay buffer keeps the last `retain` batches per channel (no time bound). Default 1000."
+        },
+        "limits": {
+          "type": "object",
+          "description": "Stream limits (streaming §2.8) the runner configures. Absent ones keep their defaults.",
+          "properties": {
+            "maxChannelsPerConnection": { "type": "integer", "minimum": 1 },
+            "maxConnectionsPerUser": { "type": "integer", "minimum": 1 },
+            "maxConnections": { "type": "integer", "minimum": 1 },
+            "maxReplay": { "type": "integer", "minimum": 0 },
+            "maxBufferedBytes": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "anonymous": {
+          "type": "boolean",
+          "description": "The app has no authentication hook, so every connection is anonymous (`user` fields are ignored). Default false."
+        },
+        "authorized": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "description": "Channel names the app's authorization allows (for the connection's user); every other name is forbidden."
+        },
+        "sections": {
+          "$ref": "#/$defs/StubSections"
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StreamPublish"
+          },
+          "description": "Batches published, in order, before connecting. Seqs start at 1 per channel."
+        },
+        "connect": {
+          "type": "object",
+          "properties": {
+            "channels": {
+              "type": "string",
+              "description": "The raw value of the `channels` query parameter (still percent-encoded). Absent: no parameter."
+            },
+            "lastEventId": {
+              "type": "string",
+              "description": "The raw `Last-Event-ID` header. Absent: no header."
+            },
+            "locale": {
+              "type": "string",
+              "description": "The connection's `Viewdat-Locale`. Absent: no header."
+            }
+          },
+          "additionalProperties": false
+        },
+        "expect": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "The channel messages after the hello, exactly and in order."
+        },
+        "others": {
+          "type": "array",
+          "description": "More connections, opened in order after the main one, each with its own initial messages.",
+          "items": {
+            "type": "object",
+            "required": [
+              "expect"
+            ],
+            "properties": {
+              "user": {
+                "type": "string",
+                "description": "The connection's user. Default \"u1\"."
+              },
+              "locale": {
+                "type": "string"
+              },
+              "channels": {
+                "type": "string"
+              },
+              "lastEventId": {
+                "type": "string"
+              },
+              "expect": {
+                "oneOf": [
+                  { "type": "array", "items": { "type": "object" }, "description": "The connection's initial messages after the hello." },
+                  {
+                    "type": "object",
+                    "description": "The connection is refused (streaming §2.8): its status, the error code, and the Retry-After header's value (absent: no such header).",
+                    "required": ["status", "error"],
+                    "properties": {
+                      "status": { "enum": [429, 503] },
+                      "error": { "enum": ["too_many_connections", "overloaded"] },
+                      "retryAfter": { "type": "string" }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StreamStep"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "StreamPublish": {
+      "type": "object",
+      "required": [
+        "channel",
+        "ops"
+      ],
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "ops": {
+          "type": "array",
+          "description": "Source ops: nodes may be section references."
+        }
+      },
+      "additionalProperties": false
+    },
+    "StreamStep": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "publish"
+          ],
+          "properties": {
+            "publish": {
+              "$ref": "#/$defs/StreamPublish"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "messages"
+          ],
+          "properties": {
+            "messages": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "description": "Every channel message received since the previous `messages` step (or the initial messages), exactly and in order."
+            },
+            "from": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Check `others[from - 1]` instead of the main connection."
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

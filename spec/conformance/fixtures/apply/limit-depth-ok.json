@@ -1,0 +1,62 @@
+{
+  "kind": "apply",
+  "description": "a payload exactly at the depth limit is accepted",
+  "limits": {
+    "depth": 3
+  },
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": []
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "nodes": [
+        {
+          "type": "A",
+          "children": [
+            {
+              "type": "B",
+              "children": [
+                {
+                  "type": "C"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "List",
+        "id": "l",
+        "children": [
+          {
+            "type": "A",
+            "children": [
+              {
+                "type": "B",
+                "children": [
+                  {
+                    "type": "C"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

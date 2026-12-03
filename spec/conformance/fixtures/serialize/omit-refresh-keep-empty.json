@@ -1,0 +1,8 @@
+{
+  "kind": "serialize",
+  "description": "A refresh action with keep [] (an empty list). keep is omitted.",
+  "as": "Action",
+  "expect": {
+    "do": "refresh"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "kind": "expand",
+  "description": "in production, a failing reference without a fallback is removed (unknown section, render error); siblings keep their order",
+  "sections": {
+    "ok": {
+      "output": {
+        "type": "Text",
+        "props": {
+          "text": "ok"
+        }
+      }
+    },
+    "boom": {
+      "error": "render_failed"
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "section": "missing"
+        },
+        {
+          "section": "ok"
+        },
+        {
+          "section": "boom"
+        },
+        {
+          "type": "Text",
+          "props": {
+            "text": "last"
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "ok"
+            }
+          },
+          {
+            "type": "Text",
+            "props": {
+              "text": "last"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

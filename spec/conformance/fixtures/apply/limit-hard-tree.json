@@ -1,0 +1,41 @@
+{
+  "kind": "apply",
+  "description": "a batch that would grow the live tree past the hard limit is rejected",
+  "limits": {
+    "liveTreeNodes": 3
+  },
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": [
+        {
+          "type": "Row",
+          "id": "a"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "b"
+        },
+        {
+          "type": "Row",
+          "id": "c"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "error": "limit_exceeded",
+    "limit": "liveTreeNodes"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "serialize",
+  "description": "A server action for event 'cart.clear' with args {} (an empty object). args is kept as written.",
+  "as": "Action",
+  "expect": {
+    "do": "server",
+    "event": "cart.clear",
+    "args": {}
+  }
+}

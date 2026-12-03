@@ -1,0 +1,500 @@
+// @vitest-environment jsdom
+// biome-ignore-all lint/correctness/noReactNativeRawText: react-native is mocked here; these elements render to the DOM.
+// The std native registry under a mocked `react-native` (it can't load under Node): host components render
+// DOM elements that carry the props the tests assert on, as data attributes.
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import type { Document, Node as RNode, Value } from "@viewdat/protocol";
+
+const rn = vi.hoisted(() => {
+  type Listener = (...args: unknown[]) => void;
+  const dimensions = new Set<Listener>();
+  return {
+    os: "ios",
+    measured: 832,
+    window: { width: 400, height: 800 },
+    dimensions,
+    setWindow(w: { width: number; height: number }) {
+      this.window = w;
+      for (const l of [...dimensions]) l({ window: w });
+    },
+  };
+});
+
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  const flat = (s: unknown): Record<string, unknown> =>
+    Array.isArray(s) ? Object.assign({}, ...s.map(flat)) : s && typeof s === "object" ? (s as Record<string, unknown>) : {};
+  const host = (tag: string, extra: (p: any) => Record<string, unknown> = () => ({})) =>
+    forwardRef((p: any, ref) => {
+      const style = flat(typeof p.style === "function" ? p.style({ pressed: false }) : p.style);
+      return createElement(
+        tag,
+        {
+          ref: (el: (HTMLElement & { measureInWindow?: unknown }) | null) => {
+            if (el) (el as any).__onLayout = p.onLayout;
+            if (el) el.measureInWindow = (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, 0, 100, 100);
+            if (el) (el as any).measure = (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, 0, rn.measured, 100);
+            if (typeof ref === "function") ref(el);
+            else if (ref) (ref as { current: unknown }).current = el;
+          },
+          "data-style": JSON.stringify(style),
+          "data-role": p.accessibilityRole,
+          "data-label": p.accessibilityLabel,
+          "data-hint": p.accessibilityHint,
+          "data-state": p.accessibilityState && JSON.stringify(p.accessibilityState),
+          "data-hidden": p.accessibilityElementsHidden ? "true" : undefined,
+          onClick: p.onPress,
+          ...extra(p),
+        },
+        p.children,
+      );
+    });
+  return {
+    Platform: {
+      get OS() {
+        return rn.os;
+      },
+      select: (o: Record<string, unknown>) => o[rn.os] ?? o.default,
+    },
+    PixelRatio: { get: () => 2 },
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    Appearance: { getColorScheme: () => "light", addChangeListener: () => ({ remove: () => {} }) },
+    AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove: () => {} }) },
+    Dimensions: {
+      get: () => rn.window,
+      addEventListener: (_t: string, fn: () => void) => {
+        rn.dimensions.add(fn);
+        return { remove: () => rn.dimensions.delete(fn) };
+      },
+    },
+    Linking: { openURL: async () => true },
+    View: host("div", (p) => ({ onLoad: undefined, "data-layout": p.onLayout ? "y" : undefined })),
+    Text: host("span"),
+    Pressable: host("button", (p) => ({ type: "button", disabled: p.disabled, onClick: p.disabled ? undefined : p.onPress })),
+    ScrollView: host("div", (p) => ({ "data-horizontal": String(!!p.horizontal), "data-content": JSON.stringify(flat(p.contentContainerStyle)) })),
+    ActivityIndicator: host("i", () => ({ "data-testid": "spinner" })),
+    Image: host("img", (p) => ({ src: p.source?.uri, "data-resize": p.resizeMode, "data-accessible": String(p.accessible) })),
+    TextInput: forwardRef((p: any, _ref) =>
+      createElement("input", {
+        value: p.value,
+        placeholder: p.placeholder,
+        readOnly: !p.editable,
+        "data-keyboard": p.keyboardType,
+        "data-secure": String(!!p.secureTextEntry),
+        "data-multiline": String(!!p.multiline),
+        "data-label": p.accessibilityLabel,
+        "data-hint": p.accessibilityHint,
+        onChange: (e: any) => p.onChangeText(e.target.value),
+        onKeyDown: (e: any) => e.key === "Enter" && p.onSubmitEditing?.(),
+      }),
+    ),
+    Switch: (p: any) =>
+      createElement("input", {
+        type: "checkbox",
+        role: "switch",
+        checked: p.value,
+        disabled: p.disabled,
+        "aria-label": p.accessibilityLabel,
+        onChange: (e: any) => p.onValueChange(e.target.checked),
+      }),
+  };
+});
+
+const { ViewdatProvider, ViewdatView } = await import("@viewdat/react-native");
+const { stdBreakpoints, stdTheme } = await import("@viewdat/std/client");
+const { createStdRegistry } = await import("@viewdat/std/native");
+
+const icons = { star: ({ size, color }: { size: number; color: string }) => <svg data-testid="star" width={size} fill={color} /> };
+const registry = createStdRegistry({ icons });
+const doc = (root: RNode, state?: Document["state"]): Document => ({ viewdat: "1.0", path: "/p", root, ...(state ? { state } : {}) });
+const diagnostics: unknown[] = [];
+const view = (root: RNode, state?: Document["state"]): ReactNode => (
+  <ViewdatProvider registry={registry} theme={stdTheme} breakpoints={stdBreakpoints} onDiagnostic={(d) => diagnostics.push(d)}>
+    <ViewdatView document={doc(root, state)} />
+  </ViewdatProvider>
+);
+/** Test data as a protocol value. */
+const json = (v: unknown) => v as Value;
+const stackOf = (...children: RNode[]): RNode => ({ type: "Stack", id: "s", props: { gap: "sm" }, children });
+const SEL = "[data-style*='aspectRatio'],[data-style*='gap']";
+const styleOf = (el: Element) => JSON.parse(el.getAttribute("data-style") ?? "{}") as Record<string, unknown>;
+
+afterEach(() => {
+  cleanup();
+  rn.os = "ios";
+  rn.window = { width: 400, height: 800 };
+  expect(diagnostics).toEqual([]);
+});
+
+describe("layout", () => {
+  it("Stack resolves tokens to flex styles", () => {
+    const { container } = render(
+      view({ type: "Stack", id: "s", props: { direction: "row", gap: "md", padding: "lg", justify: "between", background: "raised" }, children: [] }),
+    );
+    const style = styleOf(container.querySelector("[data-style*='gap']")!);
+    expect(style).toMatchObject({ flexDirection: "row", gap: 16, paddingTop: 24, justifyContent: "space-between", backgroundColor: "#f4f4f5" });
+  });
+
+  it("fractions leave room for the gap: the container is measured for them, and follows its layout", () => {
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "r",
+        props: { direction: "row", gap: "md", padding: "md", wrap: true },
+        children: [
+          { type: "Text", id: "a", props: { text: "a", width: { fraction: 0.5 } } },
+          { type: "Text", id: "b", props: { text: "b", width: "fill" } },
+        ],
+      }),
+    );
+    // 832 less the padding is 800: half of it less half the gap.
+    expect(styleOf(screen.getByText("a")).width).toBe("49%");
+    const row = container.querySelector("[data-style*='flexWrap']")!;
+    act(() => (row as any).__onLayout({ nativeEvent: { layout: { width: 432, height: 100 } } }));
+    expect(styleOf(screen.getByText("a")).width).toBe("48%");
+  });
+
+  it("a container without fractions isn't measured", () => {
+    const { container } = render(
+      view({ type: "Stack", id: "r", props: { gap: "md" }, children: [{ type: "Text", id: "b", props: { text: "b", width: "fill" } }] }),
+    );
+    expect((container.querySelector("[data-style*='gap']") as any).__onLayout).toBeUndefined();
+  });
+
+  it("a Stack with a press is pressable; with a label it is an element beside its content, which stays reachable", () => {
+    const card = (props: object): RNode => ({
+      type: "Stack",
+      id: "card",
+      props: { gap: "md", ...props },
+      on: { press: { do: "setState", values: { n: "pressed" } } },
+      children: [{ type: "Text", id: "t", props: { text: { $state: "n" } } }],
+    });
+    const { container, rerender } = render(view(card({}), { n: "no" }));
+    fireEvent.click(container.querySelector("button")!);
+    expect(screen.getByText("pressed")).toBeTruthy();
+    expect(container.querySelector("button")!.getAttribute("data-role")).toBe("button");
+    rerender(view(card({ a11yLabel: "Card" }), { n: "no" }));
+    expect(container.querySelector("button")!.getAttribute("data-role")).toBeNull();
+    expect(container.querySelector("[data-label=Card]")!.getAttribute("data-role")).toBe("button");
+  });
+
+  it("breakpoint maps resolve from the window width, and follow a resize", () => {
+    const gapOf = () => styleOf(document.querySelector("[data-style*='flexDirection']")!);
+    render(view({ type: "Stack", id: "s", props: { direction: { base: "column", md: "row" }, gap: { base: "sm", lg: "xl" } }, children: [] }));
+    expect(gapOf()).toMatchObject({ flexDirection: "column", gap: 8 }); // 400 wide: sm
+    act(() => rn.setWindow({ width: 800, height: 600 }));
+    expect(gapOf()).toMatchObject({ flexDirection: "row", gap: 8 }); // md
+    act(() => rn.setWindow({ width: 1200, height: 600 }));
+    expect(gapOf()).toMatchObject({ flexDirection: "row", gap: 32 }); // lg
+  });
+
+  it("a background image covers the Stack around its focal point, under the overlay", () => {
+    const backgroundImage = { src: "full.jpg", width: 1600, height: 800, alt: "" };
+    const { container } = render(view({ type: "Stack", id: "s", props: json({ backgroundImage, overlay: 0.4 }) as never, children: [] }));
+    const layer = [...container.querySelectorAll("[data-layout]")].at(-1)!;
+    act(() => (layer as any).__onLayout({ nativeEvent: { layout: { width: 400, height: 400 } } }));
+    expect(styleOf(container.querySelector("img")!)).toMatchObject({ width: 800, height: 400, left: -200, top: 0 });
+    expect(styleOf(layer.lastElementChild!)).toMatchObject({ backgroundColor: "#ffffff", opacity: 0.4 });
+  });
+
+  it("a Stack sets the color scheme of everything in it", () => {
+    render(view({ type: "Stack", id: "s", props: { colorScheme: "inverse" }, children: [{ type: "Text", id: "t", props: { text: "Hi" } }] }));
+    expect(styleOf(screen.getByText("Hi")).color).toBe("#fafafa");
+  });
+
+  it("textStyle and align take breakpoint maps", () => {
+    const props = { text: "Hi", textStyle: { base: "heading", md: "display" }, align: { base: "center", md: "end" } };
+    render(view({ type: "Text", id: "t", props: json(props) as never }));
+    expect(styleOf(screen.getByText("Hi"))).toMatchObject({ fontSize: 24, textAlign: "center" });
+    act(() => rn.setWindow({ width: 800, height: 600 }));
+    expect(styleOf(screen.getByText("Hi"))).toMatchObject({ fontSize: 40, textAlign: "right" });
+  });
+
+  it("breakpoint maps follow the client's $env.breakpoint, not the provider's widths", async () => {
+    const { createClient } = await import("@viewdat/react-native");
+    const client = createClient({
+      baseUrl: "https://x",
+      catalog: (await import("@viewdat/std")).std,
+      breakpoints: { sm: 0, md: 500, lg: 2000 },
+      transport: { loadDocument: async () => ({ kind: "document", document: doc(stackOf()), url: "/p" }), sendEvent: async () => ({ ok: true, ops: [] }) },
+    });
+    rn.window = { width: 1200, height: 600 }; // stdBreakpoints say lg (1024); the client says md (500..2000)
+    const page = doc({ type: "Stack", id: "s", props: { gap: { base: "sm", md: "md", lg: "xl" } }, children: [] });
+    render(
+      <ViewdatProvider client={client} registry={registry} theme={stdTheme}>
+        <ViewdatView path="/p" initialDocument={page} />
+      </ViewdatProvider>,
+    );
+    const gap = () => styleOf(document.querySelector("[data-style*='gap']")!);
+    await vi.waitFor(() => expect(gap()).toMatchObject({ gap: 16 }));
+    act(() => rn.setWindow({ width: 2500, height: 600 }));
+    expect(gap()).toMatchObject({ gap: 32 });
+  });
+
+  it("only the provider listens to the window, not each node", () => {
+    const { unmount } = render(view({ type: "Text", id: "t", props: { text: "x" } }));
+    const baseline = rn.dimensions.size; // the provider's own
+    unmount();
+    render(view({ type: "Stack", id: "s", props: { gap: { base: "sm", md: "lg" } }, children: [] }));
+    expect(rn.dimensions.size).toBe(baseline);
+  });
+
+  it("children size along the parent's axis", () => {
+    const { container } = render(
+      view({ type: "Stack", id: "p", props: { direction: "row" }, children: [{ type: "Text", id: "t", props: { text: "x", width: "fill" } }] }),
+    );
+    expect(styleOf(container.querySelector("span")!)).toMatchObject({ flexGrow: 1, flexShrink: 1, flexBasis: 0 });
+  });
+
+  it("Scroll is a ScrollView with content styles, Spacer and Divider are hidden from accessibility", () => {
+    const { container } = render(
+      view({
+        type: "Scroll",
+        id: "sc",
+        props: { horizontal: true, gap: "sm", padding: "md" },
+        children: [
+          { type: "Spacer", id: "sp", props: { size: "lg" } },
+          { type: "Divider", id: "d" },
+        ],
+      }),
+    );
+    const scroll = container.querySelector("[data-horizontal]")!;
+    expect(scroll.getAttribute("data-horizontal")).toBe("true");
+    expect(JSON.parse(scroll.getAttribute("data-content")!)).toMatchObject({ flexDirection: "row", gap: 8, paddingTop: 16 });
+    const [spacer, divider] = Array.from(scroll.children);
+    expect(styleOf(spacer!)).toMatchObject({ flexBasis: 24 });
+    expect(spacer!.getAttribute("data-hidden")).toBe("true");
+    expect(styleOf(divider!)).toMatchObject({ height: 1, alignSelf: "stretch" });
+  });
+});
+
+describe("text", () => {
+  it("Text uses text style and tone tokens, and a heading is a header", () => {
+    render(view(stackOf({ type: "Text", id: "a", props: { text: "Big", textStyle: "title", tone: "danger", heading: 1, align: "center" } })));
+    const t = screen.getByText("Big");
+    expect(styleOf(t)).toMatchObject({ fontSize: 32, lineHeight: 40, fontWeight: "700", color: "#dc2626", textAlign: "center" });
+    expect(t.getAttribute("data-role")).toBe("header");
+  });
+
+  it("code uses Menlo on iOS and the generic monospace family elsewhere", () => {
+    const { unmount } = render(view({ type: "Text", id: "a", props: { text: "x", textStyle: "code" } }));
+    expect(styleOf(screen.getByText("x")).fontFamily).toBe("Menlo");
+    unmount();
+    rn.os = "android";
+    render(view({ type: "Text", id: "a", props: { text: "y", textStyle: "code" } }));
+    expect(styleOf(screen.getByText("y")).fontFamily).toBe("monospace");
+  });
+
+  it("Icon draws the glyph, decorative unless labelled", () => {
+    render(
+      view(
+        stackOf(
+          { type: "Icon", id: "i", props: { name: "star", tone: "primary" } },
+          { type: "Icon", id: "j", props: { name: "star", a11yLabel: "Fav" } },
+          { type: "Icon", id: "k", props: { name: "nope" } },
+        ),
+      ),
+    );
+    const [plain, labelled] = screen.getAllByTestId("star");
+    expect(plain!.getAttribute("fill")).toBe("#2563eb");
+    expect(plain!.parentElement!.getAttribute("data-hidden")).toBe("true");
+    expect(labelled!.parentElement!.getAttribute("data-label")).toBe("Fav");
+    expect(labelled!.parentElement!.getAttribute("data-role")).toBe("image");
+  });
+});
+
+describe("RichText", () => {
+  const value = {
+    blocks: [
+      { type: "heading", level: 1, content: [{ text: "Title" }] },
+      {
+        type: "paragraph",
+        content: [
+          { text: "Hello " },
+          { text: "bold", marks: ["bold"] },
+          { text: "x", marks: ["italic", "underline", "strike", "code"] },
+          { text: "link", link: { do: "navigate", to: "/docs" } },
+        ],
+      },
+      { type: "list", ordered: true, items: [[{ type: "paragraph", content: [{ text: "one" }] }], [{ type: "paragraph", content: [{ text: "two" }] }]] },
+      { type: "list", items: [[{ type: "paragraph", content: [{ text: "dot" }] }]] },
+      { type: "quote", content: [{ text: "quoted" }] },
+      { type: "code", content: [{ text: "let x" }] },
+    ],
+  };
+
+  it("renders nested text with marks, accessibility roles, and indented lists", () => {
+    const { container } = render(view({ type: "RichText", id: "r", props: { content: json(value) } }));
+    const title = screen.getByText("Title").closest("[data-role=header]") as HTMLElement;
+    expect(title).not.toBeNull();
+    expect(styleOf(title)).toMatchObject({ fontSize: 40, fontWeight: "700" }); // h1 -> display
+    expect(styleOf(screen.getByText("bold"))).toMatchObject({ fontWeight: "700" });
+    expect(styleOf(screen.getByText("x"))).toMatchObject({ fontStyle: "italic", textDecorationLine: "underline line-through", backgroundColor: "#e4e4e7" });
+    const link = screen.getByText("link");
+    expect(link.getAttribute("data-role")).toBe("link");
+    expect(styleOf(link)).toMatchObject({ color: "#2563eb", textDecorationLine: "underline" });
+    const lists = container.querySelectorAll("[data-role=list]");
+    expect(lists).toHaveLength(2);
+    expect(Array.from(lists[0]!.children).map((r) => r.firstElementChild!.textContent)).toEqual(["1.", "2."]);
+    expect(lists[1]!.firstElementChild!.firstElementChild!.textContent).toBe("•");
+    expect(styleOf(lists[0]!.firstElementChild!)).toMatchObject({ flexDirection: "row" });
+    expect(styleOf(screen.getByText("let x"))).toMatchObject({ fontFamily: "Menlo" });
+  });
+
+  it("a link dispatches the Viewdat action it carries", async () => {
+    const navigate = vi.fn();
+    const { createClient } = await import("@viewdat/react-native");
+    const page = doc({ type: "RichText", id: "r", props: { content: json(value) } });
+    const client = createClient({
+      baseUrl: "https://x",
+      catalog: (await import("@viewdat/std")).std,
+      transport: { loadDocument: async () => ({ kind: "document", document: page, url: "/p" }), sendEvent: async () => ({ ok: true, ops: [] }) },
+    });
+    render(
+      <ViewdatProvider client={client} registry={registry} theme={stdTheme} navigation={{ navigate, back: vi.fn(), openUrl: vi.fn() }}>
+        <ViewdatView path="/p" initialDocument={page} />
+      </ViewdatProvider>,
+    );
+    fireEvent.click(await screen.findByText("link"));
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/docs" })));
+  });
+});
+
+describe("RichText in a document view", () => {
+  it("a link dispatches its action when the view is a `document`", async () => {
+    const navigate = vi.fn();
+    const page = doc({
+      type: "RichText",
+      id: "r",
+      props: { content: json({ blocks: [{ type: "paragraph", content: [{ text: "link", link: { do: "navigate", to: "/docs" } }] }] }) },
+    });
+    render(
+      <ViewdatProvider registry={registry} theme={stdTheme} navigation={{ navigate, back: vi.fn(), openUrl: vi.fn() }}>
+        <ViewdatView document={page} />
+      </ViewdatProvider>,
+    );
+    fireEvent.click(await screen.findByText("link"));
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/docs" })));
+  });
+});
+
+describe("Image", () => {
+  const m = {
+    src: "https://cdn.test/full.jpg",
+    width: 400,
+    height: 200,
+    alt: "A lake",
+    focal: [1, 0.5] as [number, number],
+    placeholder: { color: "#abcdef" },
+    sources: [
+      { width: 640, src: "https://cdn.test/640.jpg" },
+      { width: 1280, src: "https://cdn.test/1280.jpg" },
+    ],
+  };
+  const layout = (el: Element, width: number) => (el as any).__onLayout({ nativeEvent: { layout: { width, height: width / 2 } } });
+
+  it("keeps the ratio, shows the placeholder, and picks the source for the laid out width x pixel ratio", () => {
+    const { container } = render(view({ type: "Image", id: "i", props: { media: json(m) } }));
+    const box = container.querySelector(SEL)!;
+    expect(styleOf(box)).toMatchObject({ aspectRatio: 2, backgroundColor: "#abcdef", overflow: "hidden" });
+    expect(container.querySelector("img")).toBeNull(); // not before it is laid out
+  });
+
+  it("sizes, crops around the focal point, and labels the image", () => {
+    const { container } = render(view({ type: "Image", id: "i", props: { media: json(m), aspect: 1 } }));
+    const box = container.querySelector(SEL)!;
+    act(() => layout(box, 300)); // 600 px: the 640 source
+    const img = container.querySelector("img")!;
+    expect(img.getAttribute("src")).toBe("https://cdn.test/640.jpg");
+    // A 300x300 box over a 2:1 image: scaled to 600x300, the focal point at the right edge.
+    expect(styleOf(img)).toMatchObject({ position: "absolute", width: 600, height: 300, left: -300, top: 0 });
+    expect(img.getAttribute("data-label")).toBe("A lake");
+    expect(img.getAttribute("data-role")).toBe("image");
+    act(() => layout(box, 500)); // 1000 px: the 1280 source
+    expect(container.querySelector("img")!.getAttribute("src")).toBe("https://cdn.test/1280.jpg");
+    act(() => layout(box, 100)); // never a lower resolution
+    expect(container.querySelector("img")!.getAttribute("src")).toBe("https://cdn.test/1280.jpg");
+  });
+
+  it("contain doesn't crop; an empty alt is decorative", () => {
+    const { container } = render(view({ type: "Image", id: "i", props: { media: json({ ...m, alt: "" }), fit: "contain" } }));
+    act(() => layout(container.querySelector(SEL)!, 200));
+    const img = container.querySelector("img")!;
+    expect(img.getAttribute("data-resize")).toBe("contain");
+    expect(img.getAttribute("data-accessible")).toBe("false");
+  });
+});
+
+describe("inputs", () => {
+  it("Button reports busy and disabled state, and only presses when idle", () => {
+    const navigate = vi.fn();
+    const tree = (props: object) => (
+      <ViewdatProvider registry={registry} theme={stdTheme} navigation={{ navigate, back: vi.fn(), openUrl: vi.fn() }}>
+        <ViewdatView
+          document={doc({ type: "Button", id: "b", props: { label: "Save", icon: "star", ...props }, on: { press: { do: "navigate", to: "/x" } } })}
+        />
+      </ViewdatProvider>
+    );
+    const { rerender } = render(tree({}));
+    const button = screen.getByText("Save").parentElement!;
+    expect(button.getAttribute("data-role")).toBe("button");
+    expect(styleOf(button)).toMatchObject({ backgroundColor: "#2563eb", minHeight: 44 });
+    expect(screen.getByTestId("star").getAttribute("fill")).toBe("#ffffff");
+    fireEvent.click(button);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    rerender(tree({ busy: true }));
+    const busy = screen.getByText("Save").parentElement!;
+    expect(JSON.parse(busy.getAttribute("data-state")!)).toEqual({ disabled: true, busy: true });
+    expect(screen.getByTestId("spinner")).toBeTruthy();
+    fireEvent.click(busy);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    rerender(tree({ disabled: true, variant: "outline" }));
+    expect(styleOf(screen.getByText("Save").parentElement!)).toMatchObject({ backgroundColor: "transparent", opacity: 0.5 });
+  });
+
+  it("TextField is bound, with keyboard, secure, and validation", () => {
+    render(
+      view(
+        stackOf(
+          { type: "TextField", id: "f", props: { value: { $state: "name" }, label: "Name", error: "Required", keyboard: "email", secure: true } },
+          { type: "Text", id: "echo", props: { text: { $state: "name" } } },
+        ),
+        { name: "" },
+      ),
+    );
+    const input = screen.getByDisplayValue("") as HTMLInputElement;
+    expect(input.getAttribute("data-keyboard")).toBe("email-address");
+    expect(input.getAttribute("data-secure")).toBe("true");
+    expect(input.getAttribute("data-label")).toBe("Name");
+    expect(input.getAttribute("data-hint")).toBe("Required");
+    expect(screen.getByText("Required")).toBeTruthy();
+    fireEvent.change(input, { target: { value: "Grace" } });
+    expect(screen.getAllByText("Grace")).toHaveLength(1);
+    expect(input.value).toBe("Grace");
+  });
+
+  it("Checkbox and Switch bind `checked`", () => {
+    render(
+      view(
+        stackOf(
+          { type: "Checkbox", id: "c", props: { checked: { $state: "agree" }, label: "I agree" } },
+          { type: "Switch", id: "w", props: { checked: { $state: "on" }, label: "Alerts", error: "Needs on" } },
+        ),
+        { agree: false, on: false },
+      ),
+    );
+    const box = screen.getByText("I agree").parentElement!;
+    expect(box.getAttribute("data-role")).toBe("checkbox");
+    expect(JSON.parse(box.getAttribute("data-state")!)).toMatchObject({ checked: false });
+    fireEvent.click(box);
+    expect(JSON.parse(screen.getByText("I agree").parentElement!.getAttribute("data-state")!)).toMatchObject({ checked: true });
+
+    const toggle = screen.getByRole("switch", { name: "Alerts" }) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    expect((screen.getByRole("switch", { name: "Alerts" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("Needs on")).toBeTruthy();
+  });
+});

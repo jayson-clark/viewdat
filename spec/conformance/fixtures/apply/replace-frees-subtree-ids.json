@@ -1,0 +1,74 @@
+{
+  "kind": "apply",
+  "description": "ids inside a replaced subtree are freed",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Card",
+          "id": "card",
+          "children": [
+            {
+              "type": "Text",
+              "id": "title",
+              "props": {
+                "text": "A"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "replace",
+      "id": "card",
+      "node": {
+        "type": "Card"
+      }
+    },
+    {
+      "op": "insert",
+      "parent": "card",
+      "nodes": [
+        {
+          "type": "Text",
+          "id": "title",
+          "props": {
+            "text": "B"
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Card",
+            "id": "card",
+            "children": [
+              {
+                "type": "Text",
+                "id": "title",
+                "props": {
+                  "text": "B"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,668 @@
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  ActivityIndicator,
+  Image as RNImage,
+  PixelRatio,
+  Platform,
+  Pressable,
+  ScrollView,
+  Switch as RNSwitch,
+  Text as RNText,
+  TextInput,
+  View,
+  type LayoutChangeEvent,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
+import type { ThemeValues } from "@viewdat/catalog";
+import {
+  AppearViewport,
+  a11yProps,
+  createRegistry,
+  notifyAppearScroll,
+  useAppear,
+  useBreakpoints,
+  useEnv,
+  useTheme,
+  type RegistryImpls,
+  type ViewdatRegistry,
+} from "@viewdat/react-native";
+import { ThemeContext, useSchemeTheme } from "@viewdat/react/internal";
+import type { Std } from "./catalog.js";
+import { stdRuntime } from "./runtime.js";
+import {
+  ParentContext,
+  hasFraction,
+  type BoxSize,
+  at,
+  levelAt,
+  levelsOf,
+  type FlexParent,
+  type Level,
+  paddingStyle,
+  radiusOf,
+  sizeStyle,
+  spacing,
+  stackStyle,
+  surfaceOf,
+  textStyleOf,
+  toneOf,
+  type Style,
+} from "./layout.js";
+import { focalCrop, pickSource, placeholderColor } from "./media.js";
+import { useLinkDispatch } from "./link.js";
+import { HEADING_STYLES, hasMark } from "./rich.js";
+import { levelOf } from "@viewdat/catalog/runtime";
+import type { Block, Inline, Media } from "./schema.js";
+import type { StdOptions } from "./types.js";
+
+type Props = Record<string, any>;
+
+// ── Responsive styles ──
+// Breakpoint maps resolve against `$env.breakpoint`, in the catalog's order, so layout agrees with `visible` and
+// bindings. Without configured widths, the `base` values apply. A node re-renders on a change only when one of its
+// props (or the parent's direction, gap or alignment) is a map.
+
+function useStyle(p: Props, parent: FlexParent | null, styleAt: (level: Level) => Style): any {
+  const order = useBreakpoints()?.order ?? NONE;
+  const breakpoint = useEnv("breakpoint", levelsOf(p, parent, order).length > 0);
+  return styleAt(levelAt(order, breakpoint === undefined ? 0 : levelOf(order, breakpoint)));
+}
+const NONE: readonly string[] = [];
+
+// ── Fractions ──
+// Native styles have no `calc`, so a fraction of a container with a gap needs the container's size. It is measured
+// before paint, and only for containers that have such a child. The result is still a percentage, so a container
+// that fits its content never shrinks around its own measurement.
+
+/** The flex container `props` is in, with its content size when a fraction needs it. */
+function useParent(props: Props): FlexParent | null {
+  const parent = useContext(ParentContext);
+  const follow = parent?.gap !== undefined && hasFraction(props) ? parent.follow : undefined;
+  const [content, setContent] = useState<BoxSize | null>(null);
+  useLayoutEffect(() => follow?.(setContent), [follow]);
+  return parent && follow && content ? { ...parent, content } : parent;
+}
+
+/** What a container tells its children, and the `onLayout` that keeps its size current while one follows it. */
+function useFlexParent({ direction = "column", gap, align }: Props, ref: { current: any }, style: Style) {
+  const [followed, setFollowed] = useState(false);
+  const [box] = useState(() => ({ size: null as BoxSize | null, listeners: new Set<(size: BoxSize) => void>() }));
+  const inset = (a: string, b: string) => Number(style[a] ?? 0) + Number(style[b] ?? 0) + 2 * Number(style.borderWidth ?? 0);
+  const x = inset("paddingLeft", "paddingRight");
+  const y = inset("paddingTop", "paddingBottom");
+  const measured = (outer: BoxSize) => {
+    const size = { width: outer.width - x, height: outer.height - y };
+    if (box.size && Math.abs(box.size.width - size.width) < 0.5 && Math.abs(box.size.height - size.height) < 0.5) return;
+    box.size = size;
+    for (const l of box.listeners) l(size);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `measured` only changes with the insets.
+  useLayoutEffect(() => {
+    if (followed) ref.current?.measure?.((_x: number, _y: number, width: number, height: number) => measured({ width, height }));
+  }, [followed, x, y]);
+  const self = useMemo<FlexParent>(
+    () => ({
+      direction,
+      gap,
+      align,
+      content: null,
+      follow: (onSize) => {
+        box.listeners.add(onSize);
+        if (box.size) onSize(box.size);
+        setFollowed(true);
+        return () => box.listeners.delete(onSize);
+      },
+    }),
+    [direction, gap, align, box],
+  );
+  return { self, onLayout: followed ? (e: LayoutChangeEvent) => measured(e.nativeEvent.layout) : undefined };
+}
+
+// ── Type ──
+
+const ALIGN = { start: "auto", center: "center", end: "right" } as const;
+
+function typography(theme: ThemeValues, name: string | undefined, tone?: string): TextStyle {
+  const t = textStyleOf(theme, name);
+  return {
+    fontSize: t.size,
+    lineHeight: t.lineHeight,
+    fontWeight: t.weight,
+    // "monospace" is a family on Android only.
+    ...(t.family && { fontFamily: t.family === "monospace" && Platform.OS === "ios" ? "Menlo" : t.family }),
+    ...(t.letterSpacing !== undefined && { letterSpacing: t.letterSpacing }),
+    color: toneOf(theme, tone).color,
+  };
+}
+
+// ── Layout ──
+
+const ACTIVATE = [{ name: "activate" }];
+const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
+
+function Stack({
+  props,
+  children,
+  events,
+  links,
+}: {
+  props: Props;
+  children: ReactNode;
+  events: { press?: (() => void) | undefined; appear?: (() => void) | undefined };
+  links?: { press?: string };
+}) {
+  // The container's own colors are in its scheme too.
+  const merged = useSchemeTheme(props.colorScheme);
+  const around = useTheme();
+  const theme = merged?.theme ?? around;
+  const parent = useParent(props);
+  const ref = useRef<any>(null);
+  useAppear(ref, events.appear);
+  const style = useStyle(props, parent, (l) => ({ ...stackStyle(props, theme, l, around), ...sizeStyle(props, parent, theme, l) }));
+  const { self, onLayout } = useFlexParent(props, ref, style);
+  const content = (
+    <ThemeContext value={merged}>
+      {props.backgroundImage && <Backdrop props={props} theme={theme} />}
+      <ParentContext value={self}>{children}</ParentContext>
+    </ThemeContext>
+  );
+  const press = events.press;
+  if (!press)
+    return (
+      <View ref={ref} onLayout={onLayout} style={style as ViewStyle} {...a11yProps(props)}>
+        {content}
+      </View>
+    );
+  // A screen reader reads the container as one element, named by its content, which hides buttons inside it. With a
+  // label of its own, the container is an element next to its content instead.
+  const a11y = { accessibilityRole: links?.press ? ("link" as const) : ("button" as const), ...a11yProps(props) };
+  const apart = props.a11yLabel !== undefined && !props.a11yHidden;
+  return (
+    <Pressable
+      ref={ref}
+      onLayout={onLayout}
+      onPress={press}
+      accessible={!apart}
+      style={({ pressed }) => [style as ViewStyle, pressed && { opacity: 0.75 }]}
+      {...(!apart && a11y)}
+    >
+      {apart && <View accessible pointerEvents="none" style={FILL} accessibilityActions={ACTIVATE} onAccessibilityAction={press} {...a11y} />}
+      {content}
+    </Pressable>
+  );
+}
+
+function Scroll({ props, children }: { props: Props; children: ReactNode }) {
+  const theme = useTheme();
+  const parent = useParent(props);
+  const dir = props.horizontal ? "row" : "column";
+  const self = useMemo<FlexParent>(() => ({ direction: dir, gap: props.gap, content: null }), [dir, props.gap]);
+  const style = useStyle(props, parent, (l) => sizeStyle(props, parent, theme, l));
+  const content = useStyle(props, parent, (l) => ({
+    flexDirection: dir,
+    ...paddingStyle(props, theme, l),
+    ...(props.gap && { gap: spacing(theme, at(props.gap, l)) ?? 0 }),
+  }));
+  const ref = useRef<any>(null);
+  return (
+    <AppearViewport viewRef={ref}>
+      <ScrollView
+        ref={ref}
+        horizontal={!!props.horizontal}
+        style={style as ViewStyle}
+        contentContainerStyle={content as ViewStyle}
+        // Keep `appear` handlers inside the scroll content current.
+        scrollEventThrottle={16}
+        onScroll={notifyAppearScroll}
+        onLayout={notifyAppearScroll}
+        onContentSizeChange={notifyAppearScroll}
+        {...a11yProps(props)}
+      >
+        <ParentContext value={self}>{children}</ParentContext>
+      </ScrollView>
+    </AppearViewport>
+  );
+}
+
+function Spacer({ props }: { props: Props }) {
+  const theme = useTheme();
+  const style = useStyle(props, null, (l) => {
+    const size = spacing(theme, at(props.size, l));
+    return size === undefined ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 } : { flexGrow: 0, flexShrink: 0, flexBasis: size };
+  });
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={style as ViewStyle} />;
+}
+
+function Divider({ props }: { props: Props }) {
+  const theme = useTheme();
+  const line = surfaceOf(theme, "border");
+  const style: ViewStyle = props.vertical
+    ? { alignSelf: "stretch", flexShrink: 0, width: 1, backgroundColor: line }
+    : { alignSelf: "stretch", flexShrink: 0, height: 1, backgroundColor: line };
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={style} />;
+}
+
+// ── Content ──
+
+function Text({ props }: { props: Props }) {
+  const theme = useTheme();
+  const parent = useParent(props);
+  const style = useStyle(props, parent, (l) => {
+    const align = at<keyof typeof ALIGN>(props.align, l);
+    return {
+      ...(typography(theme, at(props.textStyle, l), props.tone) as Style),
+      ...(align && { textAlign: ALIGN[align] }),
+      ...sizeStyle(props, parent, theme, l),
+    };
+  });
+  return (
+    <RNText numberOfLines={props.lines} style={style} {...(props.heading && { accessibilityRole: "header" as const })} {...a11yProps(props)}>
+      {props.text}
+    </RNText>
+  );
+}
+
+function Runs({ runs, theme, base }: { runs: Inline[] | undefined; theme: ThemeValues; base: TextStyle }) {
+  const dispatch = useLinkDispatch();
+  return runs?.map((run, i) => {
+    const decoration = [hasMark(run, "underline") || run.link ? "underline" : "", hasMark(run, "strike") ? "line-through" : ""].filter(Boolean).join(" ");
+    const style: TextStyle = {
+      ...(hasMark(run, "bold") && { fontWeight: "700" }),
+      ...(hasMark(run, "italic") && { fontStyle: "italic" }),
+      ...(decoration && { textDecorationLine: decoration as TextStyle["textDecorationLine"] }),
+      ...(hasMark(run, "code") && { ...typography(theme, "code"), fontSize: base.fontSize ?? 14, backgroundColor: surfaceOf(theme, "sunken") }),
+      ...(run.link && { color: toneOf(theme, "primary").color }),
+    };
+    const link = run.link;
+    return (
+      <RNText
+        // biome-ignore lint/suspicious/noArrayIndexKey: runs have no identity; they only change with the whole value.
+        key={i}
+        style={style}
+        {...(link && { accessibilityRole: "link" as const, onPress: () => void dispatch(link) })}
+      >
+        {run.text}
+      </RNText>
+    );
+  });
+}
+
+function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; base: TextStyle }): ReactNode {
+  const gap = spacing(theme, "sm");
+  return blocks.map((block, i) => {
+    const key = i;
+    switch (block.type) {
+      case "paragraph":
+        return (
+          <RNText key={key} style={base}>
+            <Runs runs={block.content} theme={theme} base={base} />
+          </RNText>
+        );
+      case "heading": {
+        const style = typography(theme, HEADING_STYLES[block.level - 1]);
+        return (
+          <RNText key={key} accessibilityRole="header" style={{ ...base, ...style }}>
+            <Runs runs={block.content} theme={theme} base={style} />
+          </RNText>
+        );
+      }
+      case "quote":
+        return (
+          <View key={key} style={{ paddingLeft: spacing(theme, "md"), borderLeftWidth: 3, borderLeftColor: surfaceOf(theme, "border") }}>
+            <RNText style={base}>
+              <Runs runs={block.content} theme={theme} base={base} />
+            </RNText>
+          </View>
+        );
+      case "code": {
+        const style = { ...base, ...typography(theme, "code") };
+        return (
+          <View key={key} style={{ padding: gap, borderRadius: radiusOf(theme, "md"), backgroundColor: surfaceOf(theme, "sunken") }}>
+            <RNText style={style}>{block.content?.map((r) => r.text).join("")}</RNText>
+          </View>
+        );
+      }
+      case "list":
+        return (
+          <View key={key} accessibilityRole="list" style={{ gap }}>
+            {block.items.map((item, j) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: list items have no identity.
+              <View key={j} style={{ flexDirection: "row", gap }}>
+                <RNText style={[base, { minWidth: spacing(theme, "md") }]}>{block.ordered ? `${j + 1}.` : "•"}</RNText>
+                <View style={{ flex: 1, gap }}>
+                  <Blocks blocks={item} theme={theme} base={base} />
+                </View>
+              </View>
+            ))}
+          </View>
+        );
+    }
+  });
+}
+
+function RichText({ props }: { props: Props }) {
+  const theme = useTheme();
+  const parent = useParent(props);
+  const style = useStyle(props, parent, (l) => ({ gap: spacing(theme, "sm") ?? 0, ...sizeStyle(props, parent, theme, l) }));
+  return (
+    <View style={style as ViewStyle} {...a11yProps(props)}>
+      <Blocks blocks={props.content.blocks} theme={theme} base={typography(theme, props.textStyle, props.tone)} />
+    </View>
+  );
+}
+
+/** The image behind a Stack's content, under its overlay. */
+function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
+  const m = props.backgroundImage as Media;
+  const [box, setBox] = useState<BoxSize | null>(null);
+  const crop = box && box.width > 0 && box.height > 0 ? focalCrop(box, m) : null;
+  return (
+    <View
+      pointerEvents="none"
+      onLayout={(e) => setBox(e.nativeEvent.layout)}
+      style={{ ...FILL, overflow: "hidden", backgroundColor: placeholderColor(m), borderRadius: radiusOf(theme, props.radius) }}
+    >
+      {crop && (
+        <RNImage
+          source={{ uri: pickSource(m, crop.width * PixelRatio.get()) }}
+          resizeMode="stretch"
+          style={{ position: "absolute", ...crop }}
+          accessible={m.alt !== ""}
+          accessibilityRole="image"
+          accessibilityLabel={m.alt}
+        />
+      )}
+      {props.overlay > 0 && <View style={{ ...FILL, backgroundColor: surfaceOf(theme, props.background ?? "base"), opacity: props.overlay }} />}
+    </View>
+  );
+}
+
+function Image({ props, events }: { props: Props; events: { appear?: (() => void) | undefined } }) {
+  const theme = useTheme();
+  const parent = useParent(props);
+  const m = props.media as Media;
+  const ref = useRef<any>(null);
+  useAppear(ref, events.appear);
+  // The widest rendered width so far (a smaller one never swaps in a lower resolution).
+  const [width, setWidth] = useState(0);
+  const ratio: number = props.aspect ?? m.width / m.height;
+  const size = useStyle(props, parent, (l) => sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l));
+  const contain = props.fit === "contain";
+  const crop = width > 0 && !contain ? focalCrop({ width, height: width / ratio }, m) : null;
+  const uri = pickSource(m, width * PixelRatio.get());
+  const label = m.alt;
+  return (
+    <View
+      ref={ref}
+      onLayout={(e) => setWidth((prev) => Math.max(prev, e.nativeEvent.layout.width))}
+      style={[{ aspectRatio: ratio, overflow: "hidden", backgroundColor: placeholderColor(m), borderRadius: radiusOf(theme, props.radius) }, size]}
+    >
+      {width > 0 && (
+        <RNImage
+          source={{ uri }}
+          resizeMode={contain ? "contain" : "stretch"}
+          style={crop ? { position: "absolute", ...crop } : { width: "100%", height: "100%" }}
+          // An empty alt is a decorative image.
+          accessible={label !== ""}
+          accessibilityRole="image"
+          accessibilityLabel={label}
+          {...a11yProps(props)}
+        />
+      )}
+    </View>
+  );
+}
+
+function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["icons"]> }) {
+  const theme = useTheme();
+  const Glyph = icons[props.name];
+  if (!Glyph) return null;
+  const size = props.size ?? 20;
+  const color = toneOf(theme, props.tone).color;
+  // Decorative unless it has a label.
+  const hidden = props.a11yLabel ? {} : { accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" as const };
+  return (
+    <View
+      style={{ width: size, height: size, flexShrink: 0 }}
+      {...(props.a11yLabel && { accessible: true, accessibilityRole: "image" as const })}
+      {...hidden}
+      {...a11yProps(props)}
+    >
+      <Glyph size={size} color={color} />
+    </View>
+  );
+}
+
+// ── Inputs ──
+
+function Button({
+  props,
+  events,
+  icons,
+}: {
+  props: Props;
+  events: { press?: (() => void) | undefined; appear?: (() => void) | undefined };
+  icons: NonNullable<StdOptions["icons"]>;
+}) {
+  const theme = useTheme();
+  const parent = useParent(props);
+  const ref = useRef<any>(null);
+  useAppear(ref, events.appear);
+  const tone = toneOf(theme, props.tone ?? "primary");
+  const variant = props.variant ?? "solid";
+  const inert = props.disabled || props.busy;
+  const fg = variant === "solid" ? tone.onColor : tone.color;
+  const size = useStyle(props, parent, (l) => sizeStyle(props, parent, theme, l));
+  const Glyph = props.icon ? icons[props.icon] : undefined;
+  return (
+    <Pressable
+      ref={ref}
+      disabled={inert}
+      onPress={events.press}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!inert, busy: !!props.busy }}
+      style={({ pressed }) => [
+        {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: spacing(theme, "sm"),
+          // The minimum comfortable touch target.
+          minHeight: 44,
+          paddingHorizontal: spacing(theme, "md"),
+          borderRadius: radiusOf(theme, "md"),
+          borderWidth: 1,
+          borderColor: variant === "outline" ? tone.color : "transparent",
+          backgroundColor: variant === "solid" ? tone.color : "transparent",
+          opacity: props.disabled ? 0.5 : pressed ? 0.75 : 1,
+        },
+        size,
+      ]}
+      {...a11yProps(props)}
+    >
+      {props.busy ? <ActivityIndicator size="small" color={fg} /> : Glyph && <Glyph size={16} color={fg} />}
+      <RNText style={{ ...typography(theme, "label"), color: fg }}>{props.label}</RNText>
+    </Pressable>
+  );
+}
+
+function Validation({ text, theme }: { text: string | undefined; theme: ThemeValues }) {
+  return text ? (
+    <RNText accessibilityLiveRegion="polite" style={typography(theme, "caption", "danger")}>
+      {text}
+    </RNText>
+  ) : null;
+}
+
+const KEYBOARDS = { text: "default", email: "email-address", number: "decimal-pad", phone: "phone-pad", url: "url", search: "web-search" } as const;
+
+function TextField({
+  props,
+  bind,
+  events,
+}: {
+  props: Props;
+  bind: { value?: ((v: string) => void) | undefined };
+  events: { change?: (() => void) | undefined; submit?: (() => void) | undefined };
+}) {
+  const theme = useTheme();
+  const parent = useParent(props);
+  const style = useStyle(props, parent, (l) => ({ gap: spacing(theme, "xs") ?? 0, ...sizeStyle(props, parent, theme, l) }));
+  return (
+    <View style={style as ViewStyle}>
+      {props.label && <RNText style={typography(theme, "label")}>{props.label}</RNText>}
+      <TextInput
+        value={props.value ?? ""}
+        placeholder={props.placeholder}
+        placeholderTextColor={toneOf(theme, "muted").color}
+        editable={!props.disabled && !!bind.value}
+        secureTextEntry={!!props.secure}
+        keyboardType={KEYBOARDS[(props.keyboard ?? "text") as keyof typeof KEYBOARDS]}
+        multiline={!!props.multiline}
+        returnKeyType={events.submit && !props.multiline ? "go" : undefined}
+        onChangeText={(value) => {
+          bind.value?.(value);
+          events.change?.();
+        }}
+        onSubmitEditing={events.submit}
+        accessibilityLabel={props.label}
+        accessibilityHint={props.error}
+        style={{
+          ...typography(theme, "body"),
+          paddingHorizontal: spacing(theme, "md"),
+          paddingVertical: spacing(theme, "sm"),
+          minHeight: props.multiline ? 88 : 44,
+          textAlignVertical: props.multiline ? "top" : "center",
+          borderRadius: radiusOf(theme, "md"),
+          borderWidth: 1,
+          borderColor: props.error ? toneOf(theme, "danger").color : surfaceOf(theme, "border"),
+          backgroundColor: surfaceOf(theme, "base"),
+        }}
+        {...a11yProps(props)}
+      />
+      <Validation text={props.error} theme={theme} />
+    </View>
+  );
+}
+
+function Checkbox({
+  props,
+  bind,
+  events,
+}: {
+  props: Props;
+  bind: { checked?: ((v: boolean) => void) | undefined };
+  events: { change?: (() => void) | undefined };
+}) {
+  const theme = useTheme();
+  const on = !!props.checked;
+  const dead = props.disabled || !bind.checked;
+  const primary = toneOf(theme, "primary");
+  return (
+    <View>
+      <Pressable
+        disabled={dead}
+        onPress={() => {
+          bind.checked?.(!on);
+          events.change?.();
+        }}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: on, disabled: !!dead }}
+        accessibilityLabel={props.label}
+        accessibilityHint={props.error}
+        style={{ flexDirection: "row", alignItems: "center", gap: spacing(theme, "sm"), minHeight: 44, opacity: dead ? 0.5 : 1 }}
+        {...a11yProps(props)}
+      >
+        <View
+          style={{
+            width: 22,
+            height: 22,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: radiusOf(theme, "sm"),
+            borderWidth: 2,
+            borderColor: on ? primary.color : surfaceOf(theme, "border"),
+            backgroundColor: on ? primary.color : "transparent",
+          }}
+        >
+          {/* biome-ignore lint/correctness/noReactNativeRawText: inside a Text (RNText). */}
+          {on && <RNText style={{ color: primary.onColor, fontSize: 14, lineHeight: 16, fontWeight: "700" }}>{"✓"}</RNText>}
+        </View>
+        {props.label && <RNText style={typography(theme, "body")}>{props.label}</RNText>}
+      </Pressable>
+      <Validation text={props.error} theme={theme} />
+    </View>
+  );
+}
+
+function Switch({
+  props,
+  bind,
+  events,
+}: {
+  props: Props;
+  bind: { checked?: ((v: boolean) => void) | undefined };
+  events: { change?: (() => void) | undefined };
+}) {
+  const theme = useTheme();
+  const on = !!props.checked;
+  const dead = props.disabled || !bind.checked;
+  const toggle = (value: boolean) => {
+    bind.checked?.(value);
+    events.change?.();
+  };
+  return (
+    <View>
+      {/* The label toggles too; the row itself isn't an accessibility element (the switch is). */}
+      <Pressable
+        disabled={dead}
+        accessible={false}
+        onPress={() => toggle(!on)}
+        style={{ flexDirection: "row", alignItems: "center", gap: spacing(theme, "sm"), minHeight: 44 }}
+      >
+        <RNSwitch
+          value={on}
+          disabled={dead}
+          onValueChange={toggle}
+          trackColor={{ false: surfaceOf(theme, "border"), true: toneOf(theme, "primary").color }}
+          accessibilityLabel={props.label}
+          accessibilityHint={props.error}
+          {...a11yProps(props)}
+        />
+        {props.label && <RNText style={typography(theme, "body")}>{props.label}</RNText>}
+      </Pressable>
+      <Validation text={props.error} theme={theme} />
+    </View>
+  );
+}
+
+/**
+ * The implementations of the std components for React Native (`@viewdat/react-native`). Layout reads the `space`, `radius`, `surface`, `tone`,
+ * `textStyle`, and `breakpoint` values of the nearest view's theme (the default `stdTheme` fills what an app theme lacks);
+ * breakpoint maps resolve from the window width.
+ */
+export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
+  const icons = options.icons ?? {};
+  return {
+    Stack,
+    Scroll,
+    Spacer,
+    Divider,
+    Text,
+    RichText,
+    Image,
+    // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
+    Icon: (p: any) => <Icon {...p} icons={icons} />,
+    // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
+    Button: (p: any) => <Button {...p} icons={icons} />,
+    TextField,
+    Checkbox,
+    Switch,
+  } as never;
+}
+
+/** The std registry: `createRegistry(std, stdComponents(options))`. An app that includes `std` in its own catalog builds its registry from `stdComponents` and its own components instead. */
+export function createStdRegistry(options: StdOptions = {}): ViewdatRegistry<Std> {
+  return createRegistry(stdRuntime, stdComponents(options));
+}

@@ -1,0 +1,120 @@
+{
+  "kind": "progressive",
+  "description": "Production: a placeholder whose section fails without a fallback isn't in the document, so its id isn't deferred and its part is not sent",
+  "mode": "production",
+  "sections": {
+    "broken": {
+      "error": "render_failed"
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "gone",
+          "placeholder": {
+            "section": "broken"
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "never sent"
+              }
+            }
+          },
+          "order": 1
+        },
+        {
+          "defer": "kept",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "Kept"
+              }
+            }
+          },
+          "order": 2
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "root",
+            "children": [
+              {
+                "type": "Text",
+                "id": "kept",
+                "props": {
+                  "text": "..."
+                }
+              }
+            ]
+          },
+          "deferred": [
+            "kept"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "kept",
+              "node": {
+                "type": "Text",
+                "id": "kept",
+                "props": {
+                  "text": "Kept"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "gone",
+              "props": {
+                "text": "never sent"
+              }
+            },
+            {
+              "type": "Text",
+              "id": "kept",
+              "props": {
+                "text": "Kept"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

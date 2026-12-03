@@ -1,0 +1,48 @@
+{
+  "kind": "expand",
+  "description": "when both the reference and the output root have ids, the output's id wins",
+  "sections": {
+    "badge": {
+      "output": {
+        "type": "Badge",
+        "id": "badge-inner",
+        "props": {
+          "count": 3
+        }
+      }
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "section": "badge",
+          "id": "badge-ref"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Badge",
+            "id": "badge-inner",
+            "props": {
+              "count": 3
+            }
+          }
+        ]
+      }
+    }
+  }
+}

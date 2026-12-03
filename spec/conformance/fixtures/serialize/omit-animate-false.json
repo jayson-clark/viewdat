@@ -1,0 +1,9 @@
+{
+  "kind": "serialize",
+  "description": "A remove op for id 'row-1' with animate false. animate is omitted.",
+  "as": "Op",
+  "expect": {
+    "op": "remove",
+    "id": "row-1"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "kind": "stream",
+  "description": "A channel requested twice is answered once, at its first position",
+  "authorized": [
+    "a",
+    "b"
+  ],
+  "connect": {
+    "channels": "a,b,a"
+  },
+  "expect": [
+    {
+      "channel": "a",
+      "seq": 0,
+      "ops": []
+    },
+    {
+      "channel": "b",
+      "seq": 0,
+      "ops": []
+    }
+  ]
+}

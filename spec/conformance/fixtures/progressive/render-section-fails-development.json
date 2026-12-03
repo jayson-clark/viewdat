@@ -1,0 +1,101 @@
+{
+  "kind": "progressive",
+  "description": "Development: a deferred render whose section fails is a failed part: its fallback is used; plain JSON uses the fallback too",
+  "mode": "development",
+  "sections": {
+    "broken": {
+      "error": "render_failed"
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "g",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "section": "broken"
+            }
+          },
+          "order": 1,
+          "fallback": {
+            "type": "Text",
+            "props": {
+              "text": "fallback"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "root",
+            "children": [
+              {
+                "type": "Text",
+                "id": "g",
+                "props": {
+                  "text": "..."
+                }
+              }
+            ]
+          },
+          "deferred": [
+            "g"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "g",
+              "node": {
+                "type": "Text",
+                "id": "g",
+                "props": {
+                  "text": "fallback"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "g",
+              "props": {
+                "text": "fallback"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "kind": "apply",
+  "description": "setState merges; null deletes the key",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "a": 1,
+      "b": 2
+    }
+  },
+  "ops": [
+    {
+      "op": "setState",
+      "values": {
+        "a": null,
+        "c": {
+          "nested": [
+            1,
+            2
+          ]
+        }
+      }
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "state": {
+        "b": 2,
+        "c": {
+          "nested": [
+            1,
+            2
+          ]
+        }
+      }
+    }
+  }
+}

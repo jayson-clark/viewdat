@@ -1,0 +1,148 @@
+{
+  "kind": "dispatch",
+  "description": "drop ignores a dispatch while one in the same scope (event + concurrencyKey) is in flight; another key is a separate scope; a dropped dispatch doesn't touch pending",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "removing-A": false,
+      "removing-B": false
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        },
+        "pending": "removing-A",
+        "concurrency": "drop",
+        "concurrencyKey": "remove-A"
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        },
+        "pending": "removing-A",
+        "concurrency": "drop",
+        "concurrencyKey": "remove-A"
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "B"
+        },
+        "pending": "removing-B",
+        "concurrency": "drop",
+        "concurrencyKey": "remove-B"
+      }
+    },
+    {
+      "check": {
+        "requests": [
+          {
+            "event": "cart.remove",
+            "args": {
+              "sku": "A"
+            }
+          },
+          {
+            "event": "cart.remove",
+            "args": {
+              "sku": "B"
+            }
+          }
+        ],
+        "state": {
+          "removing-A": true,
+          "removing-B": true
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "ops": []
+    },
+    {
+      "check": {
+        "state": {
+          "removing-A": false,
+          "removing-B": true
+        }
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        },
+        "pending": "removing-A",
+        "concurrency": "drop",
+        "concurrencyKey": "remove-A"
+      }
+    },
+    {
+      "respond": 1,
+      "ops": []
+    },
+    {
+      "respond": 2,
+      "ops": []
+    }
+  ],
+  "expect": {
+    "requests": [
+      {
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        }
+      },
+      {
+        "event": "cart.remove",
+        "args": {
+          "sku": "B"
+        }
+      },
+      {
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        }
+      }
+    ],
+    "state": {
+      "removing-A": false,
+      "removing-B": false
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "kind": "apply",
+  "description": "at can't name the node being moved",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Column",
+          "id": "todo",
+          "children": [
+            {
+              "type": "Task",
+              "id": "t1"
+            },
+            {
+              "type": "Task",
+              "id": "t2"
+            }
+          ]
+        },
+        {
+          "type": "Column",
+          "id": "done"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "move",
+      "id": "t1",
+      "parent": "todo",
+      "at": {
+        "after": "t1"
+      }
+    }
+  ],
+  "expect": {
+    "error": "invalid_position"
+  }
+}

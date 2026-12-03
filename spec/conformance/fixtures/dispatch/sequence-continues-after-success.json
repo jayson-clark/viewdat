@@ -1,0 +1,72 @@
+{
+  "kind": "dispatch",
+  "description": "a sequence step that is a server action waits for its batch to be applied before the next step runs",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "sequence",
+        "actions": [
+          {
+            "do": "server",
+            "event": "e.save"
+          },
+          {
+            "do": "toast.show",
+            "text": "after"
+          }
+        ]
+      }
+    },
+    {
+      "check": {
+        "log": []
+      }
+    },
+    {
+      "respond": 0,
+      "ops": [
+        {
+          "op": "run",
+          "action": {
+            "do": "toast.show",
+            "text": "from batch"
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "log": [
+      {
+        "do": "toast.show",
+        "text": "from batch"
+      },
+      {
+        "do": "toast.show",
+        "text": "after"
+      }
+    ]
+  }
+}

@@ -1,0 +1,171 @@
+{
+  "kind": "http",
+  "description": "Development: a view or section that reads a dimension it didn't declare in `varies` fails with 500 undeclared_varies (HTTP §7)",
+  "catalog": "fx",
+  "mode": "development",
+  "sections": {
+    "hello": {
+      "output": {
+        "type": "Text",
+        "props": {
+          "text": "hi"
+        }
+      },
+      "varies": [
+        "locale"
+      ],
+      "reads": [
+        "locale",
+        "user"
+      ]
+    }
+  },
+  "views": {
+    "/ok": {
+      "render": {
+        "document": {
+          "viewdat": "1.0",
+          "path": "/ok",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      },
+      "varies": [
+        "locale"
+      ],
+      "reads": [
+        "locale"
+      ]
+    },
+    "/bad": {
+      "render": {
+        "document": {
+          "viewdat": "1.0",
+          "path": "/bad",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      },
+      "varies": [
+        "locale"
+      ],
+      "reads": [
+        "user"
+      ]
+    },
+    "/default": {
+      "render": {
+        "document": {
+          "viewdat": "1.0",
+          "path": "/default",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      },
+      "reads": [
+        "user",
+        "locale",
+        "catalog"
+      ]
+    },
+    "/section": {
+      "render": {
+        "document": {
+          "viewdat": "1.0",
+          "path": "/section",
+          "root": {
+            "section": "hello"
+          }
+        }
+      },
+      "varies": [
+        "locale",
+        "user"
+      ]
+    }
+  },
+  "requests": [
+    {
+      "description": "reading what it declares is fine",
+      "method": "GET",
+      "path": "/ok",
+      "expect": {
+        "status": 200,
+        "body": {
+          "viewdat": "1.0",
+          "path": "/ok",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "an undeclared varies is treated as varying on everything, so any read is declared",
+      "method": "GET",
+      "path": "/default",
+      "expect": {
+        "status": 200,
+        "body": {
+          "viewdat": "1.0",
+          "path": "/default",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "reading `user` when `varies` is [locale] fails loudly, naming the dimension",
+      "method": "GET",
+      "path": "/bad",
+      "expect": {
+        "status": 500,
+        "headers": {
+          "Cache-Control": "no-store"
+        },
+        "body": {
+          "error": {
+            "code": "undeclared_varies",
+            "message": true
+          }
+        }
+      }
+    },
+    {
+      "description": "a section reading `user` while declaring [locale] fails the response",
+      "method": "GET",
+      "path": "/section",
+      "expect": {
+        "status": 500,
+        "headers": {
+          "Cache-Control": "no-store"
+        },
+        "body": {
+          "error": {
+            "code": "undeclared_varies",
+            "message": true
+          }
+        }
+      }
+    }
+  ]
+}

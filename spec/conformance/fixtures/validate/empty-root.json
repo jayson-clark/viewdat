@@ -1,0 +1,96 @@
+[
+  {
+    "kind": "validate",
+    "description": "a document's root may be null (an empty view)",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": null,
+      "state": {
+        "seen": false
+      },
+      "channels": [
+        "announcements"
+      ],
+      "meta": {
+        "title": "x"
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a document's root is required, even when empty",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a root op sets a node",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "root",
+      "node": {
+        "type": "Banner",
+        "id": "flash",
+        "props": {
+          "text": "Sale"
+        }
+      },
+      "animate": "fade"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a root op may empty the view",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "root",
+      "node": null
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a root op needs node",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "root"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a root op has no ifExists",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "root",
+      "node": null,
+      "ifExists": true
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a root op may be optimistic",
+    "schema": "protocol",
+    "def": "OptimisticOp",
+    "input": {
+      "op": "root",
+      "node": null
+    },
+    "valid": true
+  }
+]

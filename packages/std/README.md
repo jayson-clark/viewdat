@@ -1,0 +1,124 @@
+# @viewdat/std
+
+The standard [Viewdat](https://github.com/jayson-clark/viewdat) catalog: what nearly every app needs, built once for the web and React Native. It lives outside the protocol and the runtimes; use it as is, extend it, or read it as a reference for your own registry.
+
+| | Components |
+| --- | --- |
+| Layout | `Stack`, `Scroll`, `Spacer`, `Divider` |
+| Content | `Text`, `RichText`, `Image`, `Icon` |
+| Input | `Button`, `TextField`, `Checkbox`, `Switch` |
+
+- `@viewdat/std`: the catalog (`std`) and the schemas custom components can reuse (`richText()`, `media()`, `sizeProps`), for defining catalogs. Brings zod.
+- `@viewdat/std/client`: the default theme (`stdTheme`, `stdBreakpoints`) and helpers for components that show media (`pickSource`, `focalCrop`, `focalPosition`, `placeholderColor`). Without zod, like the registries.
+- `@viewdat/std/web`: `createStdRegistry({ icons })` for `@viewdat/react-dom`.
+- `@viewdat/std/native`: `createStdRegistry({ icons })` for `@viewdat/react-native`.
+
+```sh
+npm install @viewdat/std @viewdat/catalog zod
+```
+
+## Use it
+
+```tsx
+import { stdBreakpoints, stdTheme } from "@viewdat/std/client";
+import { createStdRegistry } from "@viewdat/std/web"; // or "@viewdat/std/native"
+import { ViewdatProvider, ViewdatView, createClient } from "@viewdat/react-dom";
+
+const registry = createStdRegistry({ icons });
+const client = createClient({ baseUrl: "https://api.example.com", catalog: registry.catalog, breakpoints: stdBreakpoints });
+
+<ViewdatProvider client={client} registry={registry} theme={stdTheme}>
+  <ViewdatView path="/" />
+</ViewdatProvider>;
+```
+
+`icons` maps names to glyphs the app supplies: `{ star: ({ size, color }) => <StarSvg width={size} fill={color} /> }`. `Icon` and `Button.icon` show nothing for a name that isn't there.
+
+Components read their values from `useTheme()`. `stdTheme` has light and dark values. Where your own theme lacks a value, `stdTheme`'s is used.
+
+## Composing it into an app catalog
+
+An app [includes](https://jayson-clark.github.io/viewdat/guide/catalogs#composing-catalogs) `std` and adds its own components:
+
+```ts
+import { defineCatalog, component } from "@viewdat/catalog";
+import { std } from "@viewdat/std";
+
+export const catalog = defineCatalog({
+  name: "shop",
+  version: 1,
+  include: [{ catalog: std, adopted: { 1: 1 } }],
+  tokens: { space: ["none", "xs", "sm", "md", "lg", "xl"] /* and the other std groups; add your own values */ },
+  components: { ProductCard: component({ /* ... */ }) },
+});
+```
+
+If your catalog declares a token group that `std` uses (`space`, `radius`, `tone`, `surface`, `shadow`, `textStyle`, `breakpoint`), it must list every value `std` defines. Groups you leave out come from `std`.
+
+Then build the registry, with `stdComponents` from the same module as `createStdRegistry`:
+
+```ts
+const registry = createRegistry(catalog, { ...stdComponents({ icons }), ProductCard });
+```
+
+## Layout
+
+`Stack` is a flex container: `direction`, `reverse`, `gap`, `padding` (`paddingX`, `paddingY`), `align`, `justify`, `wrap`, `background`, `border`, `shadow`, `radius`, `clip`. `space`, `radius`, `surface`, `shadow`, and `tone` props are tokens; the theme gives their values.
+
+`backgroundImage` puts a [media value](#images) behind the content, cropped to cover the `Stack` around its focal point. `overlay` (0 to 1) covers it with that much of the `background` color, to keep text readable. For light text on a photo, whatever the page's scheme: `{ "backgroundImage": ..., "overlay": 0.5, "background": "base", "colorScheme": "dark" }`.
+
+For a card, `border` draws a hairline in a `surface` color, `shadow` is `none`, `sm`, `md`, or `lg`, and `clip` cuts the children off at the rounded corners (a photo at the top of a card), but not the card's own shadow. On React Native, shadows need the New Architecture.
+
+`colorScheme` gives a `Stack` and everything in it the theme's `light` or `dark` values, whatever the page uses, or the opposite of what is around it (`inverse`). That makes a dark band on a light page: text, links, dividers, borders, and inputs all follow, as do your own components that read `useTheme()`. It needs a theme with dark values (`stdTheme` has them). `$env.colorScheme` is still the device's.
+
+`reverse` shows the children in the opposite order. `{ "direction": { "base": "column", "md": "row" }, "reverse": { "base": false, "md": true } }` puts an image above its text on a phone and to the right of it on a wide screen. Only the look changes: screen readers and the Tab key follow the document's order, so use it where either order reads well, and not to reorder several buttons or fields.
+
+A `Stack` with a `press` action is pressable as a whole (a clickable card), and a real link when the action goes to a URL. Buttons and links inside it keep working: on the web the card's link sits behind its content, so nothing is nested. Screen readers name the card by its content. On native, give a card that has its own buttons an `a11yLabel`, or VoiceOver reads the whole card as one element and can't reach them.
+
+Every layout prop takes a breakpoint map, `{ base, sm?, md?, lg? }` (`breakpointMap(schema)` from `@viewdat/catalog`): `{ "direction": { "base": "column", "md": "row" } }` stacks on narrow screens and lays out in a row from the `md` breakpoint (768 px in `stdBreakpoints`) up. Each level applies from its breakpoint until a wider one sets another value, in the catalog's breakpoint order. The widths are the client's `breakpoints`. Without any, the `base` values apply. On the web, maps become media queries, so server-rendered pages are laid out correctly before JavaScript runs.
+
+A node sizes itself inside its parent `Stack` (or `Scroll`) with `width` and `height`: `"hug"` (the content), `"fill"` (the free space), `{ fixed: px }`, or `{ fraction: 0..1 }`, plus `minWidth`, `maxWidth`, `minHeight`, `maxHeight`. Fractions leave room for the parent's `gap`, so those that add up to 1 fill one line. For a grid that adapts to its width, give the children of a `wrap` row `"fill"` and a `minWidth`: as many fit on a line as their minimum allows, and they share the rest. Sizes follow the parent's axis, even when the parent's direction changes with the breakpoint. `Spacer` is a fixed gap (`size`) or all the free space; `Divider` is a hairline.
+
+Custom components can take the same props: spread `sizeProps` into a `z.object`, wrap a prop in `breakpointMap(...)` from `@viewdat/catalog`, and resolve it with `valueAtLevel`/`levelOf` (`@viewdat/catalog/runtime`) and `useBreakpoints()`.
+
+## Text and rich text
+
+`Text` takes `textStyle` and `tone` tokens, `align`, `lines` (truncation), and `heading` (1 to 6: a real heading element on the web, the header role on native). `textStyle` and `align` take breakpoint maps, so a heading can be smaller on a phone: `{ "base": "title", "md": "display" }`.
+
+`RichText` renders its `content`, `{ blocks }`, on both platforms:
+
+```jsonc
+{ "blocks": [
+  { "type": "heading", "level": 2, "content": [{ "text": "Welcome" }] },
+  { "type": "paragraph", "content": [
+    { "text": "Read the " },
+    { "text": "docs", "marks": ["bold"], "link": { "do": "navigate", "to": "/docs" } }
+  ] },
+  { "type": "list", "ordered": true, "items": [[{ "type": "paragraph", "content": [{ "text": "First" }] }]] },
+  { "type": "quote", "content": [{ "text": "..." }] },
+  { "type": "code", "language": "ts", "content": [{ "text": "const x = 1" }] }
+] }
+```
+
+Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` (`ordered`, `items`: a list of block lists; lists nest three levels). Inline runs have `text`, `marks` (`bold`, `italic`, `underline`, `strike`, `code`), and an optional `link`: any Viewdat action, dispatched on the view when the link is activated. Headings use the `display`, `title`, `heading`, `subheading`, and `label` text styles by level. On the web, blocks are semantic elements, and a link that goes to a URL or path is a real `<a href>`.
+
+## Images
+
+`Image` shows a `media` value:
+
+```jsonc
+{ "src": "https://cdn.example.com/photo.jpg", "width": 2400, "height": 1600, "alt": "A lake at dawn",
+  "focal": [0.62, 0.4], "placeholder": { "blurhash": "LKO2?U%2Tw=w]~RBVZRi};RPxuwH" },
+  "sources": [{ "width": 640, "src": "...?w=640" }, { "width": 1280, "src": "...?w=1280" }] }
+```
+
+- The box keeps the aspect ratio of `width` x `height` (or `aspect`, width over height) before the image loads, so nothing shifts. `width` defaults to filling the parent; the height follows.
+- The source is the smallest of `sources` (and `src`) at least as wide as the rendered width times the device pixel ratio.
+- When `aspect` makes the box differ from the image, `cover` crops around `focal`. `fit: "contain"` shows the whole image.
+- The placeholder is a `color`, or a `blurhash`, of which the average color (stored in its first characters) is used: the full blurhash blur is not decoded. An empty `alt` marks the image decorative.
+
+## Inputs
+
+`TextField` (`value`), `Checkbox` and `Switch` (`checked`) are bindable: bind them to state with `{ "$state": "key" }` and they write back as the user edits. Their `change` event fires after each edit, and `TextField` fires `submit` on Enter. Each takes `disabled` and an `error` message, which is shown under the field and announced by screen readers. A field bound to a literal rather than a state key is read-only.
+
+`Button` takes `label`, `tone`, `variant` (`solid`, `outline`, `text`), `icon`, `busy` (shows a spinner and ignores presses), and `disabled`; its `press` event fires on click, tap, or keyboard. On the web, a button that goes to a URL or path is a real link. Every component takes the standard `a11yLabel`, `a11yHint`, `a11yRole`, and `a11yHidden` props.

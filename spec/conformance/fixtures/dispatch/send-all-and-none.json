@@ -1,0 +1,67 @@
+{
+  "kind": "dispatch",
+  "description": "send defaults to none (no state field); send: all includes the whole state map",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "a": 1,
+      "b": "x"
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "e.one"
+      }
+    },
+    {
+      "respond": 0,
+      "ops": []
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "e.two",
+        "send": "all"
+      }
+    },
+    {
+      "respond": 1,
+      "ops": []
+    }
+  ],
+  "expect": {
+    "requests": [
+      {
+        "event": "e.one"
+      },
+      {
+        "event": "e.two",
+        "state": {
+          "a": 1,
+          "b": "x"
+        }
+      }
+    ]
+  }
+}

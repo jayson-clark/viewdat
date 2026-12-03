@@ -1,0 +1,94 @@
+{
+  "kind": "catalog-compat",
+  "description": "adding a component, an optional prop, an event, a slot, an action, and a token value, each with since equal to the new version, is compatible",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "tokens": {
+      "tone": {
+        "neutral": 1
+      }
+    },
+    "$defs": {
+      "tokens.tone": {
+        "enum": [
+          "neutral"
+        ]
+      }
+    },
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "actions": {}
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "tokens": {
+      "tone": {
+        "neutral": 1,
+        "danger": 4
+      }
+    },
+    "$defs": {
+      "tokens.tone": {
+        "enum": [
+          "neutral",
+          "danger"
+        ]
+      }
+    },
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "max": {
+              "type": "integer",
+              "x-viewdat-since": 4
+            }
+          }
+        },
+        "events": {
+          "press": {
+            "since": 4
+          }
+        },
+        "slots": {
+          "icon": {
+            "since": 4
+          }
+        }
+      },
+      "Chip": {
+        "since": 4,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    },
+    "actions": {
+      "toast.show": {
+        "since": 4
+      }
+    }
+  },
+  "expect": []
+}

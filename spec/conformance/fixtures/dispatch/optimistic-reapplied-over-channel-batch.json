@@ -1,0 +1,195 @@
+{
+  "kind": "dispatch",
+  "description": "a channel batch applies to the confirmed view and pending previews are reapplied over it; a preview op whose target is missing is skipped",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Badge",
+          "id": "badge",
+          "props": {
+            "count": 2
+          }
+        },
+        {
+          "type": "List",
+          "id": "cart",
+          "children": [
+            {
+              "type": "Row",
+              "id": "item-A"
+            },
+            {
+              "type": "Row",
+              "id": "item-B"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        },
+        "concurrency": "drop",
+        "concurrencyKey": "remove-A",
+        "optimistic": [
+          {
+            "op": "remove",
+            "id": "item-A"
+          },
+          {
+            "op": "update",
+            "id": "badge",
+            "props": {
+              "count": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "channel": [
+        {
+          "op": "insert",
+          "parent": "cart",
+          "nodes": [
+            {
+              "type": "Row",
+              "id": "item-C"
+            }
+          ]
+        },
+        {
+          "op": "update",
+          "id": "badge",
+          "props": {
+            "count": 3
+          }
+        }
+      ]
+    },
+    {
+      "check": {
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Badge",
+              "id": "badge",
+              "props": {
+                "count": 1
+              }
+            },
+            {
+              "type": "List",
+              "id": "cart",
+              "children": [
+                {
+                  "type": "Row",
+                  "id": "item-B"
+                },
+                {
+                  "type": "Row",
+                  "id": "item-C"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "channel": [
+        {
+          "op": "remove",
+          "id": "item-A"
+        }
+      ]
+    },
+    {
+      "check": {
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Badge",
+              "id": "badge",
+              "props": {
+                "count": 1
+              }
+            },
+            {
+              "type": "List",
+              "id": "cart",
+              "children": [
+                {
+                  "type": "Row",
+                  "id": "item-B"
+                },
+                {
+                  "type": "Row",
+                  "id": "item-C"
+                }
+              ]
+            }
+          ]
+        },
+        "diagnostics": []
+      }
+    },
+    {
+      "respond": 0,
+      "ops": [
+        {
+          "op": "update",
+          "id": "badge",
+          "props": {
+            "count": 2
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Badge",
+          "id": "badge",
+          "props": {
+            "count": 2
+          }
+        },
+        {
+          "type": "List",
+          "id": "cart",
+          "children": [
+            {
+              "type": "Row",
+              "id": "item-B"
+            },
+            {
+              "type": "Row",
+              "id": "item-C"
+            }
+          ]
+        }
+      ]
+    },
+    "diagnostics": []
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "kind": "progressive",
+  "description": "A document with nothing deferred is answered as plain JSON, even to a client that accepts NDJSON",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "hdr",
+          "props": {
+            "text": "Hi"
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "plain": true
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "hdr",
+              "props": {
+                "text": "Hi"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

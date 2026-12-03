@@ -1,0 +1,86 @@
+{
+  "kind": "apply",
+  "description": "channel batches skip ops whose id, parent, or before/after sibling is missing, and apply the rest",
+  "mode": "channel",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": [
+        {
+          "type": "Row",
+          "id": "a"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "update",
+      "id": "badge",
+      "props": {
+        "count": 2
+      }
+    },
+    {
+      "op": "insert",
+      "parent": "other-list",
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "x"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "parent": "l",
+      "at": {
+        "after": "zzz"
+      },
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "y"
+        }
+      ]
+    },
+    {
+      "op": "move",
+      "id": "a",
+      "parent": "nowhere"
+    },
+    {
+      "op": "insert",
+      "parent": "l",
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "b"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "List",
+        "id": "l",
+        "children": [
+          {
+            "type": "Row",
+            "id": "a"
+          },
+          {
+            "type": "Row",
+            "id": "b"
+          }
+        ]
+      }
+    }
+  }
+}

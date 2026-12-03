@@ -1,0 +1,169 @@
+{
+  "kind": "dispatch",
+  "description": "a dropped dispatch and an offline dispatch show no preview",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Badge",
+          "id": "badge",
+          "props": {
+            "count": 2
+          }
+        },
+        {
+          "type": "List",
+          "id": "cart",
+          "children": [
+            {
+              "type": "Row",
+              "id": "item-A"
+            },
+            {
+              "type": "Row",
+              "id": "item-B"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        },
+        "concurrency": "drop",
+        "concurrencyKey": "remove-A",
+        "optimistic": [
+          {
+            "op": "remove",
+            "id": "item-A"
+          },
+          {
+            "op": "update",
+            "id": "badge",
+            "props": {
+              "count": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        },
+        "concurrency": "drop",
+        "concurrencyKey": "remove-A",
+        "optimistic": [
+          {
+            "op": "remove",
+            "id": "item-B"
+          }
+        ]
+      }
+    },
+    {
+      "check": {
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Badge",
+              "id": "badge",
+              "props": {
+                "count": 1
+              }
+            },
+            {
+              "type": "List",
+              "id": "cart",
+              "children": [
+                {
+                  "type": "Row",
+                  "id": "item-B"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "online": false
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "B"
+        },
+        "concurrency": "drop",
+        "concurrencyKey": "remove-B",
+        "optimistic": [
+          {
+            "op": "remove",
+            "id": "item-B"
+          },
+          {
+            "op": "update",
+            "id": "badge",
+            "props": {
+              "count": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "check": {
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Badge",
+              "id": "badge",
+              "props": {
+                "count": 1
+              }
+            },
+            {
+              "type": "List",
+              "id": "cart",
+              "children": [
+                {
+                  "type": "Row",
+                  "id": "item-B"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "expect": {
+    "requests": [
+      {
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        }
+      }
+    ]
+  }
+}

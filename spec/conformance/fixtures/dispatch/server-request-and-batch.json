@@ -1,0 +1,117 @@
+{
+  "kind": "dispatch",
+  "description": "a server action posts {event, args (resolved at dispatch), state (send keys), section}, sets pending during the request, applies the batch, then clears pending; run ops reach the host",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "promo": "SAVE",
+      "applying": false,
+      "password": "hunter2"
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.applyPromo",
+        "args": {
+          "code": {
+            "$state": "promo"
+          },
+          "n": 1
+        },
+        "send": [
+          "promo"
+        ],
+        "pending": "applying",
+        "sectionId": "promo-box"
+      }
+    },
+    {
+      "check": {
+        "requests": [
+          {
+            "event": "cart.applyPromo",
+            "args": {
+              "code": "SAVE",
+              "n": 1
+            },
+            "state": {
+              "promo": "SAVE"
+            },
+            "sectionId": "promo-box"
+          }
+        ],
+        "state": {
+          "promo": "SAVE",
+          "applying": true,
+          "password": "hunter2"
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "ops": [
+        {
+          "op": "update",
+          "id": "total",
+          "props": {
+            "text": "$8"
+          }
+        },
+        {
+          "op": "run",
+          "action": {
+            "do": "toast.show",
+            "text": "Applied"
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "state": {
+      "promo": "SAVE",
+      "applying": false,
+      "password": "hunter2"
+    },
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$8"
+          }
+        }
+      ]
+    },
+    "log": [
+      {
+        "do": "toast.show",
+        "text": "Applied"
+      }
+    ]
+  }
+}

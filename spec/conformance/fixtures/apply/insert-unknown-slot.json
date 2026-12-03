@@ -1,0 +1,43 @@
+{
+  "kind": "apply",
+  "description": "a slot the component doesn't declare is rejected",
+  "catalog": {
+    "slots": {
+      "List": [
+        "children",
+        "header",
+        "empty"
+      ],
+      "Text": []
+    }
+  },
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": [
+        {
+          "type": "Row",
+          "id": "a"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "slot": "footer",
+      "nodes": [
+        {
+          "type": "Text"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "error": "unknown_slot"
+  }
+}

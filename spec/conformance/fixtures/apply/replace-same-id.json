@@ -1,0 +1,58 @@
+{
+  "kind": "apply",
+  "description": "a replacement may repeat the target's id",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "a"
+        },
+        {
+          "type": "Text",
+          "id": "b"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "replace",
+      "id": "a",
+      "node": {
+        "type": "Text",
+        "id": "a",
+        "props": {
+          "text": "new"
+        }
+      }
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "a",
+            "props": {
+              "text": "new"
+            }
+          },
+          {
+            "type": "Text",
+            "id": "b"
+          }
+        ]
+      }
+    }
+  }
+}

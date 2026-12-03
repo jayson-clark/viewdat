@@ -1,0 +1,93 @@
+[
+  {
+    "kind": "diff",
+    "description": "A row removed, a row added first, and a row changed (the spec's example)",
+    "before": { "type": "List", "id": "cart-items", "children": [
+      { "type": "Row", "id": "tee", "props": { "qty": 1 } },
+      { "type": "Row", "id": "mug", "props": { "qty": 1 } },
+      { "type": "Row", "id": "socks", "props": { "qty": 2 } } ] },
+    "after": { "type": "List", "id": "cart-items", "children": [
+      { "type": "Row", "id": "cap", "props": { "qty": 1 } },
+      { "type": "Row", "id": "tee", "props": { "qty": 1 } },
+      { "type": "Row", "id": "socks", "props": { "qty": 3 } } ] },
+    "expect": [
+      { "op": "remove", "id": "mug" },
+      { "op": "insert", "parent": "cart-items", "at": "start", "nodes": [ { "type": "Row", "id": "cap", "props": { "qty": 1 } } ] },
+      { "op": "update", "id": "socks", "props": { "qty": 3 } }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "The last row moved first is one move",
+    "before": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "a" }, { "type": "Row", "id": "b" }, { "type": "Row", "id": "c" }, { "type": "Row", "id": "d" } ] },
+    "after": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "d" }, { "type": "Row", "id": "a" }, { "type": "Row", "id": "b" }, { "type": "Row", "id": "c" } ] },
+    "expect": [ { "op": "move", "id": "d", "parent": "l", "at": "start" } ]
+  },
+  {
+    "kind": "diff",
+    "description": "The first row moved last is one move",
+    "before": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "a" }, { "type": "Row", "id": "b" }, { "type": "Row", "id": "c" }, { "type": "Row", "id": "d" } ] },
+    "after": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "b" }, { "type": "Row", "id": "c" }, { "type": "Row", "id": "d" }, { "type": "Row", "id": "a" } ] },
+    "expect": [ { "op": "move", "id": "a", "parent": "l", "at": { "after": "d" } } ]
+  },
+  {
+    "kind": "diff",
+    "description": "A swap keeps the later-ending run: the second row moves first",
+    "before": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "a" }, { "type": "Row", "id": "b" } ] },
+    "after": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "b" }, { "type": "Row", "id": "a" } ] },
+    "expect": [ { "op": "move", "id": "b", "parent": "l", "at": "start" } ]
+  },
+  {
+    "kind": "diff",
+    "description": "Consecutive new rows are one insert after their predecessor",
+    "before": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "a" }, { "type": "Row", "id": "c" } ] },
+    "after": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "a" }, { "type": "Row", "id": "b1" }, { "type": "Row", "id": "b2" }, { "type": "Row", "id": "c" }, { "type": "Row", "id": "d" } ] },
+    "expect": [
+      { "op": "insert", "parent": "l", "at": { "after": "a" }, "nodes": [ { "type": "Row", "id": "b1" }, { "type": "Row", "id": "b2" } ] },
+      { "op": "insert", "parent": "l", "at": { "after": "c" }, "nodes": [ { "type": "Row", "id": "d" } ] }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "A moved row that also changed is moved, then updated",
+    "before": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "a", "props": { "n": 1 } }, { "type": "Row", "id": "b", "props": { "n": 2 } }, { "type": "Row", "id": "c", "props": { "n": 3 } } ] },
+    "after": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "c", "props": { "n": 30 } }, { "type": "Row", "id": "a", "props": { "n": 1 } }, { "type": "Row", "id": "b", "props": { "n": 2 } } ] },
+    "expect": [
+      { "op": "move", "id": "c", "parent": "l", "at": "start" },
+      { "op": "update", "id": "c", "props": { "n": 30 } }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "Between equally long stable runs, the one the spec's procedure ends with stays (a, b), and the others move",
+    "before": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "a" }, { "type": "Row", "id": "b" }, { "type": "Row", "id": "c" }, { "type": "Row", "id": "d" }, { "type": "Row", "id": "e" } ] },
+    "after": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "c" }, { "type": "Row", "id": "d" }, { "type": "Row", "id": "a" }, { "type": "Row", "id": "b" }, { "type": "Row", "id": "e" } ] },
+    "expect": [
+      { "op": "move", "id": "c", "parent": "l", "at": "start" },
+      { "op": "move", "id": "d", "parent": "l", "at": { "after": "c" } }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "Every row removed",
+    "before": { "type": "List", "id": "l", "children": [ { "type": "Row", "id": "a" }, { "type": "Row", "id": "b" } ] },
+    "after": { "type": "List", "id": "l" },
+    "expect": [ { "op": "remove", "id": "a" }, { "op": "remove", "id": "b" } ]
+  },
+  {
+    "kind": "diff",
+    "description": "The parent's update comes before its list's ops, and children are visited after the list's ops",
+    "before": { "type": "Card", "id": "card", "props": { "title": "Cart" }, "children": [
+      { "type": "Text", "id": "t1", "props": { "text": "x" } },
+      { "type": "Stack", "id": "s", "children": [ { "type": "Text", "id": "t2", "props": { "text": "y" } } ] } ] },
+    "after": { "type": "Card", "id": "card", "props": { "title": "Cart (2)" }, "children": [
+      { "type": "Stack", "id": "s", "children": [ { "type": "Text", "id": "t2", "props": { "text": "z" } } ] },
+      { "type": "Text", "id": "t1", "props": { "text": "x2" } } ] },
+    "expect": [
+      { "op": "update", "id": "card", "props": { "title": "Cart (2)" } },
+      { "op": "move", "id": "s", "parent": "card", "at": "start" },
+      { "op": "update", "id": "t2", "props": { "text": "z" } },
+      { "op": "update", "id": "t1", "props": { "text": "x2" } }
+    ]
+  }
+]

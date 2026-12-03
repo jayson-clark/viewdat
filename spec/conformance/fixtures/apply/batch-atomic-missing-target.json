@@ -1,0 +1,16 @@
+{
+  "kind": "apply",
+  "description": "a batch with one invalid op is rejected entirely",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": { "type": "Stack", "id": "root", "children": [{ "type": "Text", "id": "total", "props": { "text": "$10" } }] },
+    "state": { "busy": true }
+  },
+  "ops": [
+    { "op": "setState", "values": { "busy": false } },
+    { "op": "update", "id": "total", "props": { "text": "$12" } },
+    { "op": "remove", "id": "does-not-exist" }
+  ],
+  "expect": { "error": "missing_target" }
+}

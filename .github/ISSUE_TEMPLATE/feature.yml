@@ -1,0 +1,23 @@
+name: Feature request
+description: Propose a feature or a protocol change.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to build, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The API or wire change you have in mind. Protocol changes must be additive (protocol §8); say how old clients and servers behave.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Including whether this can be an app action, a catalog component, or a section instead of a protocol change (see the Design page in the docs).

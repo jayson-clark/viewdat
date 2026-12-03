@@ -1,0 +1,73 @@
+{
+  "kind": "dispatch",
+  "description": "a batch that sets a key a preview holds changes the confirmed value under it, which shows when the preview ends",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "state": {
+      "liked": false,
+      "likes": 10
+    },
+    "root": {
+      "type": "LikeButton",
+      "id": "like",
+      "props": {
+        "liked": {
+          "$state": "liked"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "post.setLike",
+        "args": {
+          "id": 42
+        },
+        "send": [
+          "liked"
+        ],
+        "concurrency": "latest",
+        "optimistic": [
+          {
+            "op": "setState",
+            "values": {
+              "liked": true,
+              "likes": 11
+            }
+          }
+        ]
+      }
+    },
+    {
+      "channel": [
+        {
+          "op": "setState",
+          "values": {
+            "likes": 12
+          }
+        }
+      ]
+    },
+    {
+      "check": {
+        "state": {
+          "liked": true,
+          "likes": 11
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "status": 500
+    }
+  ],
+  "expect": {
+    "state": {
+      "liked": false,
+      "likes": 12
+    }
+  }
+}

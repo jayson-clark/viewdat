@@ -1,0 +1,33 @@
+{
+  "kind": "serialize",
+  "description": "A document for path '/cart' whose root is a Stack with id 'root' and gap 'md', containing a TextField whose value is bound to state 'promo' and whose placeholder is 'Promo code'. Initial state is {promo: ''} and meta is {title: 'Cart'}. No subscriptions or options (omitted).",
+  "as": "Document",
+  "expect": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "props": {
+        "gap": "md"
+      },
+      "children": [
+        {
+          "type": "TextField",
+          "props": {
+            "value": {
+              "$state": "promo"
+            },
+            "placeholder": "Promo code"
+          }
+        }
+      ]
+    },
+    "state": {
+      "promo": ""
+    },
+    "meta": {
+      "title": "Cart"
+    }
+  }
+}

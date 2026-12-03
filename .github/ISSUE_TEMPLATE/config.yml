@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://jayson-clark.github.io/viewdat/
+    about: Guides, the protocol spec, and the contributing guide.
+  - name: Report a security vulnerability
+    url: https://github.com/jayson-clark/viewdat/security/advisories/new
+    about: Please report vulnerabilities privately, not as public issues (see SECURITY.md).

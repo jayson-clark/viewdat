@@ -1,0 +1,127 @@
+{
+  "kind": "stream",
+  "description": "Last-Event-ID: the last colon separates the seq (so a name with a raw colon still parses), encoded names are decoded, malformed pairs and unrequested or forbidden channels are ignored",
+  "retain": 10,
+  "authorized": [
+    "x:y",
+    "a,b",
+    "café"
+  ],
+  "history": [
+    {
+      "channel": "x:y",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "channel": "x:y",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 2
+          }
+        }
+      ]
+    },
+    {
+      "channel": "a,b",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "channel": "a,b",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 2
+          }
+        }
+      ]
+    },
+    {
+      "channel": "café",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "channel": "café",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 2
+          }
+        }
+      ]
+    }
+  ],
+  "connect": {
+    "channels": "x%3Ay,a%2Cb,caf%C3%A9,denied",
+    "lastEventId": "x:y:1, a%2Cb:1,caf%C3%A9:-1,caf%C3%A9:x,nocolon,denied:0,other:3"
+  },
+  "expect": [
+    {
+      "channel": "x:y",
+      "seq": 2,
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 2
+          }
+        }
+      ]
+    },
+    {
+      "channel": "a,b",
+      "seq": 2,
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 2
+          }
+        }
+      ]
+    },
+    {
+      "channel": "café",
+      "seq": 2,
+      "ops": []
+    },
+    {
+      "channel": "denied",
+      "error": {
+        "code": "forbidden"
+      }
+    }
+  ]
+}

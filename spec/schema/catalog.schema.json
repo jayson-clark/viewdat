@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://viewdat.dev/schema/catalog/1.0.json",
+  "title": "Viewdat Catalog",
+  "description": "Format of catalog.json. Normative prose: spec/catalog-format.md.",
+  "type": "object",
+  "required": [
+    "name",
+    "version",
+    "minProtocol",
+    "components"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "minProtocol": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    },
+    "tokens": {
+      "type": "object",
+      "description": "Token group → { value: since }.",
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": {
+          "$ref": "#/$defs/Since"
+        }
+      }
+    },
+    "breakpoints": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true,
+      "minItems": 1,
+      "description": "The values of the `breakpoint` token group, narrowest first (catalog-format §2). Required with a `breakpoint` group, absent without one."
+    },
+    "$defs": {
+      "type": "object",
+      "description": "Generated from `tokens`: \"tokens.<group>\" → { enum: [...] }. Prop schemas reference these as #/$defs/tokens.<group>.",
+      "propertyNames": {
+        "pattern": "^tokens\\.[A-Za-z][A-Za-z0-9]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "enum"
+        ],
+        "properties": {
+          "enum": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "components": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Z][A-Za-z0-9]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Component"
+      }
+    },
+    "actions": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*)+$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/AppAction"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Since": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "Deprecated": {
+      "type": "object",
+      "required": [
+        "since"
+      ],
+      "properties": {
+        "since": {
+          "$ref": "#/$defs/Since"
+        },
+        "use": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Component": {
+      "type": "object",
+      "required": [
+        "since",
+        "props"
+      ],
+      "properties": {
+        "since": {
+          "$ref": "#/$defs/Since"
+        },
+        "deprecated": {
+          "$ref": "#/$defs/Deprecated"
+        },
+        "description": {
+          "type": "string"
+        },
+        "props": {
+          "type": "object",
+          "description": "JSON Schema (2020-12) for the resolved props object."
+        },
+        "bindable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "events": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "since"
+            ],
+            "properties": {
+              "since": {
+                "$ref": "#/$defs/Since"
+              },
+              "description": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "children": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "required": [
+                "types"
+              ],
+              "properties": {
+                "types": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "slots": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "since"
+            ],
+            "properties": {
+              "since": {
+                "$ref": "#/$defs/Since"
+              },
+              "types": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "description": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "meta": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AppAction": {
+      "type": "object",
+      "required": [
+        "since"
+      ],
+      "properties": {
+        "since": {
+          "$ref": "#/$defs/Since"
+        },
+        "deprecated": {
+          "$ref": "#/$defs/Deprecated"
+        },
+        "description": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "description": "JSON Schema for the action's parameters (excluding `do`)."
+        },
+        "meta": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "tokens"
+        ],
+        "properties": {
+          "tokens": {
+            "required": [
+              "breakpoint"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "breakpoints"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "breakpoints"
+          ]
+        }
+      }
+    }
+  ]
+}

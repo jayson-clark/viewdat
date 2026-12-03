@@ -1,0 +1,11 @@
+{
+  "kind": "stream",
+  "description": "A missing or empty channels parameter is allowed: only the hello is sent",
+  "authorized": [
+    "order/1"
+  ],
+  "connect": {
+    "channels": ""
+  },
+  "expect": []
+}

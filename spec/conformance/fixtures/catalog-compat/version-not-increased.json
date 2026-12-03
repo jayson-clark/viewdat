@@ -1,0 +1,50 @@
+{
+  "kind": "catalog-compat",
+  "description": "adding anything without increasing version is invalid",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Badge": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "Chip": {
+        "since": 3,
+        "props": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    }
+  },
+  "expect": [
+    "version_not_increased"
+  ]
+}

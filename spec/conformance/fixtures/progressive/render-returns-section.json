@@ -1,0 +1,99 @@
+{
+  "kind": "progressive",
+  "description": "A deferred render may return a section reference; it is expanded before the line is sent",
+  "sections": {
+    "greeting": {
+      "output": {
+        "type": "Text",
+        "props": {
+          "text": "Hello from a section"
+        }
+      }
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "g",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "section": "greeting"
+            }
+          },
+          "order": 1
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "root",
+            "children": [
+              {
+                "type": "Text",
+                "id": "g",
+                "props": {
+                  "text": "..."
+                }
+              }
+            ]
+          },
+          "deferred": [
+            "g"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "g",
+              "node": {
+                "type": "Text",
+                "id": "g",
+                "props": {
+                  "text": "Hello from a section"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "g",
+              "props": {
+                "text": "Hello from a section"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

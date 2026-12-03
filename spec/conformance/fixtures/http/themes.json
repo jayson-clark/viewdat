@@ -1,0 +1,797 @@
+[
+  {
+    "kind": "http",
+    "description": "The theme endpoint: a public, immutable, cacheable resource (HTTP §10)",
+    "catalog": "themed",
+    "auth": true,
+    "cors": {
+      "origins": [
+        "https://app.example.com"
+      ]
+    },
+    "themes": {
+      "brand@7": {
+        "theme": {
+          "tokens": {
+            "tone": {
+              "primary": "#1D4ED8",
+              "neutral": "#6B7280"
+            },
+            "radius": {
+              "md": 12,
+              "lg": 16
+            }
+          },
+          "dark": {
+            "tone": {
+              "primary": "#93C5FD"
+            }
+          },
+          "fonts": {
+            "display": {
+              "family": "Fraunces",
+              "files": {
+                "400": "https://cdn.example.com/fraunces-400.woff2",
+                "700": "https://cdn.example.com/fraunces-700.woff2",
+                "400italic": "https://cdn.example.com/fraunces-400i.woff2"
+              }
+            }
+          }
+        }
+      },
+      "plain": {
+        "theme": {}
+      },
+      "boom": {
+        "throw": "db password=hunter2"
+      },
+      "bad-group": {
+        "theme": {
+          "tokens": {
+            "shadow": {
+              "md": "0 1px 2px"
+            }
+          }
+        }
+      },
+      "bad-value": {
+        "theme": {
+          "tokens": {
+            "tone": {
+              "nope": "#000"
+            }
+          }
+        }
+      },
+      "bad-dark": {
+        "theme": {
+          "dark": {
+            "radius": {
+              "huge": 1
+            }
+          }
+        }
+      }
+    },
+    "views": {
+      "/home": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/home",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "hi"
+              }
+            },
+            "theme": "brand@7"
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "description": "a known id is 200 JSON with immutable caching and an ETag, with no authentication and no Viewdat headers",
+        "method": "GET",
+        "path": "/_viewdat/themes/brand@7",
+        "headers": {
+          "Accept": null,
+          "Viewdat-Protocol": null
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Content-Type": "application/json",
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "ETag": {
+              "capture": "t"
+            },
+            "Content-Encoding": null
+          },
+          "body": {
+            "tokens": {
+              "tone": {
+                "primary": "#1D4ED8",
+                "neutral": "#6B7280"
+              },
+              "radius": {
+                "md": 12,
+                "lg": 16
+              }
+            },
+            "dark": {
+              "tone": {
+                "primary": "#93C5FD"
+              }
+            },
+            "fonts": {
+              "display": {
+                "family": "Fraunces",
+                "files": {
+                  "400": "https://cdn.example.com/fraunces-400.woff2",
+                  "700": "https://cdn.example.com/fraunces-700.woff2",
+                  "400italic": "https://cdn.example.com/fraunces-400i.woff2"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "@ may be percent-encoded: the id is decoded once, and the response is the same",
+        "method": "GET",
+        "path": "/_viewdat/themes/brand%407",
+        "headers": {
+          "Viewdat-Protocol": null
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "ETag": {
+              "equals": "t"
+            }
+          },
+          "body": {
+            "tokens": {
+              "tone": {
+                "primary": "#1D4ED8",
+                "neutral": "#6B7280"
+              },
+              "radius": {
+                "md": 12,
+                "lg": 16
+              }
+            },
+            "dark": {
+              "tone": {
+                "primary": "#93C5FD"
+              }
+            },
+            "fonts": {
+              "display": {
+                "family": "Fraunces",
+                "files": {
+                  "400": "https://cdn.example.com/fraunces-400.woff2",
+                  "700": "https://cdn.example.com/fraunces-700.woff2",
+                  "400italic": "https://cdn.example.com/fraunces-400i.woff2"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a matching If-None-Match is a 304 with the same ETag and Cache-Control",
+        "method": "GET",
+        "path": "/_viewdat/themes/brand@7",
+        "headers": {
+          "If-None-Match": "{{t}}",
+          "Viewdat-Protocol": null
+        },
+        "expect": {
+          "status": 304,
+          "headers": {
+            "ETag": {
+              "equals": "t"
+            },
+            "Cache-Control": "public, max-age=31536000, immutable"
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "HEAD gets the headers and no body",
+        "method": "HEAD",
+        "path": "/_viewdat/themes/brand@7",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "ETag": {
+              "equals": "t"
+            }
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "a malformed, a cross-major, and a mismatched Viewdat header are not errors on this endpoint",
+        "method": "GET",
+        "path": "/_viewdat/themes/brand@7",
+        "headers": {
+          "Viewdat-Protocol": "2.0",
+          "Viewdat-Catalog": "other@3"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "tokens": {
+              "tone": {
+                "primary": "#1D4ED8",
+                "neutral": "#6B7280"
+              },
+              "radius": {
+                "md": 12,
+                "lg": 16
+              }
+            },
+            "dark": {
+              "tone": {
+                "primary": "#93C5FD"
+              }
+            },
+            "fonts": {
+              "display": {
+                "family": "Fraunces",
+                "files": {
+                  "400": "https://cdn.example.com/fraunces-400.woff2",
+                  "700": "https://cdn.example.com/fraunces-700.woff2",
+                  "400italic": "https://cdn.example.com/fraunces-400i.woff2"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a theme without any member is the empty object",
+        "method": "GET",
+        "path": "/_viewdat/themes/plain",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "public, max-age=31536000, immutable"
+          },
+          "body": {}
+        }
+      },
+      {
+        "description": "an unknown id is 404 unknown_theme, never cached",
+        "method": "GET",
+        "path": "/_viewdat/themes/nope",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unknown_theme"
+            }
+          }
+        }
+      },
+      {
+        "description": "an id that can't be a theme id is 404 unknown_theme too (a space)",
+        "method": "GET",
+        "path": "/_viewdat/themes/a%20b",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unknown_theme"
+            }
+          }
+        }
+      },
+      {
+        "description": "an id of 129 characters",
+        "method": "GET",
+        "path": "/_viewdat/themes/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unknown_theme"
+            }
+          }
+        }
+      },
+      {
+        "description": "an id of 128 characters is looked up (and unknown)",
+        "method": "GET",
+        "path": "/_viewdat/themes/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unknown_theme"
+            }
+          }
+        }
+      },
+      {
+        "description": "the id is one path segment: a nested path is no theme route",
+        "method": "GET",
+        "path": "/_viewdat/themes/a/b",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      },
+      {
+        "description": "a method other than GET or HEAD is 405 with Allow",
+        "method": "POST",
+        "path": "/_viewdat/themes/brand@7",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {},
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Cache-Control": "no-store",
+            "Allow": "GET, HEAD"
+          },
+          "body": {
+            "error": {
+              "code": "method_not_allowed"
+            }
+          }
+        }
+      },
+      {
+        "description": "a resolver that throws is 500 internal, without a message in production",
+        "method": "GET",
+        "path": "/_viewdat/themes/boom",
+        "expect": {
+          "status": 500,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "internal",
+              "message": false
+            }
+          }
+        }
+      },
+      {
+        "description": "production serves a theme as the resolver gave it, even one that names groups or values the catalog doesn't have",
+        "method": "GET",
+        "path": "/_viewdat/themes/bad-group",
+        "expect": {
+          "status": 200,
+          "body": {
+            "tokens": {
+              "shadow": {
+                "md": "0 1px 2px"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "(unknown value)",
+        "method": "GET",
+        "path": "/_viewdat/themes/bad-value",
+        "expect": {
+          "status": 200,
+          "body": {
+            "tokens": {
+              "tone": {
+                "nope": "#000"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a listed origin gets the CORS headers on a 200",
+        "method": "GET",
+        "path": "/_viewdat/themes/brand@7",
+        "headers": {
+          "Origin": "https://app.example.com",
+          "Viewdat-Protocol": null
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Access-Control-Allow-Origin": "https://app.example.com",
+            "Access-Control-Expose-Headers": "ETag, Viewdat-Protocol, Retry-After"
+          },
+          "body": {
+            "tokens": {
+              "tone": {
+                "primary": "#1D4ED8",
+                "neutral": "#6B7280"
+              },
+              "radius": {
+                "md": 12,
+                "lg": 16
+              }
+            },
+            "dark": {
+              "tone": {
+                "primary": "#93C5FD"
+              }
+            },
+            "fonts": {
+              "display": {
+                "family": "Fraunces",
+                "files": {
+                  "400": "https://cdn.example.com/fraunces-400.woff2",
+                  "700": "https://cdn.example.com/fraunces-700.woff2",
+                  "400italic": "https://cdn.example.com/fraunces-400i.woff2"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "and on a 404, so the client can read it",
+        "method": "GET",
+        "path": "/_viewdat/themes/nope",
+        "headers": {
+          "Origin": "https://app.example.com"
+        },
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Access-Control-Allow-Origin": "https://app.example.com",
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unknown_theme"
+            }
+          }
+        }
+      },
+      {
+        "description": "a document names its theme",
+        "method": "GET",
+        "path": "/home",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/home",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "hi"
+              }
+            },
+            "theme": "brand@7"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Development: a theme that names groups or values the catalog doesn't declare, or a font that isn't an absolute https URL, fails with 500 invalid_output (protocol §15.2)",
+    "catalog": "themed",
+    "mode": "development",
+    "themes": {
+      "brand@7": {
+        "theme": {
+          "tokens": {
+            "tone": {
+              "primary": "#1D4ED8",
+              "neutral": "#6B7280"
+            },
+            "radius": {
+              "md": 12,
+              "lg": 16
+            }
+          },
+          "dark": {
+            "tone": {
+              "primary": "#93C5FD"
+            }
+          },
+          "fonts": {
+            "display": {
+              "family": "Fraunces",
+              "files": {
+                "400": "https://cdn.example.com/fraunces-400.woff2",
+                "700": "https://cdn.example.com/fraunces-700.woff2",
+                "400italic": "https://cdn.example.com/fraunces-400i.woff2"
+              }
+            }
+          }
+        }
+      },
+      "plain": {
+        "theme": {}
+      },
+      "boom": {
+        "throw": "db password=hunter2"
+      },
+      "bad-group": {
+        "theme": {
+          "tokens": {
+            "shadow": {
+              "md": "0 1px 2px"
+            }
+          }
+        }
+      },
+      "bad-value": {
+        "theme": {
+          "tokens": {
+            "tone": {
+              "nope": "#000"
+            }
+          }
+        }
+      },
+      "bad-dark": {
+        "theme": {
+          "dark": {
+            "radius": {
+              "huge": 1
+            }
+          }
+        }
+      },
+      "bad-font": {
+        "theme": {
+          "fonts": {
+            "a": {
+              "family": "A",
+              "files": {
+                "400": "http://cdn.example.com/a.woff2"
+              }
+            }
+          }
+        }
+      },
+      "bad-breakpoint": {
+        "theme": {
+          "tokens": {
+            "breakpoint": {
+              "md": 700
+            }
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "description": "a valid theme is served",
+        "method": "GET",
+        "path": "/_viewdat/themes/brand@7",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "public, max-age=31536000, immutable"
+          },
+          "body": {
+            "tokens": {
+              "tone": {
+                "primary": "#1D4ED8",
+                "neutral": "#6B7280"
+              },
+              "radius": {
+                "md": 12,
+                "lg": 16
+              }
+            },
+            "dark": {
+              "tone": {
+                "primary": "#93C5FD"
+              }
+            },
+            "fonts": {
+              "display": {
+                "family": "Fraunces",
+                "files": {
+                  "400": "https://cdn.example.com/fraunces-400.woff2",
+                  "700": "https://cdn.example.com/fraunces-700.woff2",
+                  "400italic": "https://cdn.example.com/fraunces-400i.woff2"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "an unknown token group",
+        "method": "GET",
+        "path": "/_viewdat/themes/bad-group",
+        "expect": {
+          "status": 500,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_output",
+              "message": true
+            }
+          }
+        }
+      },
+      {
+        "description": "an unknown value in a known group",
+        "method": "GET",
+        "path": "/_viewdat/themes/bad-value",
+        "expect": {
+          "status": 500,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_output",
+              "message": true
+            }
+          }
+        }
+      },
+      {
+        "description": "dark values are checked too",
+        "method": "GET",
+        "path": "/_viewdat/themes/bad-dark",
+        "expect": {
+          "status": 500,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_output",
+              "message": true
+            }
+          }
+        }
+      },
+      {
+        "description": "a breakpoint value: widths are client configuration (protocol §15.2)",
+        "method": "GET",
+        "path": "/_viewdat/themes/bad-breakpoint",
+        "expect": {
+          "status": 500,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_output",
+              "message": true
+            }
+          }
+        }
+      },
+      {
+        "description": "a font that isn't https",
+        "method": "GET",
+        "path": "/_viewdat/themes/bad-font",
+        "expect": {
+          "status": 500,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "invalid_output",
+              "message": true
+            }
+          }
+        }
+      },
+      {
+        "description": "an exception in the resolver is internal, with its message in development",
+        "method": "GET",
+        "path": "/_viewdat/themes/boom",
+        "expect": {
+          "status": 500,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "internal",
+              "message": true
+            }
+          }
+        }
+      },
+      {
+        "description": "an unknown id is still 404",
+        "method": "GET",
+        "path": "/_viewdat/themes/nope",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "unknown_theme"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Without a theme resolver the endpoint doesn't exist: 404 not_found, whatever the method",
+    "catalog": "themed",
+    "requests": [
+      {
+        "description": "GET",
+        "method": "GET",
+        "path": "/_viewdat/themes/brand@7",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      },
+      {
+        "description": "POST",
+        "method": "POST",
+        "path": "/_viewdat/themes/brand@7",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {},
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      }
+    ]
+  }
+]

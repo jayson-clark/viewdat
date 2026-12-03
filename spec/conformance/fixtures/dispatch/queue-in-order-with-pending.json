@@ -1,0 +1,123 @@
+{
+  "kind": "dispatch",
+  "description": "queue (the default) sends after earlier requests in the scope finish; pending is set at dispatch and stays true while a later dispatch with the same key is outstanding; args are resolved at dispatch",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    },
+    "state": {
+      "n": 1,
+      "busy": false
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "count.add",
+        "args": {
+          "n": {
+            "$state": "n"
+          }
+        },
+        "pending": "busy"
+      }
+    },
+    {
+      "dispatch": {
+        "do": "setState",
+        "values": {
+          "n": 2
+        }
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "count.add",
+        "args": {
+          "n": {
+            "$state": "n"
+          }
+        },
+        "pending": "busy"
+      }
+    },
+    {
+      "check": {
+        "requests": [
+          {
+            "event": "count.add",
+            "args": {
+              "n": 1
+            }
+          }
+        ],
+        "state": {
+          "n": 2,
+          "busy": true
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "ops": [
+        {
+          "op": "setState",
+          "values": {
+            "n": 10
+          }
+        }
+      ]
+    },
+    {
+      "check": {
+        "requests": [
+          {
+            "event": "count.add",
+            "args": {
+              "n": 1
+            }
+          },
+          {
+            "event": "count.add",
+            "args": {
+              "n": 2
+            }
+          }
+        ],
+        "state": {
+          "n": 10,
+          "busy": true
+        }
+      }
+    },
+    {
+      "respond": 1,
+      "ops": []
+    }
+  ],
+  "expect": {
+    "state": {
+      "n": 10,
+      "busy": false
+    }
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "kind": "dispatch",
+  "description": "without concurrencyKey, every dispatch of an event on a view shares one scope",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        },
+        "concurrency": "drop"
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "B"
+        },
+        "concurrency": "drop"
+      }
+    },
+    {
+      "respond": 0,
+      "ops": []
+    }
+  ],
+  "expect": {
+    "requests": [
+      {
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        }
+      }
+    ]
+  }
+}

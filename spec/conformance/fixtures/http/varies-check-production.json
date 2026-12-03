@@ -1,0 +1,173 @@
+{
+  "kind": "http",
+  "description": "Production: no tracking, so an undeclared read is served as usual (HTTP §7)",
+  "catalog": "fx",
+  "mode": "production",
+  "sections": {
+    "hello": {
+      "output": {
+        "type": "Text",
+        "props": {
+          "text": "hi"
+        }
+      },
+      "varies": [
+        "locale"
+      ],
+      "reads": [
+        "locale",
+        "user"
+      ]
+    }
+  },
+  "views": {
+    "/ok": {
+      "render": {
+        "document": {
+          "viewdat": "1.0",
+          "path": "/ok",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      },
+      "varies": [
+        "locale"
+      ],
+      "reads": [
+        "locale"
+      ]
+    },
+    "/bad": {
+      "render": {
+        "document": {
+          "viewdat": "1.0",
+          "path": "/bad",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      },
+      "varies": [
+        "locale"
+      ],
+      "reads": [
+        "user"
+      ]
+    },
+    "/default": {
+      "render": {
+        "document": {
+          "viewdat": "1.0",
+          "path": "/default",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      },
+      "reads": [
+        "user",
+        "locale",
+        "catalog"
+      ]
+    },
+    "/section": {
+      "render": {
+        "document": {
+          "viewdat": "1.0",
+          "path": "/section",
+          "root": {
+            "section": "hello"
+          }
+        }
+      },
+      "varies": [
+        "locale",
+        "user"
+      ]
+    }
+  },
+  "requests": [
+    {
+      "description": "reading what it declares is fine",
+      "method": "GET",
+      "path": "/ok",
+      "expect": {
+        "status": 200,
+        "body": {
+          "viewdat": "1.0",
+          "path": "/ok",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "an undeclared varies is treated as varying on everything, so any read is declared",
+      "method": "GET",
+      "path": "/default",
+      "expect": {
+        "status": 200,
+        "body": {
+          "viewdat": "1.0",
+          "path": "/default",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "reading `user` when `varies` is [locale] goes unnoticed: production does no tracking",
+      "method": "GET",
+      "path": "/bad",
+      "expect": {
+        "status": 200,
+        "body": {
+          "viewdat": "1.0",
+          "path": "/bad",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "a section reading `user` while declaring [locale] goes unnoticed",
+      "method": "GET",
+      "path": "/section",
+      "expect": {
+        "status": 200,
+        "body": {
+          "viewdat": "1.0",
+          "path": "/section",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

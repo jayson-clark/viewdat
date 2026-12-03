@@ -1,0 +1,116 @@
+{
+  "kind": "dispatch",
+  "description": "a preview's setState is resolved at dispatch, before send keys are read, so the request carries the value it shows; latest cancels the earlier request and removes its preview",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "state": {
+      "liked": false
+    },
+    "root": {
+      "type": "LikeButton",
+      "id": "like",
+      "props": {
+        "liked": {
+          "$state": "liked"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "post.setLike",
+        "args": {
+          "id": 42
+        },
+        "send": [
+          "liked"
+        ],
+        "concurrency": "latest",
+        "optimistic": [
+          {
+            "op": "setState",
+            "values": {
+              "liked": {
+                "$state": "liked",
+                "not": true
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "check": {
+        "state": {
+          "liked": true
+        }
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "post.setLike",
+        "args": {
+          "id": 42
+        },
+        "send": [
+          "liked"
+        ],
+        "concurrency": "latest",
+        "optimistic": [
+          {
+            "op": "setState",
+            "values": {
+              "liked": {
+                "$state": "liked",
+                "not": true
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "check": {
+        "state": {
+          "liked": false
+        },
+        "cancelled": [
+          0
+        ]
+      }
+    },
+    {
+      "respond": 1,
+      "ops": []
+    }
+  ],
+  "expect": {
+    "requests": [
+      {
+        "event": "post.setLike",
+        "args": {
+          "id": 42
+        },
+        "state": {
+          "liked": true
+        }
+      },
+      {
+        "event": "post.setLike",
+        "args": {
+          "id": 42
+        },
+        "state": {
+          "liked": false
+        }
+      }
+    ],
+    "state": {
+      "liked": false
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "kind": "apply",
+  "description": "a batch with more ops than the limit is rejected",
+  "limits": {
+    "ops": 2
+  },
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "setState",
+      "values": {
+        "a": 1
+      }
+    },
+    {
+      "op": "setState",
+      "values": {
+        "a": 1
+      }
+    },
+    {
+      "op": "setState",
+      "values": {
+        "a": 1
+      }
+    }
+  ],
+  "expect": {
+    "error": "limit_exceeded",
+    "limit": "ops"
+  }
+}

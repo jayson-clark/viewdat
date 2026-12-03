@@ -1,0 +1,227 @@
+# Viewdat Protocol: Section References
+
+**Status:** Stable · Applies to **server SDKs** (clients never see section references)
+
+A **section reference** is a placeholder in a stored or authored document that names a server-side function. Before a document or op is sent to a client, the server SDK **expands** every reference by calling that function and putting its output in place.
+
+This is how documents that live as data (editor-built pages, CMS content, hand-written JSON) get dynamic content without a binding or template language. Layout is data, and anything dynamic is code.
+
+## 1. Shape
+
+```jsonc
+{
+  "section": "recommendedProducts",       // REQUIRED; a registered section name
+  "params": { "limit": 8 },               // optional; JSON, validated by the section's schema
+  "id": "home-recs",                      // optional; becomes the output's id if it has none
+  "fallback": { "type": "Text", "props": { "text": "" } }   // optional; wire Node used if expansion fails
+}
+```
+
+A section reference may appear anywhere a Node may appear in a **source document** (`root`, `children`, `slots`, `fallback`) and in source ops (`replace.node`, `insert.nodes`). It has no `type` field. That's how it is told apart from a Node.
+
+**Sealing.** A `server` action in a source document or a source op MAY carry `"seal": true`. Expansion turns its `args` into a `sealed` for the client's request ([protocol §7.3.1](protocol.md#731-sealed-args)) and removes `seal`: it never reaches the wire. Like a section reference, it exists only in sources.
+
+Section references are **not** allowed inside an action's `apply.ops` or a `server` action's `optimistic` ops ([protocol §7.2](protocol.md#72-built-in-actions), [§7.3.2](protocol.md#732-optimistic-ops)). The client applies those ops locally, so there's no request in which to expand them. Server SDKs MUST reject a section reference there when encoding (in production as well as development). To show a section's output optimistically, render it on the server and put the resulting nodes in the op.
+
+Section names use `camelCase` or dotted `namespace.name`.
+
+## 2. Registering sections
+
+```ts
+app.section("recommendedProducts", {
+  params: z.object({ limit: z.number().int().min(1).max(24).default(8) }),
+  meta: { label: "Recommended products", category: "Commerce", icon: "sparkles" },
+  render: async (ctx, { limit }) => ProductCarousel(await recs.for(ctx.user, limit)),
+});
+```
+
+```python
+@app.section("recommendedProducts", meta={"label": "Recommended products"})
+async def recommended_products(ctx, params: RecParams):
+    return product_carousel(await recs.for_user(ctx.user, params.limit))
+```
+
+A section's `render` returns **one Node** and receives the same request context as views and events: user, client info, locale, time zone. When it's expanded for a channel subscriber, that context comes from the subscriber's stream connection ([streaming §2.1.1](streaming.md#211-published-batches-are-expanded-per-subscriber)).
+
+A section MAY declare which parts of the context its output depends on, with `varies` (any of `"locale"`, `"timezone"`, `"catalog"`, `"platform"`, `"user"`; the default is all of them). SDKs use it to cache channel expansions. Declaring less than the output really depends on is a bug: subscribers would receive another variant's output. SDKs SHOULD catch it in development, as they do for views (`undeclared_varies`, [HTTP §7](http.md#7-caching)).
+
+```ts
+app.section("orderStatus", {
+  params: z.object({ orderId: z.string() }),
+  varies: ["locale", "timezone"],          // same for every user who can see this order
+  render: async (ctx, { orderId }) => OrderStatus(await orders.get(orderId), ctx.client.locale),
+});
+```
+
+### 2.1 Performance of channel sections
+
+A section published on a channel is rendered by the stream tier once per subscriber **variant** ([streaming §2.1.1](streaming.md#211-published-batches-are-expanded-per-subscriber)), and `varies` decides how many variants there are. The default (`varies` everything, including `user`) is always correct, and it's also the most expensive: one publish to a channel with 5,000 subscribers means 5,000 renders. Two practices keep channel publishing cheap:
+
+1. **Declare `varies` precisely.** Most channel sections vary on `locale` and `timezone` only. Include `user` only if the output really differs per user (and then consider whether that content belongs on a per-user channel).
+2. **Render from params, not the database.** The publisher usually already holds the data it's announcing. Pass it in `params` (`{ section: "orderStatus", params: { status: "shipped", eta: "2026-12-01T15:00:00Z" } }`) so `render` is a pure function of params and context. Expansion then never queries your database, however many variants there are.
+
+SDKs MUST count renders per publish and, in development, warn when one publish renders more than a configurable threshold (default 50). In production they expose it as a metric (`viewdat_channel_renders_per_publish`).
+
+## 3. Expansion rules
+
+1. SDKs expand references in documents returned by views, ops returned by events, batches published to channels, and progressive (deferred) output. Channel batches are expanded **once per subscriber variant**, by the server process holding each connection, not by the publisher ([streaming §2.1.1](streaming.md#211-published-batches-are-expanded-per-subscriber)).
+2. Sibling references are expanded **concurrently**. The output order matches the source order.
+3. Output may contain further references, which are expanded recursively up to a depth of **8**: a reference in the source is depth 1, a reference in its output depth 2, and so on. A reference at depth 9 is an expansion error (`section_depth_exceeded`).
+4. **id:** if the reference has an `id` and the output root has none, the output inherits it. If both have ids, the output's id wins, and in development the SDK warns that the reference id was ignored.
+5. **Errors**, each with a code: unknown section (`unknown_section`), invalid params (`invalid_params`), render throws (`render_failed`), depth exceeded (`section_depth_exceeded`):
+   - If `fallback` is present, it is used, and the error is logged.
+   - Otherwise, in development the whole response fails with a descriptive error. In production the reference is removed (the node is omitted) and the error is logged.
+6. Catalog-version validation ([catalog-format §3](catalog-format.md#3-compatibility-rules)) runs **after** expansion, on the final wire tree.
+7. Expansion never reaches the client. A reference in a response is an SDK bug, and clients reject it ([protocol §9](protocol.md#9-section-references-are-server-only)).
+8. In development mode, and in the whole-document preview, an expanded section's root node carries `$src` ([§3.1](#31-source-mapping)).
+
+### 3.1 Source mapping
+
+In **development mode**, and always in the **whole-document preview** ([§6.3](#63-whole-document-preview)), an SDK adds `$src` ([protocol §3.3](protocol.md#33-source-mapping)) to the root node of each section expansion it makes:
+
+```json
+{ "type": "Stack", "id": "home-recs", "children": [ ... ], "$src": { "section": "recommendedProducts", "ref": "home-recs", "path": "root.children.2" } }
+```
+
+- **`section`** is the name of the section whose output this is. **`ref`** is the `id` of the reference, and is left out when the reference had none (it is the reference's own `id`, even when the output has an id of its own, rule 4).
+- **`path`** locates the reference: object keys and array indexes, joined by `.`.
+  - For a reference in the **source document**, the path starts with the document's own members. A reference in `root` is `root`, the third child of the root is `root.children.2`, the first node of a slot named `footer` is `root.slots.footer.0`, and a reference in a node's `fallback` is `root.children.2.fallback`. Indexes are those of the **source**, so an earlier reference that was omitted or replaced by a fallback doesn't shift the ones after it.
+  - For a **nested** reference, which is in the output of another section, the path is relative to the root of that output, without a leading `root`: `children.0`, `slots.footer.1`, or the empty string when the output of the section is itself a reference.
+- **Where it is added.** Only for references found in a source **document**, and references nested in the output of those. It is not added for: production output (outside the preview), event-response ops, published channel batches, the output of a deferred part ([streaming §1.3](streaming.md#13-deferred-parts-in-the-sdks)), a section preview ([§6.2](#62-endpoints)), a section called with `ctx.section()` outside any source reference, or a `fallback` used because an expansion failed.
+- **Overwriting.** Each expansion sets `$src` on its output root, replacing one that was already there. When the output of a section is itself a reference (path `""`), the node therefore ends up with the `$src` of the outer reference: the outermost expansion wins.
+- **Dropped from sources.** A `$src` on a node of the source document, or of a section's output, is removed before anything else happens. Production output never contains a `$src`, whatever the stored sources hold.
+- **No other effect.** `$src` does not change ids, sealing, the `sectionId` stamped on actions, or the order of anything. It is part of the response, so it is part of the ETag.
+
+## 4. Re-rendering a section
+
+Event handlers and channel publishers re-render a section by returning a reference in an op. The SDK expands it:
+
+```ts
+return [ops.replace({ section: "recommendedProducts", params: { limit: 8 }, id: "home-recs" })];
+// or, equivalently, with the helper:
+return [ops.replace(await ctx.section("recommendedProducts", { limit: 8 }, { id: "home-recs" }))];
+```
+
+## 5. Global events
+
+A section can appear on any view, including editor-built ones, so its events can't depend on the view's path. They are **global events**, registered by name alone with `app.event` (the name comes first) and routed on any path ([HTTP §4](http.md#4-events)). A global event isn't linked to any section.
+
+```ts
+app.event("recs.dismiss", {
+  args: z.object({ sku: z.string() }),
+  handler: async (ctx, { sku }) => {
+    await recs.dismiss(ctx.user, sku);
+    return [ops.remove(`${ctx.sectionId}-rec-${sku}`, { animate: true, ifExists: true })];
+  },
+});
+```
+
+Global event names MUST be namespaced (contain a `.`), and SDKs reject duplicate registrations at startup. View events are registered with their view and routed by `(path, event)` first.
+
+**Ids inside sections:** a section can appear more than once on a view, so ids it generates SHOULD be derived from the reference's `id`, available during render as `ctx.sectionId`: for example `` `${ctx.sectionId}-rec-${sku}` ``. SDKs detect duplicate ids after expansion in development.
+
+**Getting the section id back in an event.** The server is stateless, so a handler can't remember which instance of a section sent an event. The action carries it instead:
+
+1. While expanding a reference, the SDK sets `sectionId` on every `server` action in the output that doesn't already have one, to the id of the reference being expanded (the innermost one, for nested references). A reference without an `id` sets nothing.
+2. The client sends `sectionId` back unchanged in the event request ([HTTP §4](http.md#4-events)).
+3. The SDK exposes it to the handler as `ctx.sectionId`, so a handler can address the ids its section generated.
+
+`sectionId` is untrusted input like `args`. Handlers use it only to build ids for ops, never to make authorization decisions.
+
+## 6. Section manifest (for editors)
+
+**Status:** Normative. Everything here is optional and off by default: an app that never enables the endpoints, and a build that never exports a manifest, is unaffected.
+
+SDKs can describe the registered sections as JSON, so editors can offer them in a palette, generate parameter forms, and render live previews.
+
+### 6.1 The manifest
+
+```json
+{
+  "sections": {
+    "recommendedProducts": {
+      "meta": { "category": "Commerce", "icon": "sparkles", "label": "Recommended products" },
+      "params": { "properties": { "limit": { "default": 8, "maximum": 24, "minimum": 1, "type": "integer" } }, "type": "object" }
+    }
+  }
+}
+```
+
+- The manifest is an object with one member, `sections`, which maps each registered section name to `{ "params": JSONSchema, "meta"?: object }`. A section with no `meta` has no `meta` member. Events (global or not) and `varies` aren't part of it: the manifest describes sections only.
+- `params` is a JSON Schema (draft 2020-12) of `type: "object"` that describes the section's `params`, as produced by the SDK's own schema library (Zod, Pydantic, `schemars`). Beyond `type`, `properties`, `required`, `minimum`, `maximum`, `default`, `enum`, and `items`, it holds whatever keywords that library emits, so consumers MUST ignore keywords they don't know. A section that declares no params has `{ "type": "object" }`.
+- `meta` is the free-form object given when the section was registered ([§2](#2-registering-sections)), unchanged.
+- The manifest is written as **compact JSON with the keys of every object sorted** (section names included). The same SDK and section set therefore always give the same bytes, so an exported file diffs cleanly and can be checked into a repository. The bytes aren't guaranteed to be the same across SDKs, because the `params` schemas come from different libraries.
+
+Two ways to get it, both returning the same document:
+
+```
+viewdat sections export --app <module>              # build time (TypeScript); SDKs offer an equivalent
+GET {baseUrl}/_viewdat/sections                     # runtime
+```
+
+The build-time commands are SDK tooling, and their invocation isn't part of the protocol. The runtime endpoint is.
+
+### 6.2 Endpoints
+
+```
+GET  {baseUrl}/_viewdat/sections
+→ 200 { "sections": { ... } }
+
+POST {baseUrl}/_viewdat/sections/{name}/preview
+Content-Type: application/json
+Viewdat-Protocol: 1.0
+
+{ "params": { "limit": 4 } }
+→ 200 { "node": { /* Node */ } }
+```
+
+**Off by default, and authorized.** An app enables both endpoints with the app's section endpoints option, which is the `authorize(ctx)` function itself (TypeScript `authorizePreview: authorize`, Python `authorize_preview=authorize`, Rust `.authorize_preview(authorize)`). Enabling them without one is a startup error, so there is no way to publish the endpoints unauthenticated by accident. Both are served by the request tier ([streaming §2.7](streaming.md#27-deployment)), and responses carry `Cache-Control: no-store`. The manifest's `Content-Type` is `application/json`, because it isn't a Viewdat document.
+
+**Checks, in this order.** The first that fails answers, so nothing about a section is revealed before `authorize` has passed:
+
+1. Endpoints disabled (the default): `404 not_found`, exactly like a path that doesn't exist, whatever the method and headers.
+2. A method other than the one listed (`GET` for the manifest, `POST` for a preview): `405 method_not_allowed` with `Allow`.
+3. The app's authentication: `401 unauthorized` when its `auth` hook fails.
+4. `authorize(ctx)`, with the request context (user and client info): a denial is `403 forbidden`.
+5. For a preview, the envelope of an event request: `Viewdat-Protocol` missing (`400 missing_protocol`), then a `Content-Type` that isn't `application/json` (`415`), then a body over the limit (`413`), then a body that isn't an object with an optional `params` object (`400 invalid_request`).
+6. An unknown `{name}` (percent-decoded): `404 not_found`.
+7. `params` (`{}` when absent) that fail the section's schema: `400 invalid_params`.
+
+**Preview rendering.** A preview renders the section as if the reference `{ "section": name, "params": params }` appeared in a document served to this request. The **request's context** is used (user, locale, time zone, platform, catalog), and the output is expanded under the [expansion rules](#3-expansion-rules): nested references are expanded, with their fallbacks and depth limit. The reference has no `id`, so no `sectionId` is stamped on actions. A preview never seals: a `seal: true` action keeps its plain `args` ([protocol §7.3.1](protocol.md#731-sealed-args)). The response is `{ "node": <the expanded Node> }`, canonical like any document node.
+
+If the previewed section itself fails (`render_failed`, `section_depth_exceeded`), there is no fallback to use, so the response is `500` with that code: always, in development and production alike (there is no node to omit). Like every error it follows the production message rules: the message is sent only in development ([HTTP §6](http.md#6-errors)). A nested reference that fails is handled by §3, as in any document. The catalog check ([catalog-format §3](catalog-format.md#3-compatibility-rules)) is made against the request's `Viewdat-Catalog`, like for any view.
+
+### 6.3 Whole-document preview
+
+```
+POST {baseUrl}/_viewdat/preview
+Content-Type: application/json
+Viewdat-Protocol: 1.0
+
+{ "document": { "path": "/home", "root": { "type": "Stack", "children": [ { "section": "recommendedProducts", "params": { "limit": 4 } } ] } } }
+→ 200 { "document": { "viewdat": "1.0", "path": "/home", "root": { ... } } }
+```
+
+An editor that holds a **source document** (references and all) can ask the server to expand the whole of it at once, instead of previewing each section.
+
+**Enabled as the section endpoints are** ([§6.2](#62-endpoints)): by the same option, with the same startup error when it has no `authorize`. It is served by the request tier, and responses carry `Cache-Control: no-store` and `Content-Type: application/json`.
+
+**Checks, in this order:**
+
+1. Endpoints disabled: `404 not_found`.
+2. A method other than `POST`: `405 method_not_allowed`.
+3. The app's authentication: `401 unauthorized`.
+4. `authorize(ctx)`: `403 forbidden`.
+5. The envelope: `Viewdat-Protocol` missing (`400 missing_protocol`), a `Content-Type` that isn't `application/json` (`415`), a body over the limit (`413`), then a body that isn't a JSON object with an object `document` and no other members (`400 invalid_request`).
+6. A `document` that isn't a usable source document: `path` missing or not a string starting with `/`, or `root` missing, or neither `null` (an empty document, [protocol §2.1](protocol.md#21-empty-views)) nor an object that has a string `type` (a node) or a string `section` (a reference): `400 invalid_request`. Anything deeper (a malformed node, an unknown component) is the output's problem, as for any document.
+
+**Rendering.** The document is expanded as if a view had returned it, with the **request's context** (user, locale, time zone, platform, catalog from the headers) and under the [expansion rules](#3-expansion-rules): nested references, fallbacks, and the depth limit all apply, and the mode decides what a failing reference without a fallback does (development: the response fails with that section's error, `500`, like a view load; production: the node is omitted). The catalog check ([catalog-format §3](catalog-format.md#3-compatibility-rules)) is made against the request's `Viewdat-Catalog`, as for a view (a different catalog name is `400 catalog_mismatch`). The following differ from a view load:
+
+- **`$src` is always added** ([§3.1](#31-source-mapping)), in production as well.
+- **Nothing is sealed**: a `seal: true` action keeps its plain `args`, as in a section preview ([protocol §7.3.1](protocol.md#731-sealed-args)).
+- The response's `viewdat` is the server's protocol version, the document is in canonical encoding, and the document's other members (`state`, `channels`, `meta`, `options`, `theme`) are passed through. There is no `ETag`, and no `304`.
+- There is no context override in the body: an editor sets the headers it wants to preview with.
+
+## 7. Conformance
+
+The `expand` fixture kind ([conformance](conformance/README.md)) provides a source document, stubbed section outputs, and the expected wire document, covering id inheritance, recursion, fallback, and ordering. The `http` fixtures cover `seal: true` and the endpoints of §6, including the whole-document preview. `expand` fixtures in development mode show `$src` (§3.1), and production fixtures show none.

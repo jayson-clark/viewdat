@@ -1,0 +1,279 @@
+[
+  {
+    "kind": "http",
+    "description": "Development: a view's document carries $src on its section expansions (protocol §3.3, sections §3.1)",
+    "catalog": "fx",
+    "mode": "development",
+    "sections": {
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "plain"
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      },
+      "recs": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "rec"
+              }
+            },
+            {
+              "type": "Button",
+              "props": {
+                "label": "Dismiss"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "recs.dismiss",
+                  "args": {
+                    "sku": "A"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "views": {
+      "/home": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/home",
+            "root": {
+              "type": "Stack",
+              "id": "root",
+              "children": [
+                {
+                  "section": "recs",
+                  "id": "r1"
+                },
+                {
+                  "section": "plain"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "description": "a view load",
+        "method": "GET",
+        "path": "/home",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/home",
+            "root": {
+              "type": "Stack",
+              "id": "root",
+              "children": [
+                {
+                  "type": "Stack",
+                  "id": "r1",
+                  "children": [
+                    {
+                      "type": "Text",
+                      "props": {
+                        "text": "rec"
+                      }
+                    },
+                    {
+                      "type": "Button",
+                      "props": {
+                        "label": "Dismiss"
+                      },
+                      "on": {
+                        "press": {
+                          "do": "server",
+                          "event": "recs.dismiss",
+                          "args": {
+                            "sku": "A"
+                          },
+                          "sectionId": "r1"
+                        }
+                      }
+                    }
+                  ],
+                  "$src": {
+                    "section": "recs",
+                    "path": "root.children.0",
+                    "ref": "r1"
+                  }
+                },
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "plain"
+                  },
+                  "$src": {
+                    "section": "plain",
+                    "path": "root.children.1"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Production: the same view has no $src",
+    "catalog": "fx",
+    "mode": "production",
+    "sections": {
+      "plain": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "plain"
+          }
+        }
+      },
+      "outer": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "plain"
+            }
+          ]
+        }
+      },
+      "boom": {
+        "error": "render_failed"
+      },
+      "recs": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "rec"
+              }
+            },
+            {
+              "type": "Button",
+              "props": {
+                "label": "Dismiss"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "recs.dismiss",
+                  "args": {
+                    "sku": "A"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "views": {
+      "/home": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/home",
+            "root": {
+              "type": "Stack",
+              "id": "root",
+              "children": [
+                {
+                  "section": "recs",
+                  "id": "r1"
+                },
+                {
+                  "section": "plain"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "description": "a view load",
+        "method": "GET",
+        "path": "/home",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/home",
+            "root": {
+              "type": "Stack",
+              "id": "root",
+              "children": [
+                {
+                  "type": "Stack",
+                  "id": "r1",
+                  "children": [
+                    {
+                      "type": "Text",
+                      "props": {
+                        "text": "rec"
+                      }
+                    },
+                    {
+                      "type": "Button",
+                      "props": {
+                        "label": "Dismiss"
+                      },
+                      "on": {
+                        "press": {
+                          "do": "server",
+                          "event": "recs.dismiss",
+                          "args": {
+                            "sku": "A"
+                          },
+                          "sectionId": "r1"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "plain"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+]

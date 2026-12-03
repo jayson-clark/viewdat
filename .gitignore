@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+target/
+.venv/
+__pycache__/
+*.log
+**/.vitepress/cache/

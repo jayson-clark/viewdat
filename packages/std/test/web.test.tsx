@@ -1,0 +1,744 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { hydrateRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Document, Node as RNode, Value } from "@viewdat/protocol";
+import { z } from "zod";
+import { component, defineCatalog } from "@viewdat/catalog";
+import { ViewdatProvider, ViewdatView, createClient, createRegistry } from "@viewdat/react-dom";
+import { renderDocumentToString } from "@viewdat/react-dom/server";
+import { ViewdatEditorView, useEditorStore } from "@viewdat/react/editor";
+import { std } from "@viewdat/std";
+import { stdBreakpoints, stdTheme } from "@viewdat/std/client";
+import { createStdRegistry, stdComponents } from "@viewdat/std/web";
+
+const icons = { star: ({ size, color }: { size: number; color: string }) => <svg data-testid="star" width={size} height={size} fill={color} /> };
+const registry = createStdRegistry({ icons });
+const doc = (root: RNode, state?: Document["state"]): Document => ({ viewdat: "1.0", path: "/p", root, ...(state ? { state } : {}) });
+
+const diagnostics: unknown[] = [];
+const view = (root: RNode, state?: Document["state"], extra: object = {}) => (
+  <ViewdatProvider registry={registry} theme={stdTheme} breakpoints={stdBreakpoints} onDiagnostic={(d) => diagnostics.push(d)} {...extra}>
+    <ViewdatView document={doc(root, state)} />
+  </ViewdatProvider>
+);
+
+let root: Root | undefined;
+afterEach(() => {
+  act(() => root?.unmount());
+  root = undefined;
+  cleanup();
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+  expect(diagnostics).toEqual([]);
+});
+
+/** The element a view's root node rendered (inside the region frame). */
+const top = (c: HTMLElement) => c.firstElementChild!.firstElementChild as HTMLElement;
+/** Test data as a protocol value. */
+const json = (v: unknown) => v as Value;
+const stackOf = (...children: RNode[]): RNode => ({ type: "Stack", id: "s", props: { gap: "sm" }, children });
+
+describe("layout", () => {
+  it("a static Stack is an inline flex container using theme values", () => {
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: { direction: "row", gap: "md", padding: "lg", align: "center", wrap: true, background: "raised", radius: "md" },
+        children: [],
+      }),
+    );
+    const el = top(container);
+    expect(el.className).toBe("");
+    expect(el.style.display).toBe("flex");
+    expect(el.style.flexDirection).toBe("row");
+    expect(el.style.gap).toBe("16px");
+    expect(el.style.padding).toBe("24px");
+    expect(el.style.alignItems).toBe("center");
+    expect(el.style.flexWrap).toBe("wrap");
+    expect(el.style.borderRadius).toBe("8px");
+    expect(container.querySelector("style")).toBeNull();
+  });
+
+  it("a server theme's values reach the layout", () => {
+    const { container } = render(
+      view({ type: "Stack", id: "s", props: { gap: "md" }, children: [] }, undefined, { theme: { ...stdTheme, space: { ...stdTheme.space, md: 20 } } }),
+    );
+    expect(top(container).style.gap).toBe("20px");
+  });
+
+  it("a breakpoint map's values can't add rules to the stylesheet", () => {
+    const direction = json({ base: "column", md: "row}body{display:none" });
+    render(view({ type: "Stack", id: "s", props: { direction, gap: { base: "sm", lg: "xl" } }, children: [] }));
+    const css = Array.from(document.querySelectorAll("style"), (s) => s.textContent).join("");
+    expect(css).toContain("gap:32px");
+    expect(css).not.toContain("display:none");
+    diagnostics.length = 0;
+  });
+
+  it("a breakpoint map becomes a class and one media-query stylesheet shared by equal stacks", () => {
+    const responsive: RNode = { type: "Stack", props: { direction: { base: "column", md: "row" }, gap: { base: "sm", lg: "xl" } }, children: [] };
+    const { container } = render(view(stackOf({ ...responsive, id: "a" }, { ...responsive, id: "b" })));
+    const [a, b] = Array.from(container.querySelectorAll<HTMLElement>("[class^=viewdat-std-]"));
+    expect(a!.className).toBe(b!.className);
+    expect(a!.getAttribute("style")).toBeNull();
+    const sheets = Array.from(document.querySelectorAll("style")).map((s) => s.textContent ?? "");
+    const css = sheets.find((s) => s.includes(a!.className))!;
+    expect(sheets.filter((s) => s === css)).toHaveLength(1);
+    expect(css).toContain(`.${a!.className}{box-sizing:border-box;display:flex;flex-direction:column;gap:8px}`);
+    expect(css).toContain("@media(min-width:768px){." + a!.className + "{flex-direction:row}}");
+    expect(css).toContain("@media(min-width:1024px){." + a!.className + "{gap:32px}}");
+  });
+
+  it("a child sizes along the parent's axis, which may itself change with the breakpoint", () => {
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "p",
+        props: { direction: { base: "column", md: "row" } },
+        children: [{ type: "Text", id: "t", props: { text: "x", width: "fill" } }],
+      }),
+    );
+    const text = container.querySelector("p")!;
+    expect(text.className).toMatch(/^viewdat-std-/);
+    const css = Array.from(document.querySelectorAll("style"))
+      .map((s) => s.textContent)
+      .find((s) => s?.includes(text.className))!;
+    expect(css).toContain("align-self:stretch");
+    expect(css).toContain("flex-grow:1");
+  });
+
+  it("fractions leave room for the parent's gap, at every level of it", () => {
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "p",
+        props: { direction: "row", gap: { base: "sm", md: "lg" } },
+        children: [{ type: "Text", id: "t", props: { text: "x", width: { fraction: 0.5 } } }],
+      }),
+    );
+    const name = container.querySelector("p")!.className;
+    const css = Array.from(document.querySelectorAll("style"), (s) => s.textContent).join("");
+    expect(css).toContain("width:calc(50% - 4px);flex-shrink:0}");
+    expect(css).toContain(`@media(min-width:768px){.${name}{width:calc(50% - 12px)}}`);
+  });
+
+  it("Scroll is a focusable scroll container", () => {
+    const { container } = render(
+      view({ type: "Scroll", id: "sc", props: { horizontal: true, gap: "sm", a11yLabel: "Gallery", a11yRole: "region" }, children: [] }),
+    );
+    const el = top(container);
+    expect(el.tabIndex).toBe(0);
+    expect(el.style.overflowX).toBe("auto");
+    expect(el.getAttribute("aria-label")).toBe("Gallery");
+  });
+
+  it("content that clips isn't squashed in a full column", () => {
+    const image = { type: "Image", id: "i", props: { media: json({ src: "a.png", width: 4, height: 3, alt: "a" }) } };
+    const carousel = { type: "Scroll", id: "c", props: { horizontal: true } };
+    const { container } = render(view({ type: "Scroll", id: "sc", children: [image, carousel, { type: "Text", id: "t", props: { text: "x", lines: 2 } }] }));
+    expect(Array.from(top(container).children).map((el) => (el as HTMLElement).style.flexShrink)).toEqual(["0", "0", "0"]);
+  });
+
+  it("Spacer and Divider", () => {
+    const { container } = render(view(stackOf({ type: "Spacer", id: "a", props: { size: "lg" } }, { type: "Spacer", id: "b" }, { type: "Divider", id: "d" })));
+    const [a, b, d] = Array.from(top(container).children) as HTMLElement[];
+    expect(a!.style.flexBasis).toBe("24px");
+    expect(a!.getAttribute("aria-hidden")).toBe("true");
+    expect(b!.style.flexGrow).toBe("1");
+    expect(d!.tagName).toBe("HR");
+  });
+});
+
+describe("text", () => {
+  it("Text uses text style and tone tokens, headings, and truncation", () => {
+    render(
+      view(
+        stackOf(
+          { type: "Text", id: "a", props: { text: "Big", textStyle: "title", tone: "danger", heading: 1, lines: 2 } },
+          { type: "Text", id: "b", props: { text: "Small" } },
+        ),
+      ),
+    );
+    const h = screen.getByRole("heading", { level: 1 });
+    expect(h.textContent).toBe("Big");
+    expect(h.style.fontSize).toBe("32px");
+    expect(h.style.color).toBe("rgb(220, 38, 38)");
+    expect(h.style.getPropertyValue("-webkit-line-clamp")).toBe("2");
+    expect(screen.getByText("Small").style.fontSize).toBe("16px");
+  });
+
+  it("Icon draws the app's glyph, decorative unless labelled, and nothing for an unknown name", () => {
+    const { container } = render(
+      view(
+        stackOf(
+          { type: "Icon", id: "i", props: { name: "star", size: 24, tone: "primary" } },
+          { type: "Icon", id: "j", props: { name: "nope" } },
+          { type: "Icon", id: "k", props: { name: "star", a11yLabel: "Favorite" } },
+        ),
+      ),
+    );
+    const [plain, labelled] = screen.getAllByTestId("star");
+    expect(plain!.getAttribute("width")).toBe("24");
+    expect(plain!.getAttribute("fill")).toBe("#2563eb");
+    expect(plain!.parentElement!.getAttribute("aria-hidden")).toBe("true");
+    expect(labelled!.parentElement!.getAttribute("role")).toBe("img");
+    expect(screen.getByRole("img", { name: "Favorite" })).toBeTruthy();
+    expect(top(container).children).toHaveLength(2);
+  });
+});
+
+describe("RichText", () => {
+  const value = {
+    blocks: [
+      { type: "heading", level: 2, content: [{ text: "Title" }] },
+      {
+        type: "paragraph",
+        content: [
+          { text: "Plain " },
+          { text: "strong", marks: ["bold"] },
+          { text: " em", marks: ["italic", "underline", "strike", "code"] },
+          { text: " docs", link: { do: "navigate", to: "/docs" } },
+        ],
+      },
+      {
+        type: "list",
+        ordered: true,
+        items: [
+          [{ type: "paragraph", content: [{ text: "one" }] }],
+          [
+            { type: "paragraph", content: [{ text: "two" }] },
+            { type: "list", items: [[{ type: "paragraph", content: [{ text: "nested" }] }]] },
+          ],
+        ],
+      },
+      { type: "quote", content: [{ text: "quoted" }] },
+      { type: "code", language: "ts", content: [{ text: "const x = 1" }] },
+    ],
+  };
+
+  it("renders blocks as semantic elements, marks as inline elements, and headings in their text style", () => {
+    const { container } = render(view({ type: "RichText", id: "r", props: { content: json(value) } }));
+    expect(screen.getByRole("heading", { level: 2 }).style.fontSize).toBe("32px"); // h2 -> title
+    expect(container.querySelector("strong")!.textContent).toBe("strong");
+    const em = container.querySelector("s u em code");
+    expect(em?.textContent).toBe(" em");
+    expect(container.querySelector("ol > li:nth-child(2) ul li")?.textContent).toBe("nested");
+    expect(container.querySelector("blockquote")!.textContent).toBe("quoted");
+    expect(container.querySelector("pre code")!.getAttribute("data-language")).toBe("ts");
+    expect(container.querySelector("pre")!.tabIndex).toBe(0);
+    const link = screen.getByRole("link", { name: "docs" });
+    expect(link.getAttribute("href")).toBe("/docs");
+  });
+
+  it("a link dispatches the Viewdat action it carries (plain clicks only)", async () => {
+    const navigate = vi.fn();
+    const openUrl = vi.fn();
+    const links = {
+      blocks: [
+        {
+          type: "paragraph",
+          content: [
+            { text: "docs", link: { do: "navigate", to: "/docs" } },
+            { text: " site", link: { do: "openUrl", url: "https://x.test" } },
+            { text: " act", link: { do: "setState", values: { n: "five" } } },
+          ],
+        },
+      ],
+    };
+    const page = doc(stackOf({ type: "RichText", id: "r", props: { content: json(links) } }, { type: "Text", id: "echo", props: { text: { $state: "n" } } }), {
+      n: "zero",
+    });
+    const client = createClient({
+      baseUrl: "https://x",
+      catalog: std,
+      platform: "web",
+      transport: { loadDocument: async () => ({ kind: "document", document: page, url: "/p" }), sendEvent: async () => ({ ok: true, ops: [] }) },
+    });
+    render(
+      <ViewdatProvider client={client} registry={registry} theme={stdTheme} navigation={{ navigate, back: vi.fn(), openUrl }}>
+        <ViewdatView path="/p" initialDocument={page} />
+      </ViewdatProvider>,
+    );
+    const docs = await screen.findByRole("link", { name: "docs" });
+    expect(docs.getAttribute("href")).toBe("/docs");
+    // A modified click is the browser's (new tab); a plain click is Viewdat's.
+    const stop = (e: Event) => e.preventDefault(); // jsdom can't navigate
+    document.addEventListener("click", stop);
+    expect(fireEvent.click(docs, { ctrlKey: true })).toBe(false); // prevented only by the listener above
+    document.removeEventListener("click", stop);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(fireEvent.click(docs)).toBe(false);
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/docs" })));
+    fireEvent.click(screen.getByRole("link", { name: "site" }));
+    await vi.waitFor(() => expect(openUrl).toHaveBeenCalledWith("https://x.test"));
+    // A link without a plain URL is focusable and works from the keyboard.
+    const act = screen.getByRole("link", { name: "act" });
+    expect(act.hasAttribute("href")).toBe(false);
+    expect(act.tabIndex).toBe(0);
+    fireEvent.keyDown(act, { key: "Enter" });
+    expect(await screen.findByText("five")).toBeTruthy();
+  });
+});
+
+describe("RichText in a document view", () => {
+  it("a link dispatches its action when the view is a `document`", async () => {
+    const navigate = vi.fn();
+    const value = { blocks: [{ type: "paragraph", content: [{ text: "docs", link: { do: "navigate", to: "/docs" } }] }] };
+    render(
+      <ViewdatProvider registry={registry} theme={stdTheme} navigation={{ navigate, back: vi.fn(), openUrl: vi.fn() }}>
+        <ViewdatView document={doc({ type: "RichText", id: "r", props: { content: json(value) } })} />
+      </ViewdatProvider>,
+    );
+    expect(fireEvent.click(await screen.findByRole("link", { name: "docs" }))).toBe(false);
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/docs" })));
+  });
+});
+
+describe("breakpoint widths", () => {
+  const responsive: RNode = { type: "Stack", id: "a", props: { direction: { base: "column", md: "row" }, gap: { base: "sm", lg: "xl" } }, children: [] };
+  it("media queries use the provider's breakpoints; a breakpoint without a width is never reached", () => {
+    const { container } = render(view(responsive, undefined, { breakpoints: { sm: 0, md: 600 } }));
+    const name = top(container).className;
+    const css = Array.from(document.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .find((s) => s.includes(name))!;
+    expect(css).toContain("@media(min-width:600px)");
+    expect(css).not.toContain("1024px");
+  });
+
+  it("without any widths, the base values apply inline (widths are client configuration, not theme values)", () => {
+    const { container } = render(view(responsive, undefined, { breakpoints: undefined }));
+    expect(top(container).className).toBe("");
+    expect(top(container).style.flexDirection).toBe("column");
+    expect(top(container).style.gap).toBe("8px");
+  });
+});
+
+describe("Image", () => {
+  const m = {
+    src: "https://cdn.test/full.jpg",
+    width: 2400,
+    height: 1600,
+    alt: "A lake",
+    focal: [0.25, 0.75],
+    placeholder: { blurhash: "LKO2?U%2Tw=w]~RBVZRi};RPxuwH" },
+    sources: [
+      { width: 640, src: "https://cdn.test/640.jpg" },
+      { width: 1280, src: "https://cdn.test/1280.jpg" },
+    ],
+  };
+
+  it("keeps the aspect ratio, crops around the focal point, and shows the placeholder", () => {
+    const { container } = render(view({ type: "Image", id: "i", props: { media: json(m), radius: "md" } }));
+    const box = top(container);
+    expect(box.getAttribute("style")).toContain("aspect-ratio: 2400 / 1600");
+    expect(box.style.background).toBe("rgb(209, 178, 163)");
+    expect(box.style.borderRadius).toBe("8px");
+    const img = screen.getByAltText("A lake") as HTMLImageElement;
+    expect(img.style.objectPosition).toBe("25% 75%");
+    expect(img.style.objectFit).toBe("cover");
+    expect(img.getAttribute("loading")).toBe("lazy");
+  });
+
+  it("an `aspect` overrides the ratio of the box", () => {
+    const { container } = render(view({ type: "Image", id: "i", props: { media: json(m), aspect: 1 } }));
+    expect(top(container).getAttribute("style")).toContain("aspect-ratio: 1");
+  });
+
+  it("lets the browser choose from srcset until measured, then uses the source for rendered width x pixel ratio", () => {
+    const { container, unmount } = render(view({ type: "Image", id: "i", props: { media: json(m) } }));
+    // jsdom has no layout: width 0.
+    const img = screen.getByAltText("A lake") as HTMLImageElement;
+    expect(img.getAttribute("srcset")).toContain("https://cdn.test/640.jpg 640w");
+    expect(img.getAttribute("srcset")).toContain("https://cdn.test/full.jpg 2400w");
+    expect(container.querySelector("img")!.getAttribute("sizes")).toBe("100vw");
+    unmount();
+
+    let width = 300;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
+    vi.stubGlobal("devicePixelRatio", 3);
+    const again = render(view({ type: "Image", id: "i", props: { media: json(m), priority: true } }));
+    const measured = screen.getByAltText("A lake") as HTMLImageElement;
+    expect(measured.getAttribute("src")).toBe("https://cdn.test/1280.jpg"); // 300 x 3 = 900px
+    expect(measured.hasAttribute("srcset")).toBe(false);
+    expect(measured.getAttribute("loading")).toBe("eager");
+    again.unmount();
+    width = 100; // 300px
+    render(view({ type: "Image", id: "i", props: { media: json(m) } }));
+    expect(screen.getByAltText("A lake").getAttribute("src")).toBe("https://cdn.test/640.jpg");
+    vi.unstubAllGlobals();
+  });
+
+  it("an empty alt is a decorative image", () => {
+    render(view({ type: "Image", id: "i", props: { media: json({ ...m, alt: "", sources: undefined }) } }));
+    expect(screen.getByRole("presentation").getAttribute("src")).toBe(m.src);
+  });
+});
+
+describe("inputs", () => {
+  it("Button presses, and is inert and announced while busy or disabled", () => {
+    const presses: string[] = [];
+    const tree = (props: object) => (
+      <ViewdatProvider registry={registry} theme={stdTheme} actions={{}}>
+        <ViewdatView
+          document={doc(
+            { type: "Button", id: "b", props: { label: "Save", icon: "star", ...props }, on: { press: { do: "setState", key: "x", value: 1 } } },
+            { x: 0 },
+          )}
+        />
+      </ViewdatProvider>
+    );
+    const { rerender } = render(tree({}));
+    const button = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(screen.getByTestId("star").getAttribute("fill")).toBe("#ffffff");
+    expect(button.style.background).toBe("rgb(37, 99, 235)");
+    presses.push(String(fireEvent.click(button)));
+    rerender(tree({ busy: true }));
+    const busy = screen.getByRole("button", { name: "Save" });
+    expect(busy.getAttribute("aria-busy")).toBe("true");
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    expect(busy.hasAttribute("disabled")).toBe(false); // stays focusable
+    expect(busy.querySelector("svg animateTransform")).not.toBeNull();
+    rerender(tree({ disabled: true, variant: "outline", tone: "danger" }));
+    const off = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(off.disabled).toBe(true);
+    expect(off.style.border).toBe("1px solid rgb(220, 38, 38)");
+  });
+
+  it("TextField is bound to state, labelled, and shows its validation message", () => {
+    const { rerender } = render(
+      view(
+        stackOf(
+          { type: "TextField", id: "f", props: { value: { $state: "name" }, label: "Name", placeholder: "Ada", error: "Required" } },
+          { type: "Text", id: "echo", props: { text: { $state: "name" } } },
+        ),
+        { name: "" },
+      ),
+    );
+    const input = screen.getByLabelText("Name") as HTMLInputElement;
+    expect(input.placeholder).toBe("Ada");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("Required");
+    expect(input.getAttribute("aria-describedby")).toBe(alert.id);
+    fireEvent.change(input, { target: { value: "Grace" } });
+    expect(input.value).toBe("Grace");
+    expect(screen.getByText("Grace", { selector: "p" })).toBeTruthy();
+    rerender(view({ type: "TextField", id: "f", props: { value: "fixed", keyboard: "email", secure: false } }));
+    const fixed = screen.getByDisplayValue("fixed") as HTMLInputElement;
+    expect(fixed.type).toBe("email");
+    expect(fixed.readOnly).toBe(true); // bound to a literal
+  });
+
+  it("inputs bound to a cleared key are empty, without a diagnostic", () => {
+    const fields = stackOf(
+      { type: "TextField", id: "f", props: { value: { $state: "name" }, label: "Name" } },
+      { type: "Checkbox", id: "c", props: { checked: { $state: "on" }, label: "On" } },
+      { type: "Button", id: "b", props: { label: "Clear" }, on: { press: { do: "setState", values: { name: null, on: null } } } },
+    );
+    render(view(fields, { name: "Ada", on: true }, { registry: createRegistry(std, stdComponents()) }));
+    fireEvent.click(screen.getByText("Clear"));
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("On") as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("TextField variants: password, multiline, number", () => {
+    const { container } = render(
+      view(
+        stackOf(
+          { type: "TextField", id: "a", props: { value: { $state: "a" }, secure: true, a11yLabel: "Password" } },
+          { type: "TextField", id: "b", props: { value: { $state: "a" }, multiline: true, a11yLabel: "Notes" } },
+          { type: "TextField", id: "c", props: { value: { $state: "a" }, keyboard: "number", a11yLabel: "Qty" } },
+        ),
+        { a: "" },
+      ),
+    );
+    expect((screen.getByLabelText("Password") as HTMLInputElement).type).toBe("password");
+    expect(screen.getByLabelText("Notes").tagName).toBe("TEXTAREA");
+    expect(screen.getByLabelText("Qty").getAttribute("inputmode")).toBe("decimal");
+    expect(container).toBeTruthy();
+  });
+
+  it("Checkbox and Switch bind `checked` and expose their state", () => {
+    render(
+      view(
+        stackOf(
+          { type: "Checkbox", id: "c", props: { checked: { $state: "agree" }, label: "I agree", error: "Must agree" } },
+          { type: "Switch", id: "w", props: { checked: { $state: "on" }, label: "Notifications" } },
+          { type: "Checkbox", id: "l", props: { checked: true, label: "Literal" } },
+        ),
+        { agree: false, on: false },
+      ),
+    );
+    const box = screen.getByRole("checkbox", { name: "I agree" }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toBe("Must agree");
+    fireEvent.click(box);
+    expect(box.checked).toBe(true);
+
+    const toggle = screen.getByRole("switch", { name: "Notifications" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByText("Notifications")); // the label toggles it too
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+    expect((screen.getByRole("checkbox", { name: "Literal" }) as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("a11y props reach the element", () => {
+    render(view({ type: "Button", id: "b", props: { label: "X", a11yLabel: "Close dialog", a11yHint: "Closes it" } }));
+    const b = screen.getByRole("button", { name: "Close dialog" });
+    expect(b.getAttribute("aria-description")).toBe("Closes it");
+  });
+});
+
+describe("background images", () => {
+  const photo = { src: "full.jpg", width: 1600, height: 800, alt: "", focal: [0.25, 0.5], sources: [{ width: 640, src: "640.jpg" }] };
+
+  it("an image covers the Stack behind its content, under an overlay of its own background color", () => {
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "hero",
+        props: json({ backgroundImage: photo, overlay: 0.5, background: "base", colorScheme: "dark" }) as never,
+        children: [{ type: "Text", id: "t", props: { text: "Hi" } }],
+      }),
+    );
+    const hero = top(container);
+    const [img, overlay, text] = Array.from(hero.children) as HTMLElement[];
+    expect(hero.style.isolation).toBe("isolate");
+    expect(img!.style.objectPosition).toBe("25% 50%");
+    expect([img!.style.zIndex, overlay!.style.zIndex]).toEqual(["-1", "-1"]);
+    expect([overlay!.style.background, overlay!.style.opacity]).toEqual(["rgb(9, 9, 11)", "0.5"]);
+    expect(text!.style.color).toBe("rgb(250, 250, 250)");
+  });
+
+  it("a tall Stack gets a source wide enough to cover it", () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    const { container } = render(view({ type: "Stack", id: "hero", props: json({ backgroundImage: photo }) as never, children: [] }));
+    expect(container.querySelector("img")!.getAttribute("src")).toBe("full.jpg"); // 600px tall is 1200px wide
+  });
+});
+
+const Canvas = ({ page }: { page: Document }) => <ViewdatEditorView store={useEditorStore(page)} />;
+
+describe("color schemes", () => {
+  const text = (id: string): RNode => ({ type: "Text", id, props: { text: id } });
+  const section = (colorScheme: string, ...children: RNode[]): RNode => ({
+    type: "Stack",
+    id: colorScheme,
+    props: { colorScheme, background: "base" },
+    children,
+  });
+  const color = (id: string) => screen.getByText(id).style.color;
+  const LIGHT_TEXT = "rgb(250, 250, 250)";
+  const DARK_TEXT = "rgb(24, 24, 27)";
+
+  it("a Stack sets the scheme of everything in it, its own background included", () => {
+    const content = json({ blocks: [{ type: "paragraph", content: [{ text: "link", link: { do: "navigate", to: "/" } }] }] });
+    const { container } = render(
+      view(
+        stackOf(
+          text("outside"),
+          section("dark", text("inside"), { type: "RichText", id: "r", props: { content } }, { type: "Divider", id: "d" }, section("inverse", text("back"))),
+        ),
+      ),
+    );
+    expect([color("outside"), color("inside"), color("back")]).toEqual([DARK_TEXT, LIGHT_TEXT, DARK_TEXT]);
+    expect(screen.getByRole("link", { name: "link" }).style.color).toBe("rgb(96, 165, 250)");
+    expect(container.querySelector("hr")!.style.background).toBe("rgb(63, 63, 70)");
+    const dark = screen.getByText("inside").parentElement!;
+    expect(dark.style.backgroundColor).toBe("rgb(9, 9, 11)");
+    expect(dark.style.colorScheme).toBe("dark");
+  });
+
+  it("inverse follows the page, and a server theme's values apply in either scheme", () => {
+    const theme = { tokens: { tone: { neutral: { color: "#111111" } } }, dark: { tone: { neutral: { color: "#eeeeee" } } } };
+    const tree = (colorScheme: "light" | "dark") => (
+      <ViewdatProvider key={colorScheme} registry={registry} theme={stdTheme} initialEnv={{ colorScheme }}>
+        <ViewdatView document={doc(stackOf(text("outside"), section("inverse", text("inside"))))} theme={theme} />
+      </ViewdatProvider>
+    );
+    const { rerender } = render(tree("light"));
+    expect([color("outside"), color("inside")]).toEqual(["rgb(17, 17, 17)", "rgb(238, 238, 238)"]);
+    rerender(tree("dark"));
+    expect([color("outside"), color("inside")]).toEqual(["rgb(238, 238, 238)", "rgb(17, 17, 17)"]);
+  });
+
+  it("apply on an editor's canvas", () => {
+    const page = doc(stackOf(text("outside"), section("inverse", text("inside"))));
+    const tree = (colorScheme: "light" | "dark") => (
+      <ViewdatProvider key={colorScheme} registry={registry} theme={stdTheme} initialEnv={{ colorScheme }}>
+        <Canvas page={page} />
+      </ViewdatProvider>
+    );
+    const { rerender } = render(tree("light"));
+    expect([color("outside"), color("inside")]).toEqual([DARK_TEXT, LIGHT_TEXT]);
+    rerender(tree("dark"));
+    expect([color("outside"), color("inside")]).toEqual([LIGHT_TEXT, DARK_TEXT]);
+  });
+});
+
+describe("responsive text", () => {
+  it("textStyle and align take breakpoint maps, in CSS", () => {
+    const props = json({ text: "Hi", textStyle: { base: "heading", md: "display" }, align: { base: "center", md: "start" } });
+    const { container } = render(view({ type: "Text", id: "t", props: props as never }));
+    const name = container.querySelector("p")!.className;
+    const css = Array.from(document.querySelectorAll("style"), (s) => s.textContent).join("");
+    expect(css).toContain(`.${name}{margin:0;font-size:24px;line-height:32px;font-weight:600;color:#18181b;text-align:center}`);
+    expect(css).toContain(`@media(min-width:768px){.${name}{font-size:40px;line-height:48px;font-weight:700;text-align:start}}`);
+  });
+
+  it("truncation still applies next to a map", () => {
+    const { container } = render(view({ type: "Text", id: "t", props: { text: "Hi", lines: 2, width: { base: "fill", md: "hug" } } }));
+    expect(container.querySelector("p")!.style.overflow).toBe("hidden");
+  });
+});
+
+describe("links", () => {
+  const button = (press: object, props: object = {}): RNode => ({ type: "Button", id: "b", props: { label: "Go", ...props }, on: { press: press as never } });
+  const href = (press: object, extra: object = {}) => {
+    const { container, unmount } = render(view(button(press), undefined, extra));
+    const found = container.querySelector("a")?.getAttribute("href") ?? null;
+    unmount();
+    return found;
+  };
+
+  it("a press that only goes to a URL the app allows is a real link, as the router spells it", () => {
+    expect(href({ do: "openUrl", url: "https://x.test/a" })).toBe("https://x.test/a");
+    expect(href({ do: "navigate", to: "/docs?a=1" })).toBe("/docs?a=1");
+    const navigation = { navigate: () => {}, back: () => {}, openUrl: () => {}, href: (to: string) => `/app${to}` };
+    expect(href({ do: "navigate", to: "/docs" }, { navigation })).toBe("/app/docs");
+
+    expect(href({ do: "openUrl", url: "javascript:alert(1)" })).toBeNull();
+    expect(href({ do: "openUrl", url: "https://x.test/a" }, { allowUrls: ["https://y.test"] })).toBeNull();
+    expect(href({ do: "navigate", to: "//evil.test" })).toBeNull();
+    expect(href({ do: "navigate", to: "/\\evil.test" })).toBeNull();
+    expect(href({ do: "server", event: "x" })).toBeNull();
+    expect(href({ do: "sequence", actions: [{ do: "navigate", to: "/docs" }] })).toBeNull();
+  });
+
+  it("a rich text link follows the same rules", () => {
+    const content = json({ blocks: [{ type: "paragraph", content: [{ text: "site", link: { do: "openUrl", url: "https://x.test" } }] }] });
+    const { container } = render(view({ type: "RichText", id: "r", props: { content } }, undefined, { allowUrls: ["https://y.test"] }));
+    expect(container.querySelector("a")!.hasAttribute("href")).toBe(false);
+  });
+
+  it("plain clicks run the action; new-tab clicks are the browser's; a disabled link is a disabled button", () => {
+    const navigate = vi.fn();
+    const navigation = { navigate, back: () => {}, openUrl: () => {} };
+    const go = { do: "navigate", to: "/docs" };
+    const { rerender } = render(view(button(go), undefined, { navigation }));
+    const link = screen.getByRole("link", { name: "Go" });
+    expect(fireEvent.click(link, { metaKey: true })).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(fireEvent.click(link)).toBe(false);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    rerender(view(button(go, { disabled: true }), undefined, { navigation }));
+    expect((screen.getByRole("button", { name: "Go" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("a Stack with a press is one link beside its content, named by it, so nothing interactive is nested", () => {
+    const navigate = vi.fn();
+    const navigation = { navigate, back: () => {}, openUrl: () => {} };
+    const card = (props: object): RNode => ({
+      type: "Stack",
+      id: "card",
+      props: props as never,
+      on: { press: { do: "navigate", to: "/p/1" } },
+      children: [{ type: "Text", id: "t", props: { text: "Mug" } }, button({ do: "setState", values: { n: 1 } })],
+    });
+    const { rerender } = render(view(card({}), undefined, { navigation }));
+    const link = screen.getByRole("link", { name: /Mug/ });
+    expect(link.getAttribute("href")).toBe("/p/1");
+    expect(link.contains(screen.getByRole("button", { name: "Go" }))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(link);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    rerender(view(card({ a11yLabel: "A mug" }), undefined, { navigation }));
+    expect(screen.getByRole("link", { name: "A mug" })).toBeTruthy();
+  });
+});
+
+describe("server rendering", () => {
+  const page = (): Document =>
+    doc({
+      type: "Stack",
+      id: "root",
+      props: { direction: { base: "column", md: "row" }, gap: { base: "sm", lg: "xl" } },
+      children: [
+        { type: "Text", id: "t", props: { text: "hello", width: { base: "fill", md: { fixed: 200 } } } },
+        {
+          type: "Image",
+          id: "img",
+          props: {
+            media: { src: "a.jpg", width: 4, height: 3, alt: "pic", sources: [{ width: 2, src: "b.jpg" }] },
+            width: { base: "fill", lg: { fixed: 400 } },
+          },
+        },
+      ],
+    });
+
+  it("emits the media-query stylesheet once, in the markup, and hydrates without a mismatch", async () => {
+    const html = renderDocumentToString(page(), { registry, theme: stdTheme, breakpoints: stdBreakpoints, as: "region" });
+    expect(html).toContain("hello");
+    expect(html.match(/@media\(min-width:768px\)/g)!.length).toBeGreaterThanOrEqual(1);
+    const root1 = html.match(/class="(viewdat-std-[a-z0-9]+)"/)![1]!;
+    expect(html.match(new RegExp(`\\.${root1}\\{box-sizing:border-box;display:flex`, "g"))).toHaveLength(1);
+    expect(html).toContain("srcSet=");
+
+    const el = document.createElement("div");
+    el.innerHTML = html;
+    document.body.append(el);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const recoverable = vi.fn();
+    await act(async () => {
+      root = hydrateRoot(
+        el,
+        <ViewdatProvider registry={registry} theme={stdTheme} breakpoints={stdBreakpoints}>
+          <ViewdatView document={page()} />
+        </ViewdatProvider>,
+        { onRecoverableError: recoverable },
+      );
+    });
+    expect(recoverable).not.toHaveBeenCalled();
+    expect(errors.mock.calls.filter((c) => !String(c[0]).includes("multiple renderers"))).toEqual([]);
+    expect(el.querySelector(`.${root1}`)).not.toBeNull();
+    expect(screen.getByText("hello")).toBeTruthy();
+  });
+});
+
+const Badge = ({ props }: { props: { text: string } }) => <b>{props.text}</b>;
+
+describe("composition", () => {
+  it("an app catalog that includes std un-namespaced renders std next to its own components", () => {
+    const app = defineCatalog({
+      name: "shop",
+      version: 2,
+      tokens: {
+        space: ["none", "xs", "sm", "md", "lg", "xl"],
+        radius: ["none", "sm", "md", "lg", "full"],
+        tone: ["neutral", "muted", "primary", "success", "warning", "danger"],
+        surface: ["base", "raised", "sunken", "border"],
+        textStyle: ["display", "title", "heading", "subheading", "body", "label", "caption", "code"],
+        breakpoint: ["sm", "md", "lg"],
+      },
+      include: [{ catalog: std, adopted: { 1: 2 } }],
+      components: { Badge: component({ props: z.object({ text: z.string() }) }) },
+    });
+    const shop = createRegistry(app, { ...stdComponents(), Badge });
+    render(
+      <ViewdatProvider registry={shop} theme={stdTheme}>
+        <ViewdatView document={doc(stackOf({ type: "Text", id: "t", props: { text: "from std" } }, { type: "Badge", id: "b", props: { text: "from app" } }))} />
+      </ViewdatProvider>,
+    );
+    expect(screen.getByText("from std")).toBeTruthy();
+    expect(screen.getByText("from app").tagName).toBe("B");
+  });
+});

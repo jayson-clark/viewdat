@@ -1,0 +1,369 @@
+{
+  "name": "shop",
+  "version": 15,
+  "minProtocol": "1.0",
+  "tokens": {
+    "a11yRole": {
+      "button": 1,
+      "link": 1,
+      "header": 1
+    },
+    "space": {
+      "none": 1,
+      "xs": 1,
+      "sm": 1,
+      "md": 1,
+      "lg": 1,
+      "xl": 1
+    },
+    "textStyle": {
+      "body": 1,
+      "title": 1
+    },
+    "tone": {
+      "neutral": 1,
+      "primary": 1,
+      "danger": 1,
+      "info": 12
+    },
+    "transition": {
+      "fade": 1,
+      "slide": 1,
+      "scale": 14
+    }
+  },
+  "$defs": {
+    "tokens.a11yRole": {
+      "enum": [
+        "button",
+        "link",
+        "header"
+      ]
+    },
+    "tokens.space": {
+      "enum": [
+        "none",
+        "xs",
+        "sm",
+        "md",
+        "lg",
+        "xl"
+      ]
+    },
+    "tokens.textStyle": {
+      "enum": [
+        "body",
+        "title"
+      ]
+    },
+    "tokens.tone": {
+      "enum": [
+        "neutral",
+        "primary",
+        "danger",
+        "info"
+      ]
+    },
+    "tokens.transition": {
+      "enum": [
+        "fade",
+        "slide",
+        "scale"
+      ]
+    }
+  },
+  "components": {
+    "Badge": {
+      "since": 2,
+      "props": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ]
+      },
+      "children": false
+    },
+    "Box": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {}
+      },
+      "children": true
+    },
+    "Button": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/$defs/tokens.tone"
+          },
+          "busy": {
+            "type": "boolean",
+            "x-viewdat-since": 6
+          },
+          "a11yLabel": {
+            "type": "string"
+          },
+          "a11yHint": {
+            "type": "string"
+          },
+          "a11yRole": {
+            "$ref": "#/$defs/tokens.a11yRole"
+          },
+          "a11yHidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "label"
+        ]
+      },
+      "events": {
+        "press": {
+          "since": 1
+        },
+        "longPress": {
+          "since": 9
+        }
+      },
+      "children": false
+    },
+    "Carousel": {
+      "since": 15,
+      "props": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "children": true
+    },
+    "LikeButton": {
+      "since": 4,
+      "props": {
+        "type": "object",
+        "properties": {
+          "liked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "liked"
+        ]
+      },
+      "bindable": [
+        "liked"
+      ],
+      "events": {
+        "press": {
+          "since": 4
+        }
+      },
+      "children": false
+    },
+    "List": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "gap": {
+            "$ref": "#/$defs/tokens.space"
+          }
+        }
+      },
+      "events": {
+        "endReached": {
+          "since": 4
+        }
+      },
+      "children": true,
+      "slots": {
+        "header": {
+          "since": 2
+        },
+        "empty": {
+          "since": 2
+        },
+        "footer": {
+          "since": 13
+        }
+      }
+    },
+    "ListItem": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ]
+      },
+      "children": true
+    },
+    "Post": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "children": false
+    },
+    "SearchField": {
+      "since": 3,
+      "props": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "bindable": [
+        "value"
+      ],
+      "events": {
+        "change": {
+          "since": 3
+        },
+        "submit": {
+          "since": 3
+        }
+      },
+      "children": false
+    },
+    "Stack": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "gap": {
+            "$ref": "#/$defs/tokens.space"
+          },
+          "padding": {
+            "$ref": "#/$defs/tokens.space"
+          }
+        }
+      },
+      "children": true
+    },
+    "Text": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "variant": {
+            "$ref": "#/$defs/tokens.textStyle"
+          },
+          "tone": {
+            "$ref": "#/$defs/tokens.tone"
+          },
+          "lines": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "x-viewdat-since": 7
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "children": false
+    },
+    "TextField": {
+      "since": 1,
+      "props": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "placeholder": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "bindable": [
+        "value"
+      ],
+      "events": {
+        "change": {
+          "since": 1
+        },
+        "submit": {
+          "since": 1
+        }
+      },
+      "children": false
+    }
+  },
+  "actions": {
+    "haptics.impact": {
+      "since": 14,
+      "params": {
+        "type": "object",
+        "properties": {
+          "style": {
+            "type": "string",
+            "enum": [
+              "light",
+              "medium",
+              "heavy"
+            ]
+          }
+        },
+        "required": [
+          "style"
+        ]
+      }
+    },
+    "toast.show": {
+      "since": 2,
+      "params": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/$defs/tokens.tone"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "kind": "apply",
+  "description": "moving a node into its own subtree is invalid",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Column",
+          "id": "todo",
+          "children": [
+            {
+              "type": "Task",
+              "id": "t1"
+            }
+          ]
+        },
+        {
+          "type": "Column",
+          "id": "done"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "move",
+      "id": "root",
+      "parent": "todo"
+    }
+  ],
+  "expect": {
+    "error": "move_into_self"
+  }
+}

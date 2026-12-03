@@ -1,0 +1,305 @@
+[
+  {
+    "kind": "resolve",
+    "description": "a plain $env reference is the fact's value",
+    "state": {},
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "$env": "breakpoint"
+    },
+    "expect": "md"
+  },
+  {
+    "kind": "resolve",
+    "description": "orientation, colorScheme, and reducedMotion are plain values too",
+    "state": {},
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "a": {
+        "$env": "orientation"
+      },
+      "b": {
+        "$env": "colorScheme"
+      },
+      "c": {
+        "$env": "reducedMotion"
+      }
+    },
+    "expect": {
+      "a": "landscape",
+      "b": "dark",
+      "c": true
+    }
+  },
+  {
+    "kind": "resolve",
+    "description": "eq compares with the fact: a match",
+    "state": {},
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "$env": "breakpoint",
+      "eq": "md"
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "eq compares with the fact: no match",
+    "state": {},
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "$env": "breakpoint",
+      "eq": "lg"
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "eq on colorScheme",
+    "state": {},
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "$env": "colorScheme",
+      "eq": "light"
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "not without eq negates truthiness: a set value is truthy",
+    "state": {},
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "$env": "breakpoint",
+      "not": true
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "not without eq on a boolean fact",
+    "state": {},
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "$env": "reducedMotion",
+      "not": true
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "not with eq negates the comparison",
+    "state": {},
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "$env": "breakpoint",
+      "eq": "sm",
+      "not": true
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "not with eq: the compared value matches",
+    "state": {},
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "$env": "breakpoint",
+      "eq": "md",
+      "not": true
+    },
+    "expect": false
+  },
+  {
+    "kind": "resolve",
+    "description": "a false fact is falsy",
+    "state": {},
+    "env": {
+      "reducedMotion": false
+    },
+    "value": {
+      "$env": "reducedMotion",
+      "not": true
+    },
+    "expect": true
+  },
+  {
+    "kind": "resolve",
+    "description": "a fact the client can't determine is null",
+    "state": {},
+    "env": {},
+    "value": {
+      "$env": "breakpoint"
+    },
+    "expect": null
+  },
+  {
+    "kind": "resolve",
+    "description": "a missing fact: eq is false, not-eq is true, not is true",
+    "state": {},
+    "env": {},
+    "value": [
+      {
+        "$env": "breakpoint",
+        "eq": "md"
+      },
+      {
+        "$env": "breakpoint",
+        "eq": "md",
+        "not": true
+      },
+      {
+        "$env": "breakpoint",
+        "not": true
+      }
+    ],
+    "expect": [
+      false,
+      true,
+      true
+    ]
+  },
+  {
+    "kind": "resolve",
+    "description": "a client with no env at all resolves every fact to null",
+    "state": {},
+    "value": {
+      "$env": "colorScheme"
+    },
+    "expect": null
+  },
+  {
+    "kind": "resolve",
+    "description": "references resolve at any depth, next to state references",
+    "state": {
+      "q": "hi"
+    },
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "label": {
+        "$state": "q"
+      },
+      "list": [
+        1,
+        {
+          "$env": "orientation"
+        }
+      ],
+      "deep": {
+        "x": {
+          "$env": "colorScheme",
+          "eq": "dark"
+        }
+      }
+    },
+    "expect": {
+      "label": "hi",
+      "list": [
+        1,
+        "landscape"
+      ],
+      "deep": {
+        "x": true
+      }
+    }
+  },
+  {
+    "kind": "resolve",
+    "description": "$state and $env are separate: a state key named breakpoint is not the fact",
+    "state": {
+      "breakpoint": "lg"
+    },
+    "env": {
+      "breakpoint": "sm"
+    },
+    "value": {
+      "$env": "breakpoint"
+    },
+    "expect": "sm"
+  },
+  {
+    "kind": "resolve",
+    "description": "$literal escapes an $env reference",
+    "state": {},
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "$literal": {
+        "$env": "breakpoint"
+      }
+    },
+    "expect": {
+      "$env": "breakpoint"
+    }
+  },
+  {
+    "kind": "resolve",
+    "description": "an unknown key is invalid and resolves to null",
+    "state": {},
+    "env": {
+      "breakpoint": "md",
+      "orientation": "landscape",
+      "colorScheme": "dark",
+      "reducedMotion": true
+    },
+    "value": {
+      "$env": "viewport"
+    },
+    "expect": null,
+    "invalid": true
+  }
+]

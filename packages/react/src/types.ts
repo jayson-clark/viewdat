@@ -1,0 +1,137 @@
+import type { ComponentType, ReactNode } from "react";
+import type { ActionName, BindableProp, Catalog, CatalogInfo, ComponentName, EventName, ParamsOf, PropsOf, SlotName } from "@viewdat/catalog";
+import type { AppActionContext, Diagnostic, NavigateRequest, ViewError } from "@viewdat/client";
+
+// ── Accessibility ──────────────────────────────────────────────────────────
+
+/** The standard accessibility props a catalog adds with `a11y: true`. */
+export type { A11yProps } from "@viewdat/catalog";
+
+// ── Component implementations ──────────────────────────────────────────────
+
+type Props<Cat, N extends ComponentName<Cat>> = PropsOf<Cat, N>;
+
+/** Names of the bindable props of component N. */
+export type BindablePropName<Cat, N extends ComponentName<Cat>> = BindableProp<Cat, N>;
+
+/** Setters for bindable props. A setter is present only when the prop is bound by a plain `{ $state }` reference. */
+export type BindOf<Cat, N extends ComponentName<Cat>> = {
+  [K in BindablePropName<Cat, N>]?: (value: K extends keyof Props<Cat, N> ? Exclude<Props<Cat, N>[K], undefined> : never) => void;
+};
+
+/**
+ * The props a component receives. A bindable prop may be absent even when the catalog requires it: the state key it
+ * is bound to may have no value yet, or may have been cleared.
+ */
+export type ResolvedProps<Cat, N extends ComponentName<Cat>> = Omit<Props<Cat, N>, BindablePropName<Cat, N>> &
+  Partial<Pick<Props<Cat, N>, BindablePropName<Cat, N> & keyof Props<Cat, N>>>;
+
+/** One handler per declared event; `undefined` when the node has no action for it. */
+export type EventsOf<Cat, N extends ComponentName<Cat>> = { [E in EventName<Cat, N>]?: () => void };
+
+/** The URL of each event whose action only goes to one. */
+export type LinksOf<Cat, N extends ComponentName<Cat>> = { readonly [E in EventName<Cat, N>]?: string };
+
+/** Every declared slot, as rendered elements (empty when the node has none). */
+export type SlotsOf<Cat, N extends ComponentName<Cat>> = { [S in SlotName<Cat, N>]: ReactNode[] };
+
+/** What a registry component receives (docs/guide/catalogs.md, "Implementing a registry per platform"). */
+export interface ViewdatComponentProps<Cat, N extends ComponentName<Cat>> {
+  /** Resolved props (including the a11y props when the component enables `a11y`). */
+  props: ResolvedProps<Cat, N>;
+  bind: BindOf<Cat, N>;
+  events: EventsOf<Cat, N>;
+  /**
+   * The URL of each event whose action is a `navigate` or `openUrl`, so that a web component can render a real link:
+   * `<a href={links.press}>`, with `events.press` for plain clicks.
+   */
+  links: LinksOf<Cat, N>;
+  children: ReactNode[];
+  slots: SlotsOf<Cat, N>;
+  /** For analytics or test ids. Don't use it for logic. */
+  node: NodeInfo<N>;
+}
+
+export type ViewdatComponent<Cat, N extends ComponentName<Cat>> = (p: ViewdatComponentProps<Cat, N>) => ReactNode;
+
+/** The implementations a registry needs: exactly one per catalog component. */
+export type RegistryImpls<Cat> = { [N in ComponentName<Cat>]: ViewdatComponent<Cat, N> };
+
+export interface NodeInfo<T extends string = string> {
+  id?: string;
+  type: T;
+}
+
+/** Precomputed, per-type lookups the renderer uses on every node. */
+export interface TypeEntry {
+  readonly impl: ComponentType<any>;
+  /** Declared slot names (each always passed, possibly empty). */
+  readonly slots: readonly string[];
+  /** Bindable prop names. */
+  readonly bindable: readonly string[];
+  /** Dev-mode prop validation. */
+  readonly validate: ((props: unknown) => { success: true } | { success: false; error: { message: string; issues?: unknown } }) | null;
+}
+
+export interface ViewdatRegistry<Cat = Catalog<any, any, any>> {
+  readonly catalog: Cat;
+  readonly info: CatalogInfo;
+  /** Lookup by node type; `undefined` for types this app doesn't implement. */
+  get(type: string): TypeEntry | undefined;
+}
+
+// ── App actions ────────────────────────────────────────────────────────────
+
+export type AppActionHandler<P = any> = (params: P, ctx: AppActionContext) => unknown;
+export type AppActionHandlers<Cat> = { [A in ActionName<Cat>]: AppActionHandler<ParamsOf<Cat, A>> };
+/** What `ViewdatProvider` accepts as `actions`. */
+export type AppActions = Readonly<Record<string, AppActionHandler>>;
+
+// ── Navigation ─────────────────────────────────────────────────────────────
+
+export type PresentedKind = "modal" | "sheet";
+
+/** Loading and error UI for a view (`<ViewdatView>` props, or provider-wide defaults). */
+export interface ViewDefaults {
+  /** Shown before the document arrives. */
+  loading?: ReactNode;
+  /** Shown when loading failed; `retry` loads again. */
+  error?: (err: ViewError, retry: () => void) => ReactNode;
+}
+
+export interface PresenterProps {
+  presentation: PresentedKind;
+  /** Position in the presentation stack (0 = lowest). */
+  index: number;
+  /** Dismisses this presented view (and anything presented over it). */
+  onDismiss(): void;
+  children: ReactNode;
+}
+
+/**
+ * Connects Viewdat's `navigate`/`back`/`openUrl` to the app's router.
+ * Platform packages provide implementations (React Router, Expo Router).
+ */
+export interface NavigationAdapter {
+  navigate(req: NavigateRequest): void | Promise<void>;
+  back(): void | Promise<void>;
+  openUrl(url: string): void | Promise<void>;
+  /** The URL of a Viewdat path in the app's router, for links (default: the path itself). Read when a node renders. */
+  href?(to: string): string;
+  /**
+   * Presentations the adapter maps itself (e.g. to modal routes). Requests with
+   * any other `modal`/`sheet` presentation render in the provider's
+   * presentation layer through `Presenter`, or fall back to push when there is
+   * no `Presenter`.
+   */
+  presents?: readonly PresentedKind[];
+  /** Renders one presented view in the provider's presentation layer (e.g. a dialog). */
+  Presenter?: ComponentType<PresenterProps>;
+  /**
+   * A hook called by every `ViewdatView`: whether the route showing it is
+   * focused and the app is in the foreground. Drives `view.setVisible`.
+   */
+  useScreenVisible?: () => boolean;
+}
+
+export type DiagnosticHandler = (d: Diagnostic & { path?: string }) => void;

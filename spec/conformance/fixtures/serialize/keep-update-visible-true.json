@@ -1,0 +1,10 @@
+{
+  "kind": "serialize",
+  "description": "An update op for id 'promo' with visible true. visible is kept: on an update, an absent visible means 'leave unchanged', so true is a real change and not the default.",
+  "as": "Op",
+  "expect": {
+    "op": "update",
+    "id": "promo",
+    "visible": true
+  }
+}

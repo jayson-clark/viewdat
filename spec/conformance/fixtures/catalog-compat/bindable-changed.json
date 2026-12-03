@@ -1,0 +1,61 @@
+{
+  "kind": "catalog-compat",
+  "description": "an existing prop can't start or stop being bindable; a new prop can be",
+  "old": {
+    "name": "shop",
+    "version": 3,
+    "minProtocol": "1.0",
+    "components": {
+      "Input": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string"
+            },
+            "hint": {
+              "type": "string"
+            }
+          }
+        },
+        "bindable": [
+          "value"
+        ]
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "components": {
+      "Input": {
+        "since": 1,
+        "props": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string"
+            },
+            "hint": {
+              "type": "string"
+            },
+            "extra": {
+              "type": "string",
+              "x-viewdat-since": 4
+            }
+          }
+        },
+        "bindable": [
+          "extra",
+          "hint"
+        ]
+      }
+    }
+  },
+  "expect": [
+    "bindable_changed:Input.hint",
+    "bindable_changed:Input.value"
+  ]
+}

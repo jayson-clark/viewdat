@@ -1,0 +1,17 @@
+{
+  "kind": "args",
+  "description": "More `Item` cases: a number with a zero fraction is an integer (JSON compares numbers by value), an optional property is absent rather than null, and properties the shape doesn't list are accepted and ignored.",
+  "shape": "Item",
+  "cases": [
+    { "name": "integral-float", "args": { "sku": "AB", "qty": 2.0 }, "valid": true },
+    { "name": "note-exactly-10", "args": { "sku": "AB", "qty": 1, "note": "1234567890" }, "valid": true },
+    { "name": "extra-property", "args": { "sku": "AB", "qty": 1, "color": "red" }, "valid": true },
+    { "name": "missing-sku", "args": { "qty": 1 }, "valid": false },
+    { "name": "sku-empty", "args": { "sku": "", "qty": 1 }, "valid": false },
+    { "name": "qty-negative", "args": { "sku": "AB", "qty": -1 }, "valid": false },
+    { "name": "qty-null", "args": { "sku": "AB", "qty": null }, "valid": false },
+    { "name": "note-null", "args": { "sku": "AB", "qty": 1, "note": null }, "valid": false },
+    { "name": "note-number", "args": { "sku": "AB", "qty": 1, "note": 5 }, "valid": false },
+    { "name": "empty", "args": {}, "valid": false }
+  ]
+}

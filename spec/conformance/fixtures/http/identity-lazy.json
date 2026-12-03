@@ -1,0 +1,133 @@
+{
+  "kind": "http",
+  "description": "Identity is resolved lazily: a user without an identity works until a feature needs one (protocol §14)",
+  "catalog": "fx",
+  "auth": "idless",
+  "views": {
+    "/plain": {
+      "render": {
+        "document": {
+          "viewdat": "1.0",
+          "path": "/plain",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      }
+    },
+    "/locale": {
+      "render": {
+        "document": {
+          "viewdat": "1.0",
+          "path": "/locale",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      },
+      "varies": [
+        "locale"
+      ],
+      "version": "v1"
+    },
+    "/versioned": {
+      "render": {
+        "document": {
+          "viewdat": "1.0",
+          "path": "/versioned",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      },
+      "version": "v1"
+    }
+  },
+  "events": [
+    {
+      "path": "/plain",
+      "name": "x.go",
+      "result": {
+        "ops": []
+      }
+    }
+  ],
+  "requests": [
+    {
+      "description": "a view that needs no identity is served",
+      "method": "GET",
+      "path": "/plain",
+      "expect": {
+        "status": 200,
+        "body": {
+          "viewdat": "1.0",
+          "path": "/plain",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "so is an event",
+      "method": "POST",
+      "path": "/plain",
+      "body": {
+        "event": "x.go"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "ops": []
+        }
+      }
+    },
+    {
+      "description": "a version function whose ETag excludes the user needs no identity",
+      "method": "GET",
+      "path": "/locale",
+      "expect": {
+        "status": 200,
+        "body": {
+          "viewdat": "1.0",
+          "path": "/locale",
+          "root": {
+            "type": "Text",
+            "props": {
+              "text": "hi"
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "a version-function ETag that includes the user needs it: a configuration error",
+      "method": "GET",
+      "path": "/versioned",
+      "expect": {
+        "status": 500,
+        "headers": {
+          "Cache-Control": "no-store"
+        },
+        "body": {
+          "error": {
+            "code": "internal",
+            "message": false
+          }
+        }
+      }
+    }
+  ]
+}

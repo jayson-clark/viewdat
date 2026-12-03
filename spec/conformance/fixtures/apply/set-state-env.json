@@ -1,0 +1,212 @@
+[
+  {
+    "kind": "apply",
+    "description": "a setState op resolves $env references when it is applied, and state stores the plain fact",
+    "env": {
+      "breakpoint": "md",
+      "orientation": "portrait",
+      "colorScheme": "dark",
+      "reducedMotion": false
+    },
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "state": {
+        "bp": "?"
+      }
+    },
+    "ops": [
+      {
+        "op": "setState",
+        "values": {
+          "bp": {
+            "$env": "breakpoint"
+          },
+          "dark": {
+            "$env": "colorScheme",
+            "eq": "dark"
+          },
+          "calm": {
+            "$env": "reducedMotion",
+            "not": true
+          }
+        }
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "total",
+              "props": {
+                "text": "$10"
+              }
+            }
+          ]
+        },
+        "state": {
+          "bp": "md",
+          "dark": true,
+          "calm": true
+        }
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "an unset fact is null, and null deletes the key",
+    "env": {},
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      },
+      "state": {
+        "bp": "sm",
+        "keep": 1
+      }
+    },
+    "ops": [
+      {
+        "op": "setState",
+        "values": {
+          "bp": {
+            "$env": "breakpoint"
+          }
+        }
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "total",
+              "props": {
+                "text": "$10"
+              }
+            }
+          ]
+        },
+        "state": {
+          "keep": 1
+        }
+      }
+    }
+  },
+  {
+    "kind": "apply",
+    "description": "nodes inserted by an op keep their $env references live",
+    "env": {
+      "breakpoint": "md",
+      "orientation": "portrait",
+      "colorScheme": "dark",
+      "reducedMotion": false
+    },
+    "before": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "total",
+            "props": {
+              "text": "$10"
+            }
+          }
+        ]
+      }
+    },
+    "ops": [
+      {
+        "op": "insert",
+        "parent": "root",
+        "nodes": [
+          {
+            "type": "Text",
+            "id": "wide",
+            "props": {
+              "text": {
+                "$env": "breakpoint"
+              }
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "eq": "lg"
+            }
+          }
+        ]
+      }
+    ],
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/x",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "total",
+              "props": {
+                "text": "$10"
+              }
+            },
+            {
+              "type": "Text",
+              "id": "wide",
+              "props": {
+                "text": {
+                  "$env": "breakpoint"
+                }
+              },
+              "visible": {
+                "$env": "breakpoint",
+                "eq": "lg"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+]

@@ -1,0 +1,79 @@
+{
+  "kind": "expand",
+  "description": "references expand recursively to a depth of 8; the 9th nested reference is an expansion error (removed in production)",
+  "sections": {
+    "loop": {
+      "output": {
+        "type": "Box",
+        "children": [
+          {
+            "section": "loop"
+          }
+        ]
+      }
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "section": "loop"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Box",
+            "children": [
+              {
+                "type": "Box",
+                "children": [
+                  {
+                    "type": "Box",
+                    "children": [
+                      {
+                        "type": "Box",
+                        "children": [
+                          {
+                            "type": "Box",
+                            "children": [
+                              {
+                                "type": "Box",
+                                "children": [
+                                  {
+                                    "type": "Box",
+                                    "children": [
+                                      {
+                                        "type": "Box"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

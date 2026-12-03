@@ -1,0 +1,127 @@
+{
+  "kind": "stream",
+  "description": "Replay edges: the oldest retained batch is reachable, a current seq sends nothing, a seq ahead of the channel gets the baseline, and an unlisted channel gets the baseline",
+  "retain": 2,
+  "authorized": [
+    "edge",
+    "current",
+    "ahead",
+    "unlisted"
+  ],
+  "history": [
+    {
+      "channel": "edge",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "channel": "edge",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 2
+          }
+        }
+      ]
+    },
+    {
+      "channel": "edge",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 3
+          }
+        }
+      ]
+    },
+    {
+      "channel": "current",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "channel": "ahead",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "channel": "unlisted",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    }
+  ],
+  "connect": {
+    "channels": "edge,current,ahead,unlisted",
+    "lastEventId": "edge:1,current:1,ahead:7"
+  },
+  "expect": [
+    {
+      "channel": "edge",
+      "seq": 2,
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 2
+          }
+        }
+      ]
+    },
+    {
+      "channel": "edge",
+      "seq": 3,
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 3
+          }
+        }
+      ]
+    },
+    {
+      "channel": "ahead",
+      "seq": 1,
+      "ops": []
+    },
+    {
+      "channel": "unlisted",
+      "seq": 1,
+      "ops": []
+    }
+  ]
+}

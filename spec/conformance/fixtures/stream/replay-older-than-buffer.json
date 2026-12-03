@@ -1,0 +1,69 @@
+{
+  "kind": "stream",
+  "description": "Last-Event-ID older than the replay buffer: the baseline (current seq) is sent instead, so the client sees the gap",
+  "retain": 2,
+  "authorized": [
+    "order/1"
+  ],
+  "history": [
+    {
+      "channel": "order/1",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "channel": "order/1",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 2
+          }
+        }
+      ]
+    },
+    {
+      "channel": "order/1",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 3
+          }
+        }
+      ]
+    },
+    {
+      "channel": "order/1",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 4
+          }
+        }
+      ]
+    }
+  ],
+  "connect": {
+    "channels": "order%2F1",
+    "lastEventId": "order%2F1:1"
+  },
+  "expect": [
+    {
+      "channel": "order/1",
+      "seq": 4,
+      "ops": []
+    }
+  ]
+}

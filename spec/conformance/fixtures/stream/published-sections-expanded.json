@@ -1,0 +1,158 @@
+{
+  "kind": "stream",
+  "description": "Published section references are expanded for the subscriber, failures follow sections §3 in production (fallback, else removed), and a batch left empty is still sent with its seq",
+  "authorized": [
+    "order/1"
+  ],
+  "sections": {
+    "orderStatus": {
+      "output": {
+        "type": "Text",
+        "props": {
+          "text": "Shipped"
+        }
+      }
+    },
+    "broken": {
+      "error": "render_failed"
+    }
+  },
+  "connect": {
+    "channels": "order%2F1"
+  },
+  "steps": [
+    {
+      "publish": {
+        "channel": "order/1",
+        "ops": [
+          {
+            "op": "replace",
+            "id": "status",
+            "node": {
+              "section": "orderStatus",
+              "params": {
+                "status": "shipped"
+              },
+              "id": "status"
+            }
+          },
+          {
+            "op": "insert",
+            "parent": "timeline",
+            "nodes": [
+              {
+                "section": "broken",
+                "fallback": {
+                  "type": "Text",
+                  "props": {
+                    "text": "-"
+                  }
+                }
+              },
+              {
+                "section": "orderStatus"
+              }
+            ]
+          },
+          {
+            "op": "replace",
+            "id": "x",
+            "node": {
+              "section": "broken",
+              "id": "x"
+            }
+          },
+          {
+            "op": "update",
+            "id": "count",
+            "props": {
+              "n": 2
+            }
+          }
+        ]
+      }
+    },
+    {
+      "publish": {
+        "channel": "order/1",
+        "ops": [
+          {
+            "op": "replace",
+            "id": "x",
+            "node": {
+              "section": "broken",
+              "id": "x"
+            }
+          },
+          {
+            "op": "insert",
+            "parent": "l",
+            "nodes": [
+              {
+                "section": "missing"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "messages": [
+        {
+          "channel": "order/1",
+          "seq": 1,
+          "ops": [
+            {
+              "op": "replace",
+              "id": "status",
+              "node": {
+                "type": "Text",
+                "id": "status",
+                "props": {
+                  "text": "Shipped"
+                }
+              }
+            },
+            {
+              "op": "insert",
+              "parent": "timeline",
+              "nodes": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "-"
+                  }
+                },
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "Shipped"
+                  }
+                }
+              ]
+            },
+            {
+              "op": "update",
+              "id": "count",
+              "props": {
+                "n": 2
+              }
+            }
+          ]
+        },
+        {
+          "channel": "order/1",
+          "seq": 2,
+          "ops": []
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "channel": "order/1",
+      "seq": 0,
+      "ops": []
+    }
+  ]
+}

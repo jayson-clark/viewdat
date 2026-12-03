@@ -1,0 +1,36 @@
+{
+  "kind": "apply",
+  "description": "a section reference in a received batch is invalid",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "root",
+      "nodes": [
+        {
+          "section": "recs",
+          "id": "recs"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "error": "invalid_op"
+  }
+}

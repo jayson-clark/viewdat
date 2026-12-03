@@ -1,0 +1,246 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewdat/catalog";
+import { media, richText, std, type Media } from "@viewdat/std";
+import { focalCrop, pickSource, placeholderColor, stdBreakpoints, stdTheme } from "@viewdat/std/client";
+import { stdJson } from "../src/catalog.generated.ts";
+import { BASE, at, levelAt, levelsOf, sizeStyle, stackStyle } from "../src/layout.js";
+
+const CORE = ["Stack", "Scroll", "Spacer", "Divider", "Text", "RichText", "Image", "Icon", "Button", "TextField", "Checkbox", "Switch"];
+
+describe("catalog", () => {
+  it("is std@1 with the core components, bindable inputs, and a11y props", () => {
+    expect(std.name).toBe("std");
+    expect(std.version).toBe(1);
+    expect(Object.keys(std.components).sort()).toEqual([...CORE].sort());
+    const json = exportCatalog(std) as any;
+    expect(json.components.TextField.props.properties.value).toBeDefined();
+    expect(Object.keys(std.tokens)).toEqual(["space", "radius", "tone", "surface", "shadow", "textStyle", "breakpoint"]);
+    expect(Object.keys((std.components.Button.props as z.ZodObject).shape)).toContain("a11yLabel");
+  });
+
+  it("the default theme covers every token value (and its dark values only existing ones)", () => {
+    for (const [group, values] of Object.entries(std.tokens)) {
+      if (group === "breakpoint") continue; // widths are client configuration, not theme values
+      expect(Object.keys(stdTheme[group as keyof typeof stdTheme]).sort()).toEqual(Object.keys(values).sort());
+    }
+    const dark = darkThemeOf(stdTheme);
+    expect(hasDarkValues(stdTheme)).toBe(true);
+    expect(dark.tone).not.toEqual(stdTheme.tone);
+    expect(Object.keys(dark.tone!)).toEqual(Object.keys(stdTheme.tone));
+    expect(dark.space).toBe(stdTheme.space);
+    expect(stdBreakpoints).toEqual({ sm: 0, md: 768, lg: 1024 });
+    expect(std.breakpoints).toEqual(["sm", "md", "lg"]);
+    expect("breakpoint" in stdTheme).toBe(false);
+  });
+
+  it("has an up-to-date exported copy for clients (pnpm --filter @viewdat/std gen)", () => {
+    expect(stdJson).toEqual(exportCatalog(std));
+  });
+
+  it("an app composes it next to its own components", () => {
+    const app = defineCatalog({
+      name: "shop",
+      version: 4,
+      tokens: { ...Object.fromEntries(Object.entries(std.tokens).map(([g, v]) => [g, Object.keys(v)])) } as any,
+      include: [{ catalog: std, adopted: { 1: 3 } }],
+      components: { Cart: { kind: "component", since: 1, props: z.object({}), bindable: [], events: {}, children: false, slots: {}, a11y: false } as never },
+    });
+    expect(Object.keys(app.components).sort()).toEqual([...CORE, "Cart"].sort());
+    expect((app.components.Stack as any).since).toBe(3);
+  });
+});
+
+describe("schemas", () => {
+  const stack = std.components.Stack.props as z.ZodObject;
+
+  it("layout props take plain values and breakpoint maps", () => {
+    expect(stack.safeParse({ gap: "md", direction: { base: "column", md: "row" } }).success).toBe(true);
+    expect(stack.safeParse({ gap: { base: "sm", lg: "xl" }, width: { base: "fill", md: { fixed: 320 } }, height: { fraction: 0.5 } }).success).toBe(true);
+    expect(stack.safeParse({ gap: "huge" }).success).toBe(false);
+    expect(stack.safeParse({ direction: { md: "row" } }).success).toBe(false); // base is required
+    expect(stack.safeParse({ gap: { base: "sm", xl: "md" } }).success).toBe(false); // xl is not a std breakpoint
+  });
+
+  it("rich text accepts the format, with nested lists and link actions", () => {
+    const ok = richText().safeParse({
+      blocks: [
+        { type: "heading", level: 2, content: [{ text: "Hi" }] },
+        {
+          type: "paragraph",
+          content: [
+            { text: "see ", marks: ["bold", "italic"] },
+            { text: "docs", link: { do: "navigate", to: "/docs" } },
+          ],
+        },
+        {
+          type: "list",
+          ordered: true,
+          items: [
+            [
+              { type: "paragraph", content: [{ text: "one" }] },
+              { type: "list", items: [[{ type: "paragraph" }]] },
+            ],
+          ],
+        },
+        { type: "quote", content: [{ text: "q" }] },
+        { type: "code", language: "ts", content: [{ text: "x" }] },
+      ],
+    });
+    expect(ok.success).toBe(true);
+    expect(richText().safeParse({ blocks: [{ type: "heading", level: 9 }] }).success).toBe(false);
+    expect(richText().safeParse({ blocks: [{ type: "paragraph", content: [{ text: "x", marks: ["blink"] }] }] }).success).toBe(false);
+    expect(richText().safeParse({ blocks: [{ type: "paragraph", content: [{ text: "x", link: { to: "/" } }] }] }).success).toBe(false);
+  });
+
+  it("media requires its size and alt, and validates focal and placeholder", () => {
+    const m = { src: "a.jpg", width: 100, height: 50, alt: "" };
+    expect(media().safeParse(m).success).toBe(true);
+    expect(media().safeParse({ ...m, focal: [0.5, 0.2], placeholder: { blurhash: "LKO2" }, sources: [{ width: 50, src: "b.jpg" }] }).success).toBe(true);
+    expect(media().safeParse({ ...m, focal: [2, 0] }).success).toBe(false);
+    expect(media().safeParse({ src: "a.jpg", alt: "" }).success).toBe(false);
+  });
+});
+
+describe("breakpoint resolution", () => {
+  const order = std.breakpoints;
+  it("each level applies from its breakpoint up, in the catalog's order", () => {
+    const v = { base: "a", md: "c" };
+    expect([0, 1, 2, 3].map((i) => at(v, levelAt(order, i)))).toEqual(["a", "a", "c", "c"]);
+    expect(at("x", levelAt(order, 3))).toBe("x");
+    expect(at(undefined, levelAt(order, 2))).toBeUndefined();
+    expect(levelAt(order, 0)).toBe(BASE);
+  });
+
+  it("finds the levels a node uses, its own and its parent's", () => {
+    expect(levelsOf({ gap: "md" }, null, order)).toEqual([]);
+    expect(levelsOf({ gap: { base: "sm", lg: "xl" }, width: { base: "fill", md: "hug" } }, null, order)).toEqual([2, 3]);
+    expect(levelsOf({}, { direction: { base: "row", sm: "column" }, gap: { base: "sm", lg: "md" } }, order)).toEqual([1]);
+    // The parent's gap matters to a fraction only.
+    expect(levelsOf({ width: { fraction: 0.5 } }, { direction: "row", gap: { base: "sm", lg: "md" } }, order)).toEqual([3]);
+  });
+
+  it("stack and size styles resolve tokens and the parent's axis", () => {
+    const style = stackStyle(
+      {
+        direction: { base: "column", md: "row" },
+        gap: { base: "sm", md: "lg" },
+        padding: "md",
+        paddingX: "xl",
+        align: "center",
+        justify: "between",
+        wrap: true,
+      },
+      stdTheme,
+      levelAt(order, 2),
+    );
+    expect(style).toMatchObject({
+      flexDirection: "row",
+      gap: 24,
+      paddingTop: 16,
+      paddingLeft: 32,
+      alignItems: "center",
+      justifyContent: "space-between",
+      flexWrap: "wrap",
+    });
+    const inRow = (p: object) => sizeStyle(p, { direction: "row" }, stdTheme, BASE);
+    const inColumn = (p: object) => sizeStyle(p, { direction: "column" }, stdTheme, BASE);
+    expect(inRow({ width: "fill" })).toMatchObject({ flexGrow: 1, flexBasis: 0 });
+    expect(inColumn({ width: "fill" })).toEqual({ alignSelf: "stretch" });
+    expect(inRow({ height: "fill" })).toEqual({ alignSelf: "stretch" });
+    expect(inRow({ width: { fixed: 120 } })).toEqual({ width: 120, flexShrink: 0 });
+    expect(inColumn({ width: { fraction: 0.5 } })).toEqual({ width: "50%" });
+    expect(inColumn({ height: { fraction: 0.25 } })).toEqual({ height: "25%", flexShrink: 0 });
+    expect(inColumn({ width: "hug" })).toEqual({ alignSelf: "flex-start" });
+    expect(sizeStyle({ width: "hug" }, { direction: "column", align: "center" }, stdTheme, BASE)).toEqual({ alignSelf: "center" });
+    expect(sizeStyle({ width: "hug" }, { direction: "column", align: "stretch" }, stdTheme, BASE)).toEqual({ alignSelf: "flex-start" });
+    expect(sizeStyle({ width: "fill", minWidth: 10, maxHeight: { base: 5, md: 9 } }, null, stdTheme, levelAt(order, 2))).toEqual({
+      width: "100%",
+      minWidth: 10,
+      maxHeight: 9,
+    });
+  });
+
+  it("a card's border, shadow, and clipping come from the theme's tokens", () => {
+    expect(stackStyle({ border: "border", shadow: "sm", radius: "lg", clip: true }, stdTheme, BASE)).toMatchObject({
+      borderWidth: 1,
+      borderColor: "#d4d4d8",
+      boxShadow: "0 1px 3px rgba(0, 0, 0, 0.12)",
+      borderRadius: 16,
+      overflow: "hidden",
+    });
+    // The shadow of a dark card on a light page is a light page's.
+    expect(stackStyle({ shadow: "sm" }, darkThemeOf(stdTheme), BASE, stdTheme).boxShadow).toBe("0 1px 3px rgba(0, 0, 0, 0.12)");
+    // A theme without the group (an app theme from before it existed) gets the default values.
+    const { shadow: _, ...older } = stdTheme;
+    expect(stackStyle({ shadow: "sm" }, older, BASE).boxShadow).toBe("0 1px 3px rgba(0, 0, 0, 0.12)");
+  });
+
+  it("reverse changes the order of the children, not the edge they are packed at", () => {
+    const at2 = (p: object, level = levelAt(order, 2)) => {
+      const { flexDirection, justifyContent } = stackStyle(p, stdTheme, level);
+      return [flexDirection, justifyContent];
+    };
+    const p = { direction: { base: "column", md: "row" }, reverse: { base: false, md: true } };
+    expect(at2(p, BASE)).toEqual(["column", undefined]);
+    expect(at2(p)).toEqual(["row-reverse", "flex-end"]);
+    expect(at2({ ...p, justify: "end" })).toEqual(["row-reverse", "flex-start"]);
+    expect(at2({ ...p, justify: "between" })).toEqual(["row-reverse", "space-between"]);
+  });
+
+  it("fractions leave room for the parent's gap, along its axis only", () => {
+    const row = { direction: "row" as const, gap: { base: "md", lg: "lg" } };
+    const half = { width: { fraction: 0.5 }, height: { fraction: 0.5 } };
+    expect(sizeStyle(half, row, stdTheme, BASE)).toEqual({ width: "calc(50% - 8px)", flexShrink: 0, height: "50%" });
+    expect(sizeStyle(half, row, stdTheme, levelAt(order, 3)).width).toBe("calc(50% - 12px)");
+    expect(sizeStyle({ width: { fraction: 1 } }, row, stdTheme, BASE).width).toBe("100%");
+    // Native: a percentage of the measured size, plain until it is measured.
+    expect(sizeStyle(half, { ...row, content: null }, stdTheme, BASE).width).toBe("50%");
+    expect(sizeStyle(half, { ...row, content: { width: 800, height: 100 } }, stdTheme, BASE).width).toBe("49%");
+    for (const width of [320, 797, 1023.5]) {
+      const third = sizeStyle({ width: { fraction: 1 / 3 } }, { ...row, content: { width, height: 0 } }, stdTheme, BASE).width as string;
+      const line = (3 * Number.parseFloat(third) * width) / 100 + 32;
+      expect(line).toBeLessThanOrEqual(width);
+      expect(line).toBeGreaterThan(width - 0.1);
+    }
+  });
+});
+
+describe("media", () => {
+  const m: Media = {
+    src: "full.jpg",
+    width: 2400,
+    height: 1600,
+    alt: "",
+    sources: [
+      { width: 1280, src: "1280.jpg" },
+      { width: 640, src: "640.jpg" },
+    ],
+  };
+
+  it("picks the smallest source that covers the rendered pixels, else the widest", () => {
+    expect(pickSource(m, 300)).toBe("640.jpg");
+    expect(pickSource(m, 640)).toBe("640.jpg");
+    expect(pickSource(m, 641)).toBe("1280.jpg");
+    expect(pickSource(m, 1800)).toBe("full.jpg");
+    expect(pickSource(m, 9000)).toBe("full.jpg");
+    expect(pickSource({ ...m, sources: undefined }, 10)).toBe("full.jpg");
+  });
+
+  it("crops around the focal point without leaving the image", () => {
+    const wide = { src: "a", width: 400, height: 200, alt: "" };
+    // A square box over a 2:1 image: 200x200 shows a 200px-wide slice of the 400px-wide scaled image.
+    expect(focalCrop({ width: 200, height: 200 }, wide)).toEqual({ width: 400, height: 200, left: -100, top: 0 });
+    expect(focalCrop({ width: 200, height: 200 }, { ...wide, focal: [0, 0.5] })).toMatchObject({ left: 0 });
+    expect(focalCrop({ width: 200, height: 200 }, { ...wide, focal: [1, 0.5] })).toMatchObject({ left: -200 });
+    expect(focalCrop({ width: 200, height: 200 }, { ...wide, focal: [0.75, 0.5] })).toMatchObject({ left: -200 });
+  });
+
+  it("shows a color placeholder, or the average color of a blurhash", () => {
+    expect(placeholderColor({ ...m, placeholder: { color: "#123456" } })).toBe("#123456");
+    // The four characters after the size and quantisation characters hold the average color (sRGB).
+    expect(placeholderColor({ ...m, placeholder: { blurhash: "LKO2?U%2Tw=w]~RBVZRi};RPxuwH" } })).toBe("rgb(209, 178, 163)");
+    expect(placeholderColor({ ...m, placeholder: { blurhash: "L" } })).toBeUndefined();
+    expect(placeholderColor(m)).toBeUndefined();
+  });
+});

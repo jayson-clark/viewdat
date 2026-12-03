@@ -1,0 +1,301 @@
+[
+  {
+    "kind": "encode",
+    "description": "development: a min naming a value of the breakpoint group is sent as it is",
+    "catalog": "themed",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "min": "md",
+              "not": true
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              },
+              "visible": {
+                "$env": "breakpoint",
+                "min": "md",
+                "not": true
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: a min outside the breakpoint group fails with invalid_output",
+    "catalog": "themed",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "min": "xl"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "invalid_output"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "production: a min outside the breakpoint group is sent as it is",
+    "catalog": "themed",
+    "mode": "production",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "min": "xl"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              },
+              "visible": {
+                "$env": "breakpoint",
+                "min": "xl"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: a min naming a breakpoint newer than the client fails like a too-new token",
+    "catalog": "responsive",
+    "client": 1,
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "min": "xl"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "catalog_incompatible"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "production: a min naming a breakpoint newer than the client is sent as it is (the client resolves it to null)",
+    "catalog": "responsive",
+    "client": 1,
+    "mode": "production",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "min": "xl"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              },
+              "visible": {
+                "$env": "breakpoint",
+                "min": "xl"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: an eq naming a breakpoint newer than the client fails too",
+    "catalog": "responsive",
+    "client": 1,
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "eq": "xl"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "catalog_incompatible"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "a min the client has is sent as it is",
+    "catalog": "responsive",
+    "client": 2,
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "min": "xl"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              },
+              "visible": {
+                "$env": "breakpoint",
+                "min": "xl"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+]

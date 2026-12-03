@@ -1,0 +1,54 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`renderMatrixNative > snapshots > 390px breakpoint=sm orientation=portrait theme=brand 1`] = `
+{
+  "children": [
+    {
+      "children": [
+        {
+          "children": [
+            "sm",
+          ],
+          "props": {
+            "data-color": "#00f",
+          },
+          "type": "span",
+        },
+      ],
+      "type": "div",
+    },
+  ],
+  "type": "div",
+}
+`;
+
+exports[`renderMatrixNative > snapshots > 1000px breakpoint=lg orientation=landscape theme=brand 1`] = `
+{
+  "children": [
+    {
+      "children": [
+        {
+          "children": [
+            "lg",
+          ],
+          "props": {
+            "data-color": "#00f",
+          },
+          "type": "span",
+        },
+        {
+          "children": [
+            "wide only",
+          ],
+          "props": {
+            "data-color": "#00f",
+          },
+          "type": "span",
+        },
+      ],
+      "type": "div",
+    },
+  ],
+  "type": "div",
+}
+`;

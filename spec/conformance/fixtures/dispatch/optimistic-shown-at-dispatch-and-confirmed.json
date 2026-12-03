@@ -1,0 +1,138 @@
+{
+  "kind": "dispatch",
+  "description": "a preview shows at dispatch; on success it is removed and the response applied in one step, so the response decides the result",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Badge",
+          "id": "badge",
+          "props": {
+            "count": 2
+          }
+        },
+        {
+          "type": "List",
+          "id": "cart",
+          "children": [
+            {
+              "type": "Row",
+              "id": "item-A"
+            },
+            {
+              "type": "Row",
+              "id": "item-B"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        },
+        "concurrency": "drop",
+        "concurrencyKey": "remove-A",
+        "optimistic": [
+          {
+            "op": "remove",
+            "id": "item-A"
+          },
+          {
+            "op": "update",
+            "id": "badge",
+            "props": {
+              "count": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "check": {
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Badge",
+              "id": "badge",
+              "props": {
+                "count": 1
+              }
+            },
+            {
+              "type": "List",
+              "id": "cart",
+              "children": [
+                {
+                  "type": "Row",
+                  "id": "item-B"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "ops": [
+        {
+          "op": "remove",
+          "id": "item-A"
+        },
+        {
+          "op": "update",
+          "id": "badge",
+          "props": {
+            "count": 1
+          }
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "requests": [
+      {
+        "event": "cart.remove",
+        "args": {
+          "sku": "A"
+        }
+      }
+    ],
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Badge",
+          "id": "badge",
+          "props": {
+            "count": 1
+          }
+        },
+        {
+          "type": "List",
+          "id": "cart",
+          "children": [
+            {
+              "type": "Row",
+              "id": "item-B"
+            }
+          ]
+        }
+      ]
+    },
+    "diagnostics": []
+  }
+}

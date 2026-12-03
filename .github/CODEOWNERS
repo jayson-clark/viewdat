@@ -1,0 +1,8 @@
+# Every change needs the owner's review.
+* @jayson-clark
+
+# The frozen spec and the release tooling are called out so reviews of them are never skipped.
+/spec/ @jayson-clark
+/.github/workflows/release.yml @jayson-clark
+/scripts/version.mjs @jayson-clark
+/VERSION @jayson-clark

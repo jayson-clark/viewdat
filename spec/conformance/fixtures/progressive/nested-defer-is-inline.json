@@ -1,0 +1,152 @@
+{
+  "kind": "progressive",
+  "description": "A defer inside a deferred render is awaited inline: it is never deferred and has no line of its own",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "outer",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "type": "Stack",
+              "children": [
+                {
+                  "defer": "inner",
+                  "placeholder": {
+                    "type": "Text",
+                    "props": {
+                      "text": "inner..."
+                    }
+                  },
+                  "render": {
+                    "node": {
+                      "type": "Text",
+                      "props": {
+                        "text": "Inner"
+                      }
+                    }
+                  }
+                },
+                {
+                  "defer": "broken",
+                  "placeholder": {
+                    "type": "Text",
+                    "props": {
+                      "text": "..."
+                    }
+                  },
+                  "render": {
+                    "error": true
+                  },
+                  "fallback": {
+                    "type": "Text",
+                    "props": {
+                      "text": "Inner fallback"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "order": 1
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "root",
+            "children": [
+              {
+                "type": "Text",
+                "id": "outer",
+                "props": {
+                  "text": "..."
+                }
+              }
+            ]
+          },
+          "deferred": [
+            "outer"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "outer",
+              "node": {
+                "type": "Stack",
+                "id": "outer",
+                "children": [
+                  {
+                    "type": "Text",
+                    "id": "inner",
+                    "props": {
+                      "text": "Inner"
+                    }
+                  },
+                  {
+                    "type": "Text",
+                    "id": "broken",
+                    "props": {
+                      "text": "Inner fallback"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Stack",
+              "id": "outer",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "inner",
+                  "props": {
+                    "text": "Inner"
+                  }
+                },
+                {
+                  "type": "Text",
+                  "id": "broken",
+                  "props": {
+                    "text": "Inner fallback"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

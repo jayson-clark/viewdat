@@ -1,0 +1,101 @@
+{
+  "kind": "apply",
+  "description": "insert at start, before, and after a sibling",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": [
+        {
+          "type": "Row",
+          "id": "b"
+        },
+        {
+          "type": "Row",
+          "id": "d"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "at": "start",
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "a"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "parent": "l",
+      "at": {
+        "before": "d"
+      },
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "c"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "parent": "l",
+      "at": {
+        "after": "d"
+      },
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "e"
+        },
+        {
+          "type": "Row",
+          "id": "f"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "List",
+        "id": "l",
+        "children": [
+          {
+            "type": "Row",
+            "id": "a"
+          },
+          {
+            "type": "Row",
+            "id": "b"
+          },
+          {
+            "type": "Row",
+            "id": "c"
+          },
+          {
+            "type": "Row",
+            "id": "d"
+          },
+          {
+            "type": "Row",
+            "id": "e"
+          },
+          {
+            "type": "Row",
+            "id": "f"
+          }
+        ]
+      }
+    }
+  }
+}

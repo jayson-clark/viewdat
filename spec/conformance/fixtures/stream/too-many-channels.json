@@ -1,0 +1,75 @@
+[
+  {
+    "kind": "stream",
+    "description": "Channels per connection: after duplicates and empty items are removed, the first maxChannelsPerConnection requested channels are handled as usual and each later one gets too_many_channels, in request order",
+    "limits": {
+      "maxChannelsPerConnection": 2
+    },
+    "authorized": [
+      "a",
+      "b",
+      "c",
+      "d"
+    ],
+    "connect": {
+      "channels": "a,b,c,a,d"
+    },
+    "expect": [
+      {
+        "channel": "a",
+        "seq": 0,
+        "ops": []
+      },
+      {
+        "channel": "b",
+        "seq": 0,
+        "ops": []
+      },
+      {
+        "channel": "c",
+        "error": {
+          "code": "too_many_channels"
+        }
+      },
+      {
+        "channel": "d",
+        "error": {
+          "code": "too_many_channels"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "stream",
+    "description": "Channels per connection: a forbidden channel among the first maxChannelsPerConnection uses a slot of the connect list (slots are counted before authorization) but isn't held",
+    "limits": {
+      "maxChannelsPerConnection": 2
+    },
+    "authorized": [
+      "a",
+      "b"
+    ],
+    "connect": {
+      "channels": "z,a,b"
+    },
+    "expect": [
+      {
+        "channel": "z",
+        "error": {
+          "code": "forbidden"
+        }
+      },
+      {
+        "channel": "a",
+        "seq": 0,
+        "ops": []
+      },
+      {
+        "channel": "b",
+        "error": {
+          "code": "too_many_channels"
+        }
+      }
+    ]
+  }
+]

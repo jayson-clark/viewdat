@@ -1,0 +1,114 @@
+{
+  "kind": "dispatch",
+  "description": "latest cancels the in-flight request in its scope; the cancelled response is discarded and its onError never runs; pending is left to the replacing dispatch",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "results"
+    },
+    "state": {
+      "searching": false
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "search",
+        "args": {
+          "q": "a"
+        },
+        "concurrency": "latest",
+        "pending": "searching",
+        "onError": {
+          "do": "toast.show",
+          "text": "failed"
+        }
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "search",
+        "args": {
+          "q": "ab"
+        },
+        "concurrency": "latest",
+        "pending": "searching",
+        "onError": {
+          "do": "toast.show",
+          "text": "failed"
+        }
+      }
+    },
+    {
+      "check": {
+        "cancelled": [
+          0
+        ],
+        "state": {
+          "searching": true
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "status": 500
+    },
+    {
+      "respond": 1,
+      "ops": [
+        {
+          "op": "insert",
+          "parent": "results",
+          "nodes": [
+            {
+              "type": "Row",
+              "id": "r-ab"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "requests": [
+      {
+        "event": "search",
+        "args": {
+          "q": "a"
+        }
+      },
+      {
+        "event": "search",
+        "args": {
+          "q": "ab"
+        }
+      }
+    ],
+    "cancelled": [
+      0
+    ],
+    "state": {
+      "searching": false
+    },
+    "root": {
+      "type": "List",
+      "id": "results",
+      "children": [
+        {
+          "type": "Row",
+          "id": "r-ab"
+        }
+      ]
+    },
+    "log": []
+  }
+}

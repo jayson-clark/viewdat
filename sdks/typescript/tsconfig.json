@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "dist", "jsx": "react-jsx", "lib": ["ES2024", "DOM"], "types": ["node"], "inlineSources": true },
+  "references": [{ "path": "../../packages/protocol" }, { "path": "../../packages/catalog" }],
+  "include": ["src"]
+}

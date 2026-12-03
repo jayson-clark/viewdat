@@ -1,0 +1,85 @@
+{
+  "kind": "dispatch",
+  "description": "a server action's sealed is sent back unchanged in the event request, in place of args, next to the other fields; an action with args sends them (protocol §7.3.1)",
+  "catalog": {
+    "actions": []
+  },
+  "document": {
+    "viewdat": "1.1",
+    "path": "/cart",
+    "root": {
+      "type": "List",
+      "id": "cart"
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.remove",
+        "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c",
+        "send": [
+          "promo"
+        ],
+        "sectionId": "recs",
+        "concurrency": "parallel"
+      }
+    },
+    {
+      "dispatch": {
+        "do": "server",
+        "event": "cart.note",
+        "args": {
+          "text": "hi"
+        },
+        "concurrency": "parallel"
+      }
+    },
+    {
+      "check": {
+        "requests": [
+          {
+            "event": "cart.remove",
+            "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c",
+            "state": {
+              "promo": null
+            },
+            "sectionId": "recs"
+          },
+          {
+            "event": "cart.note",
+            "args": {
+              "text": "hi"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "respond": 0,
+      "ops": []
+    },
+    {
+      "respond": 1,
+      "ops": []
+    }
+  ],
+  "expect": {
+    "requests": [
+      {
+        "event": "cart.remove",
+        "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c",
+        "state": {
+          "promo": null
+        },
+        "sectionId": "recs"
+      },
+      {
+        "event": "cart.note",
+        "args": {
+          "text": "hi"
+        }
+      }
+    ]
+  }
+}

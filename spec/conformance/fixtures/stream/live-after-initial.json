@@ -1,0 +1,111 @@
+{
+  "kind": "stream",
+  "description": "Batches published after connecting arrive with the channel's seq; other channels' seqs are independent",
+  "authorized": [
+    "order/1",
+    "order/2"
+  ],
+  "history": [
+    {
+      "channel": "order/1",
+      "ops": [
+        {
+          "op": "update",
+          "id": "status",
+          "props": {
+            "step": 1
+          }
+        }
+      ]
+    }
+  ],
+  "connect": {
+    "channels": "order%2F1,order%2F2"
+  },
+  "steps": [
+    {
+      "publish": {
+        "channel": "order/2",
+        "ops": [
+          {
+            "op": "update",
+            "id": "status",
+            "props": {
+              "step": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "publish": {
+        "channel": "order/1",
+        "ops": [
+          {
+            "op": "update",
+            "id": "status",
+            "props": {
+              "step": 2
+            }
+          }
+        ]
+      }
+    },
+    {
+      "publish": {
+        "channel": "order/9",
+        "ops": [
+          {
+            "op": "update",
+            "id": "status",
+            "props": {
+              "step": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "messages": [
+        {
+          "channel": "order/2",
+          "seq": 1,
+          "ops": [
+            {
+              "op": "update",
+              "id": "status",
+              "props": {
+                "step": 1
+              }
+            }
+          ]
+        },
+        {
+          "channel": "order/1",
+          "seq": 2,
+          "ops": [
+            {
+              "op": "update",
+              "id": "status",
+              "props": {
+                "step": 2
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "channel": "order/1",
+      "seq": 1,
+      "ops": []
+    },
+    {
+      "channel": "order/2",
+      "seq": 0,
+      "ops": []
+    }
+  ]
+}

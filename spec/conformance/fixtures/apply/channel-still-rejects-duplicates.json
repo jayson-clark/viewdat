@@ -1,0 +1,34 @@
+{
+  "kind": "apply",
+  "description": "channel tolerance covers missing ids only; a duplicate id still rejects the batch",
+  "mode": "channel",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": [
+        {
+          "type": "Row",
+          "id": "a"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "a"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "error": "duplicate_id"
+  }
+}

@@ -1,0 +1,142 @@
+{
+  "kind": "progressive",
+  "description": "The placeholder and the rendered node get the defer id when they have none (a placeholder may also carry the defer id itself); a rendered node with another id is given the defer id",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "a",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "A"
+              }
+            }
+          },
+          "order": 1
+        },
+        {
+          "defer": "b",
+          "placeholder": {
+            "type": "Text",
+            "id": "b",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "id": "not-b",
+              "props": {
+                "text": "B"
+              }
+            }
+          },
+          "order": 2
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "root",
+            "children": [
+              {
+                "type": "Text",
+                "id": "a",
+                "props": {
+                  "text": "..."
+                }
+              },
+              {
+                "type": "Text",
+                "id": "b",
+                "props": {
+                  "text": "..."
+                }
+              }
+            ]
+          },
+          "deferred": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "a",
+              "node": {
+                "type": "Text",
+                "id": "a",
+                "props": {
+                  "text": "A"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "b",
+              "node": {
+                "type": "Text",
+                "id": "b",
+                "props": {
+                  "text": "B"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "a",
+              "props": {
+                "text": "A"
+              }
+            },
+            {
+              "type": "Text",
+              "id": "b",
+              "props": {
+                "text": "B"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

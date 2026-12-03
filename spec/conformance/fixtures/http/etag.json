@@ -1,0 +1,396 @@
+[
+  {
+    "kind": "http",
+    "description": "Content-hash ETags and 304 (HTTP §3.1)",
+    "catalog": "fx",
+    "views": {
+      "/": {
+        "varies": [
+          "locale",
+          "catalog"
+        ],
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "hello"
+                  }
+                },
+                {
+                  "type": "Badge",
+                  "props": {
+                    "count": 1
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/",
+        "expect": {
+          "status": 200,
+          "headers": {
+            "ETag": {
+              "capture": "a"
+            },
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Viewdat-Catalog",
+            "Cache-Control": "no-cache"
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "hello"
+                  }
+                },
+                {
+                  "type": "Badge",
+                  "props": {
+                    "count": 1
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "a matching If-None-Match is a 304 with no body, and the same validators",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "If-None-Match": "{{a}}"
+        },
+        "expect": {
+          "status": 304,
+          "headers": {
+            "ETag": {
+              "equals": "a"
+            },
+            "Vary": "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Viewdat-Catalog",
+            "Cache-Control": "no-cache"
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "a weak comparison: W/ is ignored",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "If-None-Match": "W/{{a}}"
+        },
+        "expect": {
+          "status": 304,
+          "headers": {
+            "ETag": {
+              "equals": "a"
+            }
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "one of several",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "If-None-Match": "\"other\", {{a}}"
+        },
+        "expect": {
+          "status": 304,
+          "headers": {
+            "ETag": {
+              "equals": "a"
+            }
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "a stale ETag gets the document",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "If-None-Match": "\"stale\""
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "ETag": {
+              "equals": "a"
+            }
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "hello"
+                  }
+                },
+                {
+                  "type": "Badge",
+                  "props": {
+                    "count": 1
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "description": "a document that differs (here by catalog version) has another ETag",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Viewdat-Catalog": "fx@1",
+          "If-None-Match": "{{a}}"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "ETag": {
+              "differs": "a"
+            }
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "hello"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Version-function ETags mix in the user identity unless varies excludes user (HTTP §3.1)",
+    "catalog": "fx",
+    "auth": true,
+    "views": {
+      "/mine": {
+        "version": "v1",
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/mine",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "mine"
+              }
+            }
+          }
+        }
+      },
+      "/shared": {
+        "version": "v1",
+        "varies": [
+          "locale"
+        ],
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/shared",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "shared"
+              }
+            }
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/mine",
+        "headers": {
+          "Authorization": "Bearer u1"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "ETag": {
+              "capture": "mine"
+            }
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/mine",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "mine"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "the same user revalidates",
+        "method": "GET",
+        "path": "/mine",
+        "headers": {
+          "Authorization": "Bearer u1",
+          "If-None-Match": "{{mine}}"
+        },
+        "expect": {
+          "status": 304,
+          "headers": {
+            "ETag": {
+              "equals": "mine"
+            }
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "another user's ETag doesn't match",
+        "method": "GET",
+        "path": "/mine",
+        "headers": {
+          "Authorization": "Bearer u2",
+          "If-None-Match": "{{mine}}"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "ETag": {
+              "differs": "mine"
+            }
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/mine",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "mine"
+              }
+            }
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/shared",
+        "headers": {
+          "Authorization": "Bearer u1",
+          "Viewdat-Locale": "en"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "ETag": {
+              "capture": "shared"
+            }
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/shared",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "shared"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "without user in varies, another user shares the ETag",
+        "method": "GET",
+        "path": "/shared",
+        "headers": {
+          "Authorization": "Bearer u2",
+          "Viewdat-Locale": "en",
+          "If-None-Match": "{{shared}}"
+        },
+        "expect": {
+          "status": 304,
+          "headers": {
+            "ETag": {
+              "equals": "shared"
+            }
+          },
+          "body": null
+        }
+      },
+      {
+        "description": "a dimension in varies changes the ETag",
+        "method": "GET",
+        "path": "/shared",
+        "headers": {
+          "Authorization": "Bearer u2",
+          "Viewdat-Locale": "fr",
+          "If-None-Match": "{{shared}}"
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "ETag": {
+              "differs": "shared"
+            }
+          },
+          "body": {
+            "viewdat": "1.0",
+            "path": "/shared",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "shared"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "without credentials the auth hook rejects the request",
+        "method": "GET",
+        "path": "/mine",
+        "expect": {
+          "status": 401,
+          "body": {
+            "error": {
+              "code": "unauthorized"
+            }
+          }
+        }
+      }
+    ]
+  }
+]

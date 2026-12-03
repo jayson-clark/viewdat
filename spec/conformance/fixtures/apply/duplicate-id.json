@@ -1,0 +1,11 @@
+{
+  "kind": "apply",
+  "description": "inserting a node whose id already exists is rejected",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/feed",
+    "root": { "type": "List", "id": "feed", "children": [{ "type": "Post", "id": "p1" }] }
+  },
+  "ops": [{ "op": "insert", "parent": "feed", "at": "start", "nodes": [{ "type": "Post", "id": "p1" }] }],
+  "expect": { "error": "duplicate_id" }
+}

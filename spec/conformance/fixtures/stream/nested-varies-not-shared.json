@@ -1,0 +1,290 @@
+{
+  "kind": "stream",
+  "description": "A section whose output nests a section varying on more (here the user) isn't shared across its declared variant: each user gets their own render, on later publishes too",
+  "authorized": [
+    "order/1"
+  ],
+  "sections": {
+    "orderStatus": {
+      "varies": [
+        "locale"
+      ],
+      "output": {
+        "type": "Stack",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "Shipped ({locale})"
+            }
+          },
+          {
+            "section": "greeting"
+          }
+        ]
+      }
+    },
+    "greeting": {
+      "varies": [
+        "user"
+      ],
+      "output": {
+        "type": "Text",
+        "props": {
+          "text": "Hi {user}"
+        }
+      }
+    }
+  },
+  "connect": {
+    "channels": "order%2F1",
+    "locale": "en"
+  },
+  "expect": [
+    {
+      "channel": "order/1",
+      "seq": 0,
+      "ops": []
+    }
+  ],
+  "others": [
+    {
+      "user": "u2",
+      "locale": "en",
+      "channels": "order%2F1",
+      "expect": [
+        {
+          "channel": "order/1",
+          "seq": 0,
+          "ops": []
+        }
+      ]
+    },
+    {
+      "user": "u3",
+      "locale": "fr",
+      "channels": "order%2F1",
+      "expect": [
+        {
+          "channel": "order/1",
+          "seq": 0,
+          "ops": []
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "publish": {
+        "channel": "order/1",
+        "ops": [
+          {
+            "op": "replace",
+            "id": "status",
+            "node": {
+              "section": "orderStatus",
+              "id": "status"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "publish": {
+        "channel": "order/1",
+        "ops": [
+          {
+            "op": "replace",
+            "id": "status",
+            "node": {
+              "section": "orderStatus",
+              "id": "status"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "messages": [
+        {
+          "channel": "order/1",
+          "seq": 1,
+          "ops": [
+            {
+              "op": "replace",
+              "id": "status",
+              "node": {
+                "type": "Stack",
+                "id": "status",
+                "children": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Shipped (en)"
+                    }
+                  },
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Hi u1"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "channel": "order/1",
+          "seq": 2,
+          "ops": [
+            {
+              "op": "replace",
+              "id": "status",
+              "node": {
+                "type": "Stack",
+                "id": "status",
+                "children": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Shipped (en)"
+                    }
+                  },
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Hi u1"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "messages": [
+        {
+          "channel": "order/1",
+          "seq": 1,
+          "ops": [
+            {
+              "op": "replace",
+              "id": "status",
+              "node": {
+                "type": "Stack",
+                "id": "status",
+                "children": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Shipped (en)"
+                    }
+                  },
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Hi u2"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "channel": "order/1",
+          "seq": 2,
+          "ops": [
+            {
+              "op": "replace",
+              "id": "status",
+              "node": {
+                "type": "Stack",
+                "id": "status",
+                "children": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Shipped (en)"
+                    }
+                  },
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Hi u2"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "from": 1
+    },
+    {
+      "messages": [
+        {
+          "channel": "order/1",
+          "seq": 1,
+          "ops": [
+            {
+              "op": "replace",
+              "id": "status",
+              "node": {
+                "type": "Stack",
+                "id": "status",
+                "children": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Shipped (fr)"
+                    }
+                  },
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Hi u3"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "channel": "order/1",
+          "seq": 2,
+          "ops": [
+            {
+              "op": "replace",
+              "id": "status",
+              "node": {
+                "type": "Stack",
+                "id": "status",
+                "children": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Shipped (fr)"
+                    }
+                  },
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Hi u3"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "from": 2
+    }
+  ]
+}

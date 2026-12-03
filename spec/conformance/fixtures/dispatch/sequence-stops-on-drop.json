@@ -1,0 +1,77 @@
+{
+  "kind": "dispatch",
+  "description": "a step dropped by concurrency: drop skips the rest of its sequence",
+  "catalog": {
+    "actions": [
+      "toast.show"
+    ]
+  },
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "sequence",
+        "actions": [
+          {
+            "do": "server",
+            "event": "pay",
+            "concurrency": "drop"
+          },
+          {
+            "do": "toast.show",
+            "text": "paid"
+          }
+        ]
+      }
+    },
+    {
+      "dispatch": {
+        "do": "sequence",
+        "actions": [
+          {
+            "do": "server",
+            "event": "pay",
+            "concurrency": "drop"
+          },
+          {
+            "do": "toast.show",
+            "text": "paid"
+          }
+        ]
+      }
+    },
+    {
+      "respond": 0,
+      "ops": []
+    }
+  ],
+  "expect": {
+    "requests": [
+      {
+        "event": "pay"
+      }
+    ],
+    "log": [
+      {
+        "do": "toast.show",
+        "text": "paid"
+      }
+    ]
+  }
+}

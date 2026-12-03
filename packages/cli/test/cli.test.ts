@@ -1,0 +1,208 @@
+import { describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { main } from "@viewdat/cli";
+
+const root = join(import.meta.dirname, "../../..");
+const run = async (...argv: string[]) => {
+  let out = "";
+  let err = "";
+  const code = await main(argv, { out: (s) => void (out += s), err: (s) => void (err += s) });
+  return { code, out, err };
+};
+
+describe("viewdat compat", () => {
+  const dir = mkdtempSync(join(tmpdir(), "viewdat-cli-"));
+  const f = JSON.parse(readFileSync(join(root, "spec/conformance/fixtures/catalog-compat/removed-prop.json"), "utf8"));
+  writeFileSync(join(dir, "old.json"), JSON.stringify(f.old));
+  writeFileSync(join(dir, "new.json"), JSON.stringify(f.new));
+
+  it("reports violations and exits 1", async () => {
+    const r = await run("compat", join(dir, "old.json"), join(dir, "new.json"));
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("removed_prop:Badge.max");
+  });
+  it("accepts a compatible pair", async () => {
+    const r = await run("compat", join(dir, "old.json"), join(dir, "old.json"));
+    expect(r.code).toBe(0);
+  });
+  it("prints usage on bad arguments", async () => {
+    expect((await run("nope")).code).toBe(2);
+  });
+});
+
+describe("viewdat export (built binary)", () => {
+  it("exports a TypeScript catalog module to catalog.json", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const bin = join(root, "packages/cli/dist/bin.js");
+    const out = execFileSync(process.execPath, [bin, "export", join(import.meta.dirname, "fixtures/shop.catalog.ts")], { encoding: "utf8" });
+    const json = JSON.parse(out);
+    expect(json).toMatchObject({ name: "shop", version: 2, tokens: { tone: { neutral: 1, danger: 2 } } });
+    expect(json.components.Text.props.properties.tone).toEqual({ $ref: "#/$defs/tokens.tone", "x-viewdat-since": 2 });
+  });
+});
+
+describe("viewdat sections export", () => {
+  const app = join(import.meta.dirname, "fixtures/app.ts");
+  it("prints the manifest of the default export, an `app` export, or a named one", async () => {
+    const r = await run("sections", "export", "--app", app);
+    expect(r).toEqual({ code: 0, out: '{"sections":["default"]}\n', err: "" });
+    expect((await run("sections", "export", "--app", app, "--export", "other")).out).toBe('{"sections":["other"]}\n');
+    const dir = mkdtempSync(join(tmpdir(), "viewdat-cli-"));
+    const only = join(dir, "only.js");
+    writeFileSync(only, `export const x = 1;\nexport const server = { sectionsManifest: () => ({}) };\n`);
+    expect((await run("sections", "export", "--app", only)).out).toBe("{}\n"); // the first export that is an app
+  });
+  it("loads a .tsx app module (JSX) through tsx", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "viewdat-cli-"));
+    const tsx = join(dir, "app.tsx");
+    writeFileSync(
+      tsx,
+      `/** @jsx h */\nconst h = (type: string) => ({ type });\nconst el = (<div />) as unknown;\nexport const app = { sectionsManifest: () => ({ sections: typeof el }) };\n`,
+    );
+    expect(await run("sections", "export", "--app", tsx)).toMatchObject({ code: 0, out: '{"sections":"object"}\n' });
+  });
+  it("reports a missing module, a missing app, and a missing --app", async () => {
+    expect(await run("sections", "export", "--app", "/nope/app.ts")).toMatchObject({ code: 1, err: expect.stringContaining("module not found") });
+    expect(await run("sections", "export", "--app", join(import.meta.dirname, "fixtures/shop.catalog.ts"))).toMatchObject({
+      code: 1,
+      err: expect.stringContaining("no app export"),
+    });
+    expect(await run("sections", "export", "--app", app, "--export", "missing")).toMatchObject({ code: 1, err: expect.stringContaining('named "missing"') });
+    expect((await run("sections", "export")).code).toBe(2);
+  });
+});
+
+describe("CLI hardening", () => {
+  const dir = mkdtempSync(join(tmpdir(), "viewdat-cli-"));
+
+  it("rejects a missing flag value instead of swallowing the next argument, and unknown flags", async () => {
+    const r = await run("gen", "x.json", "--lang", "--out", "x.py");
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("--lang needs a value");
+    expect((await run("export", "x.ts", "--out")).err).toContain("--out needs a value");
+    expect((await run("export", "x.ts", "--nope", "1")).err).toContain("unknown option --nope");
+  });
+
+  it("validates flags per command", async () => {
+    expect(await run("check", "x.json", "--out", "y")).toMatchObject({ code: 2, err: expect.stringContaining("viewdat check: unknown option --out") });
+    expect((await run("compat", "a.json", "b.json", "--lang", "python")).code).toBe(2);
+    expect((await run("export", "x.ts", "--lang", "python")).code).toBe(2);
+    expect((await run("gen", "x.json", "--port", "1")).code).toBe(2);
+    expect((await run("devtools", "--out", "x")).code).toBe(2);
+  });
+
+  it("checks one catalog with `check`", async () => {
+    const fixture = join(import.meta.dirname, "fixtures/shop.catalog.ts");
+    expect(await run("check", fixture)).toMatchObject({ code: 0, out: expect.stringContaining("is valid") });
+    expect((await run("check")).code).toBe(2);
+    expect((await run("compat", fixture)).code).toBe(2);
+  });
+
+  it("checks composed catalogs and reports include errors", async () => {
+    const fixtures = join(import.meta.dirname, "fixtures");
+    const ok = await run("check", join(fixtures, "composed.catalog.ts"));
+    expect(ok).toMatchObject({ code: 0, out: expect.stringContaining("composed@3 is valid") });
+    expect(JSON.parse((await run("export", join(fixtures, "composed.catalog.ts"))).out).components).toHaveProperty("Text");
+    const bad = await run("check", join(fixtures, "collision.catalog.ts"));
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain('component "Text" from std collides with the one from the app');
+    // The app lacks a token value std requires.
+    writeFileSync(
+      join(dir, "dangling.json"),
+      JSON.stringify({
+        name: "x",
+        version: 1,
+        minProtocol: "1.0",
+        components: { A: { since: 1, props: { type: "object", properties: { t: { $ref: "#/$defs/tokens.tone" } } } } },
+      }),
+    );
+    expect((await run("check", join(dir, "dangling.json"))).err).toContain("missing_token_group:A.t");
+  });
+
+  it("gen infers --lang from --out and needs one of them", async () => {
+    const fixture = join(import.meta.dirname, "fixtures/shop.catalog.ts");
+    const py = join(dir, "components.py");
+    const rs = join(dir, "components.rs");
+    expect((await run("gen", fixture, "--out", py)).code).toBe(0);
+    expect(readFileSync(py, "utf8")).toContain("def Text(");
+    expect((await run("gen", fixture, "--out", rs)).code).toBe(0);
+    expect(readFileSync(rs, "utf8")).toContain("pub struct Text");
+    expect(await run("gen", fixture)).toMatchObject({ code: 2, err: expect.stringContaining("--lang") });
+    expect((await run("gen", fixture, "--out", join(dir, "components.txt"))).code).toBe(2);
+  });
+
+  it("validates catalog.json input", async () => {
+    writeFileSync(join(dir, "bad.json"), JSON.stringify({ name: "shop", version: "2", components: [] }));
+    writeFileSync(join(dir, "broken.json"), "{");
+    const r = await run("check", join(dir, "bad.json"));
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("not a catalog.json");
+    expect(r.err).toContain("`version` must be a positive integer");
+    expect((await run("gen", join(dir, "broken.json"), "--lang", "python")).err).toContain("not valid JSON");
+  });
+
+  it("gen takes --export (and --flag=value)", async () => {
+    const fixture = join(import.meta.dirname, "fixtures/shop.catalog.ts");
+    const r = await run("gen", fixture, "--lang=python", "--export", "catalog");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("def Text(");
+    expect((await run("gen", fixture, "--lang", "python", "--export", "missing")).err).toContain('no catalog export named "missing"');
+  });
+
+  it("loads a catalog split over several TypeScript files", async () => {
+    for (const type of ["module", "commonjs"]) {
+      const dir = mkdtempSync(join(import.meta.dirname, "fixtures/tmp-"));
+      try {
+        writeFileSync(join(dir, "package.json"), JSON.stringify({ type }));
+        writeFileSync(join(dir, "tokens.ts"), `export const tone: readonly string[] = ["neutral"];\n`);
+        writeFileSync(join(dir, "text.ts"), `import { component } from "@viewdat/catalog";\nexport const Text = component({});\n`);
+        writeFileSync(
+          join(dir, "catalog.ts"),
+          `import { defineCatalog } from "@viewdat/catalog";\nimport { tone } from "./tokens.js";\nimport { Text } from "./text";\n` +
+            `export const catalog = defineCatalog({ name: "multi", version: 1, tokens: { tone }, components: { Text } });\n`,
+        );
+        expect(await run("check", join(dir, "catalog.ts"))).toEqual({ code: 0, out: "✓ multi@1 is valid\n", err: "" });
+      } finally {
+        rmSync(dir, { recursive: true });
+      }
+    }
+  });
+
+  it("allows widening the type (catalog-compat fixtures)", async () => {
+    const f = JSON.parse(readFileSync(join(root, "spec/conformance/fixtures/catalog-compat/widened-type.json"), "utf8"));
+    writeFileSync(join(dir, "w-old.json"), JSON.stringify(f.old));
+    writeFileSync(join(dir, "w-new.json"), JSON.stringify(f.new));
+    expect((await run("compat", join(dir, "w-old.json"), join(dir, "w-new.json"))).code).toBe(0);
+  });
+});
+
+describe("viewdat devtools", () => {
+  it("starts on --port 0, serves the UI's index.html, and stops on SIGINT", async () => {
+    const ui = join(root, "packages/devtools/dist/ui/index.html");
+    if (!existsSync(ui)) execFileSync("pnpm", ["--filter", "@viewdat/devtools", "build:ui"], { cwd: root, stdio: "ignore" });
+    let out = "";
+    const exit = main(["devtools", "--port", "0"], { out: (s) => void (out += s), err: () => {} });
+    const url = await vi.waitFor(() => /http:\/\/127\.0\.0\.1:\d+/.exec(out)![0]);
+    const res = await fetch(url);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("<title>Viewdat devtools</title>");
+    process.emit("SIGINT");
+    expect(await exit).toBe(0);
+  });
+  it("accepts a repeated --allow-origin", async () => {
+    let out = "";
+    const exit = main(["devtools", "--port", "0", "--allow-origin", "http://a.test:1", "--allow-origin=http://b.test:2"], {
+      out: (s) => void (out += s),
+      err: () => {},
+    });
+    await vi.waitFor(() => expect(out).toContain("Viewdat devtools"));
+    process.emit("SIGINT");
+    expect(await exit).toBe(0);
+  });
+  it("rejects a bad port", async () => {
+    expect((await run("devtools", "--port", "99999")).code).toBe(2);
+  });
+});

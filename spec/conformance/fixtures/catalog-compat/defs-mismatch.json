@@ -1,0 +1,44 @@
+{
+  "kind": "catalog-compat",
+  "description": "$defs must list exactly the values in tokens",
+  "old": {
+    "name": "shop",
+    "version": 11,
+    "minProtocol": "1.0",
+    "tokens": {
+      "tone": {
+        "neutral": 1
+      }
+    },
+    "$defs": {
+      "tokens.tone": {
+        "enum": [
+          "neutral"
+        ]
+      }
+    },
+    "components": {}
+  },
+  "new": {
+    "name": "shop",
+    "version": 12,
+    "minProtocol": "1.0",
+    "tokens": {
+      "tone": {
+        "neutral": 1,
+        "info": 12
+      }
+    },
+    "$defs": {
+      "tokens.tone": {
+        "enum": [
+          "neutral"
+        ]
+      }
+    },
+    "components": {}
+  },
+  "expect": [
+    "defs_mismatch:tokens.tone"
+  ]
+}

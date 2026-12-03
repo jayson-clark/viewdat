@@ -1,0 +1,16 @@
+{
+  "name": "@example/server",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.tsx",
+    "start": "tsx src/main.tsx"
+  },
+  "dependencies": {
+    "@example/catalog": "workspace:*",
+    "@viewdat/catalog": "workspace:*",
+    "@viewdat/server": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

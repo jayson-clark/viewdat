@@ -1,0 +1,99 @@
+{
+  "kind": "progressive",
+  "description": "The root itself may be deferred",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "defer": "main",
+      "placeholder": {
+        "type": "Stack",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "Loading..."
+            }
+          }
+        ]
+      },
+      "render": {
+        "node": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "Loaded"
+              }
+            }
+          ]
+        }
+      },
+      "order": 1
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "main",
+            "children": [
+              {
+                "type": "Text",
+                "props": {
+                  "text": "Loading..."
+                }
+              }
+            ]
+          },
+          "deferred": [
+            "main"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "main",
+              "node": {
+                "type": "Stack",
+                "id": "main",
+                "children": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "Loaded"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "main",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "Loaded"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

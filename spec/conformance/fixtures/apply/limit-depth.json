@@ -1,0 +1,46 @@
+{
+  "kind": "apply",
+  "description": "a node payload deeper than the limit is rejected; the payload root is depth 1",
+  "limits": {
+    "depth": 3
+  },
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": []
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "nodes": [
+        {
+          "type": "A",
+          "children": [
+            {
+              "type": "B",
+              "children": [
+                {
+                  "type": "C",
+                  "children": [
+                    {
+                      "type": "D"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "error": "limit_exceeded",
+    "limit": "depth"
+  }
+}

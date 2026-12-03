@@ -1,0 +1,643 @@
+[
+  {
+    "kind": "encode",
+    "description": "development: a breakpoint reference naming a value of the catalog's breakpoint group is sent as it is",
+    "catalog": "themed",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "eq": "md"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              },
+              "visible": {
+                "$env": "breakpoint",
+                "eq": "md"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: eq and not together on a breakpoint value are valid",
+    "catalog": "themed",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "eq": "sm",
+              "not": true
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              },
+              "visible": {
+                "$env": "breakpoint",
+                "eq": "sm",
+                "not": true
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: a breakpoint value outside the catalog's breakpoint group fails with invalid_output",
+    "catalog": "themed",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "eq": "xl"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "invalid_output"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: a reference on breakpoint fails when the catalog has no breakpoint group",
+    "catalog": "fx",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "eq": "md"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "invalid_output"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: a plain breakpoint reference also needs the group",
+    "catalog": "fx",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": {
+                "$env": "breakpoint"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "invalid_output"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: eq on orientation must be portrait or landscape",
+    "catalog": "themed",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "orientation",
+              "eq": "sideways"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "invalid_output"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: eq on colorScheme must be light or dark",
+    "catalog": "themed",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "colorScheme",
+              "eq": "sepia"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "invalid_output"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: eq on reducedMotion must be a boolean",
+    "catalog": "themed",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "reducedMotion",
+              "eq": "yes"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "invalid_output"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: valid eq values of the other keys are sent as they are",
+    "catalog": "themed",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "orientation",
+              "eq": "landscape"
+            }
+          },
+          {
+            "type": "Text",
+            "id": "u",
+            "props": {
+              "text": "b"
+            },
+            "visible": {
+              "$env": "colorScheme",
+              "eq": "dark"
+            }
+          },
+          {
+            "type": "Text",
+            "id": "v",
+            "props": {
+              "text": "c"
+            },
+            "visible": {
+              "$env": "reducedMotion",
+              "not": true
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              },
+              "visible": {
+                "$env": "orientation",
+                "eq": "landscape"
+              }
+            },
+            {
+              "type": "Text",
+              "id": "u",
+              "props": {
+                "text": "b"
+              },
+              "visible": {
+                "$env": "colorScheme",
+                "eq": "dark"
+              }
+            },
+            {
+              "type": "Text",
+              "id": "v",
+              "props": {
+                "text": "c"
+              },
+              "visible": {
+                "$env": "reducedMotion",
+                "not": true
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: a typed prop that holds an $env reference is sent as it is, like a state reference",
+    "catalog": "themed",
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Stack",
+            "id": "s",
+            "props": {
+              "columns": {
+                "$env": "breakpoint"
+              },
+              "gap": {
+                "$env": "orientation"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Stack",
+              "id": "s",
+              "props": {
+                "columns": {
+                  "$env": "breakpoint"
+                },
+                "gap": {
+                  "$env": "orientation"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "development: a reference in an event response's inserted node is checked too",
+    "catalog": "themed",
+    "mode": "development",
+    "as": "Batch",
+    "input": {
+      "ops": [
+        {
+          "op": "insert",
+          "parent": "root",
+          "nodes": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              },
+              "visible": {
+                "$env": "breakpoint",
+                "eq": "xl"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expect": {
+      "status": 500,
+      "error": "invalid_output"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "production: nothing about $env is checked: an unknown breakpoint value is sent as it is",
+    "catalog": "themed",
+    "mode": "production",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "eq": "xl"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              },
+              "visible": {
+                "$env": "breakpoint",
+                "eq": "xl"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "production: a breakpoint reference is sent as it is even when the catalog has no breakpoint group",
+    "catalog": "fx",
+    "mode": "production",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            },
+            "visible": {
+              "$env": "breakpoint",
+              "eq": "md"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              },
+              "visible": {
+                "$env": "breakpoint",
+                "eq": "md"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "a document's theme id is sent as it is",
+    "catalog": "themed",
+    "mode": "production",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "a"
+            }
+          }
+        ]
+      },
+      "theme": "brand@7"
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "a"
+              }
+            }
+          ]
+        },
+        "theme": "brand@7"
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "a theme op is sent as it is, and null is kept",
+    "catalog": "themed",
+    "mode": "production",
+    "as": "Batch",
+    "input": {
+      "ops": [
+        {
+          "op": "theme",
+          "theme": "brand@8"
+        },
+        {
+          "op": "theme",
+          "theme": null
+        }
+      ]
+    },
+    "expect": {
+      "batch": {
+        "ops": [
+          {
+            "op": "theme",
+            "theme": "brand@8"
+          },
+          {
+            "op": "theme",
+            "theme": null
+          }
+        ]
+      }
+    }
+  }
+]

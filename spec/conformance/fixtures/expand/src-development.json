@@ -1,0 +1,806 @@
+[
+  {
+    "kind": "expand",
+    "description": "development: the root of each section expansion carries $src (section, the reference's id, and its dotted path); nested expansions get paths relative to their enclosing section's output",
+    "mode": "development",
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "rec"
+              }
+            },
+            {
+              "section": "rating"
+            }
+          ]
+        }
+      },
+      "rating": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "rating"
+          }
+        }
+      },
+      "badge": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "badge"
+          }
+        }
+      },
+      "foot": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "foot"
+          }
+        }
+      }
+    },
+    "source": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "static"
+            }
+          },
+          {
+            "section": "recs",
+            "id": "home-recs"
+          },
+          {
+            "section": "badge"
+          }
+        ],
+        "slots": {
+          "footer": [
+            {
+              "section": "foot",
+              "id": "f"
+            }
+          ]
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "static"
+              }
+            },
+            {
+              "type": "Stack",
+              "id": "home-recs",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "rec"
+                  }
+                },
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "rating"
+                  },
+                  "$src": {
+                    "section": "rating",
+                    "path": "children.1"
+                  }
+                }
+              ],
+              "$src": {
+                "section": "recs",
+                "path": "root.children.1",
+                "ref": "home-recs"
+              }
+            },
+            {
+              "type": "Text",
+              "props": {
+                "text": "badge"
+              },
+              "$src": {
+                "section": "badge",
+                "path": "root.children.2"
+              }
+            }
+          ],
+          "slots": {
+            "footer": [
+              {
+                "type": "Text",
+                "props": {
+                  "text": "foot"
+                },
+                "id": "f",
+                "$src": {
+                  "section": "foot",
+                  "path": "root.slots.footer.0",
+                  "ref": "f"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "expand",
+    "description": "production: the same source has no $src anywhere",
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "rec"
+              }
+            },
+            {
+              "section": "rating"
+            }
+          ]
+        }
+      },
+      "rating": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "rating"
+          }
+        }
+      },
+      "badge": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "badge"
+          }
+        }
+      },
+      "foot": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "foot"
+          }
+        }
+      }
+    },
+    "source": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "static"
+            }
+          },
+          {
+            "section": "recs",
+            "id": "home-recs"
+          },
+          {
+            "section": "badge"
+          }
+        ],
+        "slots": {
+          "footer": [
+            {
+              "section": "foot",
+              "id": "f"
+            }
+          ]
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "static"
+              }
+            },
+            {
+              "type": "Stack",
+              "id": "home-recs",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "rec"
+                  }
+                },
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "rating"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "Text",
+              "props": {
+                "text": "badge"
+              }
+            }
+          ],
+          "slots": {
+            "footer": [
+              {
+                "type": "Text",
+                "props": {
+                  "text": "foot"
+                },
+                "id": "f"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "expand",
+    "description": "development: a reference as the document root has the path `root`; a reference at the root of a section's output has the empty path",
+    "mode": "development",
+    "sections": {
+      "page": {
+        "output": {
+          "type": "Stack",
+          "children": [
+            {
+              "section": "badge"
+            }
+          ]
+        }
+      },
+      "badge": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "badge"
+          }
+        }
+      }
+    },
+    "source": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "section": "page"
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "badge"
+              },
+              "$src": {
+                "section": "badge",
+                "path": "children.0"
+              }
+            }
+          ],
+          "$src": {
+            "section": "page",
+            "path": "root"
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "expand",
+    "description": "development: when a section's output is itself a reference, the outermost expansion's $src is the one the node keeps",
+    "mode": "development",
+    "sections": {
+      "wrapper": {
+        "output": {
+          "section": "inner"
+        }
+      },
+      "inner": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "inner"
+          }
+        }
+      }
+    },
+    "source": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "children": [
+          {
+            "section": "wrapper",
+            "id": "w"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "inner"
+              },
+              "id": "w",
+              "$src": {
+                "section": "wrapper",
+                "path": "root.children.0",
+                "ref": "w"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "expand",
+    "description": "development: ref is the reference's own id even when the output keeps an id of its own (the output's id wins, sections §3 rule 4)",
+    "mode": "development",
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Stack",
+          "id": "out-id"
+        }
+      }
+    },
+    "source": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "children": [
+          {
+            "section": "recs",
+            "id": "home-recs"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Stack",
+              "id": "out-id",
+              "$src": {
+                "section": "recs",
+                "path": "root.children.0",
+                "ref": "home-recs"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "expand",
+    "description": "development: references in a node's fallback and in a nested output's slots have their own paths",
+    "mode": "development",
+    "sections": {
+      "card": {
+        "output": {
+          "type": "Stack",
+          "slots": {
+            "footer": [
+              {
+                "section": "foot"
+              }
+            ]
+          }
+        }
+      },
+      "foot": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "foot"
+          }
+        }
+      },
+      "fb": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "fb"
+          }
+        }
+      }
+    },
+    "source": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "children": [
+          {
+            "type": "Fancy",
+            "fallback": {
+              "section": "fb"
+            }
+          },
+          {
+            "section": "card"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Fancy",
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "fb"
+                },
+                "$src": {
+                  "section": "fb",
+                  "path": "root.children.0.fallback"
+                }
+              }
+            },
+            {
+              "type": "Stack",
+              "slots": {
+                "footer": [
+                  {
+                    "type": "Text",
+                    "props": {
+                      "text": "foot"
+                    },
+                    "$src": {
+                      "section": "foot",
+                      "path": "slots.footer.0"
+                    }
+                  }
+                ]
+              },
+              "$src": {
+                "section": "card",
+                "path": "root.children.1"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "expand",
+    "description": "production: a fallback used for a failed section has no $src, and the sections that succeed still carry none",
+    "sections": {
+      "boom": {
+        "error": "render_failed"
+      },
+      "badge": {
+        "output": {
+          "type": "Text",
+          "props": {
+            "text": "badge"
+          }
+        }
+      }
+    },
+    "source": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "children": [
+          {
+            "section": "boom",
+            "fallback": {
+              "type": "Text",
+              "props": {
+                "text": "fb"
+              }
+            }
+          },
+          {
+            "section": "badge"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "fb"
+              }
+            },
+            {
+              "type": "Text",
+              "props": {
+                "text": "badge"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "expand",
+    "description": "development: a $src on a source node, or on a section's own output, is dropped and replaced: only the SDK's computed $src remains",
+    "mode": "development",
+    "sections": {
+      "stale": {
+        "output": {
+          "type": "Stack",
+          "$src": {
+            "section": "elsewhere",
+            "path": "somewhere"
+          },
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "kid"
+              },
+              "$src": {
+                "section": "elsewhere",
+                "path": "children.9"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "source": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "plain"
+            },
+            "$src": {
+              "section": "old",
+              "path": "root.children.5"
+            }
+          },
+          {
+            "section": "stale"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "plain"
+              }
+            },
+            {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "kid"
+                  }
+                }
+              ],
+              "$src": {
+                "section": "stale",
+                "path": "root.children.1"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "expand",
+    "description": "production: a $src left in a stored source is dropped, so production output never contains one",
+    "sections": {
+      "stale": {
+        "output": {
+          "type": "Stack",
+          "$src": {
+            "section": "elsewhere",
+            "path": "somewhere"
+          }
+        }
+      }
+    },
+    "source": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "$src": {
+          "section": "old",
+          "path": "root"
+        },
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "plain"
+            },
+            "$src": {
+              "section": "old",
+              "path": "root.children.5"
+            }
+          },
+          {
+            "section": "stale"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "plain"
+              }
+            },
+            {
+              "type": "Stack"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "expand",
+    "description": "development: server actions still get `section`, and $src doesn't touch them",
+    "mode": "development",
+    "sections": {
+      "recs": {
+        "output": {
+          "type": "Button",
+          "props": {
+            "label": "Go"
+          },
+          "on": {
+            "press": {
+              "do": "server",
+              "event": "recs.go"
+            }
+          }
+        }
+      }
+    },
+    "source": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "children": [
+          {
+            "section": "recs",
+            "id": "home-recs"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Button",
+              "id": "home-recs",
+              "props": {
+                "label": "Go"
+              },
+              "on": {
+                "press": {
+                  "do": "server",
+                  "event": "recs.go",
+                  "sectionId": "home-recs"
+                }
+              },
+              "$src": {
+                "section": "recs",
+                "path": "root.children.0",
+                "ref": "home-recs"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+]

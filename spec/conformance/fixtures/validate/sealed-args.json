@@ -1,0 +1,88 @@
+[
+  {
+    "kind": "validate",
+    "description": "`seal` is a source-only field: a server action on the wire can't carry it",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "server",
+      "event": "cart.remove",
+      "seal": true
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "and neither can one inside a node",
+    "schema": "protocol",
+    "def": "Node",
+    "input": {
+      "type": "Button",
+      "on": {
+        "press": {
+          "do": "server",
+          "event": "x",
+          "seal": true
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a server action with sealed (and no args) is valid",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "server",
+      "event": "cart.remove",
+      "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "sealed must have the format kid.payload.mac",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "server",
+      "event": "cart.remove",
+      "sealed": "garbage"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "an event request echoes the sealed string in place of args",
+    "schema": "protocol",
+    "def": "EventRequest",
+    "input": {
+      "event": "cart.remove",
+      "sealed": "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "in an event request, sealed is just a string: a sealed handler judges its format",
+    "schema": "protocol",
+    "def": "EventRequest",
+    "input": {
+      "event": "cart.remove",
+      "sealed": "garbage"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "but not another type",
+    "schema": "protocol",
+    "def": "EventRequest",
+    "input": {
+      "event": "cart.remove",
+      "sealed": 5
+    },
+    "valid": false
+  }
+]

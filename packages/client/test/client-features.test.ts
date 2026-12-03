@@ -1,0 +1,652 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Document } from "@viewdat/protocol";
+import type { ClientEvent, ClientOptions, Persistence, ViewHost } from "@viewdat/client";
+import { createRuntime } from "@viewdat/client/internal";
+import { memoryPersistence, webStoragePersistence } from "@viewdat/client/persistence";
+
+const catalogJson = {
+  name: "shop",
+  version: 14,
+  minProtocol: "1.0",
+  components: {
+    Stack: { since: 1, props: { type: "object" }, children: true },
+    Text: { since: 1, props: { type: "object" } },
+  },
+};
+
+const doc = (path: string, text = "hi", extra: Partial<Document> = {}): Document => ({
+  viewdat: "1.0",
+  path,
+  root: { type: "Stack", id: "root", children: [{ type: "Text", id: "t", props: { text } }] },
+  state: { n: 1 },
+  ...extra,
+});
+
+interface Call {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body?: any;
+}
+
+const json = (body: unknown, init: ResponseInit = {}) =>
+  new Response(JSON.stringify(body), { status: 200, ...init, headers: { "Content-Type": "application/vnd.viewdat+json", ...(init.headers ?? {}) } });
+
+/** `client.observe` loads its chunk lazily: wait until it is attached. */
+const observed = (client: { obs: unknown }) => vi.waitFor(() => expect(client.obs).not.toBeNull());
+
+const flush = async () => {
+  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+function env(responder: (call: Call, n: number) => Response | Promise<Response>, options: Partial<ClientOptions> = {}) {
+  const calls: Call[] = [];
+  const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const call: Call = {
+      method: init?.method ?? "GET",
+      url: String(url),
+      headers: init?.headers as Record<string, string>,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    };
+    calls.push(call);
+    return responder(call, calls.length - 1);
+  });
+  const timers: { at: number; fn: () => void }[] = [];
+  let t = 0;
+  const scheduler = {
+    setTimeout: (fn: () => void, ms: number) => {
+      const timer = { at: t + ms, fn };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: (h: unknown) => {
+      const i = timers.indexOf(h as never);
+      if (i >= 0) timers.splice(i, 1);
+    },
+  };
+  const advance = async (ms: number) => {
+    t += ms;
+    for (const timer of timers.filter((x) => x.at <= t).sort((a, b) => a.at - b.at)) {
+      timers.splice(timers.indexOf(timer), 1);
+      timer.fn();
+    }
+    await flush();
+  };
+  const diagnostics: { code: string; message: string }[] = [];
+  const client = createRuntime({
+    baseUrl: "https://api.test",
+    catalog: catalogJson,
+    platform: "web",
+    fetch: fetch as unknown as typeof fetch,
+    scheduler,
+    locale: () => "en",
+    online: () => true,
+    onDiagnostic: (d) => diagnostics.push(d),
+    ...options,
+  });
+  return { client, calls, advance, diagnostics };
+}
+
+const host = (): ViewHost => ({ navigate: () => {}, back: () => {}, openUrl: () => {}, hasAppAction: () => false, runAppAction: () => {} });
+const textOf = (s: { getSnapshot(): { store: any } }) => s.getSnapshot().store.getRoot().children[0].props.text;
+
+describe("prefetch and the document cache", () => {
+  it("a cache hit renders at once, then a 304 keeps the document", async () => {
+    const { client, calls } = env((c) =>
+      c.headers["If-None-Match"] === '"v1"' ? new Response(null, { status: 304 }) : json(doc("/a", "cached"), { headers: { ETag: '"v1"' } }),
+    );
+    await client.prefetch("/a");
+    expect(calls).toHaveLength(1);
+
+    const s = client.openView("/a", host());
+    const loaded = s.load();
+    // Installed synchronously: no loading state.
+    expect(s.getSnapshot().status).toBe("ready");
+    expect(textOf(s)).toBe("cached");
+    await loaded;
+    await flush();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.headers["If-None-Match"]).toBe('"v1"');
+    expect(s.getSnapshot()).toMatchObject({ status: "ready", stale: false, refreshing: false });
+    expect(textOf(s)).toBe("cached");
+  });
+
+  it("a changed document replaces the cached one on revalidation", async () => {
+    let n = 0;
+    const { client } = env(() => json(doc("/a", n++ === 0 ? "old" : "new"), { headers: { ETag: `"${n}"` } }));
+    await client.prefetch("/a");
+    const s = client.openView("/a", host());
+    await s.load();
+    expect(textOf(s)).toBe("old");
+    await flush();
+    expect(textOf(s)).toBe("new");
+    // The next open starts from the new one.
+    const again = client.openView("/a", host());
+    void again.load();
+    expect(textOf(again)).toBe("new");
+  });
+
+  it("prefetch skips cached documents and shares in-flight loads", async () => {
+    const { client, calls } = env(() => json(doc("/a")));
+    await Promise.all([client.prefetch("/a"), client.prefetch("/a")]);
+    await client.prefetch("/a");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("evicts the least recently used document", async () => {
+    const { client, calls } = env((c) => json(doc(new URL(c.url).pathname)), { cache: { size: 2 } });
+    await client.prefetch("/a");
+    await client.prefetch("/b");
+    expect(client.peek("/a")).toBeDefined(); // touches /a, so /b is now the oldest
+    await client.prefetch("/c"); // evicts /b
+    expect(client.peek("/b")).toBeUndefined();
+    expect(client.peek("/a")).toBeDefined();
+    expect(client.peek("/c")).toBeDefined();
+    expect(calls).toHaveLength(3);
+  });
+
+  it("size 0 disables the cache", async () => {
+    const { client, calls } = env(() => json(doc("/a")), { cache: { size: 0 } });
+    await client.prefetch("/a");
+    expect(calls).toHaveLength(0);
+    expect(client.peek("/a")).toBeUndefined();
+  });
+
+  it("keys by locale", async () => {
+    let locale = "en";
+    const { client, calls } = env(() => json(doc("/a")), { locale: () => locale });
+    await client.prefetch("/a");
+    locale = "fr";
+    expect(client.peek("/a")).toBeUndefined();
+    await client.prefetch("/a");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("refreshAll clears the cache and drops prefetches that were in flight", async () => {
+    const { client } = env(() => json(doc("/a")));
+    await client.prefetch("/a");
+    client.refreshAll("identity");
+    expect(client.peek("/a")).toBeUndefined();
+    const p = client.prefetch("/b");
+    client.refreshAll("identity");
+    await p;
+    expect(client.peek("/b")).toBeUndefined();
+  });
+
+  it("a failed prefetch resolves and reports a diagnostic", async () => {
+    const { client, diagnostics } = env(() => new Response("nope", { status: 500 }));
+    await expect(client.prefetch("/a")).resolves.toBeUndefined();
+    expect(diagnostics.map((d) => d.code)).toContain("prefetch_failed");
+  });
+});
+
+describe("offline persistence", () => {
+  const offlineDoc = (path = "/o", text = "saved") => doc(path, text, { options: { offline: true } });
+
+  it("persists only offline documents, debounced, with the latest state", async () => {
+    const persistence = memoryPersistence();
+    const set = vi.spyOn(persistence, "set");
+    const { client, advance } = env((c) => json(c.url.endsWith("/o") ? offlineDoc() : doc("/plain")), { persistence });
+    const plain = client.openView("/plain", host());
+    await plain.load();
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister; // the persistence chunk loads on demand
+    await flush();
+    await advance(499);
+    expect(set).not.toHaveBeenCalled();
+    s.getSnapshot().store!.writeState("n", 2);
+    await advance(499);
+    expect(set).not.toHaveBeenCalled(); // the change restarted the debounce
+    await advance(1);
+    expect(set).toHaveBeenCalledTimes(1);
+    const [key, value] = set.mock.calls[0]!;
+    expect(key).toBe("viewdat:default:en:/o");
+    expect(JSON.parse(value).doc.state).toEqual({ n: 2 });
+    plain.dispose();
+    s.dispose();
+  });
+
+  it("deletes a stale entry when the document is no longer offline, once, when watching starts", async () => {
+    const persistence = memoryPersistence();
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@14", doc: offlineDoc() }));
+    const del = vi.spyOn(persistence, "delete");
+    const { client } = env(() => json(doc("/o")), { persistence }); // the server no longer marks it offline
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(await persistence.keys()).toEqual([]);
+    s.getSnapshot().store!.writeState("n", 5);
+    await flush();
+    expect(del).toHaveBeenCalledTimes(1);
+    s.dispose();
+  });
+
+  it("deletes a loaded copy saved under another catalog version", async () => {
+    const persistence = memoryPersistence();
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@13", doc: offlineDoc() }));
+    const { client } = env(() => Promise.reject(new TypeError("offline")), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    expect(s.getSnapshot().status).toBe("error");
+    expect(await persistence.keys()).toEqual([]);
+  });
+
+  it("flushes a pending write when the view goes away", async () => {
+    const persistence = memoryPersistence();
+    const { client } = env(() => json(offlineDoc()), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    s.dispose();
+    await flush();
+    expect(await persistence.keys()).toEqual(["viewdat:default:en:/o"]);
+  });
+
+  it("opens a persisted copy as stale when offline, and refreshes on reconnect", async () => {
+    const persistence = memoryPersistence();
+    let offline = false;
+    const online = new EventTarget();
+    const g = globalThis as unknown as { addEventListener: EventTarget["addEventListener"] };
+    const prevAdd = g.addEventListener;
+    g.addEventListener = online.addEventListener.bind(online);
+    try {
+      const { client } = env(
+        () => {
+          if (offline) throw new TypeError("Failed to fetch");
+          return json(offlineDoc("/o", "fresh"));
+        },
+        { persistence },
+      );
+      const first = client.openView("/o", host());
+      await first.load();
+      first.dispose(); // flushes
+      await flush();
+
+      offline = true;
+      const s = client.openView("/o", host());
+      await s.load();
+      expect(s.getSnapshot()).toMatchObject({ status: "ready", stale: true });
+      expect(textOf(s)).toBe("fresh");
+
+      offline = false;
+      online.dispatchEvent(new Event("online"));
+      await flush();
+      expect(s.getSnapshot().stale).toBe(false);
+      s.dispose();
+    } finally {
+      g.addEventListener = prevAdd;
+    }
+  });
+
+  it("without a persisted copy an offline load still fails", async () => {
+    const { client } = env(
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+      { persistence: memoryPersistence() },
+    );
+    const s = client.openView("/o", host());
+    await s.load();
+    expect(s.getSnapshot().status).toBe("error");
+    expect(s.getSnapshot().error?.kind).toBe("network");
+  });
+
+  it("namespaces entries by identity and clearPersisted removes them all", async () => {
+    const persistence = memoryPersistence();
+    let user = "u1";
+    const { client } = env(() => json(offlineDoc()), { persistence, identity: () => user });
+    const a = client.openView("/o", host());
+    await a.load();
+    a.dispose();
+    await flush();
+    user = "u2";
+    const b = client.openView("/o", host());
+    await b.load();
+    b.dispose();
+    await flush();
+    expect([...(await persistence.keys())].sort()).toEqual(["viewdat:u1:en:/o", "viewdat:u2:en:/o"]);
+    await persistence.set("other", "kept");
+    await client.clearPersisted();
+    expect(await persistence.keys()).toEqual(["other"]);
+  });
+
+  it("a different user's offline copy is never shown", async () => {
+    const persistence = memoryPersistence();
+    let user = "u1";
+    let offline = false;
+    const { client } = env(
+      () => {
+        if (offline) throw new TypeError("down");
+        return json(offlineDoc());
+      },
+      { persistence, identity: () => user },
+    );
+    const a = client.openView("/o", host());
+    await a.load();
+    a.dispose();
+    await flush();
+    user = "u2";
+    offline = true;
+    const b = client.openView("/o", host());
+    await b.load();
+    expect(b.getSnapshot().status).toBe("error");
+  });
+
+  it("storage errors don't throw", async () => {
+    const failing: Persistence = {
+      get: async () => {
+        throw new Error("blocked");
+      },
+      set: async () => {
+        throw new Error("QuotaExceededError");
+      },
+      delete: async () => {
+        throw new Error("blocked");
+      },
+      keys: async () => {
+        throw new Error("blocked");
+      },
+    };
+    const { client, diagnostics, advance } = env(() => json(offlineDoc()), { persistence: failing });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    await advance(500);
+    expect(diagnostics.some((d) => d.code === "persist_failed")).toBe(true);
+    await expect(client.clearPersisted()).resolves.toBeUndefined();
+    s.dispose();
+  });
+
+  it("webStoragePersistence caps entries and survives blocked or full storage", async () => {
+    const data = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+      key: (i: number) => [...data.keys()][i] ?? null,
+      get length() {
+        return data.size;
+      },
+    };
+    vi.stubGlobal("localStorage", storage);
+    const p = webStoragePersistence({ maxEntryChars: 10 });
+    await p.set("a", "short");
+    expect(await p.get("a")).toBe("short");
+    expect(await p.keys()).toEqual(["a"]);
+    await expect(p.set("b", "x".repeat(11))).rejects.toThrow(/cap/);
+    await p.delete("a");
+    expect(await p.get("a")).toBeNull();
+
+    const boom = () => {
+      throw new Error("SecurityError");
+    };
+    vi.stubGlobal("localStorage", { ...storage, getItem: boom, removeItem: boom, key: boom, length: 1 });
+    const blocked = webStoragePersistence();
+    expect(await blocked.get("a")).toBeNull();
+    expect(await blocked.keys()).toEqual([]);
+    await expect(blocked.delete("a")).resolves.toBeUndefined();
+    vi.stubGlobal("localStorage", { ...storage, setItem: boom });
+    const full = webStoragePersistence();
+    await expect(full.set("a", "v")).rejects.toThrow();
+  });
+});
+
+describe("sealed args", () => {
+  it("sends sealed in place of args, unchanged, with the other fields", async () => {
+    const { client, calls } = env((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [] })));
+    const s = client.openView("/a", host());
+    await s.load();
+    await s.dispatch({ do: "server", event: "buy", sealed: "k1.eyJhIjp7fX0.abc_-DEF", send: ["promo"], sectionId: "recs" });
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(post.headers["Viewdat-Protocol"]).toBe("1.0");
+    expect(post.body).toEqual({ event: "buy", sealed: "k1.eyJhIjp7fX0.abc_-DEF", state: { promo: null }, sectionId: "recs" });
+    await s.dispatch({ do: "server", event: "plain" });
+    expect(calls.at(-1)!.body).toEqual({ event: "plain" });
+  });
+});
+
+describe("observe and inspect", () => {
+  it("reports views, ops, state, diagnostics and requests", async () => {
+    const { client } = env((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [{ op: "update", id: "t", props: { text: "yo" } }] })));
+    const events: ClientEvent[] = [];
+    const off = client.observe((e) => events.push(e));
+    await observed(client);
+    const s = client.openView("/a", host());
+    await s.load();
+    s.getSnapshot().store!.writeState("n", 5);
+    await s.dispatch({ do: "server", event: "go" });
+    client.diagnostic({ code: "x", message: "m" }, "/a");
+
+    const ofType = (t: string) => events.filter((e) => e.type === t);
+    expect(ofType("view").map((e: any) => e.phase)).toEqual(["open", "ready"]);
+    expect(ofType("request").map((e: any) => `${e.method}:${e.phase}`)).toEqual(["GET:start", "GET:end", "POST:start", "POST:end"]);
+    expect((ofType("request")[1] as any).status).toBe(200);
+    expect(ofType("ops").map((e: any) => [e.source, e.ok])).toContainEqual(["event", true]);
+    expect(ofType("state").map((e: any) => e.keys)).toContainEqual(["n"]);
+    expect(ofType("diagnostic")[0]).toMatchObject({ code: "x", path: "/a" });
+
+    const snap = client.inspect();
+    expect(snap.views).toHaveLength(1);
+    expect(snap.views[0]).toMatchObject({ viewId: s.id, path: "/a", status: "ready" });
+    expect(snap.views[0]!.state).toEqual({ n: 5 });
+    expect(snap.views[0]!.document?.path).toBe("/a");
+
+    off();
+    const before = events.length;
+    s.getSnapshot().store!.writeState("n", 9);
+    s.dispose();
+    expect(events).toHaveLength(before);
+  });
+
+  it("reports a rejected batch and the close phase", async () => {
+    const { client } = env((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [{ op: "remove", id: "missing" }] })));
+    const events: ClientEvent[] = [];
+    client.observe((e) => events.push(e));
+    await observed(client);
+    const s = client.openView("/a", host());
+    await s.load();
+    await s.dispatch({ do: "server", event: "go" });
+    const bad = events.find((e) => e.type === "ops" && !e.ok) as Extract<ClientEvent, { type: "ops" }>;
+    expect(bad.error?.code).toBeTruthy();
+    s.dispose();
+    expect(events.at(-1)).toMatchObject({ type: "view", phase: "close" });
+  });
+
+  it("builds no events and attaches no hooks without a listener", async () => {
+    const { client } = env((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [] })));
+    const s = client.openView("/a", host());
+    await s.load();
+    expect(client.obs).toBeNull();
+    expect(s.getSnapshot().store!.onState).toBeNull();
+    s.getSnapshot().store!.writeState("n", 2);
+    await s.dispatch({ do: "server", event: "go" });
+    client.diagnostic({ code: "x", message: "m" });
+
+    const off = client.observe(() => {});
+    await observed(client);
+    expect(client.obs).not.toBeNull();
+    expect(s.getSnapshot().store!.onState).not.toBeNull();
+    off();
+    expect(client.obs).toBeNull();
+    expect(s.getSnapshot().store!.onState).toBeNull();
+  });
+
+  it("a throwing observer does not break the client", async () => {
+    const { client } = env(() => json(doc("/a")));
+    client.observe(() => {
+      throw new Error("boom");
+    });
+    const s = client.openView("/a", host());
+    await s.load();
+    expect(s.getSnapshot().status).toBe("ready");
+  });
+});
+
+describe("persistence details", () => {
+  const offlineDoc = (path = "/o") => doc(path, "saved", { options: { offline: true } });
+
+  it("keys entries by locale, so another locale's copy is not shown offline", async () => {
+    const persistence = memoryPersistence();
+    let loc = "en";
+    let down = false;
+    const { client } = env(
+      () => {
+        if (down) throw new TypeError("down");
+        return json(offlineDoc());
+      },
+      { persistence, locale: () => loc },
+    );
+    const a = client.openView("/o", host());
+    await a.load();
+    a.dispose();
+    await flush();
+    expect(await persistence.keys()).toEqual(["viewdat:default:en:/o"]);
+    loc = "fr";
+    down = true;
+    const b = client.openView("/o", host());
+    await b.load();
+    expect(b.getSnapshot().status).toBe("error");
+  });
+
+  it("a mounted view never writes under another identity", async () => {
+    const persistence = memoryPersistence();
+    const set = vi.spyOn(persistence, "set");
+    let user = "u1";
+    const { client, advance } = env(() => json(offlineDoc()), { persistence, identity: () => user });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    await advance(500);
+    expect(set).toHaveBeenCalledTimes(1);
+    user = "u2";
+    s.getSnapshot().store!.writeState("n", 7);
+    await advance(500);
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(await persistence.keys()).toEqual(["viewdat:u1:en:/o"]);
+  });
+
+  it("reports a failing write once per path until a write succeeds", async () => {
+    let fail = true;
+    const mem = memoryPersistence();
+    const persistence: Persistence = {
+      ...mem,
+      set: async (k, v) => {
+        if (fail) throw new Error("QuotaExceededError");
+        await mem.set(k, v);
+      },
+    };
+    const { client, diagnostics, advance } = env(() => json(offlineDoc()), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    const count = () => diagnostics.filter((d) => d.code === "persist_failed").length;
+    for (let i = 0; i < 3; i++) {
+      s.getSnapshot().store!.writeState("n", i + 2);
+      await advance(500);
+    }
+    expect(count()).toBe(1);
+    fail = false;
+    s.getSnapshot().store!.writeState("n", 10);
+    await advance(500);
+    fail = true;
+    s.getSnapshot().store!.writeState("n", 11);
+    await advance(500);
+    expect(count()).toBe(2);
+  });
+
+  it("clearPersisted drops a write that was already underway", async () => {
+    const mem = memoryPersistence();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const persistence: Persistence = { ...mem, set: async (k, v) => (await gate, mem.set(k, v)) };
+    const { client, advance } = env(() => json(offlineDoc()), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    await advance(500); // the write starts and waits on the gate
+    const cleared = client.clearPersisted();
+    release();
+    await cleared;
+    expect(await mem.keys()).toEqual([]);
+  });
+
+  it("writes pending changes when the page is hidden or goes away, and on flushPersisted", async () => {
+    const handlers: Record<string, () => void> = {};
+    const doc$ = { visibilityState: "visible", addEventListener: (t: string, f: () => void) => void (handlers[`doc:${t}`] = f) };
+    vi.stubGlobal("addEventListener", (t: string, f: () => void) => void (handlers[t] = f));
+    vi.stubGlobal("document", doc$);
+    const persistence = memoryPersistence();
+    const { client } = env(() => json(offlineDoc()), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    expect(await persistence.keys()).toEqual([]); // still debouncing
+    handlers["doc:visibilitychange"]!();
+    await flush();
+    expect(await persistence.keys()).toEqual([]); // visible: nothing
+    doc$.visibilityState = "hidden";
+    handlers["doc:visibilitychange"]!();
+    await flush();
+    expect(await persistence.keys()).toEqual(["viewdat:default:en:/o"]);
+
+    s.getSnapshot().store!.writeState("n", 3);
+    await client.flushPersisted();
+    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).doc.state).toEqual({ n: 3 });
+    s.getSnapshot().store!.writeState("n", 4);
+    handlers.pagehide!();
+    await flush();
+    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).doc.state).toEqual({ n: 4 });
+  });
+});
+
+describe("prefetch coalescing", () => {
+  const gated = () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    return { gate, release };
+  };
+
+  it("opening a view during its prefetch waits for it instead of sending a second GET", async () => {
+    const { gate, release } = gated();
+    const { client, calls } = env(async () => (await gate, json(doc("/a"), { headers: { ETag: '"v1"' } })));
+    const p = client.prefetch("/a");
+    const s = client.openView("/a", host());
+    const loading = s.load();
+    await flush();
+    expect(calls).toHaveLength(1);
+    release();
+    await p;
+    await loading;
+    await flush();
+    expect(s.getSnapshot().status).toBe("ready");
+    // the one extra request is the revalidation of the prefetched copy
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.headers["If-None-Match"]).toBe('"v1"');
+  });
+
+  it("a prefetch after refreshAll does not join the stale in-flight request", async () => {
+    const { gate, release } = gated();
+    const { client, calls } = env(async () => (await gate, json(doc("/a"))));
+    void client.prefetch("/a");
+    client.refreshAll("locale");
+    void client.prefetch("/a");
+    await flush();
+    expect(calls).toHaveLength(2);
+    release();
+    await flush();
+    expect(client.peek("/a")).toBeDefined();
+  });
+});

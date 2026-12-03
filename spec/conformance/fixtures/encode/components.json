@@ -1,0 +1,658 @@
+[
+  {
+    "kind": "encode",
+    "description": "Without Viewdat-Catalog the client is assumed to have the server's version, so nothing is stripped",
+    "catalog": "fx",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "props": {
+          "gap": "lg"
+        },
+        "children": [
+          {
+            "type": "Carousel",
+            "id": "c",
+            "props": {
+              "title": "New"
+            },
+            "children": [
+              {
+                "type": "Text",
+                "props": {
+                  "text": "a",
+                  "lines": 2,
+                  "tone": "info"
+                }
+              }
+            ]
+          },
+          {
+            "type": "Badge",
+            "props": {
+              "count": 3
+            }
+          },
+          {
+            "type": "Button",
+            "props": {
+              "label": "Go",
+              "busy": true
+            },
+            "on": {
+              "press": {
+                "do": "haptics.impact",
+                "style": "light"
+              },
+              "longPress": {
+                "do": "server",
+                "event": "go"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "props": {
+            "gap": "lg"
+          },
+          "children": [
+            {
+              "type": "Carousel",
+              "id": "c",
+              "props": {
+                "title": "New"
+              },
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "a",
+                    "lines": 2,
+                    "tone": "info"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "Badge",
+              "props": {
+                "count": 3
+              }
+            },
+            {
+              "type": "Button",
+              "props": {
+                "label": "Go",
+                "busy": true
+              },
+              "on": {
+                "press": {
+                  "do": "haptics.impact",
+                  "style": "light"
+                },
+                "longPress": {
+                  "do": "server",
+                  "event": "go"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A too-new component without a fallback is removed from its parent",
+    "catalog": "fx",
+    "client": 7,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "kept"
+            }
+          },
+          {
+            "type": "Carousel",
+            "id": "c",
+            "children": [
+              {
+                "type": "Text",
+                "props": {
+                  "text": "inside"
+                }
+              }
+            ]
+          },
+          {
+            "type": "Text",
+            "props": {
+              "text": "also kept"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "kept"
+              }
+            },
+            {
+              "type": "Text",
+              "props": {
+                "text": "also kept"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A too-new component with a fallback valid at the client's version is sent unchanged: its own props, children, and handlers aren't checked",
+    "catalog": "fx",
+    "client": 7,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Carousel",
+            "id": "c",
+            "props": {
+              "title": "New"
+            },
+            "children": [
+              {
+                "type": "Text",
+                "props": {
+                  "text": "inside",
+                  "lines": 2,
+                  "tone": "info"
+                }
+              }
+            ],
+            "fallback": {
+              "type": "Text",
+              "props": {
+                "text": "Update the app to see this",
+                "tone": "primary"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Carousel",
+              "id": "c",
+              "props": {
+                "title": "New"
+              },
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "inside",
+                    "lines": 2,
+                    "tone": "info"
+                  }
+                }
+              ],
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "Update the app to see this",
+                  "tone": "primary"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A too-new component whose fallback is also too new (with no fallback of its own) is removed",
+    "catalog": "fx",
+    "client": 1,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Carousel",
+            "id": "c",
+            "fallback": {
+              "type": "Badge",
+              "props": {
+                "count": 1
+              }
+            }
+          },
+          {
+            "type": "Text",
+            "props": {
+              "text": "kept"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "kept"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A chain of fallbacks is kept when its innermost fallback is valid",
+    "catalog": "fx",
+    "client": 1,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Carousel",
+            "id": "c",
+            "fallback": {
+              "type": "Badge",
+              "props": {
+                "count": 1
+              },
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "Update the app"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Carousel",
+              "id": "c",
+              "fallback": {
+                "type": "Badge",
+                "props": {
+                  "count": 1
+                },
+                "fallback": {
+                  "type": "Text",
+                  "props": {
+                    "text": "Update the app"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "A type the catalog doesn't contain is treated like a too-new one: removed, or sent unchanged with a valid fallback",
+    "catalog": "fx",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Map",
+            "id": "m1",
+            "props": {
+              "lat": 1
+            }
+          },
+          {
+            "type": "Map",
+            "id": "m2",
+            "props": {
+              "lat": 1
+            },
+            "fallback": {
+              "type": "Text",
+              "props": {
+                "text": "No map"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Map",
+              "id": "m2",
+              "props": {
+                "lat": 1
+              },
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "No map"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "The fallback of a node whose type the client has is never rendered, so it is sent as is",
+    "catalog": "fx",
+    "client": 1,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "id": "t",
+            "props": {
+              "text": "x"
+            },
+            "fallback": {
+              "type": "Carousel",
+              "props": {
+                "title": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "t",
+              "props": {
+                "text": "x"
+              },
+              "fallback": {
+                "type": "Carousel",
+                "props": {
+                  "title": "y"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Production: a root too new for the client, without a valid fallback, is answered 426 upgrade_required",
+    "catalog": "fx",
+    "client": 7,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Carousel",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 426,
+      "error": "upgrade_required"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Production: a too-new root with a valid fallback is sent unchanged",
+    "catalog": "fx",
+    "client": 7,
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Carousel",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "a"
+            }
+          }
+        ],
+        "fallback": {
+          "type": "Text",
+          "props": {
+            "text": "Update the app"
+          }
+        }
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Carousel",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "text": "a"
+              }
+            }
+          ],
+          "fallback": {
+            "type": "Text",
+            "props": {
+              "text": "Update the app"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Development: a root too new for the client is a 500 catalog_incompatible",
+    "catalog": "fx",
+    "client": 7,
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Carousel",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "a"
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "catalog_incompatible"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Development: a too-new component without a fallback fails the response with 500 catalog_incompatible",
+    "catalog": "fx",
+    "client": 7,
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Carousel",
+            "id": "c"
+          }
+        ]
+      }
+    },
+    "expect": {
+      "status": 500,
+      "error": "catalog_incompatible"
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Development: a too-new component with a valid fallback is allowed",
+    "catalog": "fx",
+    "client": 7,
+    "mode": "development",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Carousel",
+            "id": "c",
+            "fallback": {
+              "type": "Text",
+              "props": {
+                "text": "Update the app"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Carousel",
+              "id": "c",
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "Update the app"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+]

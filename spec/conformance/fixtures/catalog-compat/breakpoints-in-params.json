@@ -1,0 +1,114 @@
+{
+  "kind": "catalog-compat",
+  "description": "breakpoint maps are for component props, not app action params",
+  "old": {
+    "name": "shop",
+    "version": 1,
+    "minProtocol": "1.0",
+    "tokens": {
+      "breakpoint": {
+        "sm": 1,
+        "md": 1
+      }
+    },
+    "breakpoints": [
+      "sm",
+      "md"
+    ],
+    "$defs": {
+      "tokens.breakpoint": {
+        "enum": [
+          "sm",
+          "md"
+        ]
+      }
+    },
+    "components": {},
+    "actions": {
+      "ui.pad": {
+        "since": 1,
+        "params": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 2,
+    "minProtocol": "1.0",
+    "tokens": {
+      "breakpoint": {
+        "sm": 1,
+        "md": 1
+      }
+    },
+    "breakpoints": [
+      "sm",
+      "md"
+    ],
+    "$defs": {
+      "tokens.breakpoint": {
+        "enum": [
+          "sm",
+          "md"
+        ]
+      }
+    },
+    "components": {},
+    "actions": {
+      "ui.pad": {
+        "since": 1,
+        "params": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "number"
+            },
+            "gap": {
+              "x-viewdat-breakpoints": true,
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "base": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "base"
+                  ],
+                  "propertyNames": {
+                    "anyOf": [
+                      {
+                        "const": "base"
+                      },
+                      {
+                        "$ref": "#/$defs/tokens.breakpoint"
+                      }
+                    ]
+                  },
+                  "additionalProperties": {
+                    "type": "number"
+                  }
+                }
+              ],
+              "x-viewdat-since": 2
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": [
+    "breakpoints_in_params:ui.pad.gap"
+  ]
+}

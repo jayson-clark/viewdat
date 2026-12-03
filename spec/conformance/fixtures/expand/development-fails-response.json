@@ -1,0 +1,26 @@
+{
+  "kind": "expand",
+  "description": "in development, a failing reference without a fallback fails the whole response with its error code",
+  "mode": "development",
+  "sections": {
+    "boom": {
+      "error": "render_failed"
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "section": "boom"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "error": "render_failed"
+  }
+}

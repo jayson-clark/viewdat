@@ -1,0 +1,63 @@
+{
+  "name": "@viewdat/devtools",
+  "version": "0.1.0-rc.1",
+  "description": "Viewdat devtools: a dev-only bridge for @viewdat/client and the local web app (served by `viewdat devtools`) that shows the live tree, state, ops, channels, and network.",
+  "keywords": [
+    "viewdat",
+    "server-driven-ui",
+    "devtools"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jayson-clark/viewdat.git",
+    "directory": "packages/devtools"
+  },
+  "homepage": "https://jayson-clark.github.io/viewdat/",
+  "bugs": {
+    "url": "https://github.com/jayson-clark/viewdat/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "exports": {
+    "./bridge": {
+      "types": "./dist/bridge.d.ts",
+      "default": "./dist/bridge.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@viewdat/protocol": "workspace:*",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@viewdat/client": "workspace:*",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.0"
+  },
+  "scripts": {
+    "build": "tsc -b && vite build ui",
+    "build:ui": "vite build ui",
+    "prepack": "pnpm run build:ui && node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\""
+  }
+}

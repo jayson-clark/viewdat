@@ -1,0 +1,27 @@
+[
+  {
+    "kind": "diff",
+    "description": "Slots are diffed after children, in name order, and their ops name the slot",
+    "before": { "type": "Layout", "id": "lay",
+      "children": [ { "type": "Text", "id": "m", "props": { "text": "main" } } ],
+      "slots": { "header": [ { "type": "Text", "id": "h", "props": { "text": "Hi" } } ], "footer": [ { "type": "Button", "id": "f1" }, { "type": "Button", "id": "f2" } ] } },
+    "after": { "type": "Layout", "id": "lay",
+      "children": [ { "type": "Text", "id": "m", "props": { "text": "main" } } ],
+      "slots": { "header": [ { "type": "Text", "id": "h", "props": { "text": "Hello" } } ], "footer": [ { "type": "Button", "id": "f2" }, { "type": "Button", "id": "f3" } ] } },
+    "expect": [
+      { "op": "remove", "id": "f1" },
+      { "op": "insert", "parent": "lay", "slot": "footer", "at": { "after": "f2" }, "nodes": [ { "type": "Button", "id": "f3" } ] },
+      { "op": "update", "id": "h", "props": { "text": "Hello" } }
+    ]
+  },
+  {
+    "kind": "diff",
+    "description": "A slot that appears is an insert at its start, and one that empties is removes",
+    "before": { "type": "Layout", "id": "lay", "slots": { "aside": [ { "type": "Text", "id": "a" } ] } },
+    "after": { "type": "Layout", "id": "lay", "slots": { "banner": [ { "type": "Text", "id": "b" } ] } },
+    "expect": [
+      { "op": "remove", "id": "a" },
+      { "op": "insert", "parent": "lay", "slot": "banner", "at": "start", "nodes": [ { "type": "Text", "id": "b" } ] }
+    ]
+  }
+]

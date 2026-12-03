@@ -1,0 +1,24 @@
+{
+  "kind": "progressive",
+  "description": "A defer whose placeholder already has a different id is a programming error raised by defer() itself, so the view's render fails like any unhandled error (500 internal), whether or not the client accepts NDJSON",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "a",
+          "placeholder": { "type": "Text", "id": "not-a", "props": { "text": "..." } },
+          "render": { "node": { "type": "Text", "props": { "text": "A" } } },
+          "order": 1
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": { "error": "internal" },
+    "plain": { "error": "internal" }
+  }
+}

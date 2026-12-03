@@ -1,0 +1,139 @@
+[
+  {
+    "kind": "validate",
+    "description": "a node may carry $src",
+    "schema": "protocol",
+    "def": "Node",
+    "input": {
+      "type": "Stack",
+      "id": "home-recs",
+      "$src": {
+        "section": "recs",
+        "ref": "home-recs",
+        "path": "root.children.2"
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "ref is optional",
+    "schema": "protocol",
+    "def": "Node",
+    "input": {
+      "type": "Stack",
+      "$src": {
+        "section": "recs",
+        "path": "root"
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a nested reference's path may be empty",
+    "schema": "protocol",
+    "def": "Node",
+    "input": {
+      "type": "Stack",
+      "$src": {
+        "section": "rating",
+        "path": ""
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "section and path are required (no path)",
+    "schema": "protocol",
+    "def": "Node",
+    "input": {
+      "type": "Stack",
+      "$src": {
+        "section": "recs"
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "section and path are required (no section)",
+    "schema": "protocol",
+    "def": "Node",
+    "input": {
+      "type": "Stack",
+      "$src": {
+        "path": "root"
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "section is a section name",
+    "schema": "protocol",
+    "def": "Node",
+    "input": {
+      "type": "Stack",
+      "$src": {
+        "section": "Bad Name",
+        "path": "root"
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "$src has no other members",
+    "schema": "protocol",
+    "def": "Node",
+    "input": {
+      "type": "Stack",
+      "$src": {
+        "section": "recs",
+        "path": "root",
+        "extra": true
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "other $-prefixed node members stay invalid",
+    "schema": "protocol",
+    "def": "Node",
+    "input": {
+      "type": "Stack",
+      "$other": 1
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a document with $src nodes is valid",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "x"
+            },
+            "$src": {
+              "section": "recs",
+              "ref": "home-recs",
+              "path": "root.children.2"
+            }
+          }
+        ]
+      }
+    },
+    "valid": true
+  }
+]

@@ -1,0 +1,621 @@
+[
+  {
+    "kind": "http",
+    "description": "Request errors: each status and code of HTTP §6, with Cache-Control: no-store",
+    "catalog": "fx",
+    "maxBodyBytes": 256,
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      {
+        "path": "/",
+        "name": "cart.add",
+        "args": "Item",
+        "result": {
+          "ops": []
+        }
+      }
+    ],
+    "requests": [
+      {
+        "description": "no view at the path",
+        "method": "GET",
+        "path": "/nowhere",
+        "expect": {
+          "status": 404,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      },
+      {
+        "description": "a method other than GET, HEAD, and POST",
+        "method": "PUT",
+        "path": "/",
+        "expect": {
+          "status": 405,
+          "headers": {
+            "Cache-Control": "no-store",
+            "Allow": "GET, HEAD, POST"
+          },
+          "body": {
+            "error": {
+              "code": "method_not_allowed"
+            }
+          }
+        }
+      },
+      {
+        "description": "an event without Viewdat-Protocol",
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Viewdat-Protocol": null
+        },
+        "body": {
+          "event": "cart.add",
+          "args": {
+            "sku": "A",
+            "qty": 1
+          }
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "missing_protocol"
+            }
+          }
+        }
+      },
+      {
+        "description": "an event that isn't application/json",
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": {
+          "event": "cart.add",
+          "args": {
+            "sku": "A",
+            "qty": 1
+          }
+        },
+        "expect": {
+          "status": 415,
+          "body": {
+            "error": {
+              "code": "unsupported_media_type"
+            }
+          }
+        }
+      },
+      {
+        "description": "an event body over maxBodyBytes",
+        "method": "POST",
+        "path": "/",
+        "body": {
+          "event": "cart.add",
+          "args": {
+            "sku": "A",
+            "qty": 1,
+            "note": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+          }
+        },
+        "expect": {
+          "status": 413,
+          "body": {
+            "error": {
+              "code": "payload_too_large"
+            }
+          }
+        }
+      },
+      {
+        "description": "a body that isn't JSON",
+        "method": "POST",
+        "path": "/",
+        "body": "{event",
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "a body without event",
+        "method": "POST",
+        "path": "/",
+        "body": {
+          "args": {}
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "args that aren't an object",
+        "method": "POST",
+        "path": "/",
+        "body": {
+          "event": "cart.add",
+          "args": [
+            1
+          ]
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "an event with no handler",
+        "method": "POST",
+        "path": "/",
+        "body": {
+          "event": "cart.nope"
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "unknown_event"
+            }
+          }
+        }
+      },
+      {
+        "description": "args failing the handler's schema",
+        "method": "POST",
+        "path": "/",
+        "body": {
+          "event": "cart.add",
+          "args": {
+            "sku": "A",
+            "qty": "1"
+          }
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "invalid_args"
+            }
+          }
+        }
+      },
+      {
+        "description": "a valid event",
+        "method": "POST",
+        "path": "/",
+        "body": {
+          "event": "cart.add",
+          "args": {
+            "sku": "A",
+            "qty": 1
+          }
+        },
+        "expect": {
+          "status": 200,
+          "headers": {
+            "Cache-Control": "no-store"
+          },
+          "body": {
+            "ops": []
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Client headers: Viewdat-Protocol and Viewdat-Catalog (HTTP §2)",
+    "catalog": "fx",
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": [
+      {
+        "path": "/",
+        "name": "x.y",
+        "result": {
+          "ops": []
+        }
+      }
+    ],
+    "requests": [
+      {
+        "description": "a view load without Viewdat-Protocol is treated as 1.0",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Viewdat-Protocol": null
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "another minor version of major 1 is served, and the response says the server's version (protocol §8)",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Viewdat-Protocol": "1.7"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "another major version",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Viewdat-Protocol": "2.0"
+        },
+        "expect": {
+          "status": 426,
+          "body": {
+            "error": {
+              "code": "protocol_unsupported"
+            }
+          }
+        }
+      },
+      {
+        "description": "a malformed Viewdat-Protocol",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Viewdat-Protocol": "one"
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "another catalog's name",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Viewdat-Catalog": "shop@3"
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "catalog_mismatch"
+            }
+          }
+        }
+      },
+      {
+        "description": "a malformed Viewdat-Catalog",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Viewdat-Catalog": "fx"
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "a malformed Viewdat-Catalog version",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Viewdat-Catalog": "fx@v3"
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "an event with another major version",
+        "method": "POST",
+        "path": "/",
+        "headers": {
+          "Viewdat-Protocol": "2.0"
+        },
+        "body": {
+          "event": "x.y"
+        },
+        "expect": {
+          "status": 426,
+          "body": {
+            "error": {
+              "code": "protocol_unsupported"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Production: a 5xx error carries only its code; the exception text goes to the log",
+    "catalog": "fx",
+    "sections": {
+      "boom": {
+        "error": "render_failed"
+      }
+    },
+    "views": {
+      "/throws": {
+        "render": {
+          "throw": "db password=hunter2 at db.internal:5432"
+        }
+      },
+      "/section-root": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/section-root",
+            "root": {
+              "section": "boom",
+              "id": "root"
+            }
+          }
+        }
+      },
+      "/viewdat-error": {
+        "render": {
+          "error": {
+            "code": "cart.unavailable",
+            "status": 503,
+            "message": "upstream db.internal:5432 is down"
+          }
+        }
+      }
+    },
+    "events": [
+      {
+        "path": "/throws",
+        "name": "x.throw",
+        "result": {
+          "throw": "db password=hunter2 at db.internal:5432"
+        }
+      },
+      {
+        "path": "/throws",
+        "name": "x.gone",
+        "result": {
+          "error": {
+            "code": "cart.not_found",
+            "status": 404,
+            "message": "That cart no longer exists.",
+            "ops": [
+              {
+                "op": "run",
+                "action": {
+                  "do": "refresh"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "requests": [
+      {
+        "description": "a view that throws",
+        "method": "GET",
+        "path": "/throws",
+        "expect": {
+          "status": 500,
+          "body": {
+            "error": {
+              "code": "internal",
+              "message": false
+            }
+          }
+        }
+      },
+      {
+        "description": "a root section that fails can't be removed",
+        "method": "GET",
+        "path": "/section-root",
+        "expect": {
+          "status": 500,
+          "body": {
+            "error": {
+              "code": "render_failed",
+              "message": false
+            }
+          }
+        }
+      },
+      {
+        "description": "an app error with a 5xx status",
+        "method": "GET",
+        "path": "/viewdat-error",
+        "expect": {
+          "status": 503,
+          "body": {
+            "error": {
+              "code": "cart.unavailable",
+              "message": false
+            }
+          }
+        }
+      },
+      {
+        "description": "an event handler that throws",
+        "method": "POST",
+        "path": "/throws",
+        "body": {
+          "event": "x.throw"
+        },
+        "expect": {
+          "status": 500,
+          "body": {
+            "error": {
+              "code": "internal",
+              "message": false
+            }
+          }
+        }
+      },
+      {
+        "description": "an app error with a 4xx status keeps its message and recovery ops",
+        "method": "POST",
+        "path": "/throws",
+        "body": {
+          "event": "x.gone"
+        },
+        "expect": {
+          "status": 404,
+          "body": {
+            "error": {
+              "code": "cart.not_found"
+            },
+            "ops": [
+              {
+                "op": "run",
+                "action": {
+                  "do": "refresh"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "Development: 5xx errors carry their message",
+    "catalog": "fx",
+    "mode": "development",
+    "views": {
+      "/throws": {
+        "render": {
+          "throw": "boom"
+        }
+      }
+    },
+    "events": [
+      {
+        "path": "/throws",
+        "name": "x.throw",
+        "result": {
+          "throw": "boom"
+        }
+      }
+    ],
+    "requests": [
+      {
+        "description": "a view that throws",
+        "method": "GET",
+        "path": "/throws",
+        "expect": {
+          "status": 500,
+          "body": {
+            "error": {
+              "code": "internal",
+              "message": true
+            }
+          }
+        }
+      },
+      {
+        "description": "an event handler that throws",
+        "method": "POST",
+        "path": "/throws",
+        "body": {
+          "event": "x.throw"
+        },
+        "expect": {
+          "status": 500,
+          "body": {
+            "error": {
+              "code": "internal",
+              "message": true
+            }
+          }
+        }
+      }
+    ]
+  }
+]

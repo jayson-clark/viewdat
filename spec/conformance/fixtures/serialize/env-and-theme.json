@@ -1,0 +1,118 @@
+[
+  {
+    "kind": "serialize",
+    "description": "A Stack visible only on the md breakpoint: an $env reference with eq (the wire form of env('breakpoint', { eq: 'md' }))",
+    "expect": {
+      "type": "Stack",
+      "visible": {
+        "$env": "breakpoint",
+        "eq": "md"
+      }
+    }
+  },
+  {
+    "kind": "serialize",
+    "description": "A Text whose text is the colorScheme fact, and that is shown only while reduced motion is on",
+    "expect": {
+      "type": "Text",
+      "props": {
+        "text": {
+          "$env": "colorScheme"
+        }
+      },
+      "visible": {
+        "$env": "reducedMotion"
+      }
+    }
+  },
+  {
+    "kind": "serialize",
+    "description": "A Stack visible on every breakpoint except sm: eq with not",
+    "expect": {
+      "type": "Stack",
+      "visible": {
+        "$env": "breakpoint",
+        "eq": "sm",
+        "not": true
+      }
+    }
+  },
+  {
+    "kind": "serialize",
+    "description": "A server action whose args read the environment, resolved by the client at dispatch",
+    "expect": {
+      "type": "Button",
+      "props": {
+        "label": "Go"
+      },
+      "on": {
+        "press": {
+          "do": "server",
+          "event": "x.go",
+          "args": {
+            "bp": {
+              "$env": "breakpoint"
+            },
+            "landscape": {
+              "$env": "orientation",
+              "eq": "landscape"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "kind": "serialize",
+    "description": "A document with a theme id",
+    "as": "Document",
+    "expect": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "x"
+        }
+      },
+      "theme": "brand@7"
+    }
+  },
+  {
+    "kind": "serialize",
+    "description": "A theme op sets an id",
+    "as": "Op",
+    "expect": {
+      "op": "theme",
+      "theme": "brand@7"
+    }
+  },
+  {
+    "kind": "serialize",
+    "description": "A theme op with null is kept: null means the client's default theme, not an absent field",
+    "as": "Op",
+    "expect": {
+      "op": "theme",
+      "theme": null
+    }
+  },
+  {
+    "kind": "serialize",
+    "description": "A batch holding a theme op",
+    "as": "Batch",
+    "expect": {
+      "ops": [
+        {
+          "op": "theme",
+          "theme": "seasonal.2026"
+        },
+        {
+          "op": "meta",
+          "values": {
+            "title": "x"
+          }
+        }
+      ]
+    }
+  }
+]

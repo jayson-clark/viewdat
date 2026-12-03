@@ -1,0 +1,17 @@
+{
+  "kind": "apply",
+  "description": "replace without node.id inherits the target id",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": { "type": "Stack", "id": "root", "children": [{ "type": "Text", "id": "total", "props": { "text": "$10" } }] }
+  },
+  "ops": [{ "op": "replace", "id": "total", "node": { "type": "Text", "props": { "text": "$12", "tone": "primary" } } }],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/cart",
+      "root": { "type": "Stack", "id": "root", "children": [{ "type": "Text", "id": "total", "props": { "text": "$12", "tone": "primary" } }] }
+    }
+  }
+}

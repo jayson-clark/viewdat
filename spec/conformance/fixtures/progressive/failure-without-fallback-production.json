@@ -1,0 +1,135 @@
+{
+  "kind": "progressive",
+  "description": "Production: a part that throws without a fallback stays unresolved in NDJSON (no line) and is removed from a plain JSON document",
+  "mode": "production",
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "recs",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "error": true
+          },
+          "order": 1
+        },
+        {
+          "defer": "deals",
+          "placeholder": {
+            "type": "Text",
+            "props": {
+              "text": "..."
+            }
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "Deals"
+              }
+            }
+          },
+          "order": 2
+        },
+        {
+          "type": "Text",
+          "id": "footer",
+          "props": {
+            "text": "footer"
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "lines": [
+        {
+          "viewdat": "1.0",
+          "path": "/home",
+          "root": {
+            "type": "Stack",
+            "id": "root",
+            "children": [
+              {
+                "type": "Text",
+                "id": "recs",
+                "props": {
+                  "text": "..."
+                }
+              },
+              {
+                "type": "Text",
+                "id": "deals",
+                "props": {
+                  "text": "..."
+                }
+              },
+              {
+                "type": "Text",
+                "id": "footer",
+                "props": {
+                  "text": "footer"
+                }
+              }
+            ]
+          },
+          "deferred": [
+            "recs",
+            "deals"
+          ]
+        },
+        {
+          "ops": [
+            {
+              "op": "replace",
+              "id": "deals",
+              "node": {
+                "type": "Text",
+                "id": "deals",
+                "props": {
+                  "text": "Deals"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "deals",
+              "props": {
+                "text": "Deals"
+              }
+            },
+            {
+              "type": "Text",
+              "id": "footer",
+              "props": {
+                "text": "footer"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

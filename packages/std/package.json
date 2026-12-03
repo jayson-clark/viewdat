@@ -1,0 +1,95 @@
+{
+  "name": "@viewdat/std",
+  "version": "0.1.0-rc.1",
+  "description": "The standard Viewdat catalog: layout, text, rich text, images, icons, buttons, and inputs, with web and React Native registries, a default theme, and the rich text and media value schemas.",
+  "keywords": [
+    "viewdat",
+    "server-driven-ui",
+    "catalog",
+    "components",
+    "react",
+    "react-native"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jayson-clark/viewdat.git",
+    "directory": "packages/std"
+  },
+  "homepage": "https://jayson-clark.github.io/viewdat/",
+  "bugs": {
+    "url": "https://github.com/jayson-clark/viewdat/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
+    "./web": {
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
+    },
+    "./native": {
+      "types": "./dist/native.d.ts",
+      "default": "./dist/native.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@viewdat/catalog": "workspace:*",
+    "@viewdat/protocol": "workspace:*"
+  },
+  "peerDependencies": {
+    "@viewdat/react": "workspace:^",
+    "@viewdat/react-dom": "workspace:^",
+    "@viewdat/react-native": "workspace:^",
+    "react": "^19.0.0",
+    "react-native": ">=0.78 <1",
+    "zod": "^4.6.7"
+  },
+  "peerDependenciesMeta": {
+    "@viewdat/react": {
+      "optional": true
+    },
+    "@viewdat/react-dom": {
+      "optional": true
+    },
+    "@viewdat/react-native": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-native": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@viewdat/react": "workspace:*",
+    "@viewdat/react-dom": "workspace:*",
+    "@viewdat/react-native": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "gen": "tsc -b && node scripts/gen-catalog.mjs",
+    "prepack": "node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\""
+  }
+}

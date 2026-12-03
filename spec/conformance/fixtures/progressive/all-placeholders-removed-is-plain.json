@@ -1,0 +1,59 @@
+{
+  "kind": "progressive",
+  "description": "Production: when no placeholder survives, the response is plain JSON",
+  "mode": "production",
+  "sections": {
+    "broken": {
+      "error": "render_failed"
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "defer": "gone",
+          "placeholder": {
+            "section": "broken"
+          },
+          "render": {
+            "node": {
+              "type": "Text",
+              "props": {
+                "text": "inline in plain JSON"
+              }
+            }
+          },
+          "order": 1
+        }
+      ]
+    }
+  },
+  "expect": {
+    "progressive": {
+      "plain": true
+    },
+    "plain": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/home",
+        "root": {
+          "type": "Stack",
+          "id": "root",
+          "children": [
+            {
+              "type": "Text",
+              "id": "gone",
+              "props": {
+                "text": "inline in plain JSON"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "kind": "apply",
+  "description": "move with default position appends; the moved subtree is preserved",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Column",
+          "id": "todo",
+          "children": [
+            {
+              "type": "Task",
+              "id": "t1",
+              "children": [
+                {
+                  "type": "Text",
+                  "id": "t1-label"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "Column",
+          "id": "done",
+          "children": [
+            {
+              "type": "Task",
+              "id": "t0"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "move",
+      "id": "t1",
+      "parent": "done"
+    }
+  ],
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Column",
+            "id": "todo"
+          },
+          {
+            "type": "Column",
+            "id": "done",
+            "children": [
+              {
+                "type": "Task",
+                "id": "t0"
+              },
+              {
+                "type": "Task",
+                "id": "t1",
+                "children": [
+                  {
+                    "type": "Text",
+                    "id": "t1-label"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

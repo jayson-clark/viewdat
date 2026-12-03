@@ -1,0 +1,10 @@
+[
+  { "kind": "resolve", "state": { "plan": "pro" }, "value": { "$state": "plan" }, "expect": "pro" },
+  { "kind": "resolve", "state": {}, "value": { "$state": "plan" }, "expect": null },
+  { "kind": "resolve", "state": { "plan": "pro" }, "value": { "$state": "plan", "eq": "pro" }, "expect": true },
+  { "kind": "resolve", "state": { "plan": "free" }, "value": { "$state": "plan", "eq": "pro", "not": true }, "expect": true },
+  { "kind": "resolve", "state": { "n": 0 }, "value": { "$state": "n", "not": true }, "expect": true },
+  { "kind": "resolve", "state": { "tags": ["a", "b"] }, "value": { "$state": "tags", "eq": ["a", "b"] }, "expect": true },
+  { "kind": "resolve", "state": { "q": "hi" }, "value": { "label": { "$state": "q" }, "list": [1, { "$state": "q" }] }, "expect": { "label": "hi", "list": [1, "hi"] } },
+  { "kind": "resolve", "state": { "q": "hi" }, "value": { "$literal": { "$state": "q" } }, "expect": { "$state": "q" } }
+]

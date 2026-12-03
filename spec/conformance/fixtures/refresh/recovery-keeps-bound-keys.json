@@ -1,0 +1,27 @@
+{
+  "kind": "refresh",
+  "description": "a recovery refresh carries over keys bound by a bindable prop in both the old and the new tree; server-written and no-longer-bound keys take the new document's values",
+  "catalog": { "bindable": { "TextField": ["value"] } },
+  "trigger": "recovery",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": { "type": "Stack", "id": "root", "children": [
+      { "type": "TextField", "props": { "value": { "$state": "promo" } } },
+      { "type": "TextField", "props": { "value": { "$state": "note" } } },
+      { "type": "Badge", "props": { "count": { "$state": "cartCount" } } }
+    ] },
+    "state": { "promo": "", "note": "", "cartCount": 2 }
+  },
+  "currentState": { "promo": "SAVE1", "note": "leave at door", "cartCount": 3 },
+  "after": {
+    "viewdat": "1.0",
+    "path": "/cart",
+    "root": { "type": "Stack", "id": "root", "children": [
+      { "type": "TextField", "props": { "value": { "$state": "promo" } } },
+      { "type": "Badge", "props": { "count": { "$state": "cartCount" } } }
+    ] },
+    "state": { "promo": "", "cartCount": 1 }
+  },
+  "expect": { "state": { "promo": "SAVE1", "cartCount": 1 } }
+}

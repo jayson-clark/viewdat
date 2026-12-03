@@ -1,0 +1,558 @@
+[
+  {
+    "kind": "validate",
+    "description": "a minimal document is valid",
+    "schema": "protocol",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "hi"
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "component types are PascalCase",
+    "schema": "protocol",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "text"
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a state reference with an unknown key is invalid",
+    "schema": "protocol",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": {
+            "$state": "a",
+            "fallback": "x"
+          }
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "not must be true when present",
+    "schema": "protocol",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": {
+            "$state": "a",
+            "not": false
+          }
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a literal may contain $-keys",
+    "schema": "protocol",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "data": {
+            "$literal": {
+              "$state": "x",
+              "$other": 1
+            }
+          }
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "initial state may not contain references",
+    "schema": "protocol",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text"
+      },
+      "state": {
+        "a": {
+          "$state": "b"
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "initial state may contain literals",
+    "schema": "protocol",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text"
+      },
+      "state": {
+        "a": {
+          "$literal": {
+            "$state": "b"
+          }
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a section reference is not a wire node",
+    "schema": "protocol",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "section": "recs"
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "an unknown major protocol version is invalid",
+    "schema": "protocol",
+    "input": {
+      "viewdat": "2.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "hi"
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "ids are non-empty",
+    "schema": "protocol",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Text",
+        "id": ""
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a batch is valid",
+    "schema": "protocol",
+    "input": {
+      "ops": [
+        {
+          "op": "remove",
+          "id": "a",
+          "ifExists": true
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "an event request is valid",
+    "schema": "protocol",
+    "input": {
+      "event": "cart.remove",
+      "args": {
+        "sku": "A"
+      },
+      "state": {
+        "promo": ""
+      },
+      "sectionId": "s"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a channel message is valid",
+    "schema": "protocol",
+    "input": {
+      "channel": "order/1",
+      "seq": 3,
+      "ops": []
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "an error response is valid",
+    "schema": "protocol",
+    "input": {
+      "error": {
+        "code": "x"
+      },
+      "ops": [
+        {
+          "op": "run",
+          "action": {
+            "do": "refresh"
+          }
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "sequence needs at least one action",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "sequence",
+      "actions": []
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "navigate allows no unknown parameters",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "navigate",
+      "to": "/a",
+      "animated": true
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "debounce is at most 10000 ms",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "server",
+      "event": "e",
+      "debounce": 10001
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "server send accepts a key list",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "server",
+      "event": "e",
+      "send": [
+        "a",
+        "b"
+      ],
+      "concurrency": "latest",
+      "concurrencyKey": "k"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "app actions take app-defined parameters",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "toast.show",
+      "text": "Hi",
+      "tone": "danger",
+      "once": true
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "refresh within is at most 300000 ms",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "run",
+      "action": {
+        "do": "refresh",
+        "within": 300001
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "insert requires nodes",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "insert",
+      "parent": "p"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "insert has no ifExists",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "insert",
+      "parent": "p",
+      "nodes": [
+        {
+          "type": "Row"
+        }
+      ],
+      "ifExists": true
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "unknown ops are invalid",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "explode",
+      "id": "a"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "run cannot dispatch a server action",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "run",
+      "action": {
+        "do": "server",
+        "event": "e"
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "run can dispatch an app action",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "run",
+      "action": {
+        "do": "toast.show",
+        "text": "Hi"
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a section reference is valid as a SectionRef",
+    "schema": "protocol",
+    "def": "SectionRef",
+    "input": {
+      "section": "recommendedProducts",
+      "params": {
+        "limit": 8
+      },
+      "id": "recs"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "navigate to an in-app path is valid",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "navigate",
+      "to": "/orders/5"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "navigate to an absolute URL is invalid: use openUrl",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "navigate",
+      "to": "https://example.com"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "navigate to a protocol-relative URL is invalid",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "navigate",
+      "to": "//example.com"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a run op's navigate is in-app only too",
+    "schema": "protocol",
+    "def": "Op",
+    "input": {
+      "op": "run",
+      "action": {
+        "do": "navigate",
+        "to": "https://example.com"
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a document names deferred ids with `deferred`",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Skeleton",
+        "id": "a"
+      },
+      "deferred": [
+        "a"
+      ]
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "`pending` is not a document field",
+    "schema": "protocol",
+    "def": "Document",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/x",
+      "root": {
+        "type": "Skeleton",
+        "id": "a"
+      },
+      "pending": [
+        "a"
+      ]
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "the hello has no connection id",
+    "schema": "protocol",
+    "def": "StreamHello",
+    "input": {
+      "connection": "c_9fK2xQ7vR1mPq0sT4uWx2y"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "the hello may carry recoveryWindow, or be empty",
+    "schema": "protocol",
+    "def": "StreamHello",
+    "input": {
+      "recoveryWindow": 5000
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a server action's optimistic ops may be tree ops and setState",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "server",
+      "event": "cart.remove",
+      "optimistic": [
+        {
+          "op": "remove",
+          "id": "item-A"
+        },
+        {
+          "op": "setState",
+          "values": {
+            "count": {
+              "$state": "count"
+            }
+          }
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a server action's optimistic ops can't hold a side-effect op",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "server",
+      "event": "cart.remove",
+      "optimistic": [
+        {
+          "op": "run",
+          "action": {
+            "do": "toast.show"
+          }
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "a server action's optimistic ops can't hold a meta op",
+    "schema": "protocol",
+    "def": "Action",
+    "input": {
+      "do": "server",
+      "event": "cart.remove",
+      "optimistic": [
+        {
+          "op": "meta",
+          "values": {
+            "title": "Cart"
+          }
+        }
+      ]
+    },
+    "valid": false
+  }
+]

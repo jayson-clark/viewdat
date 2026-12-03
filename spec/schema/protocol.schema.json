@@ -1,0 +1,1289 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://viewdat.dev/schema/protocol/1.0.json",
+  "title": "Viewdat Protocol 1.0",
+  "description": "Wire format for Viewdat documents, op batches, and event requests (protocol 1.x; current version 1.0). Normative prose: spec/protocol.md.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Document"
+    },
+    {
+      "$ref": "#/$defs/Batch"
+    },
+    {
+      "$ref": "#/$defs/EventRequest"
+    },
+    {
+      "$ref": "#/$defs/ErrorResponse"
+    },
+    {
+      "$ref": "#/$defs/ChannelMessage"
+    }
+  ],
+  "$defs": {
+    "Identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "Sealed": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,32}\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}$",
+      "description": "\"<kid>.<payload>.<mac>\": the key's id, the base64url of the JSON {\"e\": event, \"a\": args, \"p\": routed path}, and the base64url HMAC-SHA256 (43 characters) of \"<kid>.<payload>\" (protocol §7.3.1). Sent in place of `args`; clients echo it unchanged. Not encrypted. Never a Value: it isn't resolved."
+    },
+    "Path": {
+      "type": "string",
+      "pattern": "^/"
+    },
+    "LocalPath": {
+      "type": "string",
+      "pattern": "^/(?!/)",
+      "description": "An in-app path: starts with a single `/`. Absolute and protocol-relative URLs are not paths (`navigate` is in-app only; use `openUrl`, protocol §7.2)."
+    },
+    "Document": {
+      "type": "object",
+      "required": [
+        "viewdat",
+        "path",
+        "root"
+      ],
+      "properties": {
+        "viewdat": {
+          "type": "string",
+          "pattern": "^1\\.[0-9]+$"
+        },
+        "path": {
+          "$ref": "#/$defs/Path"
+        },
+        "root": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Node"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tree, or null: the view is empty (protocol §2.1)."
+        },
+        "state": {
+          "$ref": "#/$defs/InitialState"
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Identifier"
+          },
+          "uniqueItems": true
+        },
+        "deferred": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Identifier"
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "description": "Progressive documents only: ids of placeholders still to come, allowed only on the first line of an NDJSON response (streaming §1.2). Not the `pending` state key of a `server` action."
+        },
+        "meta": {
+          "type": "object"
+        },
+        "options": {
+          "type": "object",
+          "properties": {
+            "refreshOnFocus": {
+              "type": "boolean"
+            },
+            "offline": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "theme": {
+          "$ref": "#/$defs/ThemeId"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Node": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]*$"
+        },
+        "id": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "props": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          }
+        },
+        "children": {
+          "$ref": "#/$defs/NodeList"
+        },
+        "slots": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/NodeList"
+          }
+        },
+        "on": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Action"
+          }
+        },
+        "visible": {
+          "$ref": "#/$defs/BoolOrRef"
+        },
+        "fallback": {
+          "$ref": "#/$defs/Node"
+        },
+        "$src": {
+          "$ref": "#/$defs/Src"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NodeList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Node"
+      }
+    },
+    "StateRef": {
+      "type": "object",
+      "required": [
+        "$state"
+      ],
+      "properties": {
+        "$state": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "eq": {},
+        "not": {
+          "const": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "EnvRef": {
+      "type": "object",
+      "required": [
+        "$env"
+      ],
+      "description": "An environment reference (protocol §4.4): a fact about the client's device. The key is one of a closed set.",
+      "properties": {
+        "$env": {
+          "enum": [
+            "breakpoint",
+            "orientation",
+            "colorScheme",
+            "reducedMotion"
+          ]
+        },
+        "eq": {},
+        "not": {
+          "const": true
+        },
+        "min": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A breakpoint name: true from that breakpoint up, in the catalog's order (protocol §4.4). Only on `breakpoint`, never with `eq`."
+        }
+      },
+      "additionalProperties": false,
+      "not": {
+        "required": [
+          "eq",
+          "min"
+        ]
+      },
+      "if": {
+        "required": [
+          "min"
+        ]
+      },
+      "then": {
+        "properties": {
+          "$env": {
+            "const": "breakpoint"
+          }
+        }
+      }
+    },
+    "Literal": {
+      "type": "object",
+      "required": [
+        "$literal"
+      ],
+      "properties": {
+        "$literal": {}
+      },
+      "additionalProperties": false
+    },
+    "BoolOrRef": {
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/StateRef"
+        },
+        {
+          "$ref": "#/$defs/EnvRef"
+        }
+      ],
+      "description": "A boolean, or a state or environment reference that resolves to a truthy or falsy value."
+    },
+    "Value": {
+      "description": "Any JSON value. Objects with a $-prefixed key must be a StateRef, EnvRef, or Literal.",
+      "anyOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Value"
+          }
+        },
+        {
+          "$ref": "#/$defs/StateRef"
+        },
+        {
+          "$ref": "#/$defs/EnvRef"
+        },
+        {
+          "$ref": "#/$defs/Literal"
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          }
+        }
+      ]
+    },
+    "StateValues": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Value"
+      }
+    },
+    "Action": {
+      "type": "object",
+      "required": [
+        "do"
+      ],
+      "properties": {
+        "do": {
+          "type": "string",
+          "minLength": 1
+        },
+        "once": {
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "navigate"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/actions/navigate"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "back"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/actions/noParams"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "refresh"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/actions/refresh"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "openUrl"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/actions/openUrl"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "setState"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/actions/setState"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "toggleState"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/actions/toggleState"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "apply"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/actions/apply"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "sequence"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/actions/sequence"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "const": "server"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/actions/server"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "not": {
+                  "pattern": "\\."
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "do": {
+                "enum": [
+                  "navigate",
+                  "back",
+                  "refresh",
+                  "openUrl",
+                  "setState",
+                  "toggleState",
+                  "apply",
+                  "sequence",
+                  "server"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "do": {
+                "pattern": "\\."
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": {
+              "$ref": "#/$defs/Value"
+            }
+          }
+        }
+      ]
+    },
+    "actions": {
+      "noParams": {
+        "properties": {
+          "do": true,
+          "once": true
+        },
+        "additionalProperties": false
+      },
+      "navigate": {
+        "required": [
+          "to"
+        ],
+        "properties": {
+          "do": true,
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LocalPath"
+              },
+              {
+                "$ref": "#/$defs/StateRef"
+              },
+              {
+                "$ref": "#/$defs/EnvRef"
+              }
+            ]
+          },
+          "replace": {
+            "$ref": "#/$defs/BoolOrRef"
+          },
+          "once": true,
+          "presentation": {
+            "enum": [
+              "push",
+              "modal",
+              "sheet"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "openUrl": {
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "do": true,
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/StateRef"
+              },
+              {
+                "$ref": "#/$defs/EnvRef"
+              }
+            ]
+          },
+          "once": true
+        },
+        "additionalProperties": false
+      },
+      "setState": {
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "do": true,
+          "values": {
+            "$ref": "#/$defs/StateValues"
+          },
+          "once": true
+        },
+        "additionalProperties": false
+      },
+      "toggleState": {
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "do": true,
+          "key": {
+            "$ref": "#/$defs/Identifier"
+          },
+          "once": true
+        },
+        "additionalProperties": false
+      },
+      "apply": {
+        "required": [
+          "ops"
+        ],
+        "properties": {
+          "do": true,
+          "ops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Op"
+            }
+          },
+          "once": true
+        },
+        "additionalProperties": false
+      },
+      "sequence": {
+        "required": [
+          "actions"
+        ],
+        "properties": {
+          "do": true,
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Action"
+            },
+            "minItems": 1
+          },
+          "once": true
+        },
+        "additionalProperties": false
+      },
+      "server": {
+        "required": [
+          "event"
+        ],
+        "properties": {
+          "do": true,
+          "event": {
+            "$ref": "#/$defs/Identifier"
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/Value"
+            }
+          },
+          "send": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "none"
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Identifier"
+                },
+                "uniqueItems": true
+              }
+            ],
+            "description": "Default: \"none\"."
+          },
+          "pending": {
+            "$ref": "#/$defs/Identifier"
+          },
+          "concurrency": {
+            "enum": [
+              "queue",
+              "latest",
+              "drop",
+              "parallel"
+            ]
+          },
+          "concurrencyKey": {
+            "$ref": "#/$defs/Identifier",
+            "description": "Narrows the concurrency scope to (event, concurrencyKey). Default: the event name."
+          },
+          "debounce": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "sectionId": {
+            "$ref": "#/$defs/Identifier",
+            "description": "Id of the section reference that rendered this action. Set by server SDKs; echoed by clients."
+          },
+          "sealed": {
+            "$ref": "#/$defs/Sealed"
+          },
+          "optimistic": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/OptimisticOp"
+            },
+            "description": "Ops applied at dispatch as a preview and removed when the request settles (protocol §7.3.2)."
+          },
+          "onError": {
+            "$ref": "#/$defs/Action"
+          },
+          "once": true
+        },
+        "additionalProperties": false
+      },
+      "refresh": {
+        "properties": {
+          "do": true,
+          "keep": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Identifier"
+            },
+            "uniqueItems": true
+          },
+          "within": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 300000,
+            "description": "Perform at a random time within this many ms (or immediately when the view becomes visible)."
+          },
+          "once": true
+        },
+        "additionalProperties": false
+      }
+    },
+    "Position": {
+      "anyOf": [
+        {
+          "enum": [
+            "start",
+            "end"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "before"
+          ],
+          "properties": {
+            "before": {
+              "$ref": "#/$defs/Identifier"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "after"
+          ],
+          "properties": {
+            "after": {
+              "$ref": "#/$defs/Identifier"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "NullableValues": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Value"
+      }
+    },
+    "OptimisticOp": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Op"
+        },
+        {
+          "properties": {
+            "op": {
+              "enum": [
+                "replace",
+                "update",
+                "insert",
+                "remove",
+                "move",
+                "root",
+                "setState"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "Op": {
+      "type": "object",
+      "required": [
+        "op"
+      ],
+      "oneOf": [
+        {
+          "properties": {
+            "op": {
+              "const": "replace"
+            },
+            "id": {
+              "$ref": "#/$defs/Identifier"
+            },
+            "node": {
+              "$ref": "#/$defs/Node"
+            },
+            "animate": {
+              "$ref": "#/$defs/Animate"
+            },
+            "ifExists": {
+              "type": "boolean",
+              "description": "Skip this op if its id is missing instead of rejecting the batch. Default: false."
+            }
+          },
+          "required": [
+            "id",
+            "node"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "update"
+            },
+            "id": {
+              "$ref": "#/$defs/Identifier"
+            },
+            "props": {
+              "$ref": "#/$defs/NullableValues"
+            },
+            "on": {
+              "type": "object",
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Action"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "visible": {
+              "$ref": "#/$defs/BoolOrRef"
+            },
+            "ifExists": {
+              "type": "boolean",
+              "description": "Skip this op if its id is missing instead of rejecting the batch. Default: false."
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "insert"
+            },
+            "parent": {
+              "$ref": "#/$defs/Identifier"
+            },
+            "slot": {
+              "$ref": "#/$defs/Identifier"
+            },
+            "at": {
+              "$ref": "#/$defs/Position"
+            },
+            "nodes": {
+              "$ref": "#/$defs/NodeList",
+              "minItems": 1
+            },
+            "animate": {
+              "$ref": "#/$defs/Animate"
+            }
+          },
+          "required": [
+            "parent",
+            "nodes"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "remove"
+            },
+            "id": {
+              "$ref": "#/$defs/Identifier"
+            },
+            "animate": {
+              "$ref": "#/$defs/Animate"
+            },
+            "ifExists": {
+              "type": "boolean",
+              "description": "Skip this op if its id is missing instead of rejecting the batch. Default: false."
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "move"
+            },
+            "id": {
+              "$ref": "#/$defs/Identifier"
+            },
+            "parent": {
+              "$ref": "#/$defs/Identifier"
+            },
+            "slot": {
+              "$ref": "#/$defs/Identifier"
+            },
+            "at": {
+              "$ref": "#/$defs/Position"
+            },
+            "animate": {
+              "$ref": "#/$defs/Animate"
+            },
+            "ifExists": {
+              "type": "boolean",
+              "description": "Skip this op if its id is missing instead of rejecting the batch. Default: false."
+            }
+          },
+          "required": [
+            "id",
+            "parent"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "setState"
+            },
+            "values": {
+              "$ref": "#/$defs/NullableValues"
+            }
+          },
+          "required": [
+            "values"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "meta"
+            },
+            "values": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "values"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "theme"
+            },
+            "theme": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ThemeId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The theme id, or null for the client's default theme (protocol §6.12)."
+            }
+          },
+          "required": [
+            "theme"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "root"
+            },
+            "node": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Node"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The new tree, or null to empty the view (protocol §6.13)."
+            },
+            "animate": {
+              "$ref": "#/$defs/Animate"
+            }
+          },
+          "required": [
+            "node"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "run"
+            },
+            "action": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/Action"
+                },
+                {
+                  "not": {
+                    "required": [
+                      "do"
+                    ],
+                    "properties": {
+                      "do": {
+                        "const": "server"
+                      }
+                    }
+                  },
+                  "description": "run MUST NOT dispatch a server action (protocol §6.9)."
+                }
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "op": {
+              "enum": [
+                "subscribe",
+                "unsubscribe"
+              ]
+            },
+            "channel": {
+              "$ref": "#/$defs/Identifier"
+            }
+          },
+          "required": [
+            "channel"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Batch": {
+      "type": "object",
+      "required": [
+        "ops"
+      ],
+      "properties": {
+        "ops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Op"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "EventRequest": {
+      "type": "object",
+      "required": [
+        "event"
+      ],
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "args": {
+          "type": "object"
+        },
+        "state": {
+          "type": "object"
+        },
+        "sectionId": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "sealed": {
+          "type": "string",
+          "description": "Copied from the action's `sealed`, in place of `args`. Any string is a valid body: a sealed handler answers a malformed one 400 invalid_seal, and a handler not registered sealed answers any `sealed` 400 invalid_seal (protocol §7.3.1)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "object",
+          "required": [
+            "code"
+          ],
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          }
+        },
+        "ops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Op"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ChannelMessage": {
+      "type": "object",
+      "required": [
+        "channel"
+      ],
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Op"
+          }
+        },
+        "age": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 119999,
+          "description": "In a channel's baseline message: at most this many ms since its last publish (streaming §2.2.1). Absent: 2 minutes or more."
+        },
+        "error": {
+          "type": "object",
+          "required": [
+            "code"
+          ],
+          "properties": {
+            "code": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Animate": {
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "minLength": 1
+        }
+      ]
+    },
+    "StreamHello": {
+      "type": "object",
+      "properties": {
+        "recoveryWindow": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000,
+          "description": "Default 3000, omitted when it is the default. The hello is `{}` then."
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlainValue": {
+      "description": "A Value without state references: initial state is plain JSON (protocol §2). $literal is allowed.",
+      "anyOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlainValue"
+          }
+        },
+        {
+          "$ref": "#/$defs/Literal"
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/PlainValue"
+          }
+        }
+      ]
+    },
+    "InitialState": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/PlainValue"
+      }
+    },
+    "SectionRef": {
+      "description": "Server-side placeholder in source documents and source ops (spec/sections.md). Never valid on the wire.",
+      "type": "object",
+      "required": [
+        "section"
+      ],
+      "properties": {
+        "section": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*)*$"
+        },
+        "params": {
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "fallback": {
+          "$ref": "#/$defs/Node"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThemeId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._@-]{1,128}$",
+      "description": "A theme id (protocol §15.1)."
+    },
+    "Src": {
+      "type": "object",
+      "required": [
+        "section",
+        "path"
+      ],
+      "description": "Development only: where a section expansion came from (protocol §3.3, sections §3.1). Never in production output; clients ignore it.",
+      "properties": {
+        "section": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*)*$"
+        },
+        "ref": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "path": {
+          "type": "string",
+          "description": "Dotted path of the reference: from the source document (starting with `root`), or, for a nested reference, from the root of the enclosing section's output (possibly empty)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThemeTokens": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "propertyNames": {
+          "minLength": 1
+        }
+      }
+    },
+    "Theme": {
+      "type": "object",
+      "description": "A theme resource, served by GET /_viewdat/themes/{id} (protocol §15.2, http §10). Values are app-defined JSON.",
+      "properties": {
+        "tokens": {
+          "$ref": "#/$defs/ThemeTokens"
+        },
+        "dark": {
+          "$ref": "#/$defs/ThemeTokens"
+        },
+        "fonts": {
+          "type": "object",
+          "propertyNames": {
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "family",
+              "files"
+            ],
+            "properties": {
+              "family": {
+                "type": "string",
+                "minLength": 1
+              },
+              "files": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "pattern": "^[1-9]00(italic)?$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^https://[^\\s/][^\\s]*$"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

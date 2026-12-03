@@ -1,0 +1,36 @@
+{
+  "name": "@viewdat/conformance",
+  "version": "1.0.0",
+  "description": "Viewdat conformance fixtures (spec/conformance, spec/schema) and a runner for the client-core kinds.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jayson-clark/viewdat.git",
+    "directory": "packages/conformance"
+  },
+  "homepage": "https://jayson-clark.github.io/viewdat/",
+  "bugs": {
+    "url": "https://github.com/jayson-clark/viewdat/issues"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@viewdat/protocol": "workspace:*",
+    "@viewdat/client": "workspace:*",
+    "ajv": "^8.20.0"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  }
+}

@@ -1,0 +1,252 @@
+[
+  {
+    "kind": "http",
+    "description": "View routes match most-specific-first, segment by segment, whatever the registration order (HTTP §1)",
+    "catalog": "fx",
+    "views": {
+      "/items/:id": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/items/:id",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "param"
+              }
+            }
+          }
+        }
+      },
+      "/items/new": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/items/new",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "literal"
+              }
+            }
+          }
+        }
+      },
+      "/a/:x/new": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/a/:x/new",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "late literal"
+              }
+            }
+          }
+        }
+      },
+      "/a/y/:z": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/a/y/:z",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "early literal"
+              }
+            }
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "description": "a literal segment beats a parameter one, though registered later",
+        "method": "GET",
+        "path": "/items/new",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/items/new",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "literal"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "other values still reach the parameter",
+        "method": "GET",
+        "path": "/items/7",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/items/:id",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "param"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "the first differing segment decides",
+        "method": "GET",
+        "path": "/a/y/new",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/a/y/:z",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "early literal"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "the parameter route still matches the rest",
+        "method": "GET",
+        "path": "/a/q/new",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/a/:x/new",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "late literal"
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "A request path's segments are percent-decoded exactly once (HTTP §1)",
+    "catalog": "fx",
+    "views": {
+      "/admin": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/admin",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "admin"
+              }
+            }
+          }
+        }
+      },
+      "/café": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/café",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "café"
+              }
+            }
+          }
+        }
+      },
+      "/a/b": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/a/b",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "two segments"
+              }
+            }
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "description": "escapes match a pattern written decoded",
+        "method": "GET",
+        "path": "/caf%C3%A9",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/café",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "café"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "ASCII escapes too",
+        "method": "GET",
+        "path": "/%61dmin",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/admin",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "admin"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "an escaped escape isn't decoded again",
+        "method": "GET",
+        "path": "/%2561dmin",
+        "expect": {
+          "status": 404,
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      },
+      {
+        "description": "an escaped slash separates nothing",
+        "method": "GET",
+        "path": "/a%2Fb",
+        "expect": {
+          "status": 404,
+          "body": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      }
+    ]
+  }
+]

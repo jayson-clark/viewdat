@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "Viewdat Example",
+    "slug": "viewdat-example",
+    "scheme": "viewdat-example",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": { "bundleIdentifier": "dev.viewdat.example", "supportsTablet": true },
+    "android": { "package": "dev.viewdat.example" },
+    "plugins": ["expo-router"],
+    "experiments": { "typedRoutes": false }
+  }
+}

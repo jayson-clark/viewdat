@@ -1,0 +1,40 @@
+import type { OpList } from "./types.js";
+
+/**
+ * An error with a protocol error code, rendered as
+ * `{ error: { code, message }, ops? }` (http.md §6). Throw it from a handler,
+ * the `auth` hook, or a section to choose the status and recovery ops:
+ *
+ *   throw new ViewdatError("cart.not_found", { status: 404, ops: [refresh()] });
+ */
+export class ViewdatError extends Error {
+  readonly code: string;
+  readonly status: number;
+  readonly ops?: OpList;
+  /** Extra response headers, e.g. `Retry-After`. */
+  readonly headers?: Record<string, string>;
+
+  constructor(code: string, opts: { status?: number; message?: string; ops?: OpList; headers?: Record<string, string>; cause?: unknown } = {}) {
+    super(opts.message ?? code, opts.cause === undefined ? undefined : { cause: opts.cause });
+    this.name = "ViewdatError";
+    this.code = code;
+    this.status = opts.status ?? 500;
+    if (opts.ops) this.ops = opts.ops;
+    if (opts.headers) this.headers = opts.headers;
+  }
+}
+
+export interface Logger {
+  /** Informational lines (the resolved mode at startup). Optional: loggers without it skip them. */
+  info?(message: string): void;
+  warn(message: string): void;
+  error(message: string, error?: unknown): void;
+}
+
+export const consoleLogger: Logger = {
+  // stderr, like warn/error: a library's own log lines must never mix into a program's stdout
+  // (e.g. `viewdat sections export > sections.json`).
+  info: (m) => console.error(`[viewdat] ${m}`),
+  warn: (m) => console.warn(`[viewdat] ${m}`),
+  error: (m, e) => (e === undefined ? console.error(`[viewdat] ${m}`) : console.error(`[viewdat] ${m}`, e)),
+};

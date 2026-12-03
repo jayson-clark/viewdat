@@ -1,0 +1,95 @@
+{
+  "kind": "dispatch",
+  "description": "each sequence step is resolved when its turn comes, so the server step sends the toggled value; onError is resolved when it runs and restores the copy",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "LikeButton",
+      "id": "like-42",
+      "props": {
+        "liked": {
+          "$state": "liked-42"
+        }
+      }
+    },
+    "state": {
+      "liked-42": true
+    }
+  },
+  "steps": [
+    {
+      "dispatch": {
+        "do": "sequence",
+        "actions": [
+          {
+            "do": "setState",
+            "values": {
+              "liked-42.prev": {
+                "$state": "liked-42"
+              }
+            }
+          },
+          {
+            "do": "toggleState",
+            "key": "liked-42"
+          },
+          {
+            "do": "server",
+            "event": "post.setLike",
+            "args": {
+              "id": 42
+            },
+            "send": [
+              "liked-42"
+            ],
+            "concurrency": "latest",
+            "onError": {
+              "do": "setState",
+              "values": {
+                "liked-42": {
+                  "$state": "liked-42.prev"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "check": {
+        "requests": [
+          {
+            "event": "post.setLike",
+            "args": {
+              "id": 42
+            },
+            "state": {
+              "liked-42": false
+            }
+          }
+        ],
+        "state": {
+          "liked-42": false,
+          "liked-42.prev": true
+        }
+      }
+    },
+    {
+      "respond": 0,
+      "status": 500,
+      "body": {
+        "error": {
+          "code": "unavailable"
+        }
+      }
+    }
+  ],
+  "expect": {
+    "state": {
+      "liked-42": true,
+      "liked-42.prev": true
+    },
+    "log": []
+  }
+}

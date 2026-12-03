@@ -1,0 +1,44 @@
+{
+  "kind": "apply",
+  "description": "a before/after sibling that exists but is in another slot is invalid_position",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "List",
+      "id": "l",
+      "children": [
+        {
+          "type": "Row",
+          "id": "a"
+        }
+      ],
+      "slots": {
+        "header": [
+          {
+            "type": "Text",
+            "id": "h"
+          }
+        ]
+      }
+    }
+  },
+  "ops": [
+    {
+      "op": "insert",
+      "parent": "l",
+      "at": {
+        "after": "h"
+      },
+      "nodes": [
+        {
+          "type": "Row",
+          "id": "b"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "error": "invalid_position"
+  }
+}

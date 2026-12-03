@@ -1,0 +1,35 @@
+{
+  "kind": "apply",
+  "description": "a replacement whose id differs from the target's is invalid_op, even when the new id is free",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "a"
+        },
+        {
+          "type": "Text",
+          "id": "b"
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "replace",
+      "id": "a",
+      "node": {
+        "type": "Text",
+        "id": "c"
+      }
+    }
+  ],
+  "expect": {
+    "error": "invalid_op"
+  }
+}
