@@ -186,6 +186,22 @@ describe("layout", () => {
     expect(styleOf(screen.getByText("a")).width).toBe("49.037%");
   });
 
+  it("a gradient paints the Stack under both of React Native's names, and is a layer over a background image", () => {
+    const { container } = render(view({ type: "Stack", id: "a", props: { gradient: "subtle", background: "raised" }, children: [] }));
+    const g = "linear-gradient(180deg, #ffffff, #f4f4f5)";
+    expect(styleOf(container.querySelector("[data-style*='backgroundImage']")!)).toMatchObject({
+      backgroundColor: "#f4f4f5",
+      backgroundImage: g,
+      experimental_backgroundImage: g,
+    });
+    cleanup();
+    const photo = json({ src: "https://cdn.test/a.jpg", width: 4, height: 3, alt: "" });
+    const { container: c } = render(view({ type: "Stack", id: "b", props: { backgroundImage: photo, gradient: "subtle" }, children: [] }));
+    const painted = Array.from(c.querySelectorAll("[data-style*='backgroundImage']"));
+    expect(painted).toHaveLength(1);
+    expect(styleOf(painted[0]!)).toMatchObject({ position: "absolute", experimental_backgroundImage: g });
+  });
+
   it("a container without fractions isn't measured", () => {
     const { container } = render(
       view({ type: "Stack", id: "r", props: { gap: "md" }, children: [{ type: "Text", id: "b", props: { text: "b", width: "fill" } }] }),

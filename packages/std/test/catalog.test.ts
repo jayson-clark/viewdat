@@ -4,7 +4,7 @@ import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewd
 import { media, richText, std, type Media } from "@viewdat/std";
 import { focalCrop, pickSource, placeholderColor, stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { stdJson } from "../src/catalog.generated.ts";
-import { BASE, at, borderStyle, gapStyle, keepRatio, levelAt, levelsOf, paddingStyle, sizeStyle, stackStyle } from "../src/layout.js";
+import { BASE, at, borderStyle, gapStyle, gradientOf, keepRatio, levelAt, levelsOf, paddingStyle, sizeStyle, stackStyle } from "../src/layout.js";
 
 const CORE = ["Stack", "Scroll", "Spacer", "Divider", "Text", "RichText", "Image", "Icon", "Button", "TextField", "Checkbox", "Switch"];
 
@@ -15,7 +15,7 @@ describe("catalog", () => {
     expect(Object.keys(std.components).sort()).toEqual([...CORE].sort());
     const json = exportCatalog(std) as any;
     expect(json.components.TextField.props.properties.value).toBeDefined();
-    expect(Object.keys(std.tokens)).toEqual(["space", "radius", "tone", "surface", "shadow", "textStyle", "breakpoint"]);
+    expect(Object.keys(std.tokens)).toEqual(["space", "radius", "tone", "surface", "shadow", "gradient", "textStyle", "breakpoint"]);
     expect(Object.keys((std.components.Button.props as z.ZodObject).shape)).toContain("a11yLabel");
   });
 
@@ -235,6 +235,27 @@ describe("breakpoint resolution", () => {
     expect(borderStyle(p, stdTheme, BASE)).toEqual({});
     expect(borderStyle(p, stdTheme, levelAt(order, 2))).toEqual(side("borderInlineEnd", "#d4d4d8"));
     expect(borderStyle({}, stdTheme, BASE)).toEqual({});
+  });
+
+  it("a gradient is the theme's linear-gradient, in the color scheme, and only ever a gradient", () => {
+    expect(gradientOf(stdTheme, "primary")).toBe("linear-gradient(180deg, #dbeafe, #ffffff)");
+    expect(gradientOf(darkThemeOf(stdTheme), "primary")).toBe("linear-gradient(180deg, #1e3a8a, #09090b)");
+    // No dark value of its own: the light one.
+    expect(gradientOf(darkThemeOf(stdTheme), "scrim")).toBe(stdTheme.gradient.scrim);
+    expect(gradientOf(stdTheme, "none")).toBeUndefined();
+    expect(gradientOf(stdTheme, undefined)).toBeUndefined();
+    const theme = (value: unknown) => ({ ...stdTheme, gradient: { ...stdTheme.gradient, primary: value } });
+    expect(gradientOf(theme("linear-gradient(90deg, red, url(https://t.example/x.png))"), "primary")).toBeUndefined();
+    expect(gradientOf(theme("url(https://t.example/x.png)"), "primary")).toBeUndefined();
+    expect(gradientOf(theme({ angle: 90 }), "primary")).toBeUndefined();
+    // A theme from before the group existed gets the default values.
+    const { gradient: _, ...older } = stdTheme;
+    expect(gradientOf(older, "subtle")).toBe(stdTheme.gradient.subtle);
+    // Per breakpoint, over the background color; over a background image it is a layer of its own instead.
+    const p = { background: "raised", gradient: { base: "none", md: "subtle" } };
+    expect(stackStyle(p, stdTheme, BASE)).not.toHaveProperty("backgroundImage");
+    expect(stackStyle(p, stdTheme, levelAt(order, 2))).toMatchObject({ backgroundColor: "#f4f4f5", backgroundImage: stdTheme.gradient.subtle });
+    expect(stackStyle({ ...p, backgroundImage: {} }, stdTheme, levelAt(order, 2))).not.toHaveProperty("backgroundImage");
   });
 
   it("a card's border, shadow, and clipping come from the theme's tokens", () => {

@@ -21,7 +21,7 @@ const field = { disabled: z.boolean().optional(), error: z.string().optional() }
 
 /**
  * The standard catalog. Include it in an app catalog (`include: [{ catalog: std, adopted: { 1: 1 } }]`) to
- * use `Stack`, `Text`, `Button`, .... The app's `space`, `radius`, `tone`, `surface`, `textStyle`, and
+ * use `Stack`, `Text`, `Button`, .... The app's `space`, `radius`, `tone`, `surface`, `shadow`, `gradient`, `textStyle`, and
  * `breakpoint` token groups must then list every value std defines (and the app's theme their values).
  */
 export const std = defineCatalog({
@@ -33,13 +33,14 @@ export const std = defineCatalog({
     tone: ["neutral", "muted", "primary", "success", "warning", "danger"],
     surface: ["base", "raised", "sunken", "border"],
     shadow: ["none", "sm", "md", "lg"],
+    gradient: ["none", "primary", "subtle", "scrim"],
     textStyle: ["display", "title", "heading", "subheading", "body", "label", "caption", "code"],
     breakpoint: ["sm", "md", "lg"],
   },
   components: {
     Stack: component({
       description:
-        "A flex container. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. With a `press` action the whole container is a link or button.",
+        "A flex container. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. A `gradient` (a theme value) paints over the background color, and over the image and its overlay. With a `press` action the whole container is a link or button.",
       props: z.object({
         direction,
         reverse: breakpointMap(z.boolean()).optional(),
@@ -51,6 +52,7 @@ export const std = defineCatalog({
         justify: breakpointMap(z.enum(["start", "center", "end", "between", "around"])).optional(),
         wrap: breakpointMap(z.boolean()).optional(),
         background: token("surface").optional(),
+        gradient: breakpointMap(token("gradient")).optional(),
         backgroundImage: media().optional(),
         overlay: z.number().min(0).max(1).optional(),
         border: hairline,

@@ -93,6 +93,21 @@ describe("layout", () => {
     expect(css).toContain("@media(min-width:1024px){." + a!.className + "{gap:32px}}");
   });
 
+  it("a gradient paints the Stack, and over a background image it is a layer above the image and its overlay", () => {
+    const { container } = render(view({ type: "Stack", id: "a", props: { gradient: "primary" }, children: [] }));
+    // jsdom writes the colors as rgb().
+    expect(top(container).style.backgroundImage).toBe("linear-gradient(180deg, rgb(219, 234, 254), rgb(255, 255, 255))");
+    cleanup();
+    const photo = { src: "https://cdn.test/a.jpg", width: 4, height: 3, alt: "" };
+    const { container: c } = render(view({ type: "Stack", id: "b", props: { backgroundImage: json(photo), overlay: 0.3, gradient: "scrim" }, children: [] }));
+    const stack = top(c);
+    expect(stack.style.backgroundImage).toBe("");
+    const layers = Array.from(stack.children) as HTMLElement[];
+    expect(layers.map((l) => l.tagName)).toEqual(["IMG", "DIV", "DIV"]);
+    expect(layers[2]!.style.backgroundImage).toMatch(/^linear-gradient\(180deg, rgba\(0, 0, 0, 0\) 40%/);
+    expect(layers[2]!.getAttribute("aria-hidden")).toBe("true");
+  });
+
   it("a border on one side follows the text direction, and dropping `border` at a breakpoint keeps it", () => {
     const { container } = render(view({ type: "Stack", id: "a", props: { border: { base: "border", md: "raised" }, borderEnd: "sunken" }, children: [] }));
     const name = top(container).className;
@@ -739,6 +754,22 @@ describe("server rendering", () => {
         },
       ],
     });
+
+  it("paints gradients in the markup, per breakpoint and over a background image", () => {
+    const photo = { src: "a.jpg", width: 4, height: 3, alt: "" };
+    const html = renderDocumentToString(
+      doc({
+        type: "Stack",
+        id: "root",
+        props: { gradient: { base: "none", md: "primary" } },
+        children: [{ type: "Stack", id: "hero", props: { backgroundImage: photo, gradient: "scrim" }, children: [] }],
+      }),
+      { registry, theme: stdTheme, breakpoints: stdBreakpoints, as: "region" },
+    );
+    expect(html).toContain(`@media(min-width:768px){.viewdat-std-`);
+    expect(html).toContain(`{background-image:${stdTheme.gradient.primary}}}`);
+    expect(html).toContain(`background-image:${stdTheme.gradient.scrim}`);
+  });
 
   it("emits the media-query stylesheet once, in the markup, and hydrates without a mismatch", async () => {
     const html = renderDocumentToString(page(), { registry, theme: stdTheme, breakpoints: stdBreakpoints, as: "region" });

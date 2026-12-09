@@ -30,7 +30,7 @@ const tone = (color: string, onColor: string, subtle: string): ToneValue => ({ c
 export const stdBreakpoints = { sm: 0, md: 768, lg: 1024 } as const;
 
 /**
- * The default theme for the std catalog: light values, with dark values for tones, surfaces, and shadows that apply in the
+ * The default theme for the std catalog: light values, with dark values for tones, surfaces, shadows, and gradients that apply in the
  * dark color scheme (no server needed). A server theme may override all of it but the breakpoints.
  */
 export const stdTheme = defineTheme(
@@ -54,6 +54,13 @@ export const stdTheme = defineTheme(
       md: "0 4px 12px rgba(0, 0, 0, 0.12)",
       lg: "0 12px 32px rgba(0, 0, 0, 0.16)",
     },
+    // CSS `linear-gradient(...)` values, which React Native takes too. `scrim` darkens the bottom of a photo for a caption.
+    gradient: {
+      none: "none",
+      primary: "linear-gradient(180deg, #dbeafe, #ffffff)",
+      subtle: "linear-gradient(180deg, #ffffff, #f4f4f5)",
+      scrim: "linear-gradient(180deg, rgba(0, 0, 0, 0) 40%, rgba(0, 0, 0, 0.6))",
+    },
     textStyle: {
       display: { size: 40, lineHeight: 48, weight: "700" },
       title: { size: 32, lineHeight: 40, weight: "700" },
@@ -76,12 +83,16 @@ export const stdTheme = defineTheme(
         danger: tone("#f87171", "#450a0a", "#7f1d1d"),
       },
       surface: { base: "#09090b", raised: "#18181b", sunken: "#000000", border: "#3f3f46" },
+      gradient: {
+        primary: "linear-gradient(180deg, #1e3a8a, #09090b)",
+        subtle: "linear-gradient(180deg, #09090b, #18181b)",
+      },
       shadow: {
         sm: "0 1px 3px rgba(0, 0, 0, 0.5)",
         md: "0 4px 12px rgba(0, 0, 0, 0.5)",
         lg: "0 12px 32px rgba(0, 0, 0, 0.6)",
       },
     },
-    serverOverridable: ["space", "radius", "tone", "surface", "shadow", "textStyle"],
+    serverOverridable: ["space", "radius", "tone", "surface", "shadow", "gradient", "textStyle"],
   },
 );

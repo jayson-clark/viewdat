@@ -12,6 +12,12 @@
       "flat": 1,
       "raised": 1
     },
+    "gradient": {
+      "none": 1,
+      "primary": 1,
+      "subtle": 1,
+      "scrim": 1
+    },
     "radius": {
       "none": 1,
       "sm": 1,
@@ -75,6 +81,14 @@
       "enum": [
         "flat",
         "raised"
+      ]
+    },
+    "tokens.gradient": {
+      "enum": [
+        "none",
+        "primary",
+        "subtle",
+        "scrim"
       ]
     },
     "tokens.radius": {
@@ -3397,7 +3411,7 @@
     },
     "Stack": {
       "since": 1,
-      "description": "A flex container. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. With a `press` action the whole container is a link or button.",
+      "description": "A flex container. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. A `gradient` (a theme value) paints over the background color, and over the image and its overlay. With a `press` action the whole container is a link or button.",
       "props": {
         "type": "object",
         "properties": {
@@ -3934,6 +3948,38 @@
           },
           "background": {
             "$ref": "#/$defs/tokens.surface"
+          },
+          "gradient": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.gradient"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.gradient"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.gradient"
+                }
+              }
+            ]
           },
           "backgroundImage": {
             "type": "object",

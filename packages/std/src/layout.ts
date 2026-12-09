@@ -82,6 +82,12 @@ export const spacing = (theme: ThemeValues, name: string | undefined): number | 
 export const toneOf = (theme: ThemeValues, name: string | undefined): ToneValue => themeValue(theme, "tone", name ?? "neutral");
 export const textStyleOf = (theme: ThemeValues, name: string | undefined): TextStyleValue => themeValue(theme, "textStyle", name ?? "body");
 export const surfaceOf = (theme: ThemeValues, name: string): string => themeValue(theme, "surface", name);
+/** A `gradient` token's CSS `linear-gradient(...)`; undefined for `none`, or a theme value that isn't one (never a `url`). */
+export function gradientOf(theme: ThemeValues, name: string | undefined): string | undefined {
+  if (name === undefined) return undefined;
+  const value = themeValue<unknown>(theme, "gradient", name);
+  return typeof value === "string" && value.startsWith("linear-gradient(") && !/url\(/i.test(value) ? value : undefined;
+}
 export const radiusOf = (theme: ThemeValues, name: string | undefined): number | undefined =>
   name === undefined ? undefined : Number(themeValue(theme, "radius", name));
 
@@ -172,6 +178,8 @@ export function stackStyle(p: Props, theme: ThemeValues, level: Level, around = 
   else if (p.justify) style.justifyContent = justify;
   if (at(p.wrap, level)) style.flexWrap = "wrap";
   if (p.background) style.backgroundColor = surfaceOf(theme, p.background);
+  // Over a background image, the gradient is a layer of its own (the image's `Backdrop`).
+  if (!p.backgroundImage) put(style, "backgroundImage", gradientOf(theme, at(p.gradient, level)));
   Object.assign(style, borderStyle(p, theme, level));
   if (p.shadow) style.boxShadow = themeValue<string>(around, "shadow", p.shadow);
   put(style, "borderRadius", radiusOf(theme, p.radius));

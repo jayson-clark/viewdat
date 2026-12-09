@@ -35,6 +35,7 @@ import {
   hasFraction,
   type BoxSize,
   at,
+  gradientOf,
   keepRatio,
   levelAt,
   levelsOf,
@@ -82,15 +83,21 @@ const NATIVE_BORDER: Record<string, string | null> = {
   borderInlineStartStyle: null,
   borderInlineEndStyle: null,
 };
-function nativeBorders(style: Style): Style {
-  if (!("borderTopWidth" in style || "borderBottomWidth" in style || "borderInlineStartWidth" in style || "borderInlineEndWidth" in style)) return style;
+/** A shared layout style in React Native's terms: its names for the border sides, and a gradient for older versions too. */
+function nativeStyle(style: Style): Style {
+  const borders = "borderTopWidth" in style || "borderBottomWidth" in style || "borderInlineStartWidth" in style || "borderInlineEndWidth" in style;
+  if (!borders && !("backgroundImage" in style)) return style;
   const out: Style = {};
   for (const [k, v] of Object.entries(style)) {
     const key = k in NATIVE_BORDER ? NATIVE_BORDER[k] : k;
     if (key) out[key] = v;
   }
-  return out;
+  return withGradient(out, style.backgroundImage as string | undefined);
 }
+
+/** A CSS gradient as a background: `backgroundImage`, which earlier React Native versions call `experimental_backgroundImage`. */
+const withGradient = <T extends object>(style: T, gradient: string | undefined): T =>
+  gradient ? { ...style, backgroundImage: gradient, experimental_backgroundImage: gradient } : style;
 
 // ── Fractions ──
 // Native styles have no `calc`, so a fraction of a container with a gap needs the container's size. It is measured
@@ -184,7 +191,7 @@ function Stack({
   const parent = useParent(props);
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
-  const style = nativeBorders(useStyle(props, parent, (l) => ({ ...stackStyle(props, theme, l, around), ...sizeStyle(props, parent, theme, l) })));
+  const style = nativeStyle(useStyle(props, parent, (l) => ({ ...stackStyle(props, theme, l, around), ...sizeStyle(props, parent, theme, l) })));
   const { self, onLayout } = useFlexParent(props, ref, style);
   const content = (
     <ThemeContext value={merged}>
@@ -377,10 +384,11 @@ function RichText({ props }: { props: Props }) {
   );
 }
 
-/** The image behind a Stack's content, under its overlay. */
+/** The image behind a Stack's content, under its overlay and then its gradient. */
 function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
   const m = props.backgroundImage as Media;
   const [box, setBox] = useState<BoxSize | null>(null);
+  const gradient: string = useStyle(props, null, (l) => ({ g: gradientOf(theme, at(props.gradient, l)) ?? "" })).g;
   const crop = box && box.width > 0 && box.height > 0 ? focalCrop(box, m) : null;
   return (
     <View
@@ -399,6 +407,7 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
         />
       )}
       {props.overlay > 0 && <View style={{ ...FILL, backgroundColor: surfaceOf(theme, props.background ?? "base"), opacity: props.overlay }} />}
+      {gradient && <View style={withGradient({ ...FILL }, gradient) as ViewStyle} />}
     </View>
   );
 }
