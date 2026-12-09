@@ -3,8 +3,10 @@ import { breakpointMap } from "@viewdat/catalog";
 
 // ── Sizing ─────────────────────────────────────────────────────────────────
 
+const fixedSize = z.object({ fixed: z.number().min(0) });
+const fractionSize = z.object({ fraction: z.number().min(0).max(1) });
 /** How a node sizes itself along an axis inside its parent `Stack`: content (`hug`), the free space (`fill`), pixels, or a share of the parent. */
-const size = z.union([z.literal("hug"), z.literal("fill"), z.object({ fixed: z.number().min(0) }), z.object({ fraction: z.number().min(0).max(1) })]);
+const size = z.union([z.literal("hug"), z.literal("fill"), fixedSize, fractionSize]);
 export type Size = z.infer<typeof size>;
 
 const limit = breakpointMap(z.number().min(0)).optional();
@@ -18,6 +20,9 @@ export const sizeProps = {
   minHeight: limit,
   maxHeight: limit,
 };
+
+/** The width of something with no content width of its own (an `Image`): the free space, pixels, or a share of the parent. */
+export const mediaWidth = breakpointMap(z.union([z.literal("fill"), fixedSize, fractionSize])).optional();
 
 // ── Rich text ──────────────────────────────────────────────────────────────
 

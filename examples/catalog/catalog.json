@@ -743,7 +743,7 @@
     },
     "Image": {
       "since": 1,
-      "description": "A media value at its aspect ratio (or `aspect`, width over height, cropping around the value's focal point). `width` defaults to fill; the height follows the ratio.",
+      "description": "A media value at its aspect ratio (or `aspect`, width over height, cropping around the value's focal point). `width` (fill, fixed, or a fraction) defaults to fill; the height follows the ratio, even in a row.",
       "props": {
         "type": "object",
         "properties": {
@@ -859,10 +859,6 @@
                 "anyOf": [
                   {
                     "type": "string",
-                    "const": "hug"
-                  },
-                  {
-                    "type": "string",
                     "const": "fill"
                   },
                   {
@@ -897,10 +893,6 @@
                 "properties": {
                   "base": {
                     "anyOf": [
-                      {
-                        "type": "string",
-                        "const": "hug"
-                      },
                       {
                         "type": "string",
                         "const": "fill"
@@ -948,10 +940,6 @@
                 },
                 "additionalProperties": {
                   "anyOf": [
-                    {
-                      "type": "string",
-                      "const": "hug"
-                    },
                     {
                       "type": "string",
                       "const": "fill"

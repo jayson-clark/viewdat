@@ -35,6 +35,7 @@ import {
   hasFraction,
   type BoxSize,
   at,
+  keepRatio,
   levelAt,
   levelsOf,
   type FlexParent,
@@ -387,7 +388,7 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   // The widest rendered width so far (a smaller one never swaps in a lower resolution).
   const [width, setWidth] = useState(0);
   const ratio: number = props.aspect ?? m.width / m.height;
-  const size = useStyle(props, parent, (l) => sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l));
+  const size = useStyle(props, parent, (l) => ({ ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l), ...keepRatio(parent, l) }));
   const contain = props.fit === "contain";
   const crop = width > 0 && !contain ? focalCrop({ width, height: width / ratio }, m) : null;
   const uri = pickSource(m, width * PixelRatio.get());

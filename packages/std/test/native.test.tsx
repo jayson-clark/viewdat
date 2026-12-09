@@ -408,6 +408,22 @@ describe("Image", () => {
     expect(container.querySelector("img")).toBeNull(); // not before it is laid out
   });
 
+  it("in a row, keeps its ratio instead of stretching to the line's height", () => {
+    render(
+      view({
+        type: "Stack",
+        id: "r",
+        props: { direction: "row", wrap: true, align: { base: "stretch" } },
+        children: [
+          { type: "Image", id: "i", props: { media: json(m), width: { fixed: 120 } } },
+          { type: "Text", id: "t", props: { text: "caption" } },
+        ],
+      }),
+    );
+    const box = document.querySelector("[data-style*='aspectRatio']")!;
+    expect(styleOf(box)).toMatchObject({ aspectRatio: 2, width: 120, flexShrink: 0, alignSelf: "flex-start" });
+  });
+
   it("sizes, crops around the focal point, and labels the image", () => {
     const { container } = render(view({ type: "Image", id: "i", props: { media: json(m), aspect: 1 } }));
     const box = container.querySelector(SEL)!;

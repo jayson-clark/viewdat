@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { breakpointMap, component, defineCatalog, token } from "@viewdat/catalog";
-import { media, richText, sizeProps } from "./schema.js";
+import { media, mediaWidth, richText, sizeProps } from "./schema.js";
 
 const space = breakpointMap(token("space")).optional();
 /** Padding all round, on an axis, or on one side (`start` and `end` follow the text direction); the most specific wins. */
@@ -89,14 +89,14 @@ export const std = defineCatalog({
     }),
     Image: component({
       description:
-        "A media value at its aspect ratio (or `aspect`, width over height, cropping around the value's focal point). `width` defaults to fill; the height follows the ratio.",
+        "A media value at its aspect ratio (or `aspect`, width over height, cropping around the value's focal point). `width` (fill, fixed, or a fraction) defaults to fill; the height follows the ratio, even in a row.",
       props: z.object({
         media: media(),
         fit: z.enum(["cover", "contain"]).optional(),
         aspect: z.number().positive().optional(),
         radius: token("radius").optional(),
         priority: z.boolean().optional(),
-        width: sizeProps.width,
+        width: mediaWidth,
         maxWidth: sizeProps.maxWidth,
       }),
       events: ["appear"],

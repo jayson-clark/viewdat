@@ -10,7 +10,12 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Changed
 
+- **std:** `Image` takes `width` as `"fill"`, `{ fixed }`, or `{ fraction }`. `"hug"`, which always gave an empty box, is no longer accepted.
 - **std:** horizontal padding is now rendered as `padding-inline-start` and `padding-inline-end` (`paddingInlineStart`/`paddingInlineEnd` on React Native) instead of left and right, so it follows the text direction.
+
+### Fixed
+
+- **std:** an `Image` in a row keeps its aspect ratio. On the web it was stretched to the height of taller content beside it. Native now opts out of the row's stretch the same way.
 
 ## [0.1.0-rc.1] - 2026-12-07
 

@@ -4,7 +4,7 @@ import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewd
 import { media, richText, std, type Media } from "@viewdat/std";
 import { focalCrop, pickSource, placeholderColor, stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { stdJson } from "../src/catalog.generated.ts";
-import { BASE, at, levelAt, levelsOf, paddingStyle, sizeStyle, stackStyle } from "../src/layout.js";
+import { BASE, at, keepRatio, levelAt, levelsOf, paddingStyle, sizeStyle, stackStyle } from "../src/layout.js";
 
 const CORE = ["Stack", "Scroll", "Spacer", "Divider", "Text", "RichText", "Image", "Icon", "Button", "TextField", "Checkbox", "Switch"];
 
@@ -60,6 +60,15 @@ describe("schemas", () => {
     expect(stack.safeParse({ gap: "huge" }).success).toBe(false);
     expect(stack.safeParse({ direction: { md: "row" } }).success).toBe(false); // base is required
     expect(stack.safeParse({ gap: { base: "sm", xl: "md" } }).success).toBe(false); // xl is not a std breakpoint
+  });
+
+  it("an Image's width is fill, fixed, or a fraction: it has no content to hug", () => {
+    const image = std.components.Image.props as z.ZodObject;
+    const m = { src: "a.jpg", width: 3, height: 2, alt: "" };
+    for (const width of ["fill", { fixed: 120 }, { fraction: 0.5 }, { base: "fill", md: { fixed: 320 } }])
+      expect(image.safeParse({ media: m, width }).success).toBe(true);
+    expect(image.safeParse({ media: m, width: "hug" }).success).toBe(false);
+    expect(image.safeParse({ media: m, width: { base: "fill", md: "hug" } }).success).toBe(false);
   });
 
   it("rich text accepts the format, with nested lists and link actions", () => {
@@ -159,6 +168,14 @@ describe("breakpoint resolution", () => {
       minWidth: 10,
       maxHeight: 9,
     });
+  });
+
+  it("a node that keeps its ratio isn't stretched across a row, but still follows the row's alignment", () => {
+    expect(keepRatio({ direction: "row" }, BASE)).toEqual({ alignSelf: "flex-start" });
+    expect(keepRatio({ direction: "row", align: "stretch" }, BASE)).toEqual({ alignSelf: "flex-start" });
+    expect(keepRatio({ direction: "row", align: { base: "start", md: "center" } }, levelAt(order, 2))).toEqual({ alignSelf: "center" });
+    expect(keepRatio({ direction: { base: "column", md: "row" } }, BASE)).toEqual({});
+    expect(keepRatio(null, BASE)).toEqual({});
   });
 
   it("padding: a side wins over its axis, and an axis over all, each resolved at the level first", () => {

@@ -357,6 +357,20 @@ describe("Image", () => {
     expect(img.getAttribute("loading")).toBe("lazy");
   });
 
+  it("in a row, keeps its ratio instead of stretching to the line's height", () => {
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "r",
+        props: { direction: "row", align: "end" },
+        children: [{ type: "Image", id: "i", props: { media: json(m) } }],
+      }),
+    );
+    const box = container.querySelector<HTMLElement>("[style*='aspect-ratio']")!;
+    expect(box.style.alignSelf).toBe("flex-end");
+    expect(box.style.flexGrow).toBe("1");
+  });
+
   it("an `aspect` overrides the ratio of the box", () => {
     const { container } = render(view({ type: "Image", id: "i", props: { media: json(m), aspect: 1 } }));
     expect(top(container).getAttribute("style")).toContain("aspect-ratio: 1");

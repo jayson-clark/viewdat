@@ -158,6 +158,19 @@ function share(fraction: number, gap: number, content: number | null | undefined
  */
 export const keepHeight = (parent: FlexParent | null, level: Level): Style => (parent && at(parent.direction, level) === "column" ? { flexShrink: 0 } : {});
 
+/** Where a node that isn't stretched sits across its parent's axis: as the parent aligns it, at the start for `stretch`. */
+const unstretched = (parent: FlexParent | null, level: Level): string => {
+  const align = at(parent?.align, level);
+  return ALIGN[align && align !== "stretch" ? align : "start"];
+};
+
+/**
+ * Keeps a node whose height follows its width (an `Image`) at its aspect ratio in a row: stretched to the height of
+ * the line, as a row's children are by default, it would lose it.
+ */
+export const keepRatio = (parent: FlexParent | null, level: Level): Style =>
+  parent && at(parent.direction, level) === "row" ? { alignSelf: unstretched(parent, level) } : {};
+
 /** The size of a node along its parent's axis (`width`, `height`, and the `min`/`max` props). */
 export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValues, level: Level): Style {
   const style: Style = {};
@@ -168,8 +181,7 @@ export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValue
     const main = axis === (dim === "width" ? "row" : "column");
     if (size === "hug") {
       // Not stretched, but still where the parent aligns it.
-      const align = at(parent?.align, level);
-      if (axis && !main) style.alignSelf = ALIGN[align && align !== "stretch" ? align : "start"];
+      if (axis && !main) style.alignSelf = unstretched(parent, level);
     } else if (size === "fill") {
       if (!axis) style[dim] = "100%";
       else if (main) Object.assign(style, { flexGrow: 1, flexShrink: 1, flexBasis: 0, [dim === "width" ? "minWidth" : "minHeight"]: 0 });

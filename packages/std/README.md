@@ -114,7 +114,8 @@ Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` 
   "sources": [{ "width": 640, "src": "...?w=640" }, { "width": 1280, "src": "...?w=1280" }] }
 ```
 
-- The box keeps the aspect ratio of `width` x `height` (or `aspect`, width over height) before the image loads, so nothing shifts. `width` defaults to filling the parent; the height follows.
+- The box keeps the aspect ratio of `width` x `height` (or `aspect`, width over height) before the image loads, so nothing shifts. `width` is `"fill"` (the default), `{ fixed: px }`, or `{ fraction }`; the height follows, in a row too, where an image isn't stretched to the height of the line but keeps the row's `align` (`start` for `stretch`).
+- A `"fill"` image takes the free space. Beside text that fills a row that doesn't `wrap` (a long caption), none is left: give the text `"fill"` or a fraction too, the image a fraction, fixed width, or `minWidth`, or let the row `wrap`.
 - The source is the smallest of `sources` (and `src`) at least as wide as the rendered width times the device pixel ratio.
 - When `aspect` makes the box differ from the image, `cover` crops around `focal`. `fit: "contain"` shows the whole image.
 - The placeholder is a `color`, or a `blurhash`, of which the average color (stored in its first characters) is used: the full blurhash blur is not decoded. An empty `alt` marks the image decorative.

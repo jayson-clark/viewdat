@@ -21,6 +21,7 @@ import {
   BASE,
   at,
   keepHeight,
+  keepRatio,
   levelAt,
   levelsOf,
   type FlexParent,
@@ -488,7 +489,11 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   const ref = useRef<HTMLDivElement>(null);
   useAppear(ref, events.appear);
   const sourced = useSource(ref, m, (el) => el.clientWidth);
-  const box = useBox(props, parent, (l) => ({ ...keepHeight(parent, l), ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l) }));
+  const box = useBox(props, parent, (l) => ({
+    ...keepHeight(parent, l),
+    ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
+    ...keepRatio(parent, l),
+  }));
   const style: CSSProperties = {
     position: "relative",
     overflow: "hidden",
