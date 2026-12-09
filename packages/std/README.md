@@ -71,7 +71,7 @@ Padding (on `Stack` and `Scroll`) is `padding` all round, `paddingX` and `paddin
 
 `backgroundImage` puts a [media value](#images) behind the content, cropped to cover the `Stack` around its focal point. `overlay` (0 to 1) covers it with that much of the `background` color, to keep text readable. For light text on a photo, whatever the page's scheme: `{ "backgroundImage": ..., "overlay": 0.5, "background": "base", "colorScheme": "dark" }`.
 
-For a card, `border` draws a hairline in a `surface` color, `shadow` is `none`, `sm`, `md`, or `lg`, and `clip` cuts the children off at the rounded corners (a photo at the top of a card), but not the card's own shadow. On React Native, shadows need the New Architecture.
+For a card, `border` draws a hairline in a `surface` color (`borderTop`, `borderBottom`, `borderStart`, and `borderEnd` on one side, over `border`; `none` for no line, so `{ "border": "border", "borderBottom": "none" }` leaves the bottom open and `{ "borderEnd": { "base": "none", "md": "border" } }` rules off a sidebar only once it sits beside the content), `shadow` is `none`, `sm`, `md`, or `lg`, and `clip` cuts the children off at the rounded corners (a photo at the top of a card), but not the card's own shadow. On React Native, shadows need the New Architecture.
 
 `colorScheme` gives a `Stack` and everything in it the theme's `light` or `dark` values, whatever the page uses, or the opposite of what is around it (`inverse`). That makes a dark band on a light page: text, links, dividers, borders, and inputs all follow, as do your own components that read `useTheme()`. It needs a theme with dark values (`stdTheme` has them). `$env.colorScheme` is still the device's.
 

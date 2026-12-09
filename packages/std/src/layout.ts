@@ -133,6 +133,28 @@ export function gapStyle(p: Gaps, theme: ThemeValues, level: Level): Style {
   return style;
 }
 
+/** A border's side props and the style keys of those sides (CSS's: the inline sides are logical). */
+const SIDES = [
+  ["borderTop", "borderTop"],
+  ["borderBottom", "borderBottom"],
+  ["borderStart", "borderInlineStart"],
+  ["borderEnd", "borderInlineEnd"],
+] as const;
+
+/**
+ * Hairline borders in `surface` colors: `border` all round, a side's own prop over it (`none` for no line). Always one side at a time,
+ * never the `border-width` or `border-color` shorthand, so that a breakpoint that drops `border` can't reset a side.
+ */
+export function borderStyle(p: Props, theme: ThemeValues, level: Level): Style {
+  const style: Style = {};
+  const all = at<string>(p.border, level);
+  for (const [prop, key] of SIDES) {
+    const color = at<string>(p[prop], level) ?? all;
+    if (color && color !== "none") Object.assign(style, { [`${key}Width`]: 1, [`${key}Style`]: "solid", [`${key}Color`]: surfaceOf(theme, color) });
+  }
+  return style;
+}
+
 /** The same edge in a reversed container, whose main axis starts at the other one. */
 const FLIPPED: Record<string, string> = { "flex-start": "flex-end", "flex-end": "flex-start" };
 
@@ -150,7 +172,7 @@ export function stackStyle(p: Props, theme: ThemeValues, level: Level, around = 
   else if (p.justify) style.justifyContent = justify;
   if (at(p.wrap, level)) style.flexWrap = "wrap";
   if (p.background) style.backgroundColor = surfaceOf(theme, p.background);
-  if (p.border) Object.assign(style, { borderWidth: 1, borderStyle: "solid", borderColor: surfaceOf(theme, p.border) });
+  Object.assign(style, borderStyle(p, theme, level));
   if (p.shadow) style.boxShadow = themeValue<string>(around, "shadow", p.shadow);
   put(style, "borderRadius", radiusOf(theme, p.radius));
   if (p.clip) style.overflow = "hidden";

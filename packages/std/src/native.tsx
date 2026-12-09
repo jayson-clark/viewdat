@@ -71,6 +71,27 @@ function useStyle(p: Props, parent: FlexParent | null, styleAt: (level: Level) =
 }
 const NONE: readonly string[] = [];
 
+/** React Native's names for CSS's logical inline border sides; it has no per-side border style (borders are solid). */
+const NATIVE_BORDER: Record<string, string | null> = {
+  borderInlineStartWidth: "borderStartWidth",
+  borderInlineStartColor: "borderStartColor",
+  borderInlineEndWidth: "borderEndWidth",
+  borderInlineEndColor: "borderEndColor",
+  borderTopStyle: null,
+  borderBottomStyle: null,
+  borderInlineStartStyle: null,
+  borderInlineEndStyle: null,
+};
+function nativeBorders(style: Style): Style {
+  if (!("borderTopWidth" in style || "borderBottomWidth" in style || "borderInlineStartWidth" in style || "borderInlineEndWidth" in style)) return style;
+  const out: Style = {};
+  for (const [k, v] of Object.entries(style)) {
+    const key = k in NATIVE_BORDER ? NATIVE_BORDER[k] : k;
+    if (key) out[key] = v;
+  }
+  return out;
+}
+
 // ── Fractions ──
 // Native styles have no `calc`, so a fraction of a container with a gap needs the container's size. It is measured
 // before paint, and only for containers that have such a child. The result is still a percentage, so a container
@@ -90,9 +111,9 @@ function useParent(props: Props): FlexParent | null {
 function useFlexParent({ direction = "column", gap, gapX, gapY, align }: Props, ref: { current: any }, style: Style) {
   const [followed, setFollowed] = useState(false);
   const [box] = useState(() => ({ size: null as BoxSize | null, listeners: new Set<(size: BoxSize) => void>() }));
-  const inset = (a: string, b: string) => Number(style[a] ?? 0) + Number(style[b] ?? 0) + 2 * Number(style.borderWidth ?? 0);
-  const x = inset("paddingInlineStart", "paddingInlineEnd");
-  const y = inset("paddingTop", "paddingBottom");
+  const inset = (...keys: string[]) => keys.reduce((sum, k) => sum + Number(style[k] ?? 0), 0);
+  const x = inset("paddingInlineStart", "paddingInlineEnd", "borderStartWidth", "borderEndWidth");
+  const y = inset("paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth");
   const measured = (outer: BoxSize) => {
     const size = { width: outer.width - x, height: outer.height - y };
     if (box.size && Math.abs(box.size.width - size.width) < 0.5 && Math.abs(box.size.height - size.height) < 0.5) return;
@@ -163,7 +184,7 @@ function Stack({
   const parent = useParent(props);
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
-  const style = useStyle(props, parent, (l) => ({ ...stackStyle(props, theme, l, around), ...sizeStyle(props, parent, theme, l) }));
+  const style = nativeBorders(useStyle(props, parent, (l) => ({ ...stackStyle(props, theme, l, around), ...sizeStyle(props, parent, theme, l) })));
   const { self, onLayout } = useFlexParent(props, ref, style);
   const content = (
     <ThemeContext value={merged}>

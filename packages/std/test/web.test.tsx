@@ -93,6 +93,17 @@ describe("layout", () => {
     expect(css).toContain("@media(min-width:1024px){." + a!.className + "{gap:32px}}");
   });
 
+  it("a border on one side follows the text direction, and dropping `border` at a breakpoint keeps it", () => {
+    const { container } = render(view({ type: "Stack", id: "a", props: { border: { base: "border", md: "raised" }, borderEnd: "sunken" }, children: [] }));
+    const name = top(container).className;
+    const css = Array.from(document.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .find((s) => s.includes(name))!;
+    expect(css).toContain("border-inline-end-width:1px;border-inline-end-style:solid;border-inline-end-color:#e4e4e7");
+    expect(css).not.toMatch(/border-(width|color|style):/);
+    expect(css).toContain(`@media(min-width:768px){.${name}{border-top-color:#f4f4f5;border-bottom-color:#f4f4f5;border-inline-start-color:#f4f4f5}}`);
+  });
+
   it("a wrapping grid can space its lines apart from its columns", () => {
     const { container } = render(
       view({

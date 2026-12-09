@@ -4,7 +4,7 @@ import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewd
 import { media, richText, std, type Media } from "@viewdat/std";
 import { focalCrop, pickSource, placeholderColor, stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { stdJson } from "../src/catalog.generated.ts";
-import { BASE, at, gapStyle, keepRatio, levelAt, levelsOf, paddingStyle, sizeStyle, stackStyle } from "../src/layout.js";
+import { BASE, at, borderStyle, gapStyle, keepRatio, levelAt, levelsOf, paddingStyle, sizeStyle, stackStyle } from "../src/layout.js";
 
 const CORE = ["Stack", "Scroll", "Spacer", "Divider", "Text", "RichText", "Image", "Icon", "Button", "TextField", "Checkbox", "Switch"];
 
@@ -60,6 +60,11 @@ describe("schemas", () => {
     expect(stack.safeParse({ gap: "huge" }).success).toBe(false);
     expect(stack.safeParse({ direction: { md: "row" } }).success).toBe(false); // base is required
     expect(stack.safeParse({ gap: { base: "sm", xl: "md" } }).success).toBe(false); // xl is not a std breakpoint
+  });
+
+  it("a border is a surface color or none", () => {
+    expect(stack.safeParse({ border: "border", borderTop: "none", borderEnd: { base: "none", md: "raised" } }).success).toBe(true);
+    expect(stack.safeParse({ borderStart: "primary" }).success).toBe(false);
   });
 
   it("an Image's width is fill, fixed, or a fraction: it has no content to hug", () => {
@@ -214,10 +219,29 @@ describe("breakpoint resolution", () => {
     expect(sides(p, levelAt(order, 3))).toMatchObject({ paddingTop: 0, paddingInlineStart: 24 });
   });
 
+  it("borders: a side's own color over `border`, one side at a time, per breakpoint", () => {
+    const side = (key: string, color: string) => ({ [`${key}Width`]: 1, [`${key}Style`]: "solid", [`${key}Color`]: color });
+    expect(borderStyle({ borderBottom: "border" }, stdTheme, BASE)).toEqual(side("borderBottom", "#d4d4d8"));
+    expect(borderStyle({ border: "border", borderStart: "sunken" }, stdTheme, BASE)).toEqual({
+      ...side("borderTop", "#d4d4d8"),
+      ...side("borderBottom", "#d4d4d8"),
+      ...side("borderInlineStart", "#e4e4e7"),
+      ...side("borderInlineEnd", "#d4d4d8"),
+    });
+    // All round but the bottom.
+    expect(Object.keys(borderStyle({ border: "border", borderBottom: "none" }, stdTheme, BASE)).filter((k) => k.startsWith("borderBottom"))).toEqual([]);
+    // A sidebar's rule only once it sits beside the content.
+    const p = { borderEnd: { base: "none", md: "border" } };
+    expect(borderStyle(p, stdTheme, BASE)).toEqual({});
+    expect(borderStyle(p, stdTheme, levelAt(order, 2))).toEqual(side("borderInlineEnd", "#d4d4d8"));
+    expect(borderStyle({}, stdTheme, BASE)).toEqual({});
+  });
+
   it("a card's border, shadow, and clipping come from the theme's tokens", () => {
     expect(stackStyle({ border: "border", shadow: "sm", radius: "lg", clip: true }, stdTheme, BASE)).toMatchObject({
-      borderWidth: 1,
-      borderColor: "#d4d4d8",
+      borderTopWidth: 1,
+      borderTopColor: "#d4d4d8",
+      borderInlineEndStyle: "solid",
       boxShadow: "0 1px 3px rgba(0, 0, 0, 0.12)",
       borderRadius: 16,
       overflow: "hidden",

@@ -169,6 +169,23 @@ describe("layout", () => {
     expect(styleOf(document.querySelector("[data-style*='rowGap']")!)).toMatchObject({ columnGap: 16, rowGap: 32 });
   });
 
+  it("borders use React Native's start and end sides, and fractions leave room for them", () => {
+    render(
+      view({
+        type: "Stack",
+        id: "r",
+        props: { direction: "row", gap: "md", borderStart: "border", borderBottom: "raised", wrap: true },
+        children: [{ type: "Text", id: "a", props: { text: "a", width: { fraction: 0.5 } } }],
+      }),
+    );
+    const row = document.querySelector("[data-style*='flexWrap']")!;
+    const style = styleOf(row);
+    expect(style).toMatchObject({ borderStartWidth: 1, borderStartColor: "#d4d4d8", borderBottomWidth: 1, borderBottomColor: "#f4f4f5" });
+    expect(Object.keys(style).filter((k) => k.includes("Inline") || k.endsWith("Style"))).toEqual([]);
+    // 832 less one px of border is 831: half of it less half the gap.
+    expect(styleOf(screen.getByText("a")).width).toBe("49.037%");
+  });
+
   it("a container without fractions isn't measured", () => {
     const { container } = render(
       view({ type: "Stack", id: "r", props: { gap: "md" }, children: [{ type: "Text", id: "b", props: { text: "b", width: "fill" } }] }),

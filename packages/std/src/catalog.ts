@@ -13,6 +13,8 @@ const padding = {
   paddingStart: space,
   paddingEnd: space,
 };
+/** A hairline in a `surface` color, or `none` (a side without one, or no border below some breakpoint). */
+const hairline = breakpointMap(z.union([z.literal("none"), token("surface")])).optional();
 const direction = breakpointMap(z.enum(["row", "column"])).optional();
 
 const field = { disabled: z.boolean().optional(), error: z.string().optional() };
@@ -51,7 +53,11 @@ export const std = defineCatalog({
         background: token("surface").optional(),
         backgroundImage: media().optional(),
         overlay: z.number().min(0).max(1).optional(),
-        border: token("surface").optional(),
+        border: hairline,
+        borderTop: hairline,
+        borderBottom: hairline,
+        borderStart: hairline,
+        borderEnd: hairline,
         shadow: token("shadow").optional(),
         radius: token("radius").optional(),
         clip: z.boolean().optional(),
