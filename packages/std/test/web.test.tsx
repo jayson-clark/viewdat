@@ -93,6 +93,21 @@ describe("layout", () => {
     expect(css).toContain("@media(min-width:1024px){." + a!.className + "{gap:32px}}");
   });
 
+  it("a wrapping grid can space its lines apart from its columns", () => {
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "g",
+        props: { direction: "row", wrap: true, gap: "sm", gapY: "lg" },
+        children: [{ type: "Text", id: "a", props: { text: "a", width: { fraction: 0.5 } } }],
+      }),
+    );
+    const grid = top(container);
+    expect(grid.style.columnGap).toBe("8px");
+    expect(grid.style.rowGap).toBe("24px");
+    expect(screen.getByText("a").style.width).toBe("calc(50% - 4px)");
+  });
+
   it("padding on one side overrides its axis and follows the text direction, per breakpoint", () => {
     const node: RNode = { type: "Stack", id: "a", props: { padding: "md", paddingTop: { base: "none", md: "xl" }, paddingEnd: "xs" }, children: [] };
     const { container } = render(view(node));

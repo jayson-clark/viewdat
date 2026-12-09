@@ -4,7 +4,7 @@ import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewd
 import { media, richText, std, type Media } from "@viewdat/std";
 import { focalCrop, pickSource, placeholderColor, stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { stdJson } from "../src/catalog.generated.ts";
-import { BASE, at, keepRatio, levelAt, levelsOf, paddingStyle, sizeStyle, stackStyle } from "../src/layout.js";
+import { BASE, at, gapStyle, keepRatio, levelAt, levelsOf, paddingStyle, sizeStyle, stackStyle } from "../src/layout.js";
 
 const CORE = ["Stack", "Scroll", "Spacer", "Divider", "Text", "RichText", "Image", "Icon", "Button", "TextField", "Checkbox", "Switch"];
 
@@ -176,6 +176,25 @@ describe("breakpoint resolution", () => {
     expect(keepRatio({ direction: "row", align: { base: "start", md: "center" } }, levelAt(order, 2))).toEqual({ alignSelf: "center" });
     expect(keepRatio({ direction: { base: "column", md: "row" } }, BASE)).toEqual({});
     expect(keepRatio(null, BASE)).toEqual({});
+  });
+
+  it("gaps: an axis wins over `gap`, and a container with either never mixes the shorthand in", () => {
+    expect(gapStyle({ gap: "md" }, stdTheme, BASE)).toEqual({ gap: 16 });
+    expect(gapStyle({ gap: "md", gapY: "xl" }, stdTheme, BASE)).toEqual({ columnGap: 16, rowGap: 32 });
+    expect(gapStyle({ gapX: "xs" }, stdTheme, BASE)).toEqual({ columnGap: 4 });
+    // gapY only from md: below it, both parts still come from `gap`.
+    const p = { gap: "sm", gapY: { base: "sm", md: "lg" } };
+    expect(gapStyle(p, stdTheme, BASE)).toEqual({ columnGap: 8, rowGap: 8 });
+    expect(gapStyle(p, stdTheme, levelAt(order, 2))).toEqual({ columnGap: 8, rowGap: 24 });
+    // A fraction leaves room for the gap along its own axis.
+    expect(sizeStyle({ width: { fraction: 0.5 } }, { direction: "row", gap: "xl", gapX: "md" }, stdTheme, BASE)).toEqual({
+      width: "calc(50% - 8px)",
+      flexShrink: 0,
+    });
+    expect(sizeStyle({ height: { fraction: 0.5 } }, { direction: "column", gapX: "xl", gapY: "md" }, stdTheme, BASE)).toMatchObject({
+      height: "calc(50% - 8px)",
+    });
+    expect(levelsOf({ width: { fraction: 0.5 } }, { direction: "row", gapX: { base: "sm", lg: "md" } }, order)).toEqual([3]);
   });
 
   it("padding: a side wins over its axis, and an axis over all, each resolved at the level first", () => {

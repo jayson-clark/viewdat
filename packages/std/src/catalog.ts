@@ -42,6 +42,8 @@ export const std = defineCatalog({
         direction,
         reverse: breakpointMap(z.boolean()).optional(),
         gap: space,
+        gapX: space,
+        gapY: space,
         ...padding,
         align: breakpointMap(z.enum(["start", "center", "end", "stretch"])).optional(),
         justify: breakpointMap(z.enum(["start", "center", "end", "between", "around"])).optional(),

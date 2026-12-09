@@ -21,6 +21,10 @@ export interface FlexParent {
   direction: Responsive<Dir>;
   /** The gap between children (a `space` token), which fractions leave room for. */
   gap?: Responsive<string> | undefined;
+  /** The gap between children side by side, over `gap`. */
+  gapX?: Responsive<string> | undefined;
+  /** The gap between children one above another (between lines, in a wrapping row), over `gap`. */
+  gapY?: Responsive<string> | undefined;
   /** How it aligns its children, which a node that hugs its content keeps. */
   align?: Responsive<keyof typeof ALIGN> | undefined;
   /** Native only (CSS has `calc`): the container's content size, null until it is measured. */
@@ -64,7 +68,7 @@ export function levelsOf(props: Props, parent: FlexParent | null, order: readonl
   const found = new Set<number>();
   for (const v of Object.values(props)) for (const l of levelsIn(v, order)) found.add(l);
   for (const v of [parent?.direction, parent?.align]) for (const l of levelsIn(v, order)) found.add(l);
-  if (hasFraction(props)) for (const l of levelsIn(parent?.gap, order)) found.add(l);
+  if (hasFraction(props)) for (const v of [parent?.gap, parent?.gapX, parent?.gapY]) for (const l of levelsIn(v, order)) found.add(l);
   return [...found].sort((a, b) => a - b);
 }
 
@@ -109,6 +113,26 @@ export function paddingStyle(p: Props, theme: ThemeValues, level: Level): Style 
   return style;
 }
 
+type Gaps = Pick<FlexParent, "gap" | "gapX" | "gapY">;
+
+/** The gap between children side by side (`x`) or one above another (`y`): the axis's own, else `gap`. */
+const gapOf = (p: Gaps | null | undefined, axis: "x" | "y", theme: ThemeValues, level: Level): number | undefined =>
+  spacing(theme, at(axis === "x" ? p?.gapX : p?.gapY, level) ?? at(p?.gap, level));
+
+/**
+ * The gaps of a flex container: `gap`, or with `gapX` or `gapY` (at any level, so that levels never mix the shorthand
+ * with its parts), `columnGap` and `rowGap`.
+ */
+export function gapStyle(p: Gaps, theme: ThemeValues, level: Level): Style {
+  const style: Style = {};
+  if (p.gapX === undefined && p.gapY === undefined) put(style, "gap", spacing(theme, at(p.gap, level)));
+  else {
+    put(style, "columnGap", gapOf(p, "x", theme, level));
+    put(style, "rowGap", gapOf(p, "y", theme, level));
+  }
+  return style;
+}
+
 /** The same edge in a reversed container, whose main axis starts at the other one. */
 const FLIPPED: Record<string, string> = { "flex-start": "flex-end", "flex-end": "flex-start" };
 
@@ -117,7 +141,7 @@ export function stackStyle(p: Props, theme: ThemeValues, level: Level, around = 
   const direction: string = at(p.direction, level) ?? "column";
   const reverse = at(p.reverse, level);
   const style: Style = { display: "flex", flexDirection: reverse ? `${direction}-reverse` : direction, ...paddingStyle(p, theme, level) };
-  put(style, "gap", spacing(theme, at(p.gap, level)));
+  Object.assign(style, gapStyle(p, theme, level));
   const align = at<keyof typeof ALIGN>(p.align, level);
   if (align) style.alignItems = ALIGN[align];
   // `reverse` changes the order of the children, not the edge they are packed at.
@@ -188,7 +212,7 @@ export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValue
       else style.alignSelf = "stretch";
     } else {
       const s = size as { fixed?: number; fraction?: number };
-      const gap = main ? (spacing(theme, at(parent?.gap, level)) ?? 0) : 0;
+      const gap = main ? (gapOf(parent, dim === "width" ? "x" : "y", theme, level) ?? 0) : 0;
       style[dim] = s.fixed ?? share(s.fraction ?? 0, gap, parent?.content === null ? null : parent?.content?.[dim]);
       if (main) style.flexShrink = 0;
     }

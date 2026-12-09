@@ -6,6 +6,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **std:** `Stack` takes `gapX` and `gapY`, the space between children side by side and one above another (the lines of a wrapping row), over `gap`. Fractions leave room for the gap along their own axis.
 - **std:** `Stack` and `Scroll` take padding on one side: `paddingTop`, `paddingBottom`, `paddingStart`, and `paddingEnd` (space tokens, with breakpoint maps). A side wins over `paddingX`/`paddingY`, which win over `padding`.
 
 ### Changed

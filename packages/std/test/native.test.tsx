@@ -156,6 +156,19 @@ describe("layout", () => {
     expect(styleOf(screen.getByText("a")).width).toBe("48%");
   });
 
+  it("fractions leave room for the gap between columns, not the one between lines", () => {
+    render(
+      view({
+        type: "Stack",
+        id: "r",
+        props: { direction: "row", gapX: "md", gapY: "xl", padding: "md", wrap: true },
+        children: [{ type: "Text", id: "a", props: { text: "a", width: { fraction: 0.5 } } }],
+      }),
+    );
+    expect(styleOf(screen.getByText("a")).width).toBe("49%");
+    expect(styleOf(document.querySelector("[data-style*='rowGap']")!)).toMatchObject({ columnGap: 16, rowGap: 32 });
+  });
+
   it("a container without fractions isn't measured", () => {
     const { container } = render(
       view({ type: "Stack", id: "r", props: { gap: "md" }, children: [{ type: "Text", id: "b", props: { text: "b", width: "fill" } }] }),

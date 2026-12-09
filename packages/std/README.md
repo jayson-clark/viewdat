@@ -63,7 +63,9 @@ const registry = createRegistry(catalog, { ...stdComponents({ icons }), ProductC
 
 ## Layout
 
-`Stack` is a flex container: `direction`, `reverse`, `gap`, `padding` (`paddingX`, `paddingY`), `align`, `justify`, `wrap`, `background`, `border`, `shadow`, `radius`, `clip`. `space`, `radius`, `surface`, `shadow`, and `tone` props are tokens; the theme gives their values.
+`Stack` is a flex container: `direction`, `reverse`, `gap` (`gapX`, `gapY`), `padding` (`paddingX`, `paddingY`, and the sides), `align`, `justify`, `wrap`, `background`, `border`, `shadow`, `radius`, `clip`. `space`, `radius`, `surface`, `shadow`, and `tone` props are tokens; the theme gives their values.
+
+`gapX` is the space between children side by side and `gapY` between children one above another, which in a `wrap` row is the space between its lines: `{ "gap": "sm", "gapY": "lg" }` is a grid with tight columns and well-spaced rows. Either wins over `gap`.
 
 Padding (on `Stack` and `Scroll`) is `padding` all round, `paddingX` and `paddingY` on an axis, or `paddingTop`, `paddingBottom`, `paddingStart`, and `paddingEnd` on one side. The most specific wins: `{ "padding": "md", "paddingTop": "none" }` pads every side but the top. `start` and `end` follow the text direction (left and right in English, the other way round in Arabic or Hebrew). With breakpoint maps, each prop resolves at the breakpoint first, so a side given at `base` still beats `padding` given at `md`.
 

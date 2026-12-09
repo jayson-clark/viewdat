@@ -116,8 +116,8 @@ function useBox(p: Props, parent: FlexParent | null, styleAt: (level: Level) => 
 }
 
 /** What a container tells its children (one object while it doesn't change, so they don't re-render). */
-const useFlexParent = (direction: FlexParent["direction"], gap: FlexParent["gap"], align?: FlexParent["align"]): FlexParent =>
-  useMemo(() => ({ direction, gap, align }), [direction, gap, align]);
+const useFlexParent = (direction: FlexParent["direction"], { gap, gapX, gapY, align }: Props): FlexParent =>
+  useMemo(() => ({ direction, gap, gapX, gapY, align }), [direction, gap, gapX, gapY, align]);
 
 /** A container with layers behind its content. */
 const BEHIND: Style = { position: "relative", isolation: "isolate" };
@@ -197,7 +197,7 @@ function Stack({ props, children, events, links }: { props: Props; children: Rea
   useAppear(ref, events.appear);
   const id = useId();
   const press = events.press;
-  const self = useFlexParent(props.direction ?? "column", props.gap, props.align);
+  const self = useFlexParent(props.direction ?? "column", props);
   const box = useBox(props, parent, (l) => ({
     ...flexBox,
     ...(props.colorScheme && merged && { colorScheme: merged.scheme }),
@@ -230,7 +230,7 @@ function Scroll({ props, children }: { props: Props; children: ReactNode }) {
   const theme = useTheme();
   const parent = useContext(ParentContext);
   const dir = props.horizontal ? "row" : "column";
-  const self = useFlexParent(dir, props.gap);
+  const self = useFlexParent(dir, { gap: props.gap });
   const box = useBox(props, parent, (l) => ({
     ...flexBox,
     display: "flex",

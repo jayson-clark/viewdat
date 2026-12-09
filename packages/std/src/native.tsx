@@ -79,14 +79,15 @@ const NONE: readonly string[] = [];
 /** The flex container `props` is in, with its content size when a fraction needs it. */
 function useParent(props: Props): FlexParent | null {
   const parent = useContext(ParentContext);
-  const follow = parent?.gap !== undefined && hasFraction(props) ? parent.follow : undefined;
+  const gapped = parent?.gap !== undefined || parent?.gapX !== undefined || parent?.gapY !== undefined;
+  const follow = gapped && hasFraction(props) ? parent?.follow : undefined;
   const [content, setContent] = useState<BoxSize | null>(null);
   useLayoutEffect(() => follow?.(setContent), [follow]);
   return parent && follow && content ? { ...parent, content } : parent;
 }
 
 /** What a container tells its children, and the `onLayout` that keeps its size current while one follows it. */
-function useFlexParent({ direction = "column", gap, align }: Props, ref: { current: any }, style: Style) {
+function useFlexParent({ direction = "column", gap, gapX, gapY, align }: Props, ref: { current: any }, style: Style) {
   const [followed, setFollowed] = useState(false);
   const [box] = useState(() => ({ size: null as BoxSize | null, listeners: new Set<(size: BoxSize) => void>() }));
   const inset = (a: string, b: string) => Number(style[a] ?? 0) + Number(style[b] ?? 0) + 2 * Number(style.borderWidth ?? 0);
@@ -106,6 +107,8 @@ function useFlexParent({ direction = "column", gap, align }: Props, ref: { curre
     () => ({
       direction,
       gap,
+      gapX,
+      gapY,
       align,
       content: null,
       follow: (onSize) => {
@@ -115,7 +118,7 @@ function useFlexParent({ direction = "column", gap, align }: Props, ref: { curre
         return () => box.listeners.delete(onSize);
       },
     }),
-    [direction, gap, align, box],
+    [direction, gap, gapX, gapY, align, box],
   );
   return { self, onLayout: followed ? (e: LayoutChangeEvent) => measured(e.nativeEvent.layout) : undefined };
 }
