@@ -4,6 +4,10 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Security
+
+- Rust: `serde_json` 1.0.157 in the lockfiles, for RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659.
+
 ## [0.1.0-rc.1] - 2026-12-07
 
 The first release candidate. Until 1.0, a minor version may include breaking changes; patch versions won't.
