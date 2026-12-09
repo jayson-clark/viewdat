@@ -446,3 +446,20 @@ jobs:
           manifest-path: examples/server-rust/Cargo.toml
           command: check
           command-arguments: advisories bans sources
+
+  # The one check the main ruleset requires, so adding or renaming a job doesn't mean editing the ruleset.
+  # Not the audit: a new advisory shouldn't block unrelated PRs. It still fails the CI run, and a release
+  # needs a successful CI run on its commit, so advisories block releases.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [check, lint, package, native, python, rust, rust-minimal, rust-budgets, rust-msrv, e2e, interop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
