@@ -253,7 +253,7 @@ describe("layout", () => {
       view({
         type: "Scroll",
         id: "sc",
-        props: { horizontal: true, gap: "sm", padding: "md" },
+        props: { horizontal: true, gap: "sm", padding: "md", paddingStart: "none" },
         children: [
           { type: "Spacer", id: "sp", props: { size: "lg" } },
           { type: "Divider", id: "d" },
@@ -262,7 +262,13 @@ describe("layout", () => {
     );
     const scroll = container.querySelector("[data-horizontal]")!;
     expect(scroll.getAttribute("data-horizontal")).toBe("true");
-    expect(JSON.parse(scroll.getAttribute("data-content")!)).toMatchObject({ flexDirection: "row", gap: 8, paddingTop: 16 });
+    expect(JSON.parse(scroll.getAttribute("data-content")!)).toMatchObject({
+      flexDirection: "row",
+      gap: 8,
+      paddingTop: 16,
+      paddingInlineStart: 0,
+      paddingInlineEnd: 16,
+    });
     const [spacer, divider] = Array.from(scroll.children);
     expect(styleOf(spacer!)).toMatchObject({ flexBasis: 24 });
     expect(spacer!.getAttribute("data-hidden")).toBe("true");

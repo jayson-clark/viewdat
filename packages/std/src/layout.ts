@@ -90,16 +90,22 @@ const put = (style: Style, key: string, value: string | number | undefined) => {
 const ALIGN = { start: "flex-start", center: "center", end: "flex-end", stretch: "stretch" } as const;
 const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end", between: "space-between", around: "space-around" } as const;
 
-/** Padding, from `padding`, `paddingX`, and `paddingY`. */
+/**
+ * Padding, from `padding`, `paddingX`, `paddingY`, and the sides: `paddingTop`, `paddingBottom`, `paddingStart`,
+ * `paddingEnd`. Each prop resolves at the level first, then the most specific wins: a side over its axis over all.
+ * The inline sides are logical (`paddingInlineStart`, which CSS and React Native both take), so they follow the text
+ * direction.
+ */
 export function paddingStyle(p: Props, theme: ThemeValues, level: Level): Style {
   const style: Style = {};
-  const all = spacing(theme, at(p.padding, level));
-  const x = spacing(theme, at(p.paddingX, level)) ?? all;
-  const y = spacing(theme, at(p.paddingY, level)) ?? all;
-  put(style, "paddingTop", y);
-  put(style, "paddingBottom", y);
-  put(style, "paddingLeft", x);
-  put(style, "paddingRight", x);
+  const of = (key: string) => spacing(theme, at(p[key], level));
+  const all = of("padding");
+  const x = of("paddingX") ?? all;
+  const y = of("paddingY") ?? all;
+  put(style, "paddingTop", of("paddingTop") ?? y);
+  put(style, "paddingBottom", of("paddingBottom") ?? y);
+  put(style, "paddingInlineStart", of("paddingStart") ?? x);
+  put(style, "paddingInlineEnd", of("paddingEnd") ?? x);
   return style;
 }
 

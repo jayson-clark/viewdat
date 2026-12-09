@@ -4,6 +4,14 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **std:** `Stack` and `Scroll` take padding on one side: `paddingTop`, `paddingBottom`, `paddingStart`, and `paddingEnd` (space tokens, with breakpoint maps). A side wins over `paddingX`/`paddingY`, which win over `padding`.
+
+### Changed
+
+- **std:** horizontal padding is now rendered as `padding-inline-start` and `padding-inline-end` (`paddingInlineStart`/`paddingInlineEnd` on React Native) instead of left and right, so it follows the text direction.
+
 ## [0.1.0-rc.1] - 2026-12-07
 
 The first release candidate. Until 1.0, a minor version may include breaking changes; patch versions won't.

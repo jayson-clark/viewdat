@@ -65,6 +65,8 @@ const registry = createRegistry(catalog, { ...stdComponents({ icons }), ProductC
 
 `Stack` is a flex container: `direction`, `reverse`, `gap`, `padding` (`paddingX`, `paddingY`), `align`, `justify`, `wrap`, `background`, `border`, `shadow`, `radius`, `clip`. `space`, `radius`, `surface`, `shadow`, and `tone` props are tokens; the theme gives their values.
 
+Padding (on `Stack` and `Scroll`) is `padding` all round, `paddingX` and `paddingY` on an axis, or `paddingTop`, `paddingBottom`, `paddingStart`, and `paddingEnd` on one side. The most specific wins: `{ "padding": "md", "paddingTop": "none" }` pads every side but the top. `start` and `end` follow the text direction (left and right in English, the other way round in Arabic or Hebrew). With breakpoint maps, each prop resolves at the breakpoint first, so a side given at `base` still beats `padding` given at `md`.
+
 `backgroundImage` puts a [media value](#images) behind the content, cropped to cover the `Stack` around its focal point. `overlay` (0 to 1) covers it with that much of the `background` color, to keep text readable. For light text on a photo, whatever the page's scheme: `{ "backgroundImage": ..., "overlay": 0.5, "background": "base", "colorScheme": "dark" }`.
 
 For a card, `border` draws a hairline in a `surface` color, `shadow` is `none`, `sm`, `md`, or `lg`, and `clip` cuts the children off at the rounded corners (a photo at the top of a card), but not the card's own shadow. On React Native, shadows need the New Architecture.

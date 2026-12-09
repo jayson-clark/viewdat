@@ -3,6 +3,16 @@ import { breakpointMap, component, defineCatalog, token } from "@viewdat/catalog
 import { media, richText, sizeProps } from "./schema.js";
 
 const space = breakpointMap(token("space")).optional();
+/** Padding all round, on an axis, or on one side (`start` and `end` follow the text direction); the most specific wins. */
+const padding = {
+  padding: space,
+  paddingX: space,
+  paddingY: space,
+  paddingTop: space,
+  paddingBottom: space,
+  paddingStart: space,
+  paddingEnd: space,
+};
 const direction = breakpointMap(z.enum(["row", "column"])).optional();
 
 const field = { disabled: z.boolean().optional(), error: z.string().optional() };
@@ -32,9 +42,7 @@ export const std = defineCatalog({
         direction,
         reverse: breakpointMap(z.boolean()).optional(),
         gap: space,
-        padding: space,
-        paddingX: space,
-        paddingY: space,
+        ...padding,
         align: breakpointMap(z.enum(["start", "center", "end", "stretch"])).optional(),
         justify: breakpointMap(z.enum(["start", "center", "end", "between", "around"])).optional(),
         wrap: breakpointMap(z.boolean()).optional(),
@@ -54,7 +62,7 @@ export const std = defineCatalog({
     }),
     Scroll: component({
       description: "A scrolling container (vertical, or horizontal with `horizontal`).",
-      props: z.object({ horizontal: z.boolean().optional(), gap: space, padding: space, paddingX: space, paddingY: space, ...sizeProps }),
+      props: z.object({ horizontal: z.boolean().optional(), gap: space, ...padding, ...sizeProps }),
       children: true,
       a11y: true,
     }),

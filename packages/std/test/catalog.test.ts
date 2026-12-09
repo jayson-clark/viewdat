@@ -4,7 +4,7 @@ import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewd
 import { media, richText, std, type Media } from "@viewdat/std";
 import { focalCrop, pickSource, placeholderColor, stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { stdJson } from "../src/catalog.generated.ts";
-import { BASE, at, levelAt, levelsOf, sizeStyle, stackStyle } from "../src/layout.js";
+import { BASE, at, levelAt, levelsOf, paddingStyle, sizeStyle, stackStyle } from "../src/layout.js";
 
 const CORE = ["Stack", "Scroll", "Spacer", "Divider", "Text", "RichText", "Image", "Icon", "Button", "TextField", "Checkbox", "Switch"];
 
@@ -138,7 +138,7 @@ describe("breakpoint resolution", () => {
       flexDirection: "row",
       gap: 24,
       paddingTop: 16,
-      paddingLeft: 32,
+      paddingInlineStart: 32,
       alignItems: "center",
       justifyContent: "space-between",
       flexWrap: "wrap",
@@ -159,6 +159,23 @@ describe("breakpoint resolution", () => {
       minWidth: 10,
       maxHeight: 9,
     });
+  });
+
+  it("padding: a side wins over its axis, and an axis over all, each resolved at the level first", () => {
+    const sides = (p: object, level = BASE) => paddingStyle(p, stdTheme, level);
+    expect(sides({ padding: "sm" })).toEqual({ paddingTop: 8, paddingBottom: 8, paddingInlineStart: 8, paddingInlineEnd: 8 });
+    expect(sides({ padding: "sm", paddingY: "md", paddingTop: "xl", paddingEnd: "none" })).toEqual({
+      paddingTop: 32,
+      paddingBottom: 16,
+      paddingInlineStart: 8,
+      paddingInlineEnd: 0,
+    });
+    // Only the sides given.
+    expect(sides({ paddingBottom: "lg", paddingStart: "xs" })).toEqual({ paddingBottom: 24, paddingInlineStart: 4 });
+    // A side set at `base` still wins over `padding` set at a wider breakpoint.
+    const p = { padding: { base: "sm", md: "xl" }, paddingTop: { base: "none" }, paddingX: { base: "xs", lg: "lg" } };
+    expect(sides(p, levelAt(order, 2))).toEqual({ paddingTop: 0, paddingBottom: 32, paddingInlineStart: 4, paddingInlineEnd: 4 });
+    expect(sides(p, levelAt(order, 3))).toMatchObject({ paddingTop: 0, paddingInlineStart: 24 });
   });
 
   it("a card's border, shadow, and clipping come from the theme's tokens", () => {

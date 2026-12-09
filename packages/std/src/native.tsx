@@ -89,7 +89,7 @@ function useFlexParent({ direction = "column", gap, align }: Props, ref: { curre
   const [followed, setFollowed] = useState(false);
   const [box] = useState(() => ({ size: null as BoxSize | null, listeners: new Set<(size: BoxSize) => void>() }));
   const inset = (a: string, b: string) => Number(style[a] ?? 0) + Number(style[b] ?? 0) + 2 * Number(style.borderWidth ?? 0);
-  const x = inset("paddingLeft", "paddingRight");
+  const x = inset("paddingInlineStart", "paddingInlineEnd");
   const y = inset("paddingTop", "paddingBottom");
   const measured = (outer: BoxSize) => {
     const size = { width: outer.width - x, height: outer.height - y };

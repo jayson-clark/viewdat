@@ -54,7 +54,9 @@ describe("layout", () => {
     expect(el.style.display).toBe("flex");
     expect(el.style.flexDirection).toBe("row");
     expect(el.style.gap).toBe("16px");
-    expect(el.style.padding).toBe("24px");
+    expect(el.style.paddingTop).toBe("24px");
+    expect(el.style.paddingInlineStart).toBe("24px");
+    expect(el.style.paddingInlineEnd).toBe("24px");
     expect(el.style.alignItems).toBe("center");
     expect(el.style.flexWrap).toBe("wrap");
     expect(el.style.borderRadius).toBe("8px");
@@ -89,6 +91,19 @@ describe("layout", () => {
     expect(css).toContain(`.${a!.className}{box-sizing:border-box;display:flex;flex-direction:column;gap:8px}`);
     expect(css).toContain("@media(min-width:768px){." + a!.className + "{flex-direction:row}}");
     expect(css).toContain("@media(min-width:1024px){." + a!.className + "{gap:32px}}");
+  });
+
+  it("padding on one side overrides its axis and follows the text direction, per breakpoint", () => {
+    const node: RNode = { type: "Stack", id: "a", props: { padding: "md", paddingTop: { base: "none", md: "xl" }, paddingEnd: "xs" }, children: [] };
+    const { container } = render(view(node));
+    const name = top(container).className;
+    const css = Array.from(document.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .find((s) => s.includes(name))!;
+    expect(css).toContain(
+      `.${name}{box-sizing:border-box;display:flex;flex-direction:column;padding-top:0;padding-bottom:16px;padding-inline-start:16px;padding-inline-end:4px}`,
+    );
+    expect(css).toContain(`@media(min-width:768px){.${name}{padding-top:32px}}`);
   });
 
   it("a child sizes along the parent's axis, which may itself change with the breakpoint", () => {
