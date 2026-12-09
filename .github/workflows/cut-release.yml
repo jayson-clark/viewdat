@@ -1,0 +1,59 @@
+# Cuts a release when a release PR lands: after CI passes on a main commit that changed VERSION, it tags
+# that commit vX.Y.Z and dispatches the release workflow on the tag. (A tag pushed with the workflow token
+# doesn't start workflows, so the release is dispatched instead.) Process: docs/contributing/releasing.md.
+name: Cut release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag and dispatch the release
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # create the tag
+      actions: write # dispatch the release workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 2 # the parent, to see whether this commit changed VERSION
+      - name: Is this a release commit?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet HEAD^ HEAD -- VERSION; then
+            echo "VERSION unchanged: not a release commit"; exit 0
+          fi
+          tag="v$(tr -d '[:space:]' < VERSION)"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then
+            echo "$tag already exists"; exit 0
+          fi
+          grep -q "^## \[${tag#v}\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no entry for ${tag#v}"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Tag the commit and dispatch the release
+        if: steps.check.outputs.tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.tag }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" --silent
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+          echo "Tagged $SHA as $TAG and dispatched the release" >> "$GITHUB_STEP_SUMMARY"

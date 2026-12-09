@@ -26,7 +26,8 @@ Thanks for helping. Viewdat is a protocol with several implementations, so most 
 - Keep a PR to one change. Describe the problem, not just the diff.
 - Tests and docs go in the same PR.
 - Any behavior that more than one implementation must agree on needs a conformance fixture. Every bug that reached a client or SDK should come with a fixture that would have caught it.
-- User-visible changes get a line under "Unreleased" in [CHANGELOG.md](../../CHANGELOG.md).
+- User-visible changes get a line under "Unreleased" in [CHANGELOG.md](../../CHANGELOG.md). A required check enforces it; a maintainer adds the `no-changelog` label to a PR with nothing user-visible.
+- PRs are squash-merged, so the PR title becomes the commit message on `main`.
 - Dependencies stay on their newest versions; Renovate opens the updates.
 - CI must be green, and the code owner reviews every PR.
 

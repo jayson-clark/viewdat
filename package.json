@@ -15,6 +15,7 @@
     "spec:check": "node scripts/check-spec.mjs",
     "version:check": "node scripts/version.mjs check",
     "version:bump": "node scripts/version.mjs bump",
+    "release:prepare": "node scripts/release.mjs",
     "bench:budgets": "vitest run --config vitest.budgets.config.ts",
     "typecheck:tests": "node scripts/typecheck-tests.mjs",
     "test:python": "cd sdks/python && uv run --python 3.15 pytest -q",
