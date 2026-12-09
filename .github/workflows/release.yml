@@ -1,11 +1,13 @@
 # Publishes every package at the version in VERSION: npm (@viewdat/*), PyPI (viewdat) and crates.io (viewdat),
-# then creates the GitHub release. Runs only when the owner pushes a `v*` tag, and each publish job waits
-# for approval in its GitHub environment (npm, pypi, crates). Process: docs/contributing/releasing.md.
+# then creates the GitHub release. Runs on a `v*` tag: dispatched by cut-release.yml when a release PR lands
+# (or pushed by the owner by hand), and each publish job waits for approval in its GitHub environment
+# (npm, pypi, crates). Process: docs/contributing/releasing.md.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch: # on a tag ref; cut-release.yml dispatches it
 
 permissions: {}
 
@@ -27,6 +29,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # full history, for the main-branch check below
+      - name: Running on a tag
+        if: github.ref_type != 'tag'
+        run: |
+          echo "::error::run the release on a v* tag, not ${GITHUB_REF}"
+          exit 1
       - name: The tagged commit is on main
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - name: CI passed for the tagged commit

@@ -5,4 +5,7 @@
 /spec/ @jayson-clark
 /.github/workflows/release.yml @jayson-clark
 /scripts/version.mjs @jayson-clark
+/scripts/release.mjs @jayson-clark
+/.github/workflows/cut-release.yml @jayson-clark
+/.github/scripts/check-pr.mjs @jayson-clark
 /VERSION @jayson-clark
