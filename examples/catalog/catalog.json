@@ -12,6 +12,12 @@
       "flat": 1,
       "raised": 1
     },
+    "gradient": {
+      "none": 1,
+      "primary": 1,
+      "subtle": 1,
+      "scrim": 1
+    },
     "radius": {
       "none": 1,
       "sm": 1,
@@ -75,6 +81,14 @@
       "enum": [
         "flat",
         "raised"
+      ]
+    },
+    "tokens.gradient": {
+      "enum": [
+        "none",
+        "primary",
+        "subtle",
+        "scrim"
       ]
     },
     "tokens.radius": {
@@ -743,7 +757,7 @@
     },
     "Image": {
       "since": 1,
-      "description": "A media value at its aspect ratio (or `aspect`, width over height, cropping around the value's focal point). `width` defaults to fill; the height follows the ratio.",
+      "description": "A media value at its aspect ratio (or `aspect`, width over height, cropping around the value's focal point). `width` (fill, fixed, or a fraction) defaults to fill; the height follows the ratio, even in a row.",
       "props": {
         "type": "object",
         "properties": {
@@ -859,10 +873,6 @@
                 "anyOf": [
                   {
                     "type": "string",
-                    "const": "hug"
-                  },
-                  {
-                    "type": "string",
                     "const": "fill"
                   },
                   {
@@ -897,10 +907,6 @@
                 "properties": {
                   "base": {
                     "anyOf": [
-                      {
-                        "type": "string",
-                        "const": "hug"
-                      },
                       {
                         "type": "string",
                         "const": "fill"
@@ -948,10 +954,6 @@
                 },
                 "additionalProperties": {
                   "anyOf": [
-                    {
-                      "type": "string",
-                      "const": "hug"
-                    },
                     {
                       "type": "string",
                       "const": "fill"
@@ -2795,6 +2797,134 @@
               }
             ]
           },
+          "paddingTop": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.space"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.space"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.space"
+                }
+              }
+            ]
+          },
+          "paddingBottom": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.space"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.space"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.space"
+                }
+              }
+            ]
+          },
+          "paddingStart": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.space"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.space"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.space"
+                }
+              }
+            ]
+          },
+          "paddingEnd": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.space"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.space"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.space"
+                }
+              }
+            ]
+          },
           "width": {
             "x-viewdat-breakpoints": true,
             "anyOf": [
@@ -3281,7 +3411,7 @@
     },
     "Stack": {
       "since": 1,
-      "description": "A flex container. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. With a `press` action the whole container is a link or button.",
+      "description": "A flex container. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. A `gradient` (a theme value) paints over the background color, and over the image and its overlay. With a `press` action the whole container is a link or button.",
       "props": {
         "type": "object",
         "properties": {
@@ -3393,6 +3523,70 @@
               }
             ]
           },
+          "gapX": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.space"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.space"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.space"
+                }
+              }
+            ]
+          },
+          "gapY": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.space"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.space"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.space"
+                }
+              }
+            ]
+          },
           "padding": {
             "x-viewdat-breakpoints": true,
             "anyOf": [
@@ -3458,6 +3652,134 @@
             ]
           },
           "paddingY": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.space"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.space"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.space"
+                }
+              }
+            ]
+          },
+          "paddingTop": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.space"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.space"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.space"
+                }
+              }
+            ]
+          },
+          "paddingBottom": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.space"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.space"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.space"
+                }
+              }
+            ]
+          },
+          "paddingStart": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.space"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.space"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.space"
+                }
+              }
+            ]
+          },
+          "paddingEnd": {
             "x-viewdat-breakpoints": true,
             "anyOf": [
               {
@@ -3627,6 +3949,38 @@
           "background": {
             "$ref": "#/$defs/tokens.surface"
           },
+          "gradient": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.gradient"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.gradient"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.gradient"
+                }
+              }
+            ]
+          },
           "backgroundImage": {
             "type": "object",
             "properties": {
@@ -3721,7 +4075,284 @@
             "maximum": 1
           },
           "border": {
-            "$ref": "#/$defs/tokens.surface"
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "none"
+                  },
+                  {
+                    "$ref": "#/$defs/tokens.surface"
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "none"
+                      },
+                      {
+                        "$ref": "#/$defs/tokens.surface"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "none"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.surface"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "borderTop": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "none"
+                  },
+                  {
+                    "$ref": "#/$defs/tokens.surface"
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "none"
+                      },
+                      {
+                        "$ref": "#/$defs/tokens.surface"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "none"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.surface"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "borderBottom": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "none"
+                  },
+                  {
+                    "$ref": "#/$defs/tokens.surface"
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "none"
+                      },
+                      {
+                        "$ref": "#/$defs/tokens.surface"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "none"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.surface"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "borderStart": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "none"
+                  },
+                  {
+                    "$ref": "#/$defs/tokens.surface"
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "none"
+                      },
+                      {
+                        "$ref": "#/$defs/tokens.surface"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "none"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.surface"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "borderEnd": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "none"
+                  },
+                  {
+                    "$ref": "#/$defs/tokens.surface"
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "none"
+                      },
+                      {
+                        "$ref": "#/$defs/tokens.surface"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "none"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.surface"
+                    }
+                  ]
+                }
+              }
+            ]
           },
           "shadow": {
             "$ref": "#/$defs/tokens.shadow"

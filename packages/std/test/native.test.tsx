@@ -156,6 +156,52 @@ describe("layout", () => {
     expect(styleOf(screen.getByText("a")).width).toBe("48%");
   });
 
+  it("fractions leave room for the gap between columns, not the one between lines", () => {
+    render(
+      view({
+        type: "Stack",
+        id: "r",
+        props: { direction: "row", gapX: "md", gapY: "xl", padding: "md", wrap: true },
+        children: [{ type: "Text", id: "a", props: { text: "a", width: { fraction: 0.5 } } }],
+      }),
+    );
+    expect(styleOf(screen.getByText("a")).width).toBe("49%");
+    expect(styleOf(document.querySelector("[data-style*='rowGap']")!)).toMatchObject({ columnGap: 16, rowGap: 32 });
+  });
+
+  it("borders use React Native's start and end sides, and fractions leave room for them", () => {
+    render(
+      view({
+        type: "Stack",
+        id: "r",
+        props: { direction: "row", gap: "md", borderStart: "border", borderBottom: "raised", wrap: true },
+        children: [{ type: "Text", id: "a", props: { text: "a", width: { fraction: 0.5 } } }],
+      }),
+    );
+    const row = document.querySelector("[data-style*='flexWrap']")!;
+    const style = styleOf(row);
+    expect(style).toMatchObject({ borderStartWidth: 1, borderStartColor: "#d4d4d8", borderBottomWidth: 1, borderBottomColor: "#f4f4f5" });
+    expect(Object.keys(style).filter((k) => k.includes("Inline") || k.endsWith("Style"))).toEqual([]);
+    // 832 less one px of border is 831: half of it less half the gap.
+    expect(styleOf(screen.getByText("a")).width).toBe("49.037%");
+  });
+
+  it("a gradient paints the Stack under both of React Native's names, and is a layer over a background image", () => {
+    const { container } = render(view({ type: "Stack", id: "a", props: { gradient: "subtle", background: "raised" }, children: [] }));
+    const g = "linear-gradient(180deg, #ffffff, #f4f4f5)";
+    expect(styleOf(container.querySelector("[data-style*='backgroundImage']")!)).toMatchObject({
+      backgroundColor: "#f4f4f5",
+      backgroundImage: g,
+      experimental_backgroundImage: g,
+    });
+    cleanup();
+    const photo = json({ src: "https://cdn.test/a.jpg", width: 4, height: 3, alt: "" });
+    const { container: c } = render(view({ type: "Stack", id: "b", props: { backgroundImage: photo, gradient: "subtle" }, children: [] }));
+    const painted = Array.from(c.querySelectorAll("[data-style*='backgroundImage']"));
+    expect(painted).toHaveLength(1);
+    expect(styleOf(painted[0]!)).toMatchObject({ position: "absolute", experimental_backgroundImage: g });
+  });
+
   it("a container without fractions isn't measured", () => {
     const { container } = render(
       view({ type: "Stack", id: "r", props: { gap: "md" }, children: [{ type: "Text", id: "b", props: { text: "b", width: "fill" } }] }),
@@ -253,7 +299,7 @@ describe("layout", () => {
       view({
         type: "Scroll",
         id: "sc",
-        props: { horizontal: true, gap: "sm", padding: "md" },
+        props: { horizontal: true, gap: "sm", padding: "md", paddingStart: "none" },
         children: [
           { type: "Spacer", id: "sp", props: { size: "lg" } },
           { type: "Divider", id: "d" },
@@ -262,7 +308,13 @@ describe("layout", () => {
     );
     const scroll = container.querySelector("[data-horizontal]")!;
     expect(scroll.getAttribute("data-horizontal")).toBe("true");
-    expect(JSON.parse(scroll.getAttribute("data-content")!)).toMatchObject({ flexDirection: "row", gap: 8, paddingTop: 16 });
+    expect(JSON.parse(scroll.getAttribute("data-content")!)).toMatchObject({
+      flexDirection: "row",
+      gap: 8,
+      paddingTop: 16,
+      paddingInlineStart: 0,
+      paddingInlineEnd: 16,
+    });
     const [spacer, divider] = Array.from(scroll.children);
     expect(styleOf(spacer!)).toMatchObject({ flexBasis: 24 });
     expect(spacer!.getAttribute("data-hidden")).toBe("true");
@@ -400,6 +452,22 @@ describe("Image", () => {
     const box = container.querySelector(SEL)!;
     expect(styleOf(box)).toMatchObject({ aspectRatio: 2, backgroundColor: "#abcdef", overflow: "hidden" });
     expect(container.querySelector("img")).toBeNull(); // not before it is laid out
+  });
+
+  it("in a row, keeps its ratio instead of stretching to the line's height", () => {
+    render(
+      view({
+        type: "Stack",
+        id: "r",
+        props: { direction: "row", wrap: true, align: { base: "stretch" } },
+        children: [
+          { type: "Image", id: "i", props: { media: json(m), width: { fixed: 120 } } },
+          { type: "Text", id: "t", props: { text: "caption" } },
+        ],
+      }),
+    );
+    const box = document.querySelector("[data-style*='aspectRatio']")!;
+    expect(styleOf(box)).toMatchObject({ aspectRatio: 2, width: 120, flexShrink: 0, alignSelf: "flex-start" });
   });
 
   it("sizes, crops around the focal point, and labels the image", () => {

@@ -53,7 +53,7 @@ export const catalog = defineCatalog({
 });
 ```
 
-If your catalog declares a token group that `std` uses (`space`, `radius`, `tone`, `surface`, `shadow`, `textStyle`, `breakpoint`), it must list every value `std` defines. Groups you leave out come from `std`.
+If your catalog declares a token group that `std` uses (`space`, `radius`, `tone`, `surface`, `shadow`, `gradient`, `textStyle`, `breakpoint`), it must list every value `std` defines. Groups you leave out come from `std`.
 
 Then build the registry, with `stdComponents` from the same module as `createStdRegistry`:
 
@@ -63,11 +63,17 @@ const registry = createRegistry(catalog, { ...stdComponents({ icons }), ProductC
 
 ## Layout
 
-`Stack` is a flex container: `direction`, `reverse`, `gap`, `padding` (`paddingX`, `paddingY`), `align`, `justify`, `wrap`, `background`, `border`, `shadow`, `radius`, `clip`. `space`, `radius`, `surface`, `shadow`, and `tone` props are tokens; the theme gives their values.
+`Stack` is a flex container: `direction`, `reverse`, `gap` (`gapX`, `gapY`), `padding` (`paddingX`, `paddingY`, and the sides), `align`, `justify`, `wrap`, `background`, `gradient`, `border`, `shadow`, `radius`, `clip`. `space`, `radius`, `surface`, `shadow`, `gradient`, and `tone` props are tokens; the theme gives their values.
 
-`backgroundImage` puts a [media value](#images) behind the content, cropped to cover the `Stack` around its focal point. `overlay` (0 to 1) covers it with that much of the `background` color, to keep text readable. For light text on a photo, whatever the page's scheme: `{ "backgroundImage": ..., "overlay": 0.5, "background": "base", "colorScheme": "dark" }`.
+`gapX` is the space between children side by side and `gapY` between children one above another, which in a `wrap` row is the space between its lines: `{ "gap": "sm", "gapY": "lg" }` is a grid with tight columns and well-spaced rows. Either wins over `gap`.
 
-For a card, `border` draws a hairline in a `surface` color, `shadow` is `none`, `sm`, `md`, or `lg`, and `clip` cuts the children off at the rounded corners (a photo at the top of a card), but not the card's own shadow. On React Native, shadows need the New Architecture.
+Padding (on `Stack` and `Scroll`) is `padding` all round, `paddingX` and `paddingY` on an axis, or `paddingTop`, `paddingBottom`, `paddingStart`, and `paddingEnd` on one side. The most specific wins: `{ "padding": "md", "paddingTop": "none" }` pads every side but the top. `start` and `end` follow the text direction (left and right in English, the other way round in Arabic or Hebrew). With breakpoint maps, each prop resolves at the breakpoint first, so a side given at `base` still beats `padding` given at `md`.
+
+`gradient` paints a `gradient` token over the `background` color. Its theme value is a CSS `linear-gradient(...)` (React Native takes the same text, on the New Architecture), so the theme decides the colors and direction, with dark values for the dark scheme. std's are `primary` (a wash of the primary tone), `subtle` (the base surface into the raised one), `scrim` (darkens the bottom of a photo, for a caption), and `none`. Add your own to the group in your catalog and theme. A theme value that isn't a linear gradient, or loads a `url(...)`, is ignored.
+
+`backgroundImage` puts a [media value](#images) behind the content, cropped to cover the `Stack` around its focal point. `overlay` (0 to 1) covers it with that much of the `background` color, to keep text readable. For light text on a photo, whatever the page's scheme: `{ "backgroundImage": ..., "overlay": 0.5, "background": "base", "colorScheme": "dark" }`. A `gradient` goes over the image and its overlay: `{ "backgroundImage": ..., "gradient": "scrim", "colorScheme": "dark", "justify": "end" }` puts a readable caption at the bottom of a photo.
+
+For a card, `border` draws a hairline in a `surface` color (`borderTop`, `borderBottom`, `borderStart`, and `borderEnd` on one side, over `border`; `none` for no line, so `{ "border": "border", "borderBottom": "none" }` leaves the bottom open and `{ "borderEnd": { "base": "none", "md": "border" } }` rules off a sidebar only once it sits beside the content), `shadow` is `none`, `sm`, `md`, or `lg`, and `clip` cuts the children off at the rounded corners (a photo at the top of a card), but not the card's own shadow. On React Native, shadows need the New Architecture.
 
 `colorScheme` gives a `Stack` and everything in it the theme's `light` or `dark` values, whatever the page uses, or the opposite of what is around it (`inverse`). That makes a dark band on a light page: text, links, dividers, borders, and inputs all follow, as do your own components that read `useTheme()`. It needs a theme with dark values (`stdTheme` has them). `$env.colorScheme` is still the device's.
 
@@ -112,7 +118,8 @@ Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` 
   "sources": [{ "width": 640, "src": "...?w=640" }, { "width": 1280, "src": "...?w=1280" }] }
 ```
 
-- The box keeps the aspect ratio of `width` x `height` (or `aspect`, width over height) before the image loads, so nothing shifts. `width` defaults to filling the parent; the height follows.
+- The box keeps the aspect ratio of `width` x `height` (or `aspect`, width over height) before the image loads, so nothing shifts. `width` is `"fill"` (the default), `{ fixed: px }`, or `{ fraction }`; the height follows, in a row too, where an image isn't stretched to the height of the line but keeps the row's `align` (`start` for `stretch`).
+- A `"fill"` image takes the free space. Beside text that fills a row that doesn't `wrap` (a long caption), none is left: give the text `"fill"` or a fraction too, the image a fraction, fixed width, or `minWidth`, or let the row `wrap`.
 - The source is the smallest of `sources` (and `src`) at least as wide as the rendered width times the device pixel ratio.
 - When `aspect` makes the box differ from the image, `cover` crops around `focal`. `fit: "contain"` shows the whole image.
 - The placeholder is a `color`, or a `blurhash`, of which the average color (stored in its first characters) is used: the full blurhash blur is not decoded. An empty `alt` marks the image decorative.

@@ -21,6 +21,8 @@ import {
   BASE,
   at,
   keepHeight,
+  gradientOf,
+  keepRatio,
   levelAt,
   levelsOf,
   type FlexParent,
@@ -115,8 +117,8 @@ function useBox(p: Props, parent: FlexParent | null, styleAt: (level: Level) => 
 }
 
 /** What a container tells its children (one object while it doesn't change, so they don't re-render). */
-const useFlexParent = (direction: FlexParent["direction"], gap: FlexParent["gap"], align?: FlexParent["align"]): FlexParent =>
-  useMemo(() => ({ direction, gap, align }), [direction, gap, align]);
+const useFlexParent = (direction: FlexParent["direction"], { gap, gapX, gapY, align }: Props): FlexParent =>
+  useMemo(() => ({ direction, gap, gapX, gapY, align }), [direction, gap, gapX, gapY, align]);
 
 /** A container with layers behind its content. */
 const BEHIND: Style = { position: "relative", isolation: "isolate" };
@@ -196,7 +198,7 @@ function Stack({ props, children, events, links }: { props: Props; children: Rea
   useAppear(ref, events.appear);
   const id = useId();
   const press = events.press;
-  const self = useFlexParent(props.direction ?? "column", props.gap, props.align);
+  const self = useFlexParent(props.direction ?? "column", props);
   const box = useBox(props, parent, (l) => ({
     ...flexBox,
     ...(props.colorScheme && merged && { colorScheme: merged.scheme }),
@@ -229,7 +231,7 @@ function Scroll({ props, children }: { props: Props; children: ReactNode }) {
   const theme = useTheme();
   const parent = useContext(ParentContext);
   const dir = props.horizontal ? "row" : "column";
-  const self = useFlexParent(dir, props.gap);
+  const self = useFlexParent(dir, { gap: props.gap });
   const box = useBox(props, parent, (l) => ({
     ...flexBox,
     display: "flex",
@@ -460,13 +462,16 @@ function useSource(ref: RefObject<HTMLElement | null>, m: Media, width: (el: HTM
   return pixels > 0 || !srcSet ? { src: pickSource(m, pixels) } : { src: m.src, srcSet, sizes: "100vw" };
 }
 
-/** The image behind a Stack's content, under its overlay. */
+const LAYER: Style = { position: "absolute", inset: 0, zIndex: -1, width: "100%", height: "100%", borderRadius: "inherit" };
+
+/** The image behind a Stack's content, under its overlay and then its gradient. */
 function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
   const m = props.backgroundImage as Media;
   const ref = useRef<HTMLImageElement>(null);
+  const gradient = useBox(props, null, (l) => ({ ...LAYER, backgroundImage: gradientOf(theme, at(props.gradient, l)) ?? "none" }));
   // It covers the Stack, so a tall one shows the image wider than itself.
   const source = useSource(ref, m, (el) => Math.max(el.clientWidth, (el.clientHeight * m.width) / m.height));
-  const layer: CSSProperties = { position: "absolute", inset: 0, zIndex: -1, width: "100%", height: "100%", borderRadius: "inherit" };
+  const layer = LAYER as CSSProperties;
   return (
     <>
       <img
@@ -477,6 +482,12 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
         style={{ ...layer, objectFit: "cover", objectPosition: focalPosition(m), background: placeholderColor(m) }}
       />
       {props.overlay > 0 && <div aria-hidden="true" style={{ ...layer, background: surfaceOf(theme, props.background ?? "base"), opacity: props.overlay }} />}
+      {props.gradient !== undefined && (
+        <>
+          {gradient.sheet}
+          <div aria-hidden="true" className={gradient.className} style={gradient.style} />
+        </>
+      )}
     </>
   );
 }
@@ -488,7 +499,11 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   const ref = useRef<HTMLDivElement>(null);
   useAppear(ref, events.appear);
   const sourced = useSource(ref, m, (el) => el.clientWidth);
-  const box = useBox(props, parent, (l) => ({ ...keepHeight(parent, l), ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l) }));
+  const box = useBox(props, parent, (l) => ({
+    ...keepHeight(parent, l),
+    ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
+    ...keepRatio(parent, l),
+  }));
   const style: CSSProperties = {
     position: "relative",
     overflow: "hidden",

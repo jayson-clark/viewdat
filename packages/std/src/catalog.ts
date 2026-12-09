@@ -1,15 +1,27 @@
 import { z } from "zod";
 import { breakpointMap, component, defineCatalog, token } from "@viewdat/catalog";
-import { media, richText, sizeProps } from "./schema.js";
+import { media, mediaWidth, richText, sizeProps } from "./schema.js";
 
 const space = breakpointMap(token("space")).optional();
+/** Padding all round, on an axis, or on one side (`start` and `end` follow the text direction); the most specific wins. */
+const padding = {
+  padding: space,
+  paddingX: space,
+  paddingY: space,
+  paddingTop: space,
+  paddingBottom: space,
+  paddingStart: space,
+  paddingEnd: space,
+};
+/** A hairline in a `surface` color, or `none` (a side without one, or no border below some breakpoint). */
+const hairline = breakpointMap(z.union([z.literal("none"), token("surface")])).optional();
 const direction = breakpointMap(z.enum(["row", "column"])).optional();
 
 const field = { disabled: z.boolean().optional(), error: z.string().optional() };
 
 /**
  * The standard catalog. Include it in an app catalog (`include: [{ catalog: std, adopted: { 1: 1 } }]`) to
- * use `Stack`, `Text`, `Button`, .... The app's `space`, `radius`, `tone`, `surface`, `textStyle`, and
+ * use `Stack`, `Text`, `Button`, .... The app's `space`, `radius`, `tone`, `surface`, `shadow`, `gradient`, `textStyle`, and
  * `breakpoint` token groups must then list every value std defines (and the app's theme their values).
  */
 export const std = defineCatalog({
@@ -21,27 +33,33 @@ export const std = defineCatalog({
     tone: ["neutral", "muted", "primary", "success", "warning", "danger"],
     surface: ["base", "raised", "sunken", "border"],
     shadow: ["none", "sm", "md", "lg"],
+    gradient: ["none", "primary", "subtle", "scrim"],
     textStyle: ["display", "title", "heading", "subheading", "body", "label", "caption", "code"],
     breakpoint: ["sm", "md", "lg"],
   },
   components: {
     Stack: component({
       description:
-        "A flex container. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. With a `press` action the whole container is a link or button.",
+        "A flex container. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. A `gradient` (a theme value) paints over the background color, and over the image and its overlay. With a `press` action the whole container is a link or button.",
       props: z.object({
         direction,
         reverse: breakpointMap(z.boolean()).optional(),
         gap: space,
-        padding: space,
-        paddingX: space,
-        paddingY: space,
+        gapX: space,
+        gapY: space,
+        ...padding,
         align: breakpointMap(z.enum(["start", "center", "end", "stretch"])).optional(),
         justify: breakpointMap(z.enum(["start", "center", "end", "between", "around"])).optional(),
         wrap: breakpointMap(z.boolean()).optional(),
         background: token("surface").optional(),
+        gradient: breakpointMap(token("gradient")).optional(),
         backgroundImage: media().optional(),
         overlay: z.number().min(0).max(1).optional(),
-        border: token("surface").optional(),
+        border: hairline,
+        borderTop: hairline,
+        borderBottom: hairline,
+        borderStart: hairline,
+        borderEnd: hairline,
         shadow: token("shadow").optional(),
         radius: token("radius").optional(),
         clip: z.boolean().optional(),
@@ -54,7 +72,7 @@ export const std = defineCatalog({
     }),
     Scroll: component({
       description: "A scrolling container (vertical, or horizontal with `horizontal`).",
-      props: z.object({ horizontal: z.boolean().optional(), gap: space, padding: space, paddingX: space, paddingY: space, ...sizeProps }),
+      props: z.object({ horizontal: z.boolean().optional(), gap: space, ...padding, ...sizeProps }),
       children: true,
       a11y: true,
     }),
@@ -81,14 +99,14 @@ export const std = defineCatalog({
     }),
     Image: component({
       description:
-        "A media value at its aspect ratio (or `aspect`, width over height, cropping around the value's focal point). `width` defaults to fill; the height follows the ratio.",
+        "A media value at its aspect ratio (or `aspect`, width over height, cropping around the value's focal point). `width` (fill, fixed, or a fraction) defaults to fill; the height follows the ratio, even in a row.",
       props: z.object({
         media: media(),
         fit: z.enum(["cover", "contain"]).optional(),
         aspect: z.number().positive().optional(),
         radius: token("radius").optional(),
         priority: z.boolean().optional(),
-        width: sizeProps.width,
+        width: mediaWidth,
         maxWidth: sizeProps.maxWidth,
       }),
       events: ["appear"],

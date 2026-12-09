@@ -4,7 +4,7 @@ import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewd
 import { media, richText, std, type Media } from "@viewdat/std";
 import { focalCrop, pickSource, placeholderColor, stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { stdJson } from "../src/catalog.generated.ts";
-import { BASE, at, levelAt, levelsOf, sizeStyle, stackStyle } from "../src/layout.js";
+import { BASE, at, borderStyle, gapStyle, gradientOf, keepRatio, levelAt, levelsOf, paddingStyle, sizeStyle, stackStyle } from "../src/layout.js";
 
 const CORE = ["Stack", "Scroll", "Spacer", "Divider", "Text", "RichText", "Image", "Icon", "Button", "TextField", "Checkbox", "Switch"];
 
@@ -15,7 +15,7 @@ describe("catalog", () => {
     expect(Object.keys(std.components).sort()).toEqual([...CORE].sort());
     const json = exportCatalog(std) as any;
     expect(json.components.TextField.props.properties.value).toBeDefined();
-    expect(Object.keys(std.tokens)).toEqual(["space", "radius", "tone", "surface", "shadow", "textStyle", "breakpoint"]);
+    expect(Object.keys(std.tokens)).toEqual(["space", "radius", "tone", "surface", "shadow", "gradient", "textStyle", "breakpoint"]);
     expect(Object.keys((std.components.Button.props as z.ZodObject).shape)).toContain("a11yLabel");
   });
 
@@ -60,6 +60,20 @@ describe("schemas", () => {
     expect(stack.safeParse({ gap: "huge" }).success).toBe(false);
     expect(stack.safeParse({ direction: { md: "row" } }).success).toBe(false); // base is required
     expect(stack.safeParse({ gap: { base: "sm", xl: "md" } }).success).toBe(false); // xl is not a std breakpoint
+  });
+
+  it("a border is a surface color or none", () => {
+    expect(stack.safeParse({ border: "border", borderTop: "none", borderEnd: { base: "none", md: "raised" } }).success).toBe(true);
+    expect(stack.safeParse({ borderStart: "primary" }).success).toBe(false);
+  });
+
+  it("an Image's width is fill, fixed, or a fraction: it has no content to hug", () => {
+    const image = std.components.Image.props as z.ZodObject;
+    const m = { src: "a.jpg", width: 3, height: 2, alt: "" };
+    for (const width of ["fill", { fixed: 120 }, { fraction: 0.5 }, { base: "fill", md: { fixed: 320 } }])
+      expect(image.safeParse({ media: m, width }).success).toBe(true);
+    expect(image.safeParse({ media: m, width: "hug" }).success).toBe(false);
+    expect(image.safeParse({ media: m, width: { base: "fill", md: "hug" } }).success).toBe(false);
   });
 
   it("rich text accepts the format, with nested lists and link actions", () => {
@@ -138,7 +152,7 @@ describe("breakpoint resolution", () => {
       flexDirection: "row",
       gap: 24,
       paddingTop: 16,
-      paddingLeft: 32,
+      paddingInlineStart: 32,
       alignItems: "center",
       justifyContent: "space-between",
       flexWrap: "wrap",
@@ -161,10 +175,94 @@ describe("breakpoint resolution", () => {
     });
   });
 
+  it("a node that keeps its ratio isn't stretched across a row, but still follows the row's alignment", () => {
+    expect(keepRatio({ direction: "row" }, BASE)).toEqual({ alignSelf: "flex-start" });
+    expect(keepRatio({ direction: "row", align: "stretch" }, BASE)).toEqual({ alignSelf: "flex-start" });
+    expect(keepRatio({ direction: "row", align: { base: "start", md: "center" } }, levelAt(order, 2))).toEqual({ alignSelf: "center" });
+    expect(keepRatio({ direction: { base: "column", md: "row" } }, BASE)).toEqual({});
+    expect(keepRatio(null, BASE)).toEqual({});
+  });
+
+  it("gaps: an axis wins over `gap`, and a container with either never mixes the shorthand in", () => {
+    expect(gapStyle({ gap: "md" }, stdTheme, BASE)).toEqual({ gap: 16 });
+    expect(gapStyle({ gap: "md", gapY: "xl" }, stdTheme, BASE)).toEqual({ columnGap: 16, rowGap: 32 });
+    expect(gapStyle({ gapX: "xs" }, stdTheme, BASE)).toEqual({ columnGap: 4 });
+    // gapY only from md: below it, both parts still come from `gap`.
+    const p = { gap: "sm", gapY: { base: "sm", md: "lg" } };
+    expect(gapStyle(p, stdTheme, BASE)).toEqual({ columnGap: 8, rowGap: 8 });
+    expect(gapStyle(p, stdTheme, levelAt(order, 2))).toEqual({ columnGap: 8, rowGap: 24 });
+    // A fraction leaves room for the gap along its own axis.
+    expect(sizeStyle({ width: { fraction: 0.5 } }, { direction: "row", gap: "xl", gapX: "md" }, stdTheme, BASE)).toEqual({
+      width: "calc(50% - 8px)",
+      flexShrink: 0,
+    });
+    expect(sizeStyle({ height: { fraction: 0.5 } }, { direction: "column", gapX: "xl", gapY: "md" }, stdTheme, BASE)).toMatchObject({
+      height: "calc(50% - 8px)",
+    });
+    expect(levelsOf({ width: { fraction: 0.5 } }, { direction: "row", gapX: { base: "sm", lg: "md" } }, order)).toEqual([3]);
+  });
+
+  it("padding: a side wins over its axis, and an axis over all, each resolved at the level first", () => {
+    const sides = (p: object, level = BASE) => paddingStyle(p, stdTheme, level);
+    expect(sides({ padding: "sm" })).toEqual({ paddingTop: 8, paddingBottom: 8, paddingInlineStart: 8, paddingInlineEnd: 8 });
+    expect(sides({ padding: "sm", paddingY: "md", paddingTop: "xl", paddingEnd: "none" })).toEqual({
+      paddingTop: 32,
+      paddingBottom: 16,
+      paddingInlineStart: 8,
+      paddingInlineEnd: 0,
+    });
+    // Only the sides given.
+    expect(sides({ paddingBottom: "lg", paddingStart: "xs" })).toEqual({ paddingBottom: 24, paddingInlineStart: 4 });
+    // A side set at `base` still wins over `padding` set at a wider breakpoint.
+    const p = { padding: { base: "sm", md: "xl" }, paddingTop: { base: "none" }, paddingX: { base: "xs", lg: "lg" } };
+    expect(sides(p, levelAt(order, 2))).toEqual({ paddingTop: 0, paddingBottom: 32, paddingInlineStart: 4, paddingInlineEnd: 4 });
+    expect(sides(p, levelAt(order, 3))).toMatchObject({ paddingTop: 0, paddingInlineStart: 24 });
+  });
+
+  it("borders: a side's own color over `border`, one side at a time, per breakpoint", () => {
+    const side = (key: string, color: string) => ({ [`${key}Width`]: 1, [`${key}Style`]: "solid", [`${key}Color`]: color });
+    expect(borderStyle({ borderBottom: "border" }, stdTheme, BASE)).toEqual(side("borderBottom", "#d4d4d8"));
+    expect(borderStyle({ border: "border", borderStart: "sunken" }, stdTheme, BASE)).toEqual({
+      ...side("borderTop", "#d4d4d8"),
+      ...side("borderBottom", "#d4d4d8"),
+      ...side("borderInlineStart", "#e4e4e7"),
+      ...side("borderInlineEnd", "#d4d4d8"),
+    });
+    // All round but the bottom.
+    expect(Object.keys(borderStyle({ border: "border", borderBottom: "none" }, stdTheme, BASE)).filter((k) => k.startsWith("borderBottom"))).toEqual([]);
+    // A sidebar's rule only once it sits beside the content.
+    const p = { borderEnd: { base: "none", md: "border" } };
+    expect(borderStyle(p, stdTheme, BASE)).toEqual({});
+    expect(borderStyle(p, stdTheme, levelAt(order, 2))).toEqual(side("borderInlineEnd", "#d4d4d8"));
+    expect(borderStyle({}, stdTheme, BASE)).toEqual({});
+  });
+
+  it("a gradient is the theme's linear-gradient, in the color scheme, and only ever a gradient", () => {
+    expect(gradientOf(stdTheme, "primary")).toBe("linear-gradient(180deg, #dbeafe, #ffffff)");
+    expect(gradientOf(darkThemeOf(stdTheme), "primary")).toBe("linear-gradient(180deg, #1e3a8a, #09090b)");
+    // No dark value of its own: the light one.
+    expect(gradientOf(darkThemeOf(stdTheme), "scrim")).toBe(stdTheme.gradient.scrim);
+    expect(gradientOf(stdTheme, "none")).toBeUndefined();
+    expect(gradientOf(stdTheme, undefined)).toBeUndefined();
+    const theme = (value: unknown) => ({ ...stdTheme, gradient: { ...stdTheme.gradient, primary: value } });
+    expect(gradientOf(theme("linear-gradient(90deg, red, url(https://t.example/x.png))"), "primary")).toBeUndefined();
+    expect(gradientOf(theme("url(https://t.example/x.png)"), "primary")).toBeUndefined();
+    expect(gradientOf(theme({ angle: 90 }), "primary")).toBeUndefined();
+    // A theme from before the group existed gets the default values.
+    const { gradient: _, ...older } = stdTheme;
+    expect(gradientOf(older, "subtle")).toBe(stdTheme.gradient.subtle);
+    // Per breakpoint, over the background color; over a background image it is a layer of its own instead.
+    const p = { background: "raised", gradient: { base: "none", md: "subtle" } };
+    expect(stackStyle(p, stdTheme, BASE)).not.toHaveProperty("backgroundImage");
+    expect(stackStyle(p, stdTheme, levelAt(order, 2))).toMatchObject({ backgroundColor: "#f4f4f5", backgroundImage: stdTheme.gradient.subtle });
+    expect(stackStyle({ ...p, backgroundImage: {} }, stdTheme, levelAt(order, 2))).not.toHaveProperty("backgroundImage");
+  });
+
   it("a card's border, shadow, and clipping come from the theme's tokens", () => {
     expect(stackStyle({ border: "border", shadow: "sm", radius: "lg", clip: true }, stdTheme, BASE)).toMatchObject({
-      borderWidth: 1,
-      borderColor: "#d4d4d8",
+      borderTopWidth: 1,
+      borderTopColor: "#d4d4d8",
+      borderInlineEndStyle: "solid",
       boxShadow: "0 1px 3px rgba(0, 0, 0, 0.12)",
       borderRadius: 16,
       overflow: "hidden",

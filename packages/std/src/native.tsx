@@ -35,6 +35,8 @@ import {
   hasFraction,
   type BoxSize,
   at,
+  gradientOf,
+  keepRatio,
   levelAt,
   levelsOf,
   type FlexParent,
@@ -70,6 +72,33 @@ function useStyle(p: Props, parent: FlexParent | null, styleAt: (level: Level) =
 }
 const NONE: readonly string[] = [];
 
+/** React Native's names for CSS's logical inline border sides; it has no per-side border style (borders are solid). */
+const NATIVE_BORDER: Record<string, string | null> = {
+  borderInlineStartWidth: "borderStartWidth",
+  borderInlineStartColor: "borderStartColor",
+  borderInlineEndWidth: "borderEndWidth",
+  borderInlineEndColor: "borderEndColor",
+  borderTopStyle: null,
+  borderBottomStyle: null,
+  borderInlineStartStyle: null,
+  borderInlineEndStyle: null,
+};
+/** A shared layout style in React Native's terms: its names for the border sides, and a gradient for older versions too. */
+function nativeStyle(style: Style): Style {
+  const borders = "borderTopWidth" in style || "borderBottomWidth" in style || "borderInlineStartWidth" in style || "borderInlineEndWidth" in style;
+  if (!borders && !("backgroundImage" in style)) return style;
+  const out: Style = {};
+  for (const [k, v] of Object.entries(style)) {
+    const key = k in NATIVE_BORDER ? NATIVE_BORDER[k] : k;
+    if (key) out[key] = v;
+  }
+  return withGradient(out, style.backgroundImage as string | undefined);
+}
+
+/** A CSS gradient as a background: `backgroundImage`, which earlier React Native versions call `experimental_backgroundImage`. */
+const withGradient = <T extends object>(style: T, gradient: string | undefined): T =>
+  gradient ? { ...style, backgroundImage: gradient, experimental_backgroundImage: gradient } : style;
+
 // ── Fractions ──
 // Native styles have no `calc`, so a fraction of a container with a gap needs the container's size. It is measured
 // before paint, and only for containers that have such a child. The result is still a percentage, so a container
@@ -78,19 +107,20 @@ const NONE: readonly string[] = [];
 /** The flex container `props` is in, with its content size when a fraction needs it. */
 function useParent(props: Props): FlexParent | null {
   const parent = useContext(ParentContext);
-  const follow = parent?.gap !== undefined && hasFraction(props) ? parent.follow : undefined;
+  const gapped = parent?.gap !== undefined || parent?.gapX !== undefined || parent?.gapY !== undefined;
+  const follow = gapped && hasFraction(props) ? parent?.follow : undefined;
   const [content, setContent] = useState<BoxSize | null>(null);
   useLayoutEffect(() => follow?.(setContent), [follow]);
   return parent && follow && content ? { ...parent, content } : parent;
 }
 
 /** What a container tells its children, and the `onLayout` that keeps its size current while one follows it. */
-function useFlexParent({ direction = "column", gap, align }: Props, ref: { current: any }, style: Style) {
+function useFlexParent({ direction = "column", gap, gapX, gapY, align }: Props, ref: { current: any }, style: Style) {
   const [followed, setFollowed] = useState(false);
   const [box] = useState(() => ({ size: null as BoxSize | null, listeners: new Set<(size: BoxSize) => void>() }));
-  const inset = (a: string, b: string) => Number(style[a] ?? 0) + Number(style[b] ?? 0) + 2 * Number(style.borderWidth ?? 0);
-  const x = inset("paddingLeft", "paddingRight");
-  const y = inset("paddingTop", "paddingBottom");
+  const inset = (...keys: string[]) => keys.reduce((sum, k) => sum + Number(style[k] ?? 0), 0);
+  const x = inset("paddingInlineStart", "paddingInlineEnd", "borderStartWidth", "borderEndWidth");
+  const y = inset("paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth");
   const measured = (outer: BoxSize) => {
     const size = { width: outer.width - x, height: outer.height - y };
     if (box.size && Math.abs(box.size.width - size.width) < 0.5 && Math.abs(box.size.height - size.height) < 0.5) return;
@@ -105,6 +135,8 @@ function useFlexParent({ direction = "column", gap, align }: Props, ref: { curre
     () => ({
       direction,
       gap,
+      gapX,
+      gapY,
       align,
       content: null,
       follow: (onSize) => {
@@ -114,7 +146,7 @@ function useFlexParent({ direction = "column", gap, align }: Props, ref: { curre
         return () => box.listeners.delete(onSize);
       },
     }),
-    [direction, gap, align, box],
+    [direction, gap, gapX, gapY, align, box],
   );
   return { self, onLayout: followed ? (e: LayoutChangeEvent) => measured(e.nativeEvent.layout) : undefined };
 }
@@ -159,7 +191,7 @@ function Stack({
   const parent = useParent(props);
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
-  const style = useStyle(props, parent, (l) => ({ ...stackStyle(props, theme, l, around), ...sizeStyle(props, parent, theme, l) }));
+  const style = nativeStyle(useStyle(props, parent, (l) => ({ ...stackStyle(props, theme, l, around), ...sizeStyle(props, parent, theme, l) })));
   const { self, onLayout } = useFlexParent(props, ref, style);
   const content = (
     <ThemeContext value={merged}>
@@ -352,10 +384,11 @@ function RichText({ props }: { props: Props }) {
   );
 }
 
-/** The image behind a Stack's content, under its overlay. */
+/** The image behind a Stack's content, under its overlay and then its gradient. */
 function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
   const m = props.backgroundImage as Media;
   const [box, setBox] = useState<BoxSize | null>(null);
+  const gradient: string = useStyle(props, null, (l) => ({ g: gradientOf(theme, at(props.gradient, l)) ?? "" })).g;
   const crop = box && box.width > 0 && box.height > 0 ? focalCrop(box, m) : null;
   return (
     <View
@@ -374,6 +407,7 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
         />
       )}
       {props.overlay > 0 && <View style={{ ...FILL, backgroundColor: surfaceOf(theme, props.background ?? "base"), opacity: props.overlay }} />}
+      {gradient && <View style={withGradient({ ...FILL }, gradient) as ViewStyle} />}
     </View>
   );
 }
@@ -387,7 +421,7 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   // The widest rendered width so far (a smaller one never swaps in a lower resolution).
   const [width, setWidth] = useState(0);
   const ratio: number = props.aspect ?? m.width / m.height;
-  const size = useStyle(props, parent, (l) => sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l));
+  const size = useStyle(props, parent, (l) => ({ ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l), ...keepRatio(parent, l) }));
   const contain = props.fit === "contain";
   const crop = width > 0 && !contain ? focalCrop({ width, height: width / ratio }, m) : null;
   const uri = pickSource(m, width * PixelRatio.get());

@@ -54,7 +54,9 @@ describe("layout", () => {
     expect(el.style.display).toBe("flex");
     expect(el.style.flexDirection).toBe("row");
     expect(el.style.gap).toBe("16px");
-    expect(el.style.padding).toBe("24px");
+    expect(el.style.paddingTop).toBe("24px");
+    expect(el.style.paddingInlineStart).toBe("24px");
+    expect(el.style.paddingInlineEnd).toBe("24px");
     expect(el.style.alignItems).toBe("center");
     expect(el.style.flexWrap).toBe("wrap");
     expect(el.style.borderRadius).toBe("8px");
@@ -89,6 +91,60 @@ describe("layout", () => {
     expect(css).toContain(`.${a!.className}{box-sizing:border-box;display:flex;flex-direction:column;gap:8px}`);
     expect(css).toContain("@media(min-width:768px){." + a!.className + "{flex-direction:row}}");
     expect(css).toContain("@media(min-width:1024px){." + a!.className + "{gap:32px}}");
+  });
+
+  it("a gradient paints the Stack, and over a background image it is a layer above the image and its overlay", () => {
+    const { container } = render(view({ type: "Stack", id: "a", props: { gradient: "primary" }, children: [] }));
+    // jsdom writes the colors as rgb().
+    expect(top(container).style.backgroundImage).toBe("linear-gradient(180deg, rgb(219, 234, 254), rgb(255, 255, 255))");
+    cleanup();
+    const photo = { src: "https://cdn.test/a.jpg", width: 4, height: 3, alt: "" };
+    const { container: c } = render(view({ type: "Stack", id: "b", props: { backgroundImage: json(photo), overlay: 0.3, gradient: "scrim" }, children: [] }));
+    const stack = top(c);
+    expect(stack.style.backgroundImage).toBe("");
+    const layers = Array.from(stack.children) as HTMLElement[];
+    expect(layers.map((l) => l.tagName)).toEqual(["IMG", "DIV", "DIV"]);
+    expect(layers[2]!.style.backgroundImage).toMatch(/^linear-gradient\(180deg, rgba\(0, 0, 0, 0\) 40%/);
+    expect(layers[2]!.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("a border on one side follows the text direction, and dropping `border` at a breakpoint keeps it", () => {
+    const { container } = render(view({ type: "Stack", id: "a", props: { border: { base: "border", md: "raised" }, borderEnd: "sunken" }, children: [] }));
+    const name = top(container).className;
+    const css = Array.from(document.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .find((s) => s.includes(name))!;
+    expect(css).toContain("border-inline-end-width:1px;border-inline-end-style:solid;border-inline-end-color:#e4e4e7");
+    expect(css).not.toMatch(/border-(width|color|style):/);
+    expect(css).toContain(`@media(min-width:768px){.${name}{border-top-color:#f4f4f5;border-bottom-color:#f4f4f5;border-inline-start-color:#f4f4f5}}`);
+  });
+
+  it("a wrapping grid can space its lines apart from its columns", () => {
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "g",
+        props: { direction: "row", wrap: true, gap: "sm", gapY: "lg" },
+        children: [{ type: "Text", id: "a", props: { text: "a", width: { fraction: 0.5 } } }],
+      }),
+    );
+    const grid = top(container);
+    expect(grid.style.columnGap).toBe("8px");
+    expect(grid.style.rowGap).toBe("24px");
+    expect(screen.getByText("a").style.width).toBe("calc(50% - 4px)");
+  });
+
+  it("padding on one side overrides its axis and follows the text direction, per breakpoint", () => {
+    const node: RNode = { type: "Stack", id: "a", props: { padding: "md", paddingTop: { base: "none", md: "xl" }, paddingEnd: "xs" }, children: [] };
+    const { container } = render(view(node));
+    const name = top(container).className;
+    const css = Array.from(document.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .find((s) => s.includes(name))!;
+    expect(css).toContain(
+      `.${name}{box-sizing:border-box;display:flex;flex-direction:column;padding-top:0;padding-bottom:16px;padding-inline-start:16px;padding-inline-end:4px}`,
+    );
+    expect(css).toContain(`@media(min-width:768px){.${name}{padding-top:32px}}`);
   });
 
   it("a child sizes along the parent's axis, which may itself change with the breakpoint", () => {
@@ -340,6 +396,20 @@ describe("Image", () => {
     expect(img.style.objectPosition).toBe("25% 75%");
     expect(img.style.objectFit).toBe("cover");
     expect(img.getAttribute("loading")).toBe("lazy");
+  });
+
+  it("in a row, keeps its ratio instead of stretching to the line's height", () => {
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "r",
+        props: { direction: "row", align: "end" },
+        children: [{ type: "Image", id: "i", props: { media: json(m) } }],
+      }),
+    );
+    const box = container.querySelector<HTMLElement>("[style*='aspect-ratio']")!;
+    expect(box.style.alignSelf).toBe("flex-end");
+    expect(box.style.flexGrow).toBe("1");
   });
 
   it("an `aspect` overrides the ratio of the box", () => {
@@ -684,6 +754,22 @@ describe("server rendering", () => {
         },
       ],
     });
+
+  it("paints gradients in the markup, per breakpoint and over a background image", () => {
+    const photo = { src: "a.jpg", width: 4, height: 3, alt: "" };
+    const html = renderDocumentToString(
+      doc({
+        type: "Stack",
+        id: "root",
+        props: { gradient: { base: "none", md: "primary" } },
+        children: [{ type: "Stack", id: "hero", props: { backgroundImage: photo, gradient: "scrim" }, children: [] }],
+      }),
+      { registry, theme: stdTheme, breakpoints: stdBreakpoints, as: "region" },
+    );
+    expect(html).toContain(`@media(min-width:768px){.viewdat-std-`);
+    expect(html).toContain(`{background-image:${stdTheme.gradient.primary}}}`);
+    expect(html).toContain(`background-image:${stdTheme.gradient.scrim}`);
+  });
 
   it("emits the media-query stylesheet once, in the markup, and hydrates without a mismatch", async () => {
     const html = renderDocumentToString(page(), { registry, theme: stdTheme, breakpoints: stdBreakpoints, as: "region" });

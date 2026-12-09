@@ -21,6 +21,10 @@ export interface FlexParent {
   direction: Responsive<Dir>;
   /** The gap between children (a `space` token), which fractions leave room for. */
   gap?: Responsive<string> | undefined;
+  /** The gap between children side by side, over `gap`. */
+  gapX?: Responsive<string> | undefined;
+  /** The gap between children one above another (between lines, in a wrapping row), over `gap`. */
+  gapY?: Responsive<string> | undefined;
   /** How it aligns its children, which a node that hugs its content keeps. */
   align?: Responsive<keyof typeof ALIGN> | undefined;
   /** Native only (CSS has `calc`): the container's content size, null until it is measured. */
@@ -64,7 +68,7 @@ export function levelsOf(props: Props, parent: FlexParent | null, order: readonl
   const found = new Set<number>();
   for (const v of Object.values(props)) for (const l of levelsIn(v, order)) found.add(l);
   for (const v of [parent?.direction, parent?.align]) for (const l of levelsIn(v, order)) found.add(l);
-  if (hasFraction(props)) for (const l of levelsIn(parent?.gap, order)) found.add(l);
+  if (hasFraction(props)) for (const v of [parent?.gap, parent?.gapX, parent?.gapY]) for (const l of levelsIn(v, order)) found.add(l);
   return [...found].sort((a, b) => a - b);
 }
 
@@ -78,6 +82,12 @@ export const spacing = (theme: ThemeValues, name: string | undefined): number | 
 export const toneOf = (theme: ThemeValues, name: string | undefined): ToneValue => themeValue(theme, "tone", name ?? "neutral");
 export const textStyleOf = (theme: ThemeValues, name: string | undefined): TextStyleValue => themeValue(theme, "textStyle", name ?? "body");
 export const surfaceOf = (theme: ThemeValues, name: string): string => themeValue(theme, "surface", name);
+/** A `gradient` token's CSS `linear-gradient(...)`; undefined for `none`, or a theme value that isn't one (never a `url`). */
+export function gradientOf(theme: ThemeValues, name: string | undefined): string | undefined {
+  if (name === undefined) return undefined;
+  const value = themeValue<unknown>(theme, "gradient", name);
+  return typeof value === "string" && value.startsWith("linear-gradient(") && !/url\(/i.test(value) ? value : undefined;
+}
 export const radiusOf = (theme: ThemeValues, name: string | undefined): number | undefined =>
   name === undefined ? undefined : Number(themeValue(theme, "radius", name));
 
@@ -90,16 +100,64 @@ const put = (style: Style, key: string, value: string | number | undefined) => {
 const ALIGN = { start: "flex-start", center: "center", end: "flex-end", stretch: "stretch" } as const;
 const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end", between: "space-between", around: "space-around" } as const;
 
-/** Padding, from `padding`, `paddingX`, and `paddingY`. */
+/**
+ * Padding, from `padding`, `paddingX`, `paddingY`, and the sides: `paddingTop`, `paddingBottom`, `paddingStart`,
+ * `paddingEnd`. Each prop resolves at the level first, then the most specific wins: a side over its axis over all.
+ * The inline sides are logical (`paddingInlineStart`, which CSS and React Native both take), so they follow the text
+ * direction.
+ */
 export function paddingStyle(p: Props, theme: ThemeValues, level: Level): Style {
   const style: Style = {};
-  const all = spacing(theme, at(p.padding, level));
-  const x = spacing(theme, at(p.paddingX, level)) ?? all;
-  const y = spacing(theme, at(p.paddingY, level)) ?? all;
-  put(style, "paddingTop", y);
-  put(style, "paddingBottom", y);
-  put(style, "paddingLeft", x);
-  put(style, "paddingRight", x);
+  const of = (key: string) => spacing(theme, at(p[key], level));
+  const all = of("padding");
+  const x = of("paddingX") ?? all;
+  const y = of("paddingY") ?? all;
+  put(style, "paddingTop", of("paddingTop") ?? y);
+  put(style, "paddingBottom", of("paddingBottom") ?? y);
+  put(style, "paddingInlineStart", of("paddingStart") ?? x);
+  put(style, "paddingInlineEnd", of("paddingEnd") ?? x);
+  return style;
+}
+
+type Gaps = Pick<FlexParent, "gap" | "gapX" | "gapY">;
+
+/** The gap between children side by side (`x`) or one above another (`y`): the axis's own, else `gap`. */
+const gapOf = (p: Gaps | null | undefined, axis: "x" | "y", theme: ThemeValues, level: Level): number | undefined =>
+  spacing(theme, at(axis === "x" ? p?.gapX : p?.gapY, level) ?? at(p?.gap, level));
+
+/**
+ * The gaps of a flex container: `gap`, or with `gapX` or `gapY` (at any level, so that levels never mix the shorthand
+ * with its parts), `columnGap` and `rowGap`.
+ */
+export function gapStyle(p: Gaps, theme: ThemeValues, level: Level): Style {
+  const style: Style = {};
+  if (p.gapX === undefined && p.gapY === undefined) put(style, "gap", spacing(theme, at(p.gap, level)));
+  else {
+    put(style, "columnGap", gapOf(p, "x", theme, level));
+    put(style, "rowGap", gapOf(p, "y", theme, level));
+  }
+  return style;
+}
+
+/** A border's side props and the style keys of those sides (CSS's: the inline sides are logical). */
+const SIDES = [
+  ["borderTop", "borderTop"],
+  ["borderBottom", "borderBottom"],
+  ["borderStart", "borderInlineStart"],
+  ["borderEnd", "borderInlineEnd"],
+] as const;
+
+/**
+ * Hairline borders in `surface` colors: `border` all round, a side's own prop over it (`none` for no line). Always one side at a time,
+ * never the `border-width` or `border-color` shorthand, so that a breakpoint that drops `border` can't reset a side.
+ */
+export function borderStyle(p: Props, theme: ThemeValues, level: Level): Style {
+  const style: Style = {};
+  const all = at<string>(p.border, level);
+  for (const [prop, key] of SIDES) {
+    const color = at<string>(p[prop], level) ?? all;
+    if (color && color !== "none") Object.assign(style, { [`${key}Width`]: 1, [`${key}Style`]: "solid", [`${key}Color`]: surfaceOf(theme, color) });
+  }
   return style;
 }
 
@@ -111,7 +169,7 @@ export function stackStyle(p: Props, theme: ThemeValues, level: Level, around = 
   const direction: string = at(p.direction, level) ?? "column";
   const reverse = at(p.reverse, level);
   const style: Style = { display: "flex", flexDirection: reverse ? `${direction}-reverse` : direction, ...paddingStyle(p, theme, level) };
-  put(style, "gap", spacing(theme, at(p.gap, level)));
+  Object.assign(style, gapStyle(p, theme, level));
   const align = at<keyof typeof ALIGN>(p.align, level);
   if (align) style.alignItems = ALIGN[align];
   // `reverse` changes the order of the children, not the edge they are packed at.
@@ -120,7 +178,9 @@ export function stackStyle(p: Props, theme: ThemeValues, level: Level, around = 
   else if (p.justify) style.justifyContent = justify;
   if (at(p.wrap, level)) style.flexWrap = "wrap";
   if (p.background) style.backgroundColor = surfaceOf(theme, p.background);
-  if (p.border) Object.assign(style, { borderWidth: 1, borderStyle: "solid", borderColor: surfaceOf(theme, p.border) });
+  // Over a background image, the gradient is a layer of its own (the image's `Backdrop`).
+  if (!p.backgroundImage) put(style, "backgroundImage", gradientOf(theme, at(p.gradient, level)));
+  Object.assign(style, borderStyle(p, theme, level));
   if (p.shadow) style.boxShadow = themeValue<string>(around, "shadow", p.shadow);
   put(style, "borderRadius", radiusOf(theme, p.radius));
   if (p.clip) style.overflow = "hidden";
@@ -152,6 +212,19 @@ function share(fraction: number, gap: number, content: number | null | undefined
  */
 export const keepHeight = (parent: FlexParent | null, level: Level): Style => (parent && at(parent.direction, level) === "column" ? { flexShrink: 0 } : {});
 
+/** Where a node that isn't stretched sits across its parent's axis: as the parent aligns it, at the start for `stretch`. */
+const unstretched = (parent: FlexParent | null, level: Level): string => {
+  const align = at(parent?.align, level);
+  return ALIGN[align && align !== "stretch" ? align : "start"];
+};
+
+/**
+ * Keeps a node whose height follows its width (an `Image`) at its aspect ratio in a row: stretched to the height of
+ * the line, as a row's children are by default, it would lose it.
+ */
+export const keepRatio = (parent: FlexParent | null, level: Level): Style =>
+  parent && at(parent.direction, level) === "row" ? { alignSelf: unstretched(parent, level) } : {};
+
 /** The size of a node along its parent's axis (`width`, `height`, and the `min`/`max` props). */
 export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValues, level: Level): Style {
   const style: Style = {};
@@ -162,15 +235,14 @@ export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValue
     const main = axis === (dim === "width" ? "row" : "column");
     if (size === "hug") {
       // Not stretched, but still where the parent aligns it.
-      const align = at(parent?.align, level);
-      if (axis && !main) style.alignSelf = ALIGN[align && align !== "stretch" ? align : "start"];
+      if (axis && !main) style.alignSelf = unstretched(parent, level);
     } else if (size === "fill") {
       if (!axis) style[dim] = "100%";
       else if (main) Object.assign(style, { flexGrow: 1, flexShrink: 1, flexBasis: 0, [dim === "width" ? "minWidth" : "minHeight"]: 0 });
       else style.alignSelf = "stretch";
     } else {
       const s = size as { fixed?: number; fraction?: number };
-      const gap = main ? (spacing(theme, at(parent?.gap, level)) ?? 0) : 0;
+      const gap = main ? (gapOf(parent, dim === "width" ? "x" : "y", theme, level) ?? 0) : 0;
       style[dim] = s.fixed ?? share(s.fraction ?? 0, gap, parent?.content === null ? null : parent?.content?.[dim]);
       if (main) style.flexShrink = 0;
     }
