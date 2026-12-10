@@ -1,6 +1,6 @@
 {
   "name": "@viewdat/client",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "description": "Platform-neutral Viewdat client core: view store, op application, action dispatch, refresh, progressive loads, and live channels.",
   "keywords": [
     "viewdat",

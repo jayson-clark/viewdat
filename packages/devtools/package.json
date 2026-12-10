@@ -1,6 +1,6 @@
 {
   "name": "@viewdat/devtools",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "description": "Viewdat devtools: a dev-only bridge for @viewdat/client and the local web app (served by `viewdat devtools`) that shows the live tree, state, ops, channels, and network.",
   "keywords": [
     "viewdat",

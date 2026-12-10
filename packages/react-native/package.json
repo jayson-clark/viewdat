@@ -1,6 +1,6 @@
 {
   "name": "@viewdat/react-native",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "description": "Viewdat for React Native: native provider and appear, streaming through expo/fetch or XMLHttpRequest, AppState visibility, a Modal presenter, layout animations, and Expo Router and React Navigation adapters.",
   "keywords": [
     "viewdat",

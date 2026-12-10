@@ -4,6 +4,8 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-rc.2] - 2026-12-10
+
 ### Added
 
 - **std:** gradient backgrounds: a `gradient` token group (`none`, `primary`, `subtle`, `scrim`; theme values are CSS `linear-gradient(...)`, with dark values) and `Stack.gradient`, which paints over `background`, and over a `backgroundImage` and its overlay. Web, server rendering, and React Native (`backgroundImage`, New Architecture).
@@ -40,5 +42,6 @@ Included: protocol 1.0, clients for web and React Native, and server SDKs for Ty
 
 - The default channel backend is in memory, so more than one stream instance needs Redis (a single primary; Redis Cluster is not supported).
 
-[Unreleased]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.1...HEAD
+[Unreleased]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.2...HEAD
+[0.1.0-rc.2]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.1...v0.1.0-rc.2
 [0.1.0-rc.1]: https://github.com/jayson-clark/viewdat/releases/tag/v0.1.0-rc.1

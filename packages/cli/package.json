@@ -1,6 +1,6 @@
 {
   "name": "@viewdat/cli",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "description": "The viewdat command: generate typed Python and Rust builders from a catalog, check and diff catalogs, export catalog.json, and run devtools.",
   "keywords": [
     "viewdat",

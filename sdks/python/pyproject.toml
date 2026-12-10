@@ -1,6 +1,6 @@
 [project]
 name = "viewdat"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 description = "Viewdat server SDK for Python: server-driven UI documents, ops, sections, progressive documents, live channels, and an ASGI adapter."
 readme = "README.md"
 requires-python = ">=3.12"

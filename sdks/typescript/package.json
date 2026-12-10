@@ -1,6 +1,6 @@
 {
   "name": "@viewdat/server",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "description": "Viewdat server SDK for TypeScript: typed JSX/function builders from your catalog, routing, section expansion, progressive documents, and live channels over the Fetch API and node:http.",
   "keywords": [
     "viewdat",
