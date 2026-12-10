@@ -1,6 +1,6 @@
 {
   "name": "@viewdat/std",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "description": "The standard Viewdat catalog: layout, text, rich text, images, icons, buttons, and inputs, with web and React Native registries, a default theme, and the rich text and media value schemas.",
   "keywords": [
     "viewdat",

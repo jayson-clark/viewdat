@@ -1,6 +1,6 @@
 {
   "name": "@viewdat/catalog",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "description": "Define Viewdat component catalogs with zod, export catalog.json, and check catalog evolution. `@viewdat/catalog/runtime` is the zod-free entry for clients.",
   "keywords": [
     "viewdat",

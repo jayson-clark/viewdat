@@ -1,6 +1,6 @@
 {
   "name": "@viewdat/protocol",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "description": "Viewdat protocol types and constants: documents, nodes, ops, actions, and the wire version.",
   "keywords": [
     "viewdat",
