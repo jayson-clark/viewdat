@@ -8,9 +8,11 @@ on:
 permissions:
   contents: read
 
+# Queue rather than cancel: opening a PR with a label fires "opened" and "labeled" together, and a
+# cancelled run of a required check blocks the merge. The check takes seconds, so queueing costs little.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   changelog:
