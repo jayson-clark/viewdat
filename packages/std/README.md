@@ -5,13 +5,13 @@ The standard [Viewdat](https://github.com/jayson-clark/viewdat) catalog: what ne
 | | Components |
 | --- | --- |
 | Layout | `Stack`, `Scroll`, `Spacer`, `Divider` |
-| Content | `Text`, `RichText`, `Image`, `Video`, `Icon` |
+| Content | `Text`, `RichText`, `Image`, `Video`, `Embed`, `Icon` |
 | Input | `Button`, `TextField`, `Select`, `DateField`, `Checkbox`, `Switch` |
 
 - `@viewdat/std`: the catalog (`std`, `defineStd()`) and the schemas custom components can reuse (`richText()`, `media()`, `video()`, `sizeProps`), for defining catalogs. Brings zod.
 - `@viewdat/std/client`: the default theme (`stdTheme`, `stdBreakpoints`) and helpers for components that show media (`pickSource`, `focalCrop`, `focalPosition`, `placeholderColor`, `placeholderImage`). Without zod, like the registries.
-- `@viewdat/std/web`: `createStdRegistry({ icons })` for `@viewdat/react-dom`.
-- `@viewdat/std/native`: `createStdRegistry({ icons })` for `@viewdat/react-native`.
+- `@viewdat/std/web`: `createStdRegistry({ icons, embeds })` for `@viewdat/react-dom`.
+- `@viewdat/std/native`: `createStdRegistry({ icons, embeds })` for `@viewdat/react-native`.
 
 ```sh
 npm install @viewdat/std @viewdat/catalog zod
@@ -179,6 +179,21 @@ Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` 
 - Events: `play` each time it starts playing, `end` when it ends, and `appear`.
 - On the web it is `<video>` with every source (the browser takes the first it can play) and the `captions` as WebVTT tracks. Captions from another origin need CORS headers on the video and the captions, because the element then asks for them with `crossorigin`.
 - On React Native it uses `expo-video` when the app has it (an optional peer, in Expo Go too): an HLS stream if there is one, else the first MP4 or QuickTime file. A native player shows the captions carried in the stream (HLS's); it has no separate caption files, so give HLS with subtitles where captions matter on a phone. Until it first plays, it shows the poster and a play button. Without `expo-video`, the poster opens the video with `openUrl`, through the app's URL allowlist.
+
+## Embeds
+
+`Embed` shows a page from another site, such as a map or a booking form, in a frame: `url`, a `title` for screen readers, and `aspect` (16:9 by default, unless it has a `height`), with `radius` and the size props.
+
+A document can only embed what the app allows. The registry takes the list, and an `Embed` of any other page renders nothing:
+
+```ts
+createStdRegistry({ icons, embeds: ["https://www.google.com/maps/embed", "https://www.youtube-nocookie.com/embed"] });
+```
+
+An entry works like an entry of the client's `allowUrls`: a URL allows pages under its path (same scheme and host, and port if it has one), a scheme (`"https:"`) allows every page with it, and a function `(url) => boolean` decides for itself. Only `https:` and `http:` pages are ever embedded. The default is none.
+
+- On the web it is an `<iframe>`, loaded lazily and sandboxed. The page runs scripts and submits forms in its own origin and opens popups, but it can't navigate the app. Allow only sites you trust with that, and never your app's own origin: a page from your own origin with scripts and its origin can lift its sandbox.
+- On React Native it uses `react-native-webview` when the app has it (an optional peer, in Expo Go too). The page can move to other pages the list allows. A link anywhere else, or a new window, opens with `openUrl`, through the app's URL allowlist, as it would leave a frame on the web. Without `react-native-webview`, it is a link to the page.
 
 ## Inputs
 

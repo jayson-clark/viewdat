@@ -64,6 +64,7 @@
     "expo-video": ">=2",
     "react": "^19.0.0",
     "react-native": ">=0.78 <1",
+    "react-native-webview": ">=13",
     "zod": "^4.6.7"
   },
   "peerDependenciesMeta": {
@@ -86,6 +87,9 @@
       "optional": true
     },
     "react-native": {
+      "optional": true
+    },
+    "react-native-webview": {
       "optional": true
     }
   },

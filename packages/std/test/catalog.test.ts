@@ -4,6 +4,7 @@ import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewd
 import { defineStd, media, richText, std, type Media } from "@viewdat/std";
 import { focalCrop, pickSource, placeholderColor, placeholderImage, stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { decodeBlurhash } from "../src/blurhash.js";
+import { embedAllowed } from "../src/embed.js";
 import { stdJson } from "../src/catalog.generated.ts";
 import {
   BASE,
@@ -33,6 +34,7 @@ const CORE = [
   "Text",
   "RichText",
   "Image",
+  "Embed",
   "Video",
   "Icon",
   "Button",
@@ -457,5 +459,30 @@ describe("media", () => {
     expect(placeholderColor({ ...m, placeholder: { blurhash: "LKO2?U%2Tw=w]~RBVZRi};RPxuwH" } })).toBe("rgb(209, 178, 163)");
     expect(placeholderColor({ ...m, placeholder: { blurhash: "L" } })).toBeUndefined();
     expect(placeholderColor(m)).toBeUndefined();
+  });
+});
+
+describe("embedAllowed", () => {
+  it("allows a page under an allowed URL, or with an allowed scheme, the way the client allows URLs", () => {
+    const allow = ["https://www.google.com/maps/embed", "https://player.example.com:8443", "https:"];
+    expect(embedAllowed("https://www.google.com/maps/embed?pb=1", allow.slice(0, 2))).toBe(true);
+    expect(embedAllowed("https://www.google.com/maps/embed/v1/place", allow.slice(0, 2))).toBe(true);
+    expect(embedAllowed("https://www.google.com/maps/embedded", allow.slice(0, 2))).toBe(false);
+    expect(embedAllowed("https://www.google.com/search", allow.slice(0, 2))).toBe(false);
+    expect(embedAllowed("http://www.google.com/maps/embed", allow.slice(0, 2))).toBe(false);
+    expect(embedAllowed("https://player.example.com/x", allow.slice(0, 2))).toBe(false);
+    expect(embedAllowed("https://player.example.com:8443/x", allow.slice(0, 2))).toBe(true);
+    expect(embedAllowed("https://anything.example/", allow)).toBe(true);
+    // Only web pages, absolute, and only when the app names some.
+    expect(embedAllowed("javascript:alert(1)", ["javascript:"])).toBe(false);
+    expect(embedAllowed("/maps/embed", allow)).toBe(false);
+    expect(embedAllowed("https://a.example/", undefined)).toBe(false);
+    expect(embedAllowed(42, allow)).toBe(false);
+    expect(embedAllowed("https://a.example/x", (u) => u.hostname === "a.example")).toBe(true);
+    expect(
+      embedAllowed("https://a.example/x", () => {
+        throw new Error("no");
+      }),
+    ).toBe(false);
   });
 });

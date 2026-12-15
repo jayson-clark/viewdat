@@ -58,7 +58,8 @@ import {
   withScheme,
 } from "./layout.js";
 import { clampDate, formatDate, parseDate } from "./date.js";
-import { datePickerModule, videoModule, type VideoModule } from "./optional.js";
+import { embedAllowed } from "./embed.js";
+import { datePickerModule, videoModule, webViewModule, type VideoModule } from "./optional.js";
 import { focalCrop, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, hasMark } from "./rich.js";
@@ -716,6 +717,64 @@ function ExpoVideo({
   );
 }
 
+function Embed({ props, events, embeds }: { props: Props; events: { appear?: (() => void) | undefined }; embeds: StdOptions["embeds"] }) {
+  const theme = useLook();
+  const parent = useParent(props);
+  const ref = useRef<any>(null);
+  useAppear(ref, events.appear);
+  const level = useLevel(props, parent);
+  useOrder(props, parent, level);
+  const dispatch = useLinkDispatch();
+  const web = webViewModule();
+  // A page the app doesn't allow is never loaded: the document can't put just any site in front of its users.
+  if (!embedAllowed(props.url, embeds)) return null;
+  const url = props.url as string;
+  const height = at(props.height, level) !== undefined;
+  const box = {
+    overflow: "hidden",
+    ...(!height && { aspectRatio: at<number>(props.aspect, level) ?? 16 / 9 }),
+    ...radiusStyle(props, theme, level),
+    ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, level),
+    ...(!height && keepRatio(parent, level)),
+  };
+  if (!web) {
+    // Without a web view: a link to the page, opened through the app's URL allowlist.
+    return (
+      <Pressable
+        ref={ref}
+        accessibilityRole="link"
+        onPress={() => dispatch({ do: "openUrl", url })}
+        style={nativeStyle({ ...box, alignItems: "center", justifyContent: "center", padding: 16, backgroundColor: surfaceOf(theme, "sunken") }) as ViewStyle}
+        {...a11yProps(props)}
+      >
+        <RNText style={{ ...typography(theme, "label", "primary"), textAlign: "center", textDecorationLine: "underline" }}>{props.title as string}</RNText>
+      </Pressable>
+    );
+  }
+  return (
+    <View ref={ref} style={nativeStyle(box) as ViewStyle} accessibilityLabel={props.title as string} {...a11yProps(props)}>
+      <web.WebView
+        source={{ uri: url }}
+        style={{ flex: 1, backgroundColor: "transparent" }}
+        originWhitelist={["https://*", "http://*"]}
+        // The page moves within what the app allows; a link anywhere else opens outside it (through openUrl), as it
+        // would from a frame on the web, where the page can't navigate the app.
+        onShouldStartLoadWithRequest={(req: { url: string; isTopFrame?: boolean }) => {
+          if (req.isTopFrame === false || req.url === "about:blank" || embedAllowed(req.url, embeds)) return true;
+          dispatch({ do: "openUrl", url: req.url });
+          return false;
+        }}
+        setSupportMultipleWindows={false}
+        onOpenWindow={(e: { nativeEvent: { targetUrl: string } }) => dispatch({ do: "openUrl", url: e.nativeEvent.targetUrl })}
+        allowsInlineMediaPlayback
+        mediaPlaybackRequiresUserAction
+        allowsFullscreenVideo
+        nestedScrollEnabled
+      />
+    </View>
+  );
+}
+
 function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["icons"]> }) {
   const theme = useLook();
   const level = useLevel(props, null);
@@ -1210,6 +1269,8 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Video,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Icon: (p: any) => <Icon {...p} icons={icons} />,
+    // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
+    Embed: (p: any) => <Embed {...p} embeds={options.embeds} />,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Button: (p: any) => <Button {...p} icons={icons} />,
     TextField,

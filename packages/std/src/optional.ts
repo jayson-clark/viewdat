@@ -44,3 +44,18 @@ export function videoModule(): VideoModule | null {
     return null;
   }
 }
+
+/** The part of `react-native-webview` std uses. */
+export interface WebViewModule {
+  WebView: ComponentType<any>;
+}
+
+/** `react-native-webview`, or null. */
+export function webViewModule(): WebViewModule | null {
+  try {
+    const m = require("react-native-webview") as Partial<WebViewModule> | undefined;
+    return m?.WebView ? (m as WebViewModule) : null;
+  } catch {
+    return null;
+  }
+}

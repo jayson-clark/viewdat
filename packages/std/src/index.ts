@@ -16,4 +16,4 @@ export {
   type Size,
   type Video,
 } from "./schema.js";
-export type { IconGlyph, StdOptions } from "./types.js";
+export type { EmbedAllowList, IconGlyph, StdOptions } from "./types.js";

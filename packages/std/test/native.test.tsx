@@ -22,6 +22,13 @@ const rn = vi.hoisted(() => {
   };
 });
 
+/** A stand-in for react-native-webview's view: the props it last rendered with are `webViewProps.current`. */
+const webViewProps: { current: any } = { current: null };
+const FakeWebView = (props: any) => {
+  webViewProps.current = props;
+  return <div data-testid="webview" />;
+};
+
 /** A stand-in for expo-video's view. */
 const FakeVideoView = (p: any) => (
   <div data-testid="video" data-controls={String(p.nativeControls)} data-fit={p.contentFit} data-label={p.accessibilityLabel} />
@@ -737,6 +744,48 @@ describe("inputs", () => {
       fireEvent.click(document.querySelector("[data-label='A tour'][data-role='button']")!);
       await act(async () => {});
       expect(opened).toEqual(["https://cdn.example.com/a.m3u8"]);
+    });
+  });
+
+  describe("Embed", () => {
+    const embeds = createStdRegistry({ icons, embeds: ["https://www.google.com/maps/embed"] });
+    afterEach(() => optional.webView.mockReset());
+    const page = (url: string) => {
+      const opened: string[] = [];
+      const navigation = { navigate: () => {}, back: () => {}, openUrl: (u: string) => void opened.push(u) };
+      const r = render(
+        <ViewdatProvider registry={embeds} theme={stdTheme} actions={{}} navigation={navigation}>
+          <ViewdatView document={doc({ type: "Embed", id: "e", props: { url, title: "Our shop on a map" } })} />
+        </ViewdatProvider>,
+      );
+      return { ...r, opened };
+    };
+
+    it("loads an allowed page in a web view that keeps to the allowlist, and opens other pages outside", async () => {
+      optional.webView.mockReturnValue({ WebView: FakeWebView } as never);
+      const { opened } = page("https://www.google.com/maps/embed?pb=1");
+      const web = webViewProps.current;
+      expect(web.source).toEqual({ uri: "https://www.google.com/maps/embed?pb=1" });
+      expect(web.onShouldStartLoadWithRequest({ url: "https://www.google.com/maps/embed/v2", isTopFrame: true })).toBe(true);
+      expect(web.onShouldStartLoadWithRequest({ url: "https://ads.example/frame", isTopFrame: false })).toBe(true);
+      expect(web.onShouldStartLoadWithRequest({ url: "https://www.google.com/maps/place/x", isTopFrame: true })).toBe(false);
+      web.onOpenWindow({ nativeEvent: { targetUrl: "https://maps.example/dir" } });
+      await act(async () => {});
+      expect(opened).toEqual(["https://www.google.com/maps/place/x", "https://maps.example/dir"]);
+      expect(document.querySelector("[data-label='Our shop on a map']")).not.toBeNull();
+    });
+
+    it("renders nothing for a page the app doesn't allow, and a link without a web view", async () => {
+      optional.webView.mockReturnValue({ WebView: FakeWebView } as never);
+      page("https://evil.example/");
+      expect(screen.queryByTestId("webview")).toBeNull();
+      expect(screen.queryByText("Our shop on a map")).toBeNull();
+      cleanup();
+      optional.webView.mockReturnValue(null as never);
+      const { opened } = page("https://www.google.com/maps/embed?pb=1");
+      fireEvent.click(screen.getByText("Our shop on a map"));
+      await act(async () => {});
+      expect(opened).toEqual(["https://www.google.com/maps/embed?pb=1"]);
     });
   });
 

@@ -515,6 +515,39 @@ describe("inputs", () => {
     expect([calm.autoplay, calm.controls, calm.muted]).toEqual([false, true, false]);
   });
 
+  it("Embed frames an allowed page, sandboxed, at 16:9 unless it has a height, and nothing else", () => {
+    const embeds = createStdRegistry({ icons, embeds: ["https://www.google.com/maps/embed"] });
+    const page = (props: object) =>
+      render(
+        <ViewdatProvider registry={embeds} theme={stdTheme} actions={{}}>
+          <ViewdatView document={doc({ type: "Embed", id: "e", props: json({ title: "Our shop on a map", ...props }) as never })} />
+        </ViewdatProvider>,
+      );
+    const { container } = page({ url: "https://www.google.com/maps/embed?pb=1" });
+    const frame = screen.getByTitle("Our shop on a map") as HTMLIFrameElement;
+    expect(frame.getAttribute("src")).toBe("https://www.google.com/maps/embed?pb=1");
+    expect(frame.getAttribute("sandbox")).toContain("allow-scripts");
+    expect(frame.getAttribute("sandbox")).not.toContain("allow-top-navigation");
+    expect(frame.getAttribute("loading")).toBe("lazy");
+    expect(frame.style.aspectRatio).toBe("16 / 9");
+    cleanup();
+    page({ url: "https://www.google.com/maps/embed?pb=1", height: { fixed: 300 } });
+    const tall = screen.getByTitle("Our shop on a map") as HTMLIFrameElement;
+    expect([tall.style.aspectRatio, tall.style.height]).toEqual(["", "300px"]);
+    cleanup();
+    const blocked = page({ url: "https://evil.example/" });
+    expect(blocked.container.querySelector("iframe")).toBeNull();
+    cleanup();
+    // The registry without embeds allows none.
+    render(
+      <ViewdatProvider registry={registry} theme={stdTheme} actions={{}}>
+        <ViewdatView document={doc({ type: "Embed", id: "e", props: { url: "https://www.google.com/maps/embed", title: "Map" } })} />
+      </ViewdatProvider>,
+    );
+    expect(document.querySelector("iframe")).toBeNull();
+    expect(container).toBeTruthy();
+  });
+
   it("Button presses, and is inert and announced while busy or disabled", () => {
     const presses: string[] = [];
     const tree = (props: object) => (

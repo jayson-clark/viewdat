@@ -44,6 +44,7 @@ import {
   withScheme,
 } from "./layout.js";
 import { parseDate } from "./date.js";
+import { embedAllowed } from "./embed.js";
 import { focalPosition, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
@@ -673,6 +674,56 @@ function Video({
   );
 }
 
+/**
+ * What an embedded page may do: run scripts in its own origin, submit forms, open popups (a map's "open in Maps"),
+ * which leave the sandbox, and play fullscreen. Never navigate the app's page.
+ */
+const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation";
+const EMBED_ALLOW = "fullscreen; picture-in-picture; encrypted-media";
+
+/** An Embed's box: the free width, and `aspect` (16:9 by default) at levels with no `height`. */
+const embedBox = (props: Props, parent: FlexParent | null, theme: ThemeValues, l: Level): Style => {
+  const height = at(props.height, l) !== undefined;
+  return {
+    display: "block",
+    border: 0,
+    overflow: "hidden",
+    ...(!height && { aspectRatio: at<number>(props.aspect, l) ?? "16 / 9" }),
+    ...radiusStyle(props, theme, l),
+    ...(!height && keepHeight(parent, l)),
+    ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
+    ...(!height && keepRatio(parent, l)),
+  };
+};
+
+function Embed({ props, events, embeds }: { props: Props; events: { appear?: (() => void) | undefined }; embeds: StdOptions["embeds"] }) {
+  const theme = useLook();
+  const parent = useContext(ParentContext);
+  const ref = useRef<HTMLIFrameElement>(null);
+  useAppear(ref, events.appear);
+  const box = useBox(props, parent, (l) => embedBox(props, parent, theme, l));
+  // A page the app doesn't allow is never loaded: the document can't put just any site in front of its users.
+  if (!embedAllowed(props.url, embeds)) return null;
+  return (
+    <>
+      {box.sheet}
+      <iframe
+        ref={ref}
+        src={props.url}
+        title={props.title}
+        className={box.className}
+        style={box.style}
+        sandbox={EMBED_SANDBOX}
+        allow={EMBED_ALLOW}
+        allowFullScreen
+        loading="lazy"
+        referrerPolicy="strict-origin-when-cross-origin"
+        {...a11yProps(props)}
+      />
+    </>
+  );
+}
+
 function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["icons"]> }) {
   const theme = useLook();
   const size = props.size ?? 20;
@@ -1089,6 +1140,8 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Video,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Icon: (p: any) => <Icon {...p} icons={icons} />,
+    // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
+    Embed: (p: any) => <Embed {...p} embeds={options.embeds} />,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Button: (p: any) => <Button {...p} icons={icons} />,
     TextField,

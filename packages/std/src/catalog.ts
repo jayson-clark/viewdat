@@ -190,6 +190,19 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
         events: ["play", "end", "appear"],
         a11y: true,
       }),
+      Embed: component({
+        description:
+          "A page from another site (a map, a booking form) in a frame, if the app allows its URL. `title` names it for screen readers. The box keeps `aspect` (width over height, 16/9 by default) unless it has a `height`.",
+        props: z.object({
+          url: z.string(),
+          title: z.string(),
+          aspect: breakpointMap(z.number().positive()).optional(),
+          radius,
+          ...sizeProps,
+        }),
+        events: ["appear"],
+        a11y: true,
+      }),
       Icon: component({
         description: "A glyph the app supplies by name (createStdRegistry({ icons })).",
         props: z.object({ name: z.string(), size: z.number().positive().optional(), tone }),
