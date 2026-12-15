@@ -7,7 +7,8 @@ import { catalog } from "@example/catalog";
 import { ScrollHostView, useEndReached, useScrollHost } from "./scroll";
 import { radius, space, textStyle, useViewPalette, type Tone } from "./theme";
 
-const std = stdComponents();
+// The pages std's Embed may show: the /std view's map. Any other Embed renders nothing.
+const std = stdComponents({ embeds: ["https://www.openstreetmap.org/export/embed.html"] });
 type Part = ComponentType<{ props: object; events?: object; children?: ReactNode }>;
 const { Stack: StdStack, Image: StdImage, Text: StdText } = std as unknown as Record<"Stack" | "Image" | "Text", Part>;
 
