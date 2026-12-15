@@ -5,10 +5,10 @@ The standard [Viewdat](https://github.com/jayson-clark/viewdat) catalog: what ne
 | | Components |
 | --- | --- |
 | Layout | `Stack`, `Scroll`, `Spacer`, `Divider` |
-| Content | `Text`, `RichText`, `Image`, `Icon` |
+| Content | `Text`, `RichText`, `Image`, `Video`, `Icon` |
 | Input | `Button`, `TextField`, `Select`, `DateField`, `Checkbox`, `Switch` |
 
-- `@viewdat/std`: the catalog (`std`) and the schemas custom components can reuse (`richText()`, `media()`, `sizeProps`), for defining catalogs. Brings zod.
+- `@viewdat/std`: the catalog (`std`, `defineStd()`) and the schemas custom components can reuse (`richText()`, `media()`, `video()`, `sizeProps`), for defining catalogs. Brings zod.
 - `@viewdat/std/client`: the default theme (`stdTheme`, `stdBreakpoints`) and helpers for components that show media (`pickSource`, `focalCrop`, `focalPosition`, `placeholderColor`, `placeholderImage`). Without zod, like the registries.
 - `@viewdat/std/web`: `createStdRegistry({ icons })` for `@viewdat/react-dom`.
 - `@viewdat/std/native`: `createStdRegistry({ icons })` for `@viewdat/react-native`.
@@ -161,6 +161,24 @@ Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` 
 - The source is the smallest of `sources` (and `src`) at least as wide as the rendered width times the device pixel ratio.
 - When `aspect` makes the box differ from the image, `cover` crops around `focal`. `fit: "contain"` shows the whole image.
 - The placeholder is a `color` or a `blurhash`. A blurhash is decoded to a small blurred image (at most 32 px on its long side, scaled up by the platform) and shown until the image loads. Server-rendered output has its average color instead (stored in its first characters), which the decoded blur replaces once the page is hydrated. `placeholderImage(media)` from `@viewdat/std/client` gives custom components the same `data:` URI. An empty `alt` marks the image decorative.
+
+## Video
+
+`Video` plays a `video` value:
+
+```jsonc
+{ "sources": [{ "src": "https://cdn.example.com/tour.m3u8", "type": "application/x-mpegURL" }, { "src": "https://cdn.example.com/tour.mp4", "type": "video/mp4" }],
+  "width": 1920, "height": 1080, "alt": "A walk through the shop",
+  "poster": { "src": "https://cdn.example.com/tour.jpg", "width": 1920, "height": 1080, "alt": "" },
+  "captions": [{ "src": "https://cdn.example.com/tour.en.vtt", "lang": "en", "label": "English", "default": true }] }
+```
+
+- The box keeps the video's aspect ratio (or `aspect`), like an `Image`, and takes `fit` (`contain` by default, `cover` to fill the box), `radius`, `opacity`, `width`, `maxWidth`, and `order`. The poster shows until it plays.
+- `controls` (default `true`), `loop`, `muted`. `autoplay` plays it muted, which is what browsers and phones allow. Users who reduce motion don't get a video that plays by itself: for them `autoplay` is ignored and the controls show, so a background loop (`{ "autoplay": true, "loop": true, "controls": false }`) is still one they can start.
+- `alt` is what the video shows, for screen readers; `""` marks it decorative.
+- Events: `play` each time it starts playing, `end` when it ends, and `appear`.
+- On the web it is `<video>` with every source (the browser takes the first it can play) and the `captions` as WebVTT tracks. Captions from another origin need CORS headers on the video and the captions, because the element then asks for them with `crossorigin`.
+- On React Native it uses `expo-video` when the app has it (an optional peer, in Expo Go too): an HLS stream if there is one, else the first MP4 or QuickTime file. A native player shows the captions carried in the stream (HLS's); it has no separate caption files, so give HLS with subtitles where captions matter on a phone. Until it first plays, it shows the poster and a play button. Without `expo-video`, the poster opens the video with `openUrl`, through the app's URL allowlist.
 
 ## Inputs
 

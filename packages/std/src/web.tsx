@@ -13,7 +13,7 @@ import {
   type RefObject,
 } from "react";
 import type { ThemeValues } from "@viewdat/catalog";
-import { a11yProps, createRegistry, useAppear, useBreakpoints, type RegistryImpls, type ViewdatRegistry } from "@viewdat/react-dom";
+import { a11yProps, createRegistry, useAppear, useBreakpoints, useEnv, type RegistryImpls, type ViewdatRegistry } from "@viewdat/react-dom";
 import type { Std } from "./catalog.js";
 import { stdRuntime } from "./runtime.js";
 import {
@@ -49,7 +49,7 @@ import { ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/inte
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, hasMark } from "./rich.js";
-import type { Block, Inline, Media } from "./schema.js";
+import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
 
 type Props = Record<string, any>;
@@ -469,11 +469,8 @@ function RichText({ props }: { props: Props }) {
   );
 }
 
-/**
- * The source of an image in `ref`, at `width` CSS px. Until it is measured (server render, first paint) the browser
- * chooses from `srcSet`; then it is the one for the measured size, and a smaller size never swaps in a lower resolution.
- */
-function useSource(ref: RefObject<HTMLElement | null>, m: Media, width: (el: HTMLElement) => number) {
+/** The widest device pixel width `ref` has had (0 until it is measured): a smaller size never swaps in a lower resolution. */
+function usePixels(ref: RefObject<HTMLElement | null>, width: (el: HTMLElement) => number): number {
   const [pixels, setPixels] = useState(0);
   const widthRef = useRef(width);
   useLayoutEffect(() => {
@@ -489,6 +486,15 @@ function useSource(ref: RefObject<HTMLElement | null>, m: Media, width: (el: HTM
     ro.observe(el);
     return () => ro.disconnect();
   }, [ref]);
+  return pixels;
+}
+
+/**
+ * The source of an image in `ref`, at `width` CSS px. Until it is measured (server render, first paint) the browser
+ * chooses from `srcSet`; then it is the one for the measured size, and a smaller size never swaps in a lower resolution.
+ */
+function useSource(ref: RefObject<HTMLElement | null>, m: Media, width: (el: HTMLElement) => number) {
+  const pixels = usePixels(ref, width);
   const srcSet = m.sources?.length ? [...m.sources, { width: m.width, src: m.src }].map((s) => `${s.src} ${s.width}w`).join(", ") : undefined;
   return pixels > 0 || !srcSet ? { src: pickSource(m, pixels) } : { src: m.src, srcSet, sizes: "100vw" };
 }
@@ -564,15 +570,8 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   const sourced = useSource(ref, m, (el) => el.clientWidth);
   const blur = useBlur(img, m, focalPosition(m));
   const box = useBox(props, parent, (l) => ({
-    position: "relative",
-    overflow: "hidden",
-    aspectRatio: at<number>(props.aspect, l) ?? `${m.width} / ${m.height}`,
+    ...mediaBox(props, `${m.width} / ${m.height}`, parent, theme, l),
     ...(placeholderColor(m) && { background: placeholderColor(m)! }),
-    ...radiusStyle(props, theme, l),
-    ...(at(props.opacity, l) !== undefined && { opacity: at<number>(props.opacity, l)! }),
-    ...keepHeight(parent, l),
-    ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
-    ...keepRatio(parent, l),
   }));
   const fit = useBox(props, null, (l) => ({ ...IMAGE, objectFit: at<string>(props.fit, l) ?? "cover", objectPosition: focalPosition(m) }));
   return (
@@ -592,6 +591,83 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
           style={blur.style ? { ...fit.style, ...blur.style } : fit.style}
           {...a11yProps(props)}
         />
+      </div>
+    </>
+  );
+}
+
+/** The box of an Image or a Video: its aspect ratio, radius, opacity, and size in its parent. */
+const mediaBox = (props: Props, ratio: string, parent: FlexParent | null, theme: ThemeValues, l: Level): Style => ({
+  position: "relative",
+  overflow: "hidden",
+  aspectRatio: at<number>(props.aspect, l) ?? ratio,
+  ...radiusStyle(props, theme, l),
+  ...(at(props.opacity, l) !== undefined && { opacity: at<number>(props.opacity, l)! }),
+  ...keepHeight(parent, l),
+  ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
+  ...keepRatio(parent, l),
+});
+
+const VIDEO_WIDTH = (el: HTMLElement) => el.clientWidth;
+
+function Video({
+  props,
+  events,
+}: {
+  props: Props;
+  events: { play?: (() => void) | undefined; end?: (() => void) | undefined; appear?: (() => void) | undefined };
+}) {
+  const theme = useLook();
+  const parent = useContext(ParentContext);
+  const v = props.video as VideoValue;
+  const ref = useRef<HTMLDivElement>(null);
+  const player = useRef<HTMLVideoElement>(null);
+  useAppear(ref, events.appear);
+  // Users who reduce motion get the controls instead of a video that plays by itself.
+  const reduced = useEnv("reducedMotion") === true;
+  const autoplay = !!props.autoplay && !reduced;
+  const controls = (props.controls ?? true) || (!!props.autoplay && reduced);
+  const muted = !!props.muted || autoplay;
+  const pixels = usePixels(ref, VIDEO_WIDTH);
+  const box = useBox(props, parent, (l) => ({ ...mediaBox(props, `${v.width} / ${v.height}`, parent, theme, l), background: "#000000" }));
+  const fit = useBox(props, null, (l) => ({ ...IMAGE, objectFit: at<string>(props.fit, l) ?? "contain" }));
+  // React sets `muted` as a property, never in server output, where a browser would then refuse to autoplay: play once hydrated.
+  useLayoutEffect(() => {
+    const el = player.current;
+    if (!el) return;
+    el.muted = muted;
+    if (autoplay && el.paused) el.play()?.catch(() => {});
+  }, [autoplay, muted]);
+  return (
+    <>
+      {box.sheet}
+      {fit.sheet}
+      <div ref={ref} className={box.className} style={box.style}>
+        <video
+          ref={player}
+          className={fit.className}
+          style={fit.style}
+          poster={v.poster ? pickSource(v.poster, pixels || v.poster.width) : undefined}
+          preload={autoplay ? "auto" : "metadata"}
+          playsInline
+          controls={controls}
+          loop={!!props.loop}
+          muted={muted}
+          autoPlay={autoplay}
+          // Captions from another origin load only with CORS.
+          crossOrigin={v.captions?.length ? "anonymous" : undefined}
+          onPlay={events.play}
+          onEnded={events.end}
+          {...(v.alt ? { "aria-label": v.alt } : !controls && { "aria-hidden": true })}
+          {...a11yProps(props)}
+        >
+          {v.sources.map((source) => (
+            <source key={source.src} src={source.src} type={source.type} />
+          ))}
+          {v.captions?.map((c) => (
+            <track key={c.src} kind="captions" src={c.src} srcLang={c.lang} label={c.label} default={c.default} />
+          ))}
+        </video>
       </div>
     </>
   );
@@ -1010,6 +1086,7 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Text,
     RichText,
     Image,
+    Video,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Icon: (p: any) => <Icon {...p} icons={icons} />,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.

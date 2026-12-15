@@ -22,13 +22,19 @@ const rn = vi.hoisted(() => {
   };
 });
 
+/** A stand-in for expo-video's view. */
+const FakeVideoView = (p: any) => (
+  <div data-testid="video" data-controls={String(p.nativeControls)} data-fit={p.contentFit} data-label={p.accessibilityLabel} />
+);
+const Nothing = () => null;
+
 /** A stand-in for the date picker's calendar: pressed, it chooses 14 March 2026. */
 const Calendar = (p: any) => (
   <button type="button" data-testid="calendar" data-value={p.value.toDateString()} onClick={() => p.onChange({ type: "set" }, new Date(2026, 2, 14))} />
 );
 
-const optional = vi.hoisted(() => ({ datePicker: vi.fn(() => null) }));
-vi.mock("../src/optional.js", () => ({ datePickerModule: optional.datePicker }));
+const optional = vi.hoisted(() => ({ datePicker: vi.fn(() => null), video: vi.fn(() => null), webView: vi.fn(() => null) }));
+vi.mock("../src/optional.js", () => ({ datePickerModule: optional.datePicker, videoModule: optional.video, webViewModule: optional.webView }));
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -639,6 +645,101 @@ describe("Image", () => {
 });
 
 describe("inputs", () => {
+  describe("Video", () => {
+    const video = {
+      sources: [
+        { src: "https://cdn.example.com/a.mp4", type: "video/mp4" },
+        { src: "https://cdn.example.com/a.m3u8", type: "application/x-mpegURL" },
+      ],
+      width: 1600,
+      height: 900,
+      alt: "A tour",
+      poster: { src: "https://cdn.example.com/p.jpg", width: 1600, height: 900, alt: "" },
+    };
+    type Listener = (payload?: { isPlaying: boolean }) => void;
+    const fakePlayer = () => {
+      const listeners: Record<string, Listener> = {};
+      return {
+        loop: false,
+        muted: false,
+        played: 0,
+        source: null as unknown,
+        play() {
+          this.played++;
+        },
+        addListener(event: string, l: Listener) {
+          listeners[event] = l;
+          return { remove: () => delete listeners[event] };
+        },
+        emit: (event: string, payload?: { isPlaying: boolean }) => listeners[event]?.(payload),
+      };
+    };
+    afterEach(() => optional.video.mockReset());
+    const play = (props: object, extra: object = {}) =>
+      render(
+        <ViewdatProvider registry={registry} theme={stdTheme} actions={{}} {...extra}>
+          <ViewdatView
+            document={doc(
+              stackOf(
+                { type: "Video", id: "v", props: json({ video, ...props }) as never, on: { play: { do: "setState", values: { p: "played" } } } },
+                { type: "Text", id: "t", props: { text: { $state: "p" } } },
+              ),
+              { p: "" },
+            )}
+          />
+        </ViewdatProvider>,
+      );
+    const layout = (c: HTMLElement) =>
+      act(() => (c.querySelector("[data-style*='aspectRatio']") as any).__onLayout({ nativeEvent: { layout: { width: 320, height: 180 } } }));
+
+    it("plays the HLS stream with expo-video, with the poster and a play button until it starts", () => {
+      const player = fakePlayer();
+      optional.video.mockReturnValue({
+        useVideoPlayer: (source: unknown, setup: (p: unknown) => void) => {
+          if (!player.source) setup(player);
+          player.source = source;
+          return player;
+        },
+        VideoView: FakeVideoView,
+      } as never);
+      const { container } = play({ loop: true });
+      layout(container);
+      expect(player.source).toEqual({ uri: "https://cdn.example.com/a.m3u8", contentType: "hls" });
+      expect([player.loop, player.muted, player.played]).toEqual([true, false, 0]);
+      expect(screen.getByTestId("video").getAttribute("data-controls")).toBe("false");
+      expect(screen.getByTestId("video").getAttribute("data-label")).toBe("A tour");
+      expect(container.querySelector("img")!.getAttribute("src")).toBe("https://cdn.example.com/p.jpg");
+      fireEvent.click(document.querySelector("[data-label='A tour'][data-role='button']")!);
+      expect(player.played).toBe(1);
+      act(() => player.emit("playingChange", { isPlaying: true }));
+      expect(container.querySelector("img")).toBeNull();
+      expect(screen.getByTestId("video").getAttribute("data-controls")).toBe("true");
+      expect(screen.getByText("played")).toBeTruthy();
+    });
+
+    it("autoplays muted, unless motion is reduced", () => {
+      const player = fakePlayer();
+      optional.video.mockReturnValue({ useVideoPlayer: (_s: unknown, setup: (p: unknown) => void) => (setup(player), player), VideoView: Nothing } as never);
+      play({ autoplay: true });
+      expect([player.muted, player.played]).toEqual([true, 1]);
+      cleanup();
+      const calm = fakePlayer();
+      optional.video.mockReturnValue({ useVideoPlayer: (_s: unknown, setup: (p: unknown) => void) => (setup(calm), calm), VideoView: Nothing } as never);
+      play({ autoplay: true }, { initialEnv: { reducedMotion: true } });
+      expect([calm.muted, calm.played]).toEqual([false, 0]);
+    });
+
+    it("without expo-video, the poster opens the video through openUrl", async () => {
+      const opened: string[] = [];
+      const navigation = { navigate: () => {}, back: () => {}, openUrl: (url: string) => void opened.push(url) };
+      const { container } = play({}, { navigation });
+      layout(container);
+      fireEvent.click(document.querySelector("[data-label='A tour'][data-role='button']")!);
+      await act(async () => {});
+      expect(opened).toEqual(["https://cdn.example.com/a.m3u8"]);
+    });
+  });
+
   it("Button reports busy and disabled state, and only presses when idle", () => {
     const navigate = vi.fn();
     const tree = (props: object) => (

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { breakpointMap, component, defineCatalog, token, type TokenSchema } from "@viewdat/catalog";
-import { media, mediaWidth, richText, sizeProps } from "./schema.js";
+import { media, mediaWidth, richText, sizeProps, video } from "./schema.js";
 
 /**
  * The groups of raw values an app can let std's props take, next to tokens (`defineStd({ raw })`):
@@ -168,6 +168,26 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
           order: sizeProps.order,
         }),
         events: ["appear"],
+        a11y: true,
+      }),
+      Video: component({
+        description:
+          "A video at its aspect ratio (or `aspect`), with a poster until it plays and controls (`controls`, default true). `autoplay` plays it muted, except for users who reduce motion, who get the controls instead. `play` fires when it starts playing, `end` when it ends.",
+        props: z.object({
+          video: video(),
+          autoplay: z.boolean().optional(),
+          loop: z.boolean().optional(),
+          muted: z.boolean().optional(),
+          controls: z.boolean().optional(),
+          fit: breakpointMap(z.enum(["cover", "contain"])).optional(),
+          aspect: breakpointMap(z.number().positive()).optional(),
+          radius,
+          opacity,
+          width: mediaWidth,
+          maxWidth: sizeProps.maxWidth,
+          order: sizeProps.order,
+        }),
+        events: ["play", "end", "appear"],
         a11y: true,
       }),
       Icon: component({

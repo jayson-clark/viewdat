@@ -21,3 +21,26 @@ export function datePickerModule(): DatePickerModule | null {
     return null;
   }
 }
+
+/** The part of `expo-video` std uses. */
+export interface VideoModule {
+  useVideoPlayer(source: { uri: string; contentType?: string }, setup?: (player: VideoPlayerLike) => void): VideoPlayerLike;
+  VideoView: ComponentType<any>;
+}
+export interface VideoPlayerLike {
+  loop: boolean;
+  muted: boolean;
+  play(): void;
+  addListener(event: "playingChange", listener: (payload: { isPlaying: boolean }) => void): { remove(): void };
+  addListener(event: "playToEnd", listener: () => void): { remove(): void };
+}
+
+/** `expo-video`, or null. */
+export function videoModule(): VideoModule | null {
+  try {
+    const m = require("expo-video") as Partial<VideoModule> | undefined;
+    return m?.useVideoPlayer && m.VideoView ? (m as VideoModule) : null;
+  } catch {
+    return null;
+  }
+}

@@ -25,7 +25,23 @@ import {
   stackStyle,
 } from "../src/layout.js";
 
-const CORE = ["Stack", "Scroll", "Spacer", "Divider", "Text", "RichText", "Image", "Icon", "Button", "TextField", "Select", "DateField", "Checkbox", "Switch"];
+const CORE = [
+  "Stack",
+  "Scroll",
+  "Spacer",
+  "Divider",
+  "Text",
+  "RichText",
+  "Image",
+  "Video",
+  "Icon",
+  "Button",
+  "TextField",
+  "Select",
+  "DateField",
+  "Checkbox",
+  "Switch",
+];
 
 describe("catalog", () => {
   it("is std@1 with the core components, bindable inputs, and a11y props", () => {

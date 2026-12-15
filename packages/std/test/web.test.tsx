@@ -459,6 +459,62 @@ describe("Image", () => {
 });
 
 describe("inputs", () => {
+  it("Video plays its sources with a poster and captions, autoplays muted unless motion is reduced, and reports play and end", () => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const video = {
+      sources: [
+        { src: "https://cdn.example.com/a.m3u8", type: "application/x-mpegURL" },
+        { src: "https://cdn.example.com/a.mp4", type: "video/mp4" },
+      ],
+      width: 1920,
+      height: 1080,
+      alt: "A tour",
+      poster: { src: "https://cdn.example.com/p.jpg", width: 1920, height: 1080, alt: "" },
+      captions: [{ src: "/en.vtt", lang: "en", label: "English", default: true }],
+    };
+    const tree = (reducedMotion: boolean, props: object = {}) => (
+      <ViewdatProvider key={String(reducedMotion)} registry={registry} theme={stdTheme} actions={{}} initialEnv={{ reducedMotion }}>
+        <ViewdatView
+          document={doc(
+            stackOf(
+              {
+                type: "Video",
+                id: "v",
+                props: json({ video, autoplay: true, loop: true, ...props }) as never,
+                on: { play: { do: "setState", values: { played: "played" } }, end: { do: "setState", values: { ended: "ended" } } },
+              },
+              { type: "Text", id: "p", props: { text: { $state: "played" } } },
+              { type: "Text", id: "e", props: { text: { $state: "ended" } } },
+            ),
+            { played: "", ended: "" },
+          )}
+        />
+      </ViewdatProvider>
+    );
+    const { container, rerender } = render(tree(false, { controls: false }));
+    const el = container.querySelector("video")!;
+    expect([...el.querySelectorAll("source")].map((s) => s.getAttribute("type"))).toEqual(["application/x-mpegURL", "video/mp4"]);
+    const track = el.querySelector("track")!;
+    expect([track.getAttribute("kind"), track.getAttribute("srclang"), track.getAttribute("label"), track.hasAttribute("default")]).toEqual([
+      "captions",
+      "en",
+      "English",
+      true,
+    ]);
+    expect(el.getAttribute("crossorigin")).toBe("anonymous");
+    expect(el.getAttribute("poster")).toBe("https://cdn.example.com/p.jpg");
+    expect([el.muted, el.autoplay, el.loop, el.controls, el.getAttribute("playsinline")]).toEqual([true, true, true, false, ""]);
+    expect(el.getAttribute("aria-label")).toBe("A tour");
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
+    fireEvent.play(el);
+    fireEvent.ended(el);
+    expect(screen.getByText("played")).toBeTruthy();
+    expect(screen.getByText("ended")).toBeTruthy();
+    rerender(tree(true, { controls: false }));
+    const calm = container.querySelector("video")!;
+    expect([calm.autoplay, calm.controls, calm.muted]).toEqual([false, true, false]);
+  });
+
   it("Button presses, and is inert and announced while busy or disabled", () => {
     const presses: string[] = [];
     const tree = (props: object) => (

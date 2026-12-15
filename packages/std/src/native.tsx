@@ -58,12 +58,12 @@ import {
   withScheme,
 } from "./layout.js";
 import { clampDate, formatDate, parseDate } from "./date.js";
-import { datePickerModule } from "./optional.js";
+import { datePickerModule, videoModule, type VideoModule } from "./optional.js";
 import { focalCrop, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, hasMark } from "./rich.js";
 import { levelOf } from "@viewdat/catalog/runtime";
-import type { Block, Inline, Media } from "./schema.js";
+import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
 
 type Props = Record<string, any>;
@@ -571,6 +571,151 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   );
 }
 
+type VideoEvents = { play?: (() => void) | undefined; end?: (() => void) | undefined; appear?: (() => void) | undefined };
+
+/** The source a native player takes: an HLS stream if there is one (both platforms play it), else the first file it can play. */
+function nativeSource(v: VideoValue): { uri: string; contentType?: string } {
+  const hls = v.sources.find((s) => /mpegurl/i.test(s.type ?? "") || /\.m3u8(\?|$)/i.test(s.src));
+  if (hls) return { uri: hls.src, contentType: "hls" };
+  const file = v.sources.find((s) => !s.type || /^video\/(mp4|quicktime|webm)$/i.test(s.type)) ?? v.sources[0]!;
+  return { uri: file.src };
+}
+
+/** A round play button over a video's poster. */
+function PlayButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label || undefined}
+      onPress={onPress}
+      style={{ ...FILL, alignItems: "center", justifyContent: "center" }}
+    >
+      <View style={{ width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0, 0, 0, 0.55)" }}>
+        {/* biome-ignore lint/correctness/noReactNativeRawText: inside a Text (RNText). */}
+        <RNText style={{ color: "#ffffff", fontSize: 22, lineHeight: 24, marginLeft: 3 }}>{"▶"}</RNText>
+      </View>
+    </Pressable>
+  );
+}
+
+/** A video's poster, filling its box. */
+function Poster({ v, width }: { v: VideoValue; width: number }) {
+  const m = v.poster;
+  if (!m || width <= 0) return null;
+  return <RNImage source={{ uri: pickSource(m, width * PixelRatio.get()) }} resizeMode="cover" accessible={false} style={FILL} />;
+}
+
+function Video({ props, events }: { props: Props; events: VideoEvents }) {
+  const theme = useLook();
+  const parent = useParent(props);
+  const v = props.video as VideoValue;
+  const ref = useRef<any>(null);
+  useAppear(ref, events.appear);
+  const level = useLevel(props, parent);
+  useOrder(props, parent, level);
+  const [width, setWidth] = useState(0);
+  const expo = videoModule();
+  const box = {
+    aspectRatio: at<number>(props.aspect, level) ?? v.width / v.height,
+    overflow: "hidden",
+    backgroundColor: "#000000",
+    ...(at(props.opacity, level) !== undefined && { opacity: at<number>(props.opacity, level)! }),
+    ...radiusStyle(props, theme, level),
+    ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, level),
+    ...keepRatio(parent, level),
+  };
+  return (
+    <View
+      ref={ref}
+      onLayout={(e) => setWidth((prev) => Math.max(prev, e.nativeEvent.layout.width))}
+      style={nativeStyle(box) as ViewStyle}
+      {...a11yProps(props)}
+    >
+      {expo ? <ExpoVideo expo={expo} props={props} v={v} level={level} width={width} events={events} /> : <VideoLink v={v} width={width} />}
+    </View>
+  );
+}
+
+/** Without a video player: the poster, which opens the video (through `openUrl`, so the app's URL allowlist applies). */
+function VideoLink({ v, width }: { v: VideoValue; width: number }) {
+  const dispatch = useLinkDispatch();
+  return (
+    <>
+      <Poster v={v} width={width} />
+      <PlayButton label={v.alt} onPress={() => dispatch({ do: "openUrl", url: nativeSource(v).uri })} />
+    </>
+  );
+}
+
+function ExpoVideo({
+  expo,
+  props,
+  v,
+  level,
+  width,
+  events,
+}: {
+  expo: VideoModule;
+  props: Props;
+  v: VideoValue;
+  level: Level;
+  width: number;
+  events: VideoEvents;
+}) {
+  const reduced = useEnv("reducedMotion") === true;
+  const autoplay = !!props.autoplay && !reduced;
+  const controls = (props.controls ?? true) || (!!props.autoplay && reduced);
+  const muted = !!props.muted || autoplay;
+  const loop = !!props.loop;
+  const source = useMemo(() => nativeSource(v), [v]);
+  const player = expo.useVideoPlayer(source, (p) => {
+    p.loop = loop;
+    p.muted = muted;
+    if (autoplay) p.play();
+  });
+  useLayoutEffect(() => {
+    player.loop = loop;
+    player.muted = muted;
+  }, [player, loop, muted]);
+  const [started, setStarted] = useState(autoplay);
+  const latest = useRef(events);
+  useLayoutEffect(() => {
+    latest.current = events;
+  });
+  useLayoutEffect(() => {
+    const playing = player.addListener("playingChange", ({ isPlaying }) => {
+      if (!isPlaying) return;
+      setStarted(true);
+      latest.current.play?.();
+    });
+    const ended = player.addListener("playToEnd", () => latest.current.end?.());
+    return () => {
+      playing.remove();
+      ended.remove();
+    };
+  }, [player]);
+  return (
+    <>
+      <expo.VideoView
+        player={player}
+        nativeControls={controls && started}
+        contentFit={at(props.fit, level) === "cover" ? "cover" : "contain"}
+        allowsFullscreen
+        accessible={v.alt !== ""}
+        accessibilityLabel={v.alt || undefined}
+        style={FILL}
+      />
+      {/* Until it first plays: the poster and a play button (the native controls would be under the poster). */}
+      {!started && (
+        <>
+          <Poster v={v} width={width} />
+          {controls && <PlayButton label={v.alt} onPress={() => player.play()} />}
+        </>
+      )}
+    </>
+  );
+}
+
 function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["icons"]> }) {
   const theme = useLook();
   const level = useLevel(props, null);
@@ -1062,6 +1207,7 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Text,
     RichText,
     Image,
+    Video,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Icon: (p: any) => <Icon {...p} icons={icons} />,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.

@@ -6,6 +6,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **std:** `Video` and the `video()` value schema: sources, size, `alt`, a poster, and WebVTT captions, with `autoplay` (muted, and off for users who reduce motion), `loop`, `muted`, `controls`, `fit`, `aspect`, and `play` and `end` events. `<video>` on the web; `expo-video` on React Native (an optional peer dependency), else the poster opens the video.
 - **std:** `DateField`, a calendar date bound to `value` as `YYYY-MM-DD`, between `min` and `max`: `<input type="date">` on the web; on React Native, the system date picker from `@react-native-community/datetimepicker` (an optional peer dependency), else a typed date.
 - **std:** `Select`, one of a list of options, bound to `value`, with a `placeholder` for none: a `<select>` on the web, a dialog of options on React Native.
 - **std:** `defineStd({ raw })`, the standard catalog with props that take raw values next to tokens, for apps that opt in (a site builder): `space` and `radius` (a number of px), `color` (a hex color, or `{ light, dark }`, wherever a `surface` or `tone` token goes), and `font` (`Text`'s `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`). `std` itself stays token-only. Theme text styles take weights from `100` to `900`.
