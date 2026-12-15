@@ -1,5 +1,9 @@
 import { defineTheme } from "@viewdat/catalog/runtime";
-import { stdRuntime } from "./runtime.js";
+import type { Std } from "./catalog.js";
+import { stdTokens } from "./catalog.generated.js";
+
+/** All `defineTheme` reads of the catalog: its name and tokens. Not the components, so a theme-only bundle leaves their schemas out. */
+const stdTokensCatalog = { name: "std", tokens: stdTokens } as unknown as Std;
 
 /** What a `tone` token's theme value holds. */
 export interface ToneValue {
@@ -34,7 +38,7 @@ export const stdBreakpoints = { sm: 0, md: 768, lg: 1024 } as const;
  * dark color scheme (no server needed). A server theme may override all of it but the breakpoints.
  */
 export const stdTheme = defineTheme(
-  stdRuntime,
+  stdTokensCatalog,
   {
     space: { none: 0, xs: 4, sm: 8, md: 16, lg: 24, xl: 32 },
     radius: { none: 0, sm: 4, md: 8, lg: 16, full: 9999 },
