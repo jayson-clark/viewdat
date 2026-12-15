@@ -1,5 +1,7 @@
-import { createContext } from "react";
+import { createContext, useContext } from "react";
 import type { Responsive, ThemeValues } from "@viewdat/catalog";
+import { useTheme } from "@viewdat/react";
+import { ThemeContext } from "@viewdat/react/internal";
 import { isBreakpointMap, levelsIn } from "@viewdat/catalog/runtime";
 import { stdTheme, type TextStyleValue, type ToneValue } from "./theme.js";
 
@@ -77,19 +79,102 @@ export function levelsOf(props: Props, parent: FlexParent | null, order: readonl
 export function themeValue<T>(theme: ThemeValues, group: string, name: string): T {
   return ((theme[group] as Props | undefined)?.[name] ?? (stdTheme as Props)[group]?.[name]) as T;
 }
-export const spacing = (theme: ThemeValues, name: string | undefined): number | undefined =>
-  name === undefined ? undefined : Number(themeValue(theme, "space", name) ?? 0);
-export const toneOf = (theme: ThemeValues, name: string | undefined): ToneValue => themeValue(theme, "tone", name ?? "neutral");
+
+// Raw values (`defineStd({ raw })`): a number of px for a `space` or `radius` token, and a hex color, or one per
+// scheme, for a `surface` or `tone` token. Production clients don't validate props, so the resolvers check what they
+// read: a raw value that isn't one resolves like no value at all.
+
+const SCHEME = Symbol("viewdat-std-scheme");
+const schemed = new WeakMap<ThemeValues, Partial<Record<"light" | "dark", ThemeValues>>>();
+/**
+ * The theme with the color scheme it is in, for raw `{ light, dark }` colors. The same object for the same theme
+ * and scheme (theme values are read through it, unchanged).
+ */
+export function withScheme(theme: ThemeValues, scheme: "light" | "dark"): ThemeValues {
+  let byScheme = schemed.get(theme);
+  if (!byScheme) schemed.set(theme, (byScheme = {}));
+  return (byScheme[scheme] ??= Object.create(theme, { [SCHEME]: { value: scheme } }) as ThemeValues);
+}
+/** The view's theme (`useTheme()`), in the color scheme it is in. */
+export function useLook(): ThemeValues {
+  const merged = useContext(ThemeContext);
+  return withScheme(useTheme(), merged?.scheme ?? "light");
+}
+const schemeOf = (theme: ThemeValues): "light" | "dark" => ((theme as Record<symbol, unknown>)[SCHEME] as "light" | "dark" | undefined) ?? "light";
+
+const HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const isHex = (v: unknown): v is string => typeof v === "string" && HEX.test(v);
+/** A raw color in the theme's scheme; undefined for a value that isn't one (a token name, or something invalid). */
+export function rawColorOf(theme: ThemeValues, v: unknown): string | undefined {
+  if (isHex(v)) return v;
+  if (v && typeof v === "object") {
+    const c = (v as Props)[schemeOf(theme)];
+    return isHex(c) ? c : undefined;
+  }
+  return undefined;
+}
+const isRaw = (v: unknown): boolean => typeof v === "object" || (typeof v === "string" && v.startsWith("#"));
+
+/** A raw size in px (finite and not negative), else undefined. */
+const rawPx = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+
+export const spacing = (theme: ThemeValues, name: string | number | undefined): number | undefined =>
+  name === undefined ? undefined : typeof name === "number" ? (rawPx(name) ?? 0) : Number(themeValue(theme, "space", name) ?? 0);
+
+/** The text drawn on a fill of `hex`: black or white, whichever contrasts more (WCAG relative luminance). */
+function onColorOf(hex: string): string {
+  const h = hex.length <= 5 ? [...hex.slice(1, 4)].map((c) => c + c).join("") : hex.slice(1, 7);
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const c = Number.parseInt(h.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // Contrast with white is 1.05 / (l + 0.05), with black (l + 0.05) / 0.05: white wins below l ≈ 0.179.
+  return l < 0.179 ? "#ffffff" : "#000000";
+}
+
+/** A tone token's value, or a raw color as a tone: its own color, the text on it, and itself as the subtle tint. */
+export function toneOf(theme: ThemeValues, name: unknown): ToneValue {
+  if (isRaw(name)) {
+    const color = rawColorOf(theme, name);
+    if (color) return { color, onColor: onColorOf(color), subtle: color };
+    return themeValue(theme, "tone", "neutral");
+  }
+  return themeValue(theme, "tone", (name as string | undefined) ?? "neutral");
+}
 export const textStyleOf = (theme: ThemeValues, name: string | undefined): TextStyleValue => themeValue(theme, "textStyle", name ?? "body");
-export const surfaceOf = (theme: ThemeValues, name: string): string => themeValue(theme, "surface", name);
+/** A surface token's color, or a raw color (`transparent` for an invalid one). */
+export const surfaceOf = (theme: ThemeValues, name: unknown): string =>
+  isRaw(name) ? (rawColorOf(theme, name) ?? "transparent") : themeValue(theme, "surface", name as string);
 /** A `gradient` token's CSS `linear-gradient(...)`; undefined for `none`, or a theme value that isn't one (never a `url`). */
 export function gradientOf(theme: ThemeValues, name: string | undefined): string | undefined {
   if (name === undefined) return undefined;
   const value = themeValue<unknown>(theme, "gradient", name);
   return typeof value === "string" && value.startsWith("linear-gradient(") && !/url\(/i.test(value) ? value : undefined;
 }
-export const radiusOf = (theme: ThemeValues, name: string | undefined): number | undefined =>
-  name === undefined ? undefined : Number(themeValue(theme, "radius", name));
+export const radiusOf = (theme: ThemeValues, name: string | number | undefined): number | undefined =>
+  name === undefined ? undefined : typeof name === "number" ? rawPx(name) : Number(themeValue(theme, "radius", name));
+
+// ── Raw type (`defineStd({ raw: ["font"] })`) ──
+
+/** A text style with a node's own `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, and `letterSpacing` over it, at a level. */
+export function withFont(t: TextStyleValue, p: Props, level: Level): TextStyleValue {
+  const family = at<unknown>(p.fontFamily, level);
+  const size = at<unknown>(p.fontSize, level);
+  const weight = at<unknown>(p.fontWeight, level);
+  const lineHeight = at<unknown>(p.lineHeight, level);
+  const letterSpacing = at<unknown>(p.letterSpacing, level);
+  if (family === undefined && size === undefined && weight === undefined && lineHeight === undefined && letterSpacing === undefined) return t;
+  const positive = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
+  const out = { ...t };
+  if (typeof family === "string" && /^[A-Za-z0-9 _-]{1,64}$/.test(family)) out.family = family;
+  out.size = positive(size) ?? t.size;
+  if (typeof weight === "string" && /^[1-9]00$/.test(weight)) out.weight = weight as TextStyleValue["weight"];
+  // A node that sets its size but not its line height keeps the style's proportion.
+  out.lineHeight = positive(lineHeight) ?? (out.size === t.size ? t.lineHeight : Math.round((t.lineHeight / t.size) * out.size));
+  if (typeof letterSpacing === "number" && Number.isFinite(letterSpacing)) out.letterSpacing = letterSpacing;
+  return out;
+}
 
 // ── Styles ──
 

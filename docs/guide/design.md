@@ -67,6 +67,15 @@ Token groups map each value to the catalog version that added it, so servers nev
 
 There are no style objects or classes in the protocol. Components take token-typed props defined in the catalog. That gives a native look per platform, small payloads, dark mode and accessibility handled on the client, and servers that can't produce off-brand UI. Apps that need raw styling can declare it explicitly in their catalog.
 
+Tokens are the standard catalog's default, not an absolute rule. Their strongest reason, that the server can't go off-brand, assumes the app owns the brand and the server only fills it in. In a visual site builder the person writing the document *is* the brand owner, and the app is a generic renderer, so the reason points the other way. `defineStd({ raw })` lets an app opt in, per group of values, to props that take raw values next to tokens:
+
+- The app decides, in its catalog, as with `serverOverridable` for themes. Plain `std` stays token-only, and a server validating against the app's catalog still rejects a raw value the app didn't allow.
+- Raw values are as narrow as they can be and still cover a one-off: a number of px, a hex color or `{ light, dark }` hex colors, and five font fields on `Text`. They are never CSS text, so nothing can be injected and React Native renders the same values. They don't cover shadows and gradients, which stay theme values.
+- It adds nothing to the wire or the client core: composition flattens it into the app's `catalog.json`, and std's registries understand raw values whichever catalog they're built from.
+- A value used twice belongs in the theme. Raw values don't adapt to the scheme unless given one per scheme, and contrast is then the author's responsibility.
+
+**Alternatives considered:** raw values on std for every app (no app could then promise the server stays on-brand), and leaving raw values to app-defined components (a builder would re-implement `Stack` and `Text` and drift from std's fixes).
+
 ## No built-in components
 
 The protocol and runtimes define no components; all of them come from the app's catalog. Every app has its own design system, and built-ins would either be ignored or become a lowest-common-denominator constraint. An optional standard catalog package exists for apps that want a starting point. It is an ordinary catalog that an app [includes](catalogs.md#composing-catalogs) or ignores, and nothing in the protocol or the clients depends on it.

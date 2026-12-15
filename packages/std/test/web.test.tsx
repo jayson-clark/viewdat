@@ -803,6 +803,43 @@ describe("opacity, corners, and layers", () => {
   });
 });
 
+describe("raw values (defineStd({ raw }))", () => {
+  it("px, hex colors, colors per scheme, and a node's own font, inline and per breakpoint", () => {
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: json({ padding: 37, gap: { base: 6, md: "lg" }, radius: 3, background: "#123456", border: { light: "#cccccc", dark: "#333333" } }) as never,
+        children: [
+          { type: "Text", id: "t", props: json({ text: "Hi", tone: "#aa0000", fontSize: 18, fontWeight: "800", fontFamily: "Inter" }) as never },
+          { type: "Button", id: "b", props: json({ label: "Go", tone: "#fde047" }) as never },
+          {
+            type: "Stack",
+            id: "dark",
+            props: { colorScheme: "dark" },
+            children: [{ type: "Text", id: "d", props: json({ text: "Dark", tone: { light: "#111111", dark: "#eeeeee" } }) as never }],
+          },
+        ],
+      }),
+    );
+    const el = top(container);
+    const css = Array.from(document.querySelectorAll("style"), (s) => s.textContent).join("");
+    expect(css).toMatch(/padding-top:37px;padding-bottom:37px;padding-inline-start:37px;padding-inline-end:37px;gap:6px/);
+    expect(css).toContain(`@media(min-width:768px){.${el.className}{gap:24px}}`);
+    expect(css).toContain("background-color:#123456");
+    expect(css).toContain("border-top-color:#cccccc");
+    expect(css).toContain("border-radius:3px");
+    const hi = screen.getByText("Hi");
+    expect(hi.style.fontSize).toBe("18px");
+    expect(hi.style.lineHeight).toBe("27px");
+    expect(hi.style.fontWeight).toBe("800");
+    expect(hi.style.fontFamily).toBe("Inter");
+    expect(hi.style.color).toBe("rgb(170, 0, 0)");
+    expect(screen.getByRole("button").style.color).toBe("rgb(0, 0, 0)");
+    expect(screen.getByText("Dark").style.color).toBe("rgb(238, 238, 238)");
+  });
+});
+
 describe("links", () => {
   const button = (press: object, props: object = {}): RNode => ({ type: "Button", id: "b", props: { label: "Go", ...props }, on: { press: press as never } });
   const href = (press: object, extra: object = {}) => {

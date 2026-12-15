@@ -340,6 +340,24 @@ describe("layout", () => {
     expect(texts("A", "B", "C")).toEqual([a, b, c]);
   });
 
+  it("raw values: px, hex colors, colors per scheme, and a node's own font", () => {
+    render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: json({ padding: 37, background: { light: "#fafafa", dark: "#050505" }, radius: 3 }) as never,
+        children: [
+          { type: "Text", id: "t", props: json({ text: "Hi", tone: "#aa0000", fontSize: 18, fontFamily: "monospace" }) as never },
+          { type: "Stack", id: "d", props: { colorScheme: "dark", background: json({ light: "#fafafa", dark: "#050505" }) as never }, children: [] },
+        ],
+      }),
+    );
+    const [outer, inner] = [...document.querySelectorAll("[data-style*='flexDirection']")].map(styleOf);
+    expect(outer).toMatchObject({ paddingTop: 37, paddingInlineStart: 37, backgroundColor: "#fafafa", borderRadius: 3 });
+    expect(inner!.backgroundColor).toBe("#050505");
+    expect(styleOf(screen.getByText("Hi"))).toMatchObject({ color: "#aa0000", fontSize: 18, lineHeight: 27, fontFamily: "Menlo" });
+  });
+
   it("textStyle and align take breakpoint maps", () => {
     const props = { text: "Hi", textStyle: { base: "heading", md: "display" }, align: { base: "center", md: "end" } };
     render(view({ type: "Text", id: "t", props: json(props) as never }));

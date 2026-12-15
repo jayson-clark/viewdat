@@ -61,6 +61,34 @@ Then build the registry, with `stdComponents` from the same module as `createStd
 const registry = createRegistry(catalog, { ...stdComponents({ icons }), ProductCard });
 ```
 
+## Raw values
+
+std's props take tokens: the theme names every color, space, and radius, and a server can only choose among them. An app whose documents are written by the brand owner (a visual site or page builder) can let them take raw values too, for one-offs, by including `defineStd({ raw })` in its catalog instead of `std`:
+
+```ts
+import { defineStd } from "@viewdat/std";
+
+export const catalog = defineCatalog({
+  name: "sites",
+  version: 1,
+  include: [{ catalog: defineStd({ raw: ["space", "radius", "color", "font"] }), adopted: { 1: 1 } }],
+  components: {},
+});
+```
+
+| Group | Where | Raw value |
+| --- | --- | --- |
+| `space` | wherever a `space` token goes: padding, gaps, `Spacer.size` | a number of px: `{ "padding": 37 }` |
+| `radius` | wherever a `radius` token goes, the corners too | a number of px |
+| `color` | wherever a `surface` or `tone` token goes: `background`, borders, text and icon tones, `Button.tone` | a hex color (`"#1a2b3c"`, `#rgb`, `#rrggbbaa`), or `{ "light": "#...", "dark": "#..." }` |
+| `font` | `Text` only: `fontFamily`, `fontSize`, `fontWeight` (`"100"` to `"900"`), `lineHeight`, `letterSpacing` | over the text's `textStyle`, field by field |
+
+Each takes breakpoint maps where the token does (`{ "base": 12, "md": "lg" }` mixes them). A raw `Button.tone` gets black or white text, whichever contrasts more. A `fontSize` without a `lineHeight` keeps the text style's proportion. A `fontFamily` names a family the theme loads (its `fonts`), or `monospace`, which works on every platform; a name the device doesn't have falls back to its default font.
+
+Raw values are deliberately narrow: never CSS text, so nothing can be injected and React Native shows the same thing. A value that isn't one (a malformed hex) renders like no value. A single hex color is the same in both color schemes: give `{ light, dark }` where dark mode matters, and mind the contrast, which a token would have guaranteed. A value used twice belongs in the theme. In `catalog.json`, a raw value is an alternative to the token in the prop's schema, so an editor can offer a token picker with a custom value next to it.
+
+The registries render raw values whichever catalog they are built from; the app's catalog decides whether a server may send them. Plain `std` stays token-only.
+
 ## Layout
 
 `Stack` is a flex container: `direction` (`row`, `column`, or `layers`), `reverse`, `gap` (`gapX`, `gapY`), `padding` (`paddingX`, `paddingY`, and the sides), `align`, `justify`, `wrap`, `background`, `gradient`, `border`, `shadow`, `radius` (and per corner), `clip`, `opacity`. `space`, `radius`, `surface`, `shadow`, `gradient`, and `tone` props are tokens; the theme gives their values.

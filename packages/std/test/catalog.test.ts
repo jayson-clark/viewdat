@@ -1,10 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewdat/catalog";
-import { media, richText, std, type Media } from "@viewdat/std";
+import { defineStd, media, richText, std, type Media } from "@viewdat/std";
 import { focalCrop, pickSource, placeholderColor, stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { stdJson } from "../src/catalog.generated.ts";
-import { BASE, at, borderStyle, gapStyle, gradientOf, keepRatio, levelAt, levelsOf, paddingStyle, sizeStyle, stackStyle } from "../src/layout.js";
+import {
+  BASE,
+  at,
+  borderStyle,
+  radiusOf,
+  spacing,
+  surfaceOf,
+  toneOf,
+  withFont,
+  withScheme,
+  gapStyle,
+  gradientOf,
+  keepRatio,
+  levelAt,
+  levelsOf,
+  paddingStyle,
+  sizeStyle,
+  stackStyle,
+} from "../src/layout.js";
 
 const CORE = ["Stack", "Scroll", "Spacer", "Divider", "Text", "RichText", "Image", "Icon", "Button", "TextField", "Checkbox", "Switch"];
 
@@ -53,6 +71,68 @@ describe("catalog", () => {
 
 describe("schemas", () => {
   const stack = std.components.Stack.props as z.ZodObject;
+
+  it("takes tokens only, unless the app lets it take raw values (defineStd({ raw }))", () => {
+    const props = { padding: 37, background: "#112233", radius: { base: 3, md: "lg" } };
+    expect(std.components.Stack.props.safeParse(props).success).toBe(false);
+    expect(Object.keys((std.components.Text.props as z.ZodObject).shape)).not.toContain("fontSize");
+    const raw = defineStd({ raw: ["space", "radius", "color", "font"] });
+    expect(raw.components.Stack.props.safeParse(props).success).toBe(true);
+    expect(raw.components.Stack.props.safeParse({ background: { light: "#fff", dark: "#000" }, borderTop: "#ccc" }).success).toBe(true);
+    expect(
+      raw.components.Text.props.safeParse({ text: "x", tone: "#c00", fontSize: { base: 18, md: 22 }, fontWeight: "800", fontFamily: "Open Sans" }).success,
+    ).toBe(true);
+    // Only the groups it lists, and only valid values.
+    const spaceOnly = defineStd({ raw: ["space"] });
+    expect(spaceOnly.components.Stack.props.safeParse({ padding: 37 }).success).toBe(true);
+    expect(spaceOnly.components.Stack.props.safeParse({ background: "#112233" }).success).toBe(false);
+    expect(raw.components.Stack.props.safeParse({ background: "red" }).success).toBe(false);
+    expect(raw.components.Stack.props.safeParse({ background: "#12345" }).success).toBe(false);
+    expect(raw.components.Stack.props.safeParse({ padding: -1 }).success).toBe(false);
+    expect(raw.components.Text.props.safeParse({ text: "x", fontFamily: "a;b" }).success).toBe(false);
+    // In catalog.json, a raw value is an alternative to the token, so an editor can offer both.
+    const json = exportCatalog(raw) as any;
+    expect(JSON.stringify(json.components.Stack.props.properties.padding)).toContain('"type":"number"');
+    expect(json.components.Text.props.properties.fontSize["x-viewdat-breakpoints"]).toBe(true);
+    expect(exportCatalog(defineStd())).toEqual(exportCatalog(std));
+  });
+
+  it("an app includes the raw catalog the way it includes std", () => {
+    const app = defineCatalog({ name: "sites", version: 1, include: [{ catalog: defineStd({ raw: ["space"] }), adopted: { 1: 1 } }], components: {} });
+    expect(app.components.Stack.props.safeParse({ gap: 12 }).success).toBe(true);
+  });
+
+  it("resolves raw values, checking them (production doesn't validate)", () => {
+    expect(spacing(stdTheme, 37)).toBe(37);
+    expect(spacing(stdTheme, -4)).toBe(0);
+    expect(radiusOf(stdTheme, 6)).toBe(6);
+    expect(surfaceOf(stdTheme, "#abc")).toBe("#abc");
+    expect(surfaceOf(stdTheme, "#abc;}body{")).toBe("transparent");
+    const pair = { light: "#ffffff", dark: "#000000" };
+    expect(surfaceOf(stdTheme, pair)).toBe("#ffffff");
+    expect(surfaceOf(withScheme(stdTheme, "dark"), pair)).toBe("#000000");
+    expect(withScheme(stdTheme, "dark")).toBe(withScheme(stdTheme, "dark"));
+    expect(withScheme(stdTheme, "dark").space).toBe(stdTheme.space);
+    // A raw tone: the text on its fill is whichever of black and white contrasts more.
+    expect(toneOf(stdTheme, "#1e3a8a")).toEqual({ color: "#1e3a8a", onColor: "#ffffff", subtle: "#1e3a8a" });
+    expect(toneOf(stdTheme, "#fde047").onColor).toBe("#000000");
+    expect(toneOf(stdTheme, "#nope")).toEqual(stdTheme.tone.neutral);
+  });
+
+  it("a node's own font props go over its text style, per breakpoint, keeping the line height's proportion", () => {
+    const body = stdTheme.textStyle.body;
+    expect(withFont(body, {}, BASE)).toBe(body);
+    expect(withFont(body, { fontSize: 20 }, BASE)).toEqual({ ...body, size: 20, lineHeight: 30 });
+    expect(withFont(body, { fontSize: 20, lineHeight: 22, fontWeight: "800", letterSpacing: -0.5, fontFamily: "Inter" }, BASE)).toEqual({
+      size: 20,
+      lineHeight: 22,
+      weight: "800",
+      letterSpacing: -0.5,
+      family: "Inter",
+    });
+    expect(withFont(body, { fontSize: { base: 14, md: 18 } }, levelAt(["sm", "md", "lg"], 2)).size).toBe(18);
+    expect(withFont(body, { fontFamily: "x;y", fontWeight: "950" }, BASE)).toEqual(body);
+  });
 
   it("layout props take plain values and breakpoint maps", () => {
     expect(stack.safeParse({ gap: "md", direction: { base: "column", md: "row" } }).success).toBe(true);

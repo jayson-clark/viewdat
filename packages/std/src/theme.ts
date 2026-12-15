@@ -15,7 +15,7 @@ export interface ToneValue {
 export interface TextStyleValue {
   size: number;
   lineHeight: number;
-  weight: "400" | "500" | "600" | "700";
+  weight: "100" | "200" | "300" | "400" | "500" | "600" | "700" | "800" | "900";
   family?: string;
   letterSpacing?: number;
 }

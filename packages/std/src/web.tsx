@@ -13,7 +13,7 @@ import {
   type RefObject,
 } from "react";
 import type { ThemeValues } from "@viewdat/catalog";
-import { a11yProps, createRegistry, useAppear, useBreakpoints, useTheme, type RegistryImpls, type ViewdatRegistry } from "@viewdat/react-dom";
+import { a11yProps, createRegistry, useAppear, useBreakpoints, type RegistryImpls, type ViewdatRegistry } from "@viewdat/react-dom";
 import type { Std } from "./catalog.js";
 import { stdRuntime } from "./runtime.js";
 import {
@@ -39,6 +39,9 @@ import {
   textStyleOf,
   toneOf,
   type Style,
+  useLook,
+  withFont,
+  withScheme,
 } from "./layout.js";
 import { focalPosition, pickSource, placeholderColor } from "./media.js";
 import { ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
@@ -143,8 +146,9 @@ const flexBox: Style = { boxSizing: "border-box" };
 
 // ── Type ──
 
-function typography(theme: ThemeValues, name: string | undefined, tone?: string): CSSProperties {
-  const t = textStyleOf(theme, name);
+/** A text style and tone as CSS; with `own`, the node's own font props over the style, at that level. */
+function typography(theme: ThemeValues, name: string | undefined, tone?: unknown, own?: { props: Props; level: Level }): CSSProperties {
+  const t = own ? withFont(textStyleOf(theme, name), own.props, own.level) : textStyleOf(theme, name);
   return {
     margin: 0,
     fontSize: t.size,
@@ -209,8 +213,8 @@ interface PressLinks {
 function Stack({ props, children, events, links }: { props: Props; children: ReactNode; events: PressEvents; links?: PressLinks }) {
   // The container's own colors are in its scheme too.
   const merged = useSchemeTheme(props.colorScheme);
-  const around = useTheme();
-  const theme = merged?.theme ?? around;
+  const around = useLook();
+  const theme = merged ? withScheme(merged.theme, merged.scheme) : around;
   const parent = useContext(ParentContext);
   const ref = useRef<HTMLDivElement>(null);
   useAppear(ref, events.appear);
@@ -251,7 +255,7 @@ function Stack({ props, children, events, links }: { props: Props; children: Rea
 }
 
 function Scroll({ props, children }: { props: Props; children: ReactNode }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
   const dir = props.horizontal ? "row" : "column";
   const self = useFlexParent(dir, { gap: props.gap });
@@ -283,7 +287,7 @@ function Scroll({ props, children }: { props: Props; children: ReactNode }) {
 }
 
 function Spacer({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const box = useBox(props, null, (l) => {
     const size = spacing(theme, at(props.size, l));
     return size === undefined ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 } : { flexGrow: 0, flexShrink: 0, flexBasis: size };
@@ -297,7 +301,7 @@ function Spacer({ props }: { props: Props }) {
 }
 
 function Divider({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const line = surfaceOf(theme, "border");
   const style: CSSProperties = {
     alignSelf: "stretch",
@@ -313,12 +317,12 @@ function Divider({ props }: { props: Props }) {
 // ── Content ──
 
 function Text({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
   const box = useBox(props, parent, (l) => {
     const align = at<string>(props.align, l);
     return {
-      ...(typography(theme, at(props.textStyle, l), at(props.tone, l)) as Style),
+      ...(typography(theme, at(props.textStyle, l), at(props.tone, l), { props, level: l }) as Style),
       ...(align && { textAlign: align }),
       ...(props.lines && keepHeight(parent, l)),
       ...sizeStyle(props, parent, theme, l),
@@ -443,7 +447,7 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
 const BLOCK: CSSProperties = { margin: 0 };
 
 function RichText({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
   // Paragraph-level typography, on the container: the blocks inherit it (headings and code have their own), and
   // add their own margins through its gap.
@@ -532,7 +536,7 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
 const IMAGE: Style = { position: "absolute", inset: 0, width: "100%", height: "100%" };
 
 function Image({ props, events }: { props: Props; events: { appear?: (() => void) | undefined } }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
   const m = props.media as Media;
   const ref = useRef<HTMLDivElement>(null);
@@ -571,7 +575,7 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
 }
 
 function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["icons"]> }) {
-  const theme = useTheme();
+  const theme = useLook();
   const size = props.size ?? 20;
   // A tone that changes with the breakpoint is the element's CSS color, which the glyph follows as `currentColor`.
   const box = useBox(props, null, (l) => ({ display: "inline-flex", flexShrink: 0, width: size, height: size, color: toneOf(theme, at(props.tone, l)).color }));
@@ -601,7 +605,7 @@ const Spinner = ({ size, color }: { size: number; color: string }) => (
 );
 
 function Button({ props, events, links, icons }: { props: Props; events: PressEvents; links?: PressLinks; icons: NonNullable<StdOptions["icons"]> }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
   const ref = useRef<HTMLElement>(null);
   useAppear(ref, events.appear);
@@ -689,7 +693,7 @@ function TextField({
   bind: { value?: ((v: string) => void) | undefined };
   events: { change?: (() => void) | undefined; submit?: (() => void) | undefined };
 }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
   const id = useId();
   const errorId = `${id}-error`;
@@ -761,7 +765,7 @@ function Checkbox({
   bind: { checked?: ((v: boolean) => void) | undefined };
   events: { change?: (() => void) | undefined };
 }) {
-  const theme = useTheme();
+  const theme = useLook();
   const id = useId();
   const errorId = `${id}-error`;
   return (
@@ -806,7 +810,7 @@ function Switch({
   bind: { checked?: ((v: boolean) => void) | undefined };
   events: { change?: (() => void) | undefined };
 }) {
-  const theme = useTheme();
+  const theme = useLook();
   const id = useId();
   const errorId = `${id}-error`;
   const on = !!props.checked;

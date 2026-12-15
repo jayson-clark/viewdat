@@ -23,7 +23,6 @@ import {
   useAppear,
   useBreakpoints,
   useEnv,
-  useTheme,
   type RegistryImpls,
   type ViewdatRegistry,
 } from "@viewdat/react-native";
@@ -53,6 +52,9 @@ import {
   textStyleOf,
   toneOf,
   type Style,
+  useLook,
+  withFont,
+  withScheme,
 } from "./layout.js";
 import { focalCrop, pickSource, placeholderColor } from "./media.js";
 import { useLinkDispatch } from "./link.js";
@@ -167,8 +169,9 @@ function useFlexParent({ direction = "column", gap, gapX, gapY, align }: Props, 
 
 const ALIGN = { start: "auto", center: "center", end: "right" } as const;
 
-function typography(theme: ThemeValues, name: string | undefined, tone?: string): TextStyle {
-  const t = textStyleOf(theme, name);
+/** A text style and tone as a style; with `own`, the node's own font props over the style, at that level. */
+function typography(theme: ThemeValues, name: string | undefined, tone?: unknown, own?: { props: Props; level: Level }): TextStyle {
+  const t = own ? withFont(textStyleOf(theme, name), own.props, own.level) : textStyleOf(theme, name);
   return {
     fontSize: t.size,
     lineHeight: t.lineHeight,
@@ -269,8 +272,8 @@ function Stack({
 }) {
   // The container's own colors are in its scheme too.
   const merged = useSchemeTheme(props.colorScheme);
-  const around = useTheme();
-  const theme = merged?.theme ?? around;
+  const around = useLook();
+  const theme = merged ? withScheme(merged.theme, merged.scheme) : around;
   const parent = useParent(props);
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
@@ -313,7 +316,7 @@ function Stack({
 }
 
 function Scroll({ props, children }: { props: Props; children: ReactNode }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useParent(props);
   const dir = props.horizontal ? "row" : "column";
   const self = useMemo<FlexParent>(() => ({ direction: dir, gap: props.gap, content: null }), [dir, props.gap]);
@@ -348,7 +351,7 @@ function Scroll({ props, children }: { props: Props; children: ReactNode }) {
 }
 
 function Spacer({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const style = useStyle(props, null, (l) => {
     const size = spacing(theme, at(props.size, l));
     return size === undefined ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 } : { flexGrow: 0, flexShrink: 0, flexBasis: size };
@@ -357,7 +360,7 @@ function Spacer({ props }: { props: Props }) {
 }
 
 function Divider({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const line = surfaceOf(theme, "border");
   const style: ViewStyle = props.vertical
     ? { alignSelf: "stretch", flexShrink: 0, width: 1, backgroundColor: line }
@@ -368,13 +371,13 @@ function Divider({ props }: { props: Props }) {
 // ── Content ──
 
 function Text({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useParent(props);
   const level = useLevel(props, parent);
   useOrder(props, parent, level);
   const align = at<keyof typeof ALIGN>(props.align, level);
   const style = {
-    ...(typography(theme, at(props.textStyle, level), at(props.tone, level)) as Style),
+    ...(typography(theme, at(props.textStyle, level), at(props.tone, level), { props, level }) as Style),
     ...(align && { textAlign: ALIGN[align] }),
     ...sizeStyle(props, parent, theme, level),
   };
@@ -464,7 +467,7 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
 }
 
 function RichText({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useParent(props);
   const level = useLevel(props, parent);
   useOrder(props, parent, level);
@@ -507,7 +510,7 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
 }
 
 function Image({ props, events }: { props: Props; events: { appear?: (() => void) | undefined } }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useParent(props);
   const m = props.media as Media;
   const ref = useRef<any>(null);
@@ -554,7 +557,7 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
 }
 
 function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["icons"]> }) {
-  const theme = useTheme();
+  const theme = useLook();
   const level = useLevel(props, null);
   const Glyph = icons[props.name];
   if (!Glyph) return null;
@@ -585,7 +588,7 @@ function Button({
   events: { press?: (() => void) | undefined; appear?: (() => void) | undefined };
   icons: NonNullable<StdOptions["icons"]>;
 }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useParent(props);
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
@@ -648,7 +651,7 @@ function TextField({
   bind: { value?: ((v: string) => void) | undefined };
   events: { change?: (() => void) | undefined; submit?: (() => void) | undefined };
 }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useParent(props);
   const level = useLevel(props, parent);
   useOrder(props, parent, level);
@@ -699,7 +702,7 @@ function Checkbox({
   bind: { checked?: ((v: boolean) => void) | undefined };
   events: { change?: (() => void) | undefined };
 }) {
-  const theme = useTheme();
+  const theme = useLook();
   const on = !!props.checked;
   const dead = props.disabled || !bind.checked;
   const primary = toneOf(theme, "primary");
@@ -749,7 +752,7 @@ function Switch({
   bind: { checked?: ((v: boolean) => void) | undefined };
   events: { change?: (() => void) | undefined };
 }) {
-  const theme = useTheme();
+  const theme = useLook();
   const on = !!props.checked;
   const dead = props.disabled || !bind.checked;
   const toggle = (value: boolean) => {
