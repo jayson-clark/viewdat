@@ -184,7 +184,7 @@ Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` 
 
 `Embed` shows a page from another site, such as a map or a booking form, in a frame: `url`, a `title` for screen readers, and `aspect` (16:9 by default, unless it has a `height`), with `radius` and the size props.
 
-A document can only embed what the app allows. The registry takes the list, and an `Embed` of any other page renders nothing:
+A document can only embed what the app allows. The registry takes the list, and an `Embed` of any other page renders nothing and reports a `url_blocked` diagnostic:
 
 ```ts
 createStdRegistry({ icons, embeds: ["https://www.google.com/maps/embed", "https://www.youtube-nocookie.com/embed"] });

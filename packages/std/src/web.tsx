@@ -44,7 +44,7 @@ import {
   withScheme,
 } from "./layout.js";
 import { parseDate } from "./date.js";
-import { embedAllowed } from "./embed.js";
+import { useEmbedAllowed } from "./embed.js";
 import { focalPosition, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
@@ -702,8 +702,9 @@ function Embed({ props, events, embeds }: { props: Props; events: { appear?: (()
   const ref = useRef<HTMLIFrameElement>(null);
   useAppear(ref, events.appear);
   const box = useBox(props, parent, (l) => embedBox(props, parent, theme, l));
+  const allowed = useEmbedAllowed(props.url, embeds);
   // A page the app doesn't allow is never loaded: the document can't put just any site in front of its users.
-  if (!embedAllowed(props.url, embeds)) return null;
+  if (!allowed) return null;
   return (
     <>
       {box.sheet}

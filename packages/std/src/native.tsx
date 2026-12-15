@@ -58,7 +58,7 @@ import {
   withScheme,
 } from "./layout.js";
 import { clampDate, formatDate, parseDate } from "./date.js";
-import { embedAllowed } from "./embed.js";
+import { embedAllowed, useEmbedAllowed } from "./embed.js";
 import { datePickerModule, videoModule, webViewModule, type VideoModule } from "./optional.js";
 import { focalCrop, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { useLinkDispatch } from "./link.js";
@@ -726,8 +726,9 @@ function Embed({ props, events, embeds }: { props: Props; events: { appear?: (()
   useOrder(props, parent, level);
   const dispatch = useLinkDispatch();
   const web = webViewModule();
+  const allowed = useEmbedAllowed(props.url, embeds);
   // A page the app doesn't allow is never loaded: the document can't put just any site in front of its users.
-  if (!embedAllowed(props.url, embeds)) return null;
+  if (!allowed) return null;
   const url = props.url as string;
   const height = at(props.height, level) !== undefined;
   const box = {

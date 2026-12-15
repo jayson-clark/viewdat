@@ -517,9 +517,10 @@ describe("inputs", () => {
 
   it("Embed frames an allowed page, sandboxed, at 16:9 unless it has a height, and nothing else", () => {
     const embeds = createStdRegistry({ icons, embeds: ["https://www.google.com/maps/embed"] });
+    const diagnostics: string[] = [];
     const page = (props: object) =>
       render(
-        <ViewdatProvider registry={embeds} theme={stdTheme} actions={{}}>
+        <ViewdatProvider registry={embeds} theme={stdTheme} actions={{}} onDiagnostic={(d) => diagnostics.push(d.code)}>
           <ViewdatView document={doc({ type: "Embed", id: "e", props: json({ title: "Our shop on a map", ...props }) as never })} />
         </ViewdatProvider>,
       );
@@ -537,6 +538,7 @@ describe("inputs", () => {
     cleanup();
     const blocked = page({ url: "https://evil.example/" });
     expect(blocked.container.querySelector("iframe")).toBeNull();
+    expect(diagnostics).toEqual(["url_blocked"]);
     cleanup();
     // The registry without embeds allows none.
     render(

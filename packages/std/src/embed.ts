@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { useDiagnostic } from "@viewdat/react/internal";
 import type { EmbedAllowList } from "./types.js";
 
 /**
@@ -36,4 +38,16 @@ export function embedAllowed(raw: unknown, allow: EmbedAllowList | undefined): b
     if (e.pathname === "/" || url.pathname === e.pathname || url.pathname.startsWith(base)) return true;
   }
   return false;
+}
+
+/** Whether an `Embed` may show `url`; when it may not, reports `url_blocked` (once per URL) so the app can see why it is empty. */
+export function useEmbedAllowed(url: unknown, allow: EmbedAllowList | undefined): boolean {
+  const allowed = embedAllowed(url, allow);
+  const report = useDiagnostic();
+  useEffect(() => {
+    if (allowed) return;
+    const shown = typeof url === "string" ? JSON.stringify(url.slice(0, 200)) : String(url);
+    report({ code: "url_blocked", message: `Embed of ${shown} blocked: not in the registry's embeds`, detail: { url, component: "Embed" } });
+  }, [allowed, url, report]);
+  return allowed;
 }
