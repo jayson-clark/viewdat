@@ -12,9 +12,9 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-import orjson
 import pydantic
 
+from . import _json
 from ._catalog import CatalogInfo
 from ._client import CatalogRef, ClientInfo, parse_client
 from ._encode import PROTOCOL_VERSION, Encoder
@@ -186,8 +186,8 @@ class Pipeline:
             raise too_large(self.app.max_body_bytes)
         raw = await request.body(self.app.max_body_bytes)
         try:
-            return orjson.loads(raw)
-        except orjson.JSONDecodeError:
+            return _json.loads(raw)
+        except _json.JSONDecodeError:
             raise ViewdatError(
                 "invalid_request", "the request body is not JSON", status=400
             ) from None
@@ -307,7 +307,7 @@ class Pipeline:
             return await self._respond(
                 request,
                 200,
-                orjson.dumps(self.app.sections_manifest(), option=orjson.OPT_SORT_KEYS),
+                _json.dumps(self.app.sections_manifest(), sort_keys=True),
                 _JSON_HEADERS,
                 False,
                 "application/json",
@@ -615,7 +615,7 @@ class Pipeline:
                     for k in (d.varies if d.varies is not None else DIMENSIONS)
                 ]
                 version_tag = etag_of(
-                    orjson.dumps(
+                    _json.dumps(
                         [self.app.build_id or "", str(v), client.protocol, ctx.path, variant]
                     )
                 )
@@ -727,7 +727,7 @@ class Pipeline:
                     cached = await maybe(dedupe.get(idempotency_key, ctx))
                 if cached is not None:
                     raw = cached.encode() if isinstance(cached, str) else bytes(cached)
-                    return orjson.loads(raw)["ops"], raw
+                    return _json.loads(raw)["ops"], raw
             try:
                 extra = () if d.parse_args is None else (args,)
                 if self.app._threaded and d.sync:

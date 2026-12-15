@@ -11,12 +11,11 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
-import orjson
 import pytest
 from conftest import SHOP_CATALOG, Lines
 from shop_components import Text
 
-from viewdat import App, Document, StreamOptions, ops
+from viewdat import App, Document, StreamOptions, _json, ops
 
 uvicorn = pytest.importorskip("uvicorn")
 fastapi = pytest.importorskip("fastapi")
@@ -110,7 +109,7 @@ def test_views_streams_and_graceful_shutdown(running: Callable[..., Running]) ->
     app = make_app()
     srv = running(app)
     status, body = srv.get("/ui/")
-    assert status == 200 and orjson.loads(body)["root"]["props"]["text"] == "hello"
+    assert status == 200 and _json.loads(body)["root"]["props"]["text"] == "hello"
     s = srv.stream("orders")
     read_until(s, b'"seq":0')
     assert app.publish_threadsafe("orders", [ops.update("x", props={"n": 1})]).result(5) == 1
@@ -120,7 +119,7 @@ def test_views_streams_and_graceful_shutdown(running: Callable[..., Running]) ->
     # The chunked body ends cleanly (keep-alive may hold the socket itself open).
     read_until(s, b"0\r\n\r\n")
     status, body = srv.get("/ui/_viewdat/stream?channels=orders", Accept="text/event-stream")
-    assert status == 503 and orjson.loads(body)["error"]["code"] == "shutting_down"
+    assert status == 503 and _json.loads(body)["error"]["code"] == "shutting_down"
     started = time.monotonic()
     srv.stop()
     assert not srv.thread.is_alive() and time.monotonic() - started < 5

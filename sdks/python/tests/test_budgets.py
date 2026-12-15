@@ -84,8 +84,9 @@ def count(n: dict[str, Any]) -> int:
 
 ROOT = big_document()
 
-# orjson.dumps of ROOT on the reference machine (Apple M-series), in ms.
-REFERENCE_ORJSON_MS = 0.165
+# The SDK's dumps (the standard library's json) of ROOT on the reference machine (Apple M-series), in ms:
+# measured 2026-12-15, where orjson took 0.161 (the SDK used orjson until then; see viewdat/_json.py).
+REFERENCE_JSON_MS = 0.78
 
 # Each check has two limits: the published target (docs/guide/performance.md) and a regression
 # limit, a multiple of the result recorded on the reference machine (M5 Pro, 2026-12-03). The
@@ -93,7 +94,10 @@ REFERENCE_ORJSON_MS = 0.165
 # scale by the machine slowdown; memory gets 2x.
 TIME_REGRESSION = 3.0
 MEMORY_REGRESSION = 2.0
-BASELINE_ENCODE_MS = {15: 1.55, 6: 2.15}
+BASELINE_ENCODE_MS = {
+    15: 2.2,
+    6: 2.77,
+}  # 2026-12-15, with the standard library's json (orjson: 1.55, 2.15)
 BASELINE_EVENT_MS = (
     0.13  # bimodal on Apple silicon (0.04 or 0.13 ms, by core type): the slower mode
 )
@@ -123,12 +127,12 @@ def test_encode_and_version_check_2000_nodes_under_5ms(
     baseline = median_ms(lambda: dumps({"viewdat": "1.0", "path": "/cart", "root": ROOT}), 100)
     with capsys.disabled():
         print(
-            f"\nencode + version-check 2k nodes for shop@{version}: {ms:.3f} ms (orjson alone: {baseline:.3f} ms)"
+            f"\nencode + version-check 2k nodes for shop@{version}: {ms:.3f} ms (JSON alone: {baseline:.3f} ms)"
         )
-    # The 5 ms budget is for the reference machine, where orjson alone takes ~0.165 ms.
+    # The 5 ms budget is for the reference machine, where JSON alone takes ~0.78 ms.
     # Shared CI runners are often 2-3x slower, so scale the budget by this machine's
-    # orjson time (never below 1x): a real encoder regression still fails.
-    slowdown = max(1.0, baseline / REFERENCE_ORJSON_MS)
+    # JSON time (never below 1x): a real encoder regression still fails.
+    slowdown = max(1.0, baseline / REFERENCE_JSON_MS)
     limit = time_limit(5, BASELINE_ENCODE_MS[version], slowdown)
     assert ms < limit, f"{ms:.3f} ms > {limit:.2f} ms ({slowdown:.2f}x machine slowdown)"
 
@@ -172,7 +176,7 @@ def test_per_event_overhead_under_quarter_ms(capsys: pytest.CaptureFixture[str])
     ms = asyncio.run(main())
     # Scaled by machine speed like the encode budget (never below 1x).
     baseline = median_ms(lambda: dumps({"viewdat": "1.0", "path": "/cart", "root": ROOT}), 100)
-    slowdown = max(1.0, baseline / REFERENCE_ORJSON_MS)
+    slowdown = max(1.0, baseline / REFERENCE_JSON_MS)
     with capsys.disabled():
         limit = time_limit(0.25, BASELINE_EVENT_MS, slowdown)
         print(f"\nevent round trip through App.handle: {ms:.3f} ms (limit {limit:.3f} ms)")

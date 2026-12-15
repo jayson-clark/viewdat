@@ -1,7 +1,7 @@
 """Shapes shared by the builders, the encoder, and generated code.
 
 Nodes, actions, and ops are plain ``dict``\\ s in wire field names (camelCase), so
-they serialize directly with orjson and compare with ``==`` in tests. The aliases
+they serialize directly to JSON and compare with ``==`` in tests. The aliases
 below document intent; the builders are what keep them well-formed.
 """
 

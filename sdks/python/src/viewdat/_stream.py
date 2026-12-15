@@ -13,8 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
-import orjson
-
+from . import _json
 from ._errors import Logger, ViewdatError
 from ._sse import PING_FRAME, Frame, StreamWriter, sse_frame, valid_channel
 from ._tasks import gather
@@ -139,7 +138,7 @@ def baseline_age(ms: int | None) -> int | None:
 
 
 def _error_message(ch: str, code: str) -> Frame:
-    return Frame(sse_frame(orjson.dumps({"channel": ch, "error": {"code": code}})))
+    return Frame(sse_frame(_json.dumps({"channel": ch, "error": {"code": code}})))
 
 
 # ── Connections ─────────────────────────────────────────────────────────────
@@ -374,7 +373,7 @@ class StreamHub:
                 hello is None
             ):  # one frame for every connection, so its compressed form is shared too
                 hello = self._hello_frame = Frame(
-                    b"retry: %d\ndata: " % self.retry_ms + orjson.dumps(self.hello()) + b"\n\n"
+                    b"retry: %d\ndata: " % self.retry_ms + _json.dumps(self.hello()) + b"\n\n"
                 )
             writer.write(hello)
             if last_event_id:
@@ -481,7 +480,7 @@ class StreamHub:
                 if len(replay) > 1 and replayed > self.max_buffered // 2:
                     # It would pass the buffer limit, and be cut off again after every reconnect:
                     # a gap instead.
-                    gap = orjson.dumps({"channel": ch, "seq": through, "ops": []})
+                    gap = _json.dumps({"channel": ch, "seq": through, "ops": []})
                     replay = [Frame(sse_frame(gap))]
                 for msg in replay:
                     self._write(conn, msg)
@@ -493,7 +492,7 @@ class StreamHub:
                     body: dict[str, Any] = {"channel": ch, "seq": seq, "ops": []}
                     if age is not None:
                         body["age"] = age
-                    initial = (seq, age, Frame(sse_frame(orjson.dumps(body))))
+                    initial = (seq, age, Frame(sse_frame(_json.dumps(body))))
                     if state is not None:
                         state.initial = initial
                 self._write(conn, initial[2])
@@ -712,7 +711,7 @@ class StreamHub:
             return p
         ops: list[Any] = []
         try:
-            parsed = orjson.loads(batch.ops)
+            parsed = _json.loads(batch.ops)
             if not isinstance(parsed, list):
                 raise ValueError("not an array")
             ops = parsed
@@ -812,7 +811,7 @@ class StreamHub:
             self.logger.error(
                 f'channel "{channel}" seq {seq}: the expansion cache failed', exc_info=e
             )
-            v = "M" + orjson.dumps({"channel": channel, "seq": seq, "ops": []}).decode()
+            v = "M" + _json.dumps({"channel": channel, "seq": seq, "ops": []}).decode()
         if v.startswith("W"):
             return None, _ordered(set(v[1:].split(",")))  # type: ignore[arg-type]
         return Frame(sse_frame(v[1:].encode())), dims
@@ -822,7 +821,7 @@ class StreamHub:
         variant]``, the variant being the connection's value for each dimension."""
         parts = conn.parts
         variant = {d: parts[d] for d in dims}
-        return orjson.dumps([plan.channel, plan.seq, variant], option=orjson.OPT_SORT_KEYS).decode()
+        return _json.dumps([plan.channel, plan.seq, variant], sort_keys=True).decode()
 
     async def _render(self, plan: _Plan, conn: Connection, dims: tuple[Dimension, ...]) -> str:
         """Renders one variant. Cached values are ``M<message JSON>``, or ``W<dims>`` when the
@@ -840,7 +839,7 @@ class StreamHub:
             ops, varies = await self._render_fn(conn, plan.ops, label)
         except Exception as e:  # noqa: BLE001
             self.logger.error(f"{label}: expansion failed; sending an empty batch", exc_info=e)
-        msg = "M" + orjson.dumps({"channel": channel, "seq": seq, "ops": ops}).decode()
+        msg = "M" + _json.dumps({"channel": channel, "seq": seq, "ops": ops}).decode()
         wide = _ordered(set(dims) | varies)
         if len(wide) == len(dims):
             return msg

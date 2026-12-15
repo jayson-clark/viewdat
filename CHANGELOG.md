@@ -17,6 +17,10 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **std:** a `blurhash` placeholder is decoded: a blurred image (a small PNG `data:` URI, at most 32 px on its long side) under the image until it loads, on the web after hydration (server output keeps the average color) and on React Native. `placeholderImage(media)` in `@viewdat/std/client` for custom components.
 - **std:** `Stack` takes a radius per corner (`radiusTopStart`, `radiusTopEnd`, `radiusBottomStart`, `radiusBottomEnd`, over `radius`), and `Stack` and `Image` take `opacity`, with breakpoint maps.
 
+### Security
+
+- **Python SDK:** JSON is read and written with the standard library's `json`, not orjson, which had unpatched memory-safety bugs (PYSEC-2026-4403 to -4406: a key hash collision in `loads`, buffer overflows in `dumps`) reachable from request bodies and from documents that carry user input. `orjson` is no longer a dependency. The output is byte-for-byte the same; encoding is slower (about 0.8 ms for a 300 KB document, from 0.16 ms). `viewdat/_json.py` says how to switch back once orjson ships a fix.
+
 ## [0.1.0-rc.2] - 2026-12-10
 
 ### Added

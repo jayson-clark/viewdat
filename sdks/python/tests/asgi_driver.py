@@ -9,7 +9,7 @@ import zlib
 from collections.abc import Mapping
 from typing import Any
 
-import orjson
+from viewdat import _json
 
 
 class Exchange:
@@ -137,7 +137,7 @@ class SseReader:
                 block, self._buf = self._buf[:at], self._buf[at + 2 :]
                 for line in block.split("\n"):
                     if line.startswith("data: "):
-                        self.messages.append(orjson.loads(line[6:]))
+                        self.messages.append(_json.loads(line[6:]))
 
     async def take(self, n: int, wait: float = 1.0, settle: float = 0.02) -> list[Any]:
         """Waits for ``n`` messages (up to ``wait`` s), then ``settle`` s more for anything extra,

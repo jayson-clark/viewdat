@@ -8,7 +8,7 @@ import importlib
 import sys
 from typing import Any
 
-import orjson
+from . import _json
 
 USAGE = "usage: python -m viewdat sections export <module>[:<attribute>]   (default attribute: app)"
 
@@ -26,7 +26,7 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         app = load_app(argv[2])
-        out = orjson.dumps(app.sections_manifest(), option=orjson.OPT_SORT_KEYS)
+        out = _json.dumps(app.sections_manifest(), sort_keys=True)
     except (ImportError, AttributeError) as e:
         print(f"viewdat: can't load {argv[2]!r}: {e}", file=sys.stderr)
         return 1

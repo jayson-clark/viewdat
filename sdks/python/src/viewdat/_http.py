@@ -9,10 +9,10 @@ import zlib
 from collections.abc import Sequence
 from typing import Any, Literal
 
-import orjson
 import pydantic
 from xxhash import xxh3_128_digest
 
+from . import _json
 from ._types import DIMENSIONS, Dimension
 
 CONTENT_TYPE = "application/vnd.viewdat+json"
@@ -45,8 +45,8 @@ def _json_default(v: Any) -> Any:
 
 
 def dumps(value: Any) -> bytes:
-    """JSON bytes as sent on the wire (orjson; pydantic models and sets are converted)."""
-    return orjson.dumps(value, default=_json_default)
+    """JSON bytes as sent on the wire (pydantic models and sets are converted)."""
+    return _json.dumps(value, default=_json_default)
 
 
 def etag_of(data: bytes | str) -> str:

@@ -10,7 +10,6 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-import orjson
 import pytest
 from asgi_driver import SseReader, request
 from conftest import SHOP_CATALOG, Lines
@@ -24,6 +23,7 @@ from viewdat import (
     Request,
     StreamOptions,
     ViewdatError,
+    _json,
     defer,
     ops,
 )
@@ -68,14 +68,14 @@ def test_5xx_messages_only_in_development(mode: str) -> None:
     )
     for path, status in [("/boom", 500), ("/teapot", 418), ("/503", 503)]:
         r = run(app.handle(get(path)))
-        err = orjson.loads(r.body)["error"]
+        err = _json.loads(r.body)["error"]
         assert r.status == status
         assert ("message" in err) == (mode == "development" or status < 500), (path, err)
     # The text is logged, with method and path.
     assert any("GET /boom" in ln and "hunter2" in ln for ln in lines)
     if mode == "development":
         r = run(app.handle(get("/sec")))
-        assert r.status == 500 and "message" in orjson.loads(r.body)["error"]
+        assert r.status == 500 and "message" in _json.loads(r.body)["error"]
 
 
 def test_event_failures_are_logged_with_the_event_name() -> None:
@@ -89,7 +89,7 @@ def test_event_failures_are_logged_with_the_event_name() -> None:
         body=b'{"event":"x.go"}',
     )
     r = run(app.handle(req))
-    assert r.status == 500 and orjson.loads(r.body) == {"error": {"code": "internal"}}
+    assert r.status == 500 and _json.loads(r.body) == {"error": {"code": "internal"}}
     assert any('POST / (event "x.go")' in ln and "db down" in ln for ln in lines)
 
 
@@ -125,7 +125,7 @@ def test_unidentifiable_user_is_a_500_configuration_error_in_every_mode() -> Non
         app = App(SHOP_CATALOG, mode=mode, logger=lines, auth=lambda r: NoId("x"))  # type: ignore[arg-type]
         app.route("/s").view(lambda ctx: doc(), version=lambda ctx: "v1")
         r = run(app.handle(get("/s")))
-        assert r.status == 500 and orjson.loads(r.body)["error"]["code"] == "internal"
+        assert r.status == 500 and _json.loads(r.body)["error"]["code"] == "internal"
         assert any("App(identity=" in ln for ln in lines)
 
 
@@ -261,14 +261,14 @@ def test_connections_per_user_and_per_process() -> None:
         third = await open_stream(asgi, authorization="alice")
         await third.done()
         assert third.status == 429
-        assert orjson.loads(third.body())["error"]["code"] == "too_many_connections"
+        assert _json.loads(third.body())["error"]["code"] == "too_many_connections"
         # Anonymous connections count only toward the process cap.
         anon = [await open_stream(asgi) for _ in range(2)]
         assert all(e.status == 200 for e in anon)
         over = await open_stream(asgi, authorization="bob")
         await over.done()
         assert over.status == 503 and over.headers["retry-after"] == "5"
-        assert orjson.loads(over.body())["error"]["code"] == "overloaded"
+        assert _json.loads(over.body())["error"]["code"] == "overloaded"
         assert app.stream_metrics().refused == 2
         # A closed connection frees its user's slot.
         a[0].disconnect()
@@ -329,7 +329,7 @@ def test_shutting_down_refuses_new_streams() -> None:
         ex = await open_stream(asgi)
         await ex.done()
         assert ex.status == 503 and ex.headers["retry-after"] == "1"
-        assert orjson.loads(ex.body())["error"]["code"] == "shutting_down"
+        assert _json.loads(ex.body())["error"]["code"] == "shutting_down"
         assert app.stream_metrics().refused == 1
 
     run(main())
@@ -536,7 +536,7 @@ def test_payload_too_large_message() -> None:
     )
     r = run(app.handle(req))
     assert r.status == 413
-    assert orjson.loads(r.body)["error"]["message"] == "request bodies are limited to 10 bytes"
+    assert _json.loads(r.body)["error"]["message"] == "request bodies are limited to 10 bytes"
 
 
 def test_validators_are_cached_on_the_catalog() -> None:
@@ -665,7 +665,7 @@ def test_unidentifiable_user_fails_every_request_kind(kind: str) -> None:
                 )
             )
         )
-    assert r.status == 500 and orjson.loads(r.body) == {"error": {"code": "internal"}}
+    assert r.status == 500 and _json.loads(r.body) == {"error": {"code": "internal"}}
     assert any("App(identity=" in ln for ln in lines)
 
 
