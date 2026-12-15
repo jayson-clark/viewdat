@@ -2,7 +2,7 @@
 // Server-rendered pages hydrated the way an app does it: `<ViewdatView path initialDocument>` with a client.
 import { act } from "@testing-library/react";
 import { hydrateRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Document, Node as RNode } from "@viewdat/protocol";
 import { defineTheme } from "@viewdat/catalog";
 import { ViewdatProvider, ViewdatView, createClient, readDocumentScript } from "@viewdat/react-dom";
@@ -27,6 +27,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/**
+ * Parses server output into the page the way a browser does. jsdom doesn't apply a parsed `muted` attribute to the
+ * element's `muted` (a browser does, and React's hydration compares the two).
+ */
+function parse(html: string): HTMLDivElement {
+  const el = document.createElement("div");
+  el.innerHTML = html;
+  for (const v of el.querySelectorAll("video")) v.muted = v.hasAttribute("muted");
+  document.body.append(el);
+  return el;
+}
+
 /** Renders as a server does: without a `window`. */
 function serverRender(doc: Document, options: Partial<RenderDocumentOptions> = {}): string {
   vi.stubGlobal("window", undefined);
@@ -46,9 +58,7 @@ const page = (...children: RNode[]): Document => ({
 });
 
 async function hydrate(html: string, doc: Document, extra: object = {}) {
-  const el = document.createElement("div");
-  el.innerHTML = html;
-  document.body.append(el);
+  const el = parse(html);
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const recoverable = vi.fn();
   const loadTheme = vi.fn(async () => ({ kind: "theme" as const, theme: brand }));
@@ -127,9 +137,7 @@ it("the second-pass components hydrate without a mismatch: layers, order, maps, 
   expect(html).not.toContain("evil.test");
   // The blurhash is decoded on the client only: the server output keeps the average color.
   expect(html).not.toContain("data:image/png");
-  const el = document.createElement("div");
-  el.innerHTML = html;
-  document.body.append(el);
+  const el = parse(html);
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const recoverable = vi.fn();
   const transport = { loadDocument: vi.fn(), sendEvent: vi.fn(), loadTheme: vi.fn() } as never;
@@ -147,4 +155,65 @@ it("the second-pass components hydrate without a mismatch: layers, order, maps, 
   expect(errors.mock.calls.filter((c) => !String(c[0]).includes("multiple renderers")).map((c) => c.map(String).join(" ").slice(-1500))).toEqual([]);
   expect((el.querySelector("video") as HTMLVideoElement).muted).toBe(true);
   expect((el.querySelector("input[type=date]") as HTMLInputElement).value).toBe("2026-03-14");
+});
+
+describe("an autoplaying Video in server output", () => {
+  const video = {
+    sources: [{ src: "https://cdn.test/v.mp4", type: "video/mp4" }],
+    width: 1920,
+    height: 1080,
+    alt: "",
+    poster: { src: "https://cdn.test/p.jpg", width: 1920, height: 1080, alt: "" },
+  };
+  const doc = page({ type: "Video", id: "v", props: { video, autoplay: true, loop: true, controls: false } });
+  const reduceMotion = (reduce: boolean) =>
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: reduce && q.includes("reduced-motion"),
+      media: q,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+
+  it("is muted, so it plays on a page that never hydrates, and shows users who reduce motion its poster instead", () => {
+    const html = serverRender(doc);
+    const el = parse(html);
+    const v = el.querySelector("video")!;
+    expect([v.hasAttribute("muted"), v.hasAttribute("autoplay")]).toEqual([true, true]);
+    expect(v.parentElement!.classList.contains("viewdat-std-video-auto")).toBe(true);
+    const still = v.nextElementSibling as HTMLImageElement;
+    expect([still.tagName, still.getAttribute("src"), still.getAttribute("loading"), still.getAttribute("alt")]).toEqual([
+      "IMG",
+      "https://cdn.test/p.jpg",
+      "lazy",
+      "",
+    ]);
+    expect(html).toContain("@media (prefers-reduced-motion:reduce){.viewdat-std-video-auto>video{visibility:hidden}");
+  });
+
+  it("hydrates without a mismatch and keeps playing, muted, for users who don't reduce motion", async () => {
+    const html = serverRender(doc);
+    reduceMotion(false);
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    const { el } = await hydrate(html, doc);
+    const v = el.querySelector("video")!;
+    expect([v.muted, v.autoplay, v.controls]).toEqual([true, true, false]);
+    expect(play).toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("goes back to its poster, with controls, once hydrated for users who reduce motion", async () => {
+    const html = serverRender(doc);
+    reduceMotion(true);
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    // The browser started it from the markup, before the page hydrated.
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockReturnValue(false);
+    const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    const { el } = await hydrate(html, doc);
+    const v = el.querySelector("video")!;
+    expect(load).toHaveBeenCalled();
+    expect([v.autoplay, v.controls]).toEqual([false, true]);
+    expect(v.parentElement!.classList.contains("viewdat-std-video-auto")).toBe(false);
+    expect(el.querySelector("img")).toBeNull();
+  });
 });

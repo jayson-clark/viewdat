@@ -12,6 +12,7 @@ const rn = vi.hoisted(() => {
   const dimensions = new Set<Listener>();
   return {
     os: "ios",
+    reduceMotion: false,
     measured: 832,
     window: { width: 400, height: 800 },
     dimensions,
@@ -82,7 +83,7 @@ vi.mock("react-native", async () => {
     PixelRatio: { get: () => 2 },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     Appearance: { getColorScheme: () => "light", addChangeListener: () => ({ remove: () => {} }) },
-    AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove: () => {} }) },
+    AccessibilityInfo: { isReduceMotionEnabled: async () => rn.reduceMotion, addEventListener: () => ({ remove: () => {} }) },
     Dimensions: {
       get: () => rn.window,
       addEventListener: (_t: string, fn: () => void) => {
@@ -670,9 +671,14 @@ describe("inputs", () => {
         loop: false,
         muted: false,
         played: 0,
+        paused: 0,
+        currentTime: 0,
         source: null as unknown,
         play() {
           this.played++;
+        },
+        pause() {
+          this.paused++;
         },
         addListener(event: string, l: Listener) {
           listeners[event] = l;
@@ -734,6 +740,37 @@ describe("inputs", () => {
       optional.video.mockReturnValue({ useVideoPlayer: (_s: unknown, setup: (p: unknown) => void) => (setup(calm), calm), VideoView: Nothing } as never);
       play({ autoplay: true }, { initialEnv: { reducedMotion: true } });
       expect([calm.muted, calm.played]).toEqual([false, 0]);
+    });
+
+    it("stops an autoplayed video, before unmuting it, when the device says motion is reduced after it started", async () => {
+      const player = fakePlayer();
+      const order: string[] = [];
+      let muted = false;
+      Object.defineProperty(player, "muted", { get: () => muted, set: (v: boolean) => void ((muted = v), order.push(`muted=${v}`)) });
+      player.pause = function () {
+        this.paused++;
+        order.push("pause");
+      };
+      optional.video.mockReturnValue({
+        useVideoPlayer: (_s: unknown, setup: (p: unknown) => void) => (player.played || setup(player), player),
+        VideoView: FakeVideoView,
+      } as never);
+      rn.reduceMotion = true;
+      try {
+        const { container } = play({ autoplay: true, controls: false });
+        layout(container);
+        expect(player.played).toBe(1);
+        order.length = 0;
+        player.currentTime = 4;
+        await act(async () => {});
+        expect([player.paused, player.currentTime, player.muted]).toEqual([1, 0, false]);
+        expect(order.indexOf("pause")).toBeLessThan(order.indexOf("muted=false"));
+        // Back to the poster, with the play button its controls are for users who reduce motion.
+        expect(container.querySelector("img")!.getAttribute("src")).toBe("https://cdn.example.com/p.jpg");
+        expect(document.querySelector("[data-label='A tour'][data-role='button']")).toBeTruthy();
+      } finally {
+        rn.reduceMotion = false;
+      }
     });
 
     it("without expo-video, the poster opens the video through openUrl", async () => {

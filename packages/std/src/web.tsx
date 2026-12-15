@@ -611,6 +611,13 @@ const mediaBox = (props: Props, ratio: string, parent: FlexParent | null, theme:
 
 const VIDEO_WIDTH = (el: HTMLElement) => el.clientWidth;
 
+// Before the page has hydrated (or on a page that never does), the browser plays an `autoplay` video by itself, so
+// motion is honored in CSS: for users who reduce it, the video is hidden under a still of its poster. Once hydrated,
+// the device's `reducedMotion` decides, and the video has no `autoplay` for them (and its controls).
+const VIDEO_CSS =
+  ".viewdat-std-video-still{display:none}" +
+  "@media (prefers-reduced-motion:reduce){.viewdat-std-video-auto>video{visibility:hidden}.viewdat-std-video-auto>.viewdat-std-video-still{display:block}}";
+
 function Video({
   props,
   events,
@@ -632,28 +639,42 @@ function Video({
   const pixels = usePixels(ref, VIDEO_WIDTH);
   const box = useBox(props, parent, (l) => ({ ...mediaBox(props, `${v.width} / ${v.height}`, parent, theme, l), background: "#000000" }));
   const fit = useBox(props, null, (l) => ({ ...IMAGE, objectFit: at<string>(props.fit, l) ?? "contain" }));
-  // `muted` is set here, not as a prop: React writes it as a property, never in server output, so a prop would
-  // mismatch on hydration. A browser refuses to autoplay unmuted, so it plays here, once muted.
+  // `muted` is also a prop, so server output has the attribute and a page that never hydrates still autoplays (a
+  // browser refuses to autoplay one with sound). A video React creates on the client gets it as a property, so it plays here.
+  const wasAutoplay = useRef(autoplay);
   useLayoutEffect(() => {
     const el = player.current;
     if (!el) return;
     el.muted = muted;
-    if (autoplay && el.paused) el.play()?.catch(() => {});
+    if (autoplay) {
+      if (el.paused) el.play()?.catch(() => {});
+    } else if (wasAutoplay.current && (!el.paused || el.currentTime > 0)) {
+      // It autoplayed before the device said motion is reduced (server output, hydration): back to the poster.
+      el.load();
+    }
+    wasAutoplay.current = autoplay;
   }, [autoplay, muted]);
+  const poster = v.poster ? pickSource(v.poster, pixels || v.poster.width) : undefined;
   return (
     <>
       {box.sheet}
       {fit.sheet}
-      <div ref={ref} className={box.className} style={box.style}>
+      {autoplay && (
+        <style href="viewdat-std-video" precedence="viewdat">
+          {VIDEO_CSS}
+        </style>
+      )}
+      <div ref={ref} className={autoplay ? `${box.className ?? ""} viewdat-std-video-auto`.trim() : box.className} style={box.style}>
         <video
           ref={player}
           className={fit.className}
           style={fit.style}
-          poster={v.poster ? pickSource(v.poster, pixels || v.poster.width) : undefined}
+          poster={poster}
           preload={autoplay ? "auto" : "metadata"}
           playsInline
           controls={controls}
           loop={!!props.loop}
+          muted={muted}
           autoPlay={autoplay}
           // Captions from another origin load only with CORS.
           crossOrigin={v.captions?.length ? "anonymous" : undefined}
@@ -669,6 +690,10 @@ function Video({
             <track key={c.src} kind="captions" src={c.src} srcLang={c.lang} label={c.label} default={c.default} />
           ))}
         </video>
+        {autoplay && poster && (
+          // The still shown instead to users who reduce motion, until the page hydrates: lazy, so no one else loads it.
+          <img src={poster} alt="" aria-hidden="true" loading="lazy" className={`viewdat-std-video-still ${fit.className ?? ""}`.trim()} style={fit.style} />
+        )}
       </div>
     </>
   );

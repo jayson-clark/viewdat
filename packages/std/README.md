@@ -174,7 +174,8 @@ Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` 
 ```
 
 - The box keeps the video's aspect ratio (or `aspect`), like an `Image`, and takes `fit` (`contain` by default, `cover` to fill the box), `radius`, `opacity`, `width`, `maxWidth`, and `order`. The poster shows until it plays.
-- `controls` (default `true`), `loop`, `muted`. `autoplay` plays it muted, which is what browsers and phones allow. Users who reduce motion don't get a video that plays by itself: for them `autoplay` is ignored and the controls show, so a background loop (`{ "autoplay": true, "loop": true, "controls": false }`) is still one they can start.
+- `controls` (default `true`), `loop`, `muted`. `autoplay` plays it muted, which is what browsers and phones allow. Users who reduce motion don't get a video that plays by itself: for them `autoplay` is ignored and the controls show, so a background loop (`{ "autoplay": true, "loop": true, "controls": false }`) is still one they can start. If the device only says so once the video has started (when an app opens, or a server-rendered page hydrates), it stops and goes back to its poster.
+- On the web, an autoplaying video plays before the page hydrates, and on a page that never does: server output has `muted`. Until then, CSS shows users who reduce motion its poster instead (a still they can't start on a page that never hydrates).
 - `alt` is what the video shows, for screen readers; `""` marks it decorative.
 - Events: `play` each time it starts playing, `end` when it ends, and `appear`.
 - On the web it is `<video>` with every source (the browser takes the first it can play) and the `captions` as WebVTT tracks. Captions from another origin need CORS headers on the video and the captions, because the element then asks for them with `crossorigin`.
@@ -204,3 +205,15 @@ An entry works like an entry of the client's `allowUrls`: a URL allows pages und
 `DateField` is a calendar date, bound by `value` as `YYYY-MM-DD` (`""` for none), between `min` and `max`. A date has no time or time zone, so it never shifts a day: read it as one. On the web it is `<input type="date">`. On React Native it uses `@react-native-community/datetimepicker` when the app has it (an optional peer, in Expo Go too): Android's date dialog, and on iOS a calendar in a dialog, where choosing a day is the answer. Without it, the date is typed as `YYYY-MM-DD`.
 
 `Button` takes `label`, `tone`, `variant` (`solid`, `outline`, `text`), `icon`, `busy` (shows a spinner and ignores presses), and `disabled`; its `press` event fires on click, tap, or keyboard. On the web, a button that goes to a URL or path is a real link. Every component takes the standard `a11yLabel`, `a11yHint`, `a11yRole`, and `a11yHidden` props.
+
+## Server output
+
+On the web, std renders on the server (`renderDocumentToString`) to markup that is right before the page hydrates. Where CSS can decide, it does, so a page that never hydrates (HTML a server returns as it is) shows the same:
+
+- Layout, sizes, breakpoint maps, `order`, and `layers` are CSS, with media queries at the breakpoint widths.
+- `Image` and `backgroundImage` give the browser a `srcset` to choose from (with `sizes="100vw"`, so a small image may load a larger source than it needs until the page hydrates).
+- Links that go to a URL or path are real links: in `RichText`, a `Button`, a pressable `Stack`.
+- `Embed` frames its page, and `Video` autoplays muted, with a still for users who reduce motion.
+- Theme fonts are `@font-face` rules in the markup.
+
+What needs JavaScript: actions that don't go to a URL (a server action, `setState`), inputs and their state, events (`appear`, `play`, `change`), the decoded blurhash (server output has its average color), and `$env` values other than the breakpoint, including the color scheme: a page gets the theme's values for the `initialEnv` it was rendered with (`colorScheme` is `light` unless the server says otherwise), and they follow the device only once it hydrates.

@@ -30,7 +30,9 @@ export interface VideoModule {
 export interface VideoPlayerLike {
   loop: boolean;
   muted: boolean;
+  currentTime: number;
   play(): void;
+  pause(): void;
   addListener(event: "playingChange", listener: (payload: { isPlaying: boolean }) => void): { remove(): void };
   addListener(event: "playToEnd", listener: () => void): { remove(): void };
 }

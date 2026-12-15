@@ -674,11 +674,20 @@ function ExpoVideo({
     p.muted = muted;
     if (autoplay) p.play();
   });
+  const [started, setStarted] = useState(autoplay);
+  const wasAutoplay = useRef(autoplay);
   useLayoutEffect(() => {
+    // The device says motion is reduced after the first render: an autoplayed video stops (before it is unmuted) and
+    // goes back to its poster.
+    if (wasAutoplay.current && !autoplay) {
+      player.pause();
+      player.currentTime = 0;
+      setStarted(false);
+    }
+    wasAutoplay.current = autoplay;
     player.loop = loop;
     player.muted = muted;
-  }, [player, loop, muted]);
-  const [started, setStarted] = useState(autoplay);
+  }, [player, loop, muted, autoplay]);
   const latest = useRef(events);
   useLayoutEffect(() => {
     latest.current = events;

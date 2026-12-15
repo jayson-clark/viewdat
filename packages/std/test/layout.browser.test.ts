@@ -19,8 +19,8 @@ const registry = createStdRegistry({ icons: {} });
 const dir = mkdtempSync(join(tmpdir(), "viewdat-layout-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-/** Runs `script` (which leaves its result in `out`) on a page of `body`, `width` px wide, in headless Chrome. */
-async function inChrome<T>(body: string, script: string, width = 400): Promise<T> {
+/** Runs `script` (which leaves its result in `out`) on a page of `body`, `width` px wide, in headless Chrome (with `flags`). */
+async function inChrome<T>(body: string, script: string, width = 400, flags: string[] = []): Promise<T> {
   const file = join(dir, "page.html");
   writeFileSync(
     file,
@@ -34,6 +34,7 @@ document.body.textContent = "@@" + JSON.stringify(out) + "@@";</script></body></
     ...(process.env.CI ? ["--no-sandbox"] : []),
     `--user-data-dir=${join(dir, "profile")}`,
     `--window-size=${width},800`,
+    ...flags,
     "--dump-dom",
     `file://${file}`,
   ]);
@@ -62,7 +63,7 @@ async function measure(cases: Record<string, { props?: object; children: RNode[]
 const image = (props: object = {}): RNode => ({ type: "Image", id: "img", props: { media: { src: "data:,", width: 3, height: 2, alt: "" }, ...props } });
 const text = (words: number, props: object = {}): RNode => ({ type: "Text", id: "t", props: { text: "word ".repeat(words), ...props } });
 
-describe.skipIf(!CHROME)("std layout in a browser", () => {
+describe.skipIf(!CHROME)("std server output in a browser", () => {
   it("an Image in a row keeps its aspect ratio beside taller content, whatever its width and with or without wrap", async () => {
     const both = (name: string, children: RNode[], props: object = {}) => ({
       [name]: { props, children },
@@ -120,5 +121,23 @@ describe.skipIf(!CHROME)("std layout in a browser", () => {
     const wide = await layout(direction, 1000);
     expect(wide.stack!.height).toBeCloseTo(240, 0);
     expect(wide.over!.top).toBeCloseTo(wide.image!.top, 0);
+  }, 30_000);
+
+  it("an autoplaying Video is muted as parsed (what hydration compares), and users who reduce motion see its poster instead", async () => {
+    const root: RNode = {
+      type: "Video",
+      id: "v",
+      props: {
+        video: { sources: [{ src: "data:,", type: "video/mp4" }], width: 16, height: 9, alt: "", poster: { src: "data:,", width: 16, height: 9, alt: "" } },
+        autoplay: true,
+        controls: false,
+      },
+    };
+    const script = `const v = document.querySelector("video");
+out.muted = v.muted;
+out.video = getComputedStyle(v).visibility;
+out.still = getComputedStyle(v.nextElementSibling).display;`;
+    expect(await inChrome(html(root), script)).toEqual({ muted: true, video: "visible", still: "none" });
+    expect(await inChrome(html(root), script, 400, ["--force-prefers-reduced-motion"])).toEqual({ muted: true, video: "hidden", still: "block" });
   }, 30_000);
 });
