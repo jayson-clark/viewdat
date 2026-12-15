@@ -670,6 +670,84 @@ describe("responsive text", () => {
   });
 });
 
+describe("style props take breakpoint maps", () => {
+  const cssOf = () => Array.from(document.querySelectorAll("style"), (s) => s.textContent).join("");
+
+  it("a Stack's background, shadow, radius, and clip", () => {
+    const props = json({
+      background: { base: "base", md: "raised" },
+      shadow: { base: "none", md: "md" },
+      radius: { base: "none", lg: "lg" },
+      clip: { base: false, md: true },
+    });
+    const { container } = render(view({ type: "Stack", id: "s", props: props as never, children: [] }));
+    const name = top(container).className;
+    const css = cssOf();
+    expect(css).toContain(`@media(min-width:768px){.${name}{background-color:#f4f4f5;box-shadow:0 4px 12px rgba(0, 0, 0, 0.12);overflow:hidden}}`);
+    expect(css).toContain(`@media(min-width:1024px){.${name}{border-radius:16px}}`);
+  });
+
+  it("an overlay, in its background color at each level", () => {
+    const backgroundImage = { src: "a.jpg", width: 10, height: 10, alt: "" };
+    const props = json({ backgroundImage, overlay: { base: 0, md: 0.5 }, background: { base: "base", md: "sunken" } });
+    render(view({ type: "Stack", id: "s", props: props as never, children: [] }));
+    expect(cssOf()).toMatch(/@media\(min-width:768px\)\{\.viewdat-std-\w+\{background:#e4e4e7;opacity:0\.5\}\}/);
+  });
+
+  it("a Text's tone, and a RichText's text style and tone, which its blocks inherit", () => {
+    const { container } = render(
+      view(
+        stackOf(
+          { type: "Text", id: "t", props: json({ text: "Hi", tone: { base: "neutral", md: "primary" } }) as never },
+          {
+            type: "RichText",
+            id: "r",
+            props: json({
+              content: { blocks: [{ type: "paragraph", content: [{ text: "Body" }] }] },
+              textStyle: { base: "body", md: "heading" },
+              tone: { base: "muted" },
+            }) as never,
+          },
+        ),
+      ),
+    );
+    const css = cssOf();
+    expect(css).toContain(`@media(min-width:768px){.${container.querySelector("p")!.className}{color:#2563eb}}`);
+    const rich = screen.getByText("Body").closest("div")!;
+    expect(css).toContain(`.${rich.className}{margin:0;font-size:16px;line-height:24px;font-weight:400;color:#71717a;`);
+    expect(css).toContain(`@media(min-width:768px){.${rich.className}{font-size:24px;line-height:32px;font-weight:600}}`);
+    expect(screen.getByText("Body").closest("p")!.getAttribute("style")).toBe("margin: 0px;");
+  });
+
+  it("an Image's fit, aspect, and radius", () => {
+    const media = { src: "a.jpg", width: 400, height: 200, alt: "A" };
+    const props = json({ media, fit: { base: "cover", md: "contain" }, aspect: { base: 1, md: 2 }, radius: { base: "none", md: "md" } });
+    const { container } = render(view({ type: "Image", id: "i", props: props as never }));
+    const css = cssOf();
+    const box = container.querySelector("img")!.parentElement!;
+    expect(css).toContain(`@media(min-width:768px){.${box.className}{aspect-ratio:2;border-radius:8px}}`);
+    expect(css).toContain(`@media(min-width:768px){.${container.querySelector("img")!.className}{object-fit:contain}}`);
+  });
+
+  it("a Button's tone and variant, which its glyph follows as the CSS color", () => {
+    const props = json({ label: "Go", icon: "star", tone: { base: "primary", md: "danger" }, variant: { base: "solid", lg: "outline" } });
+    render(view({ type: "Button", id: "b", props: props as never }));
+    const button = screen.getByRole("button");
+    expect(button.style.color).toBe("");
+    expect(screen.getByTestId("star").getAttribute("fill")).toBe("currentColor");
+    const css = cssOf();
+    expect(css).toContain(`.${button.className}{border:1px solid transparent;background:#2563eb;color:#ffffff}`);
+    expect(css).toContain(`@media(min-width:768px){.${button.className}{background:#dc2626}}`);
+    expect(css).toContain(`@media(min-width:1024px){.${button.className}{border:1px solid #dc2626;background:transparent;color:#dc2626}}`);
+  });
+
+  it("an Icon's tone", () => {
+    render(view({ type: "Icon", id: "i", props: json({ name: "star", tone: { base: "muted", md: "primary" } }) as never }));
+    expect(screen.getByTestId("star").getAttribute("fill")).toBe("currentColor");
+    expect(cssOf()).toMatch(/@media\(min-width:768px\)\{\.viewdat-std-\w+\{color:#2563eb\}\}/);
+  });
+});
+
 describe("links", () => {
   const button = (press: object, props: object = {}): RNode => ({ type: "Button", id: "b", props: { label: "Go", ...props }, on: { press: press as never } });
   const href = (press: object, extra: object = {}) => {

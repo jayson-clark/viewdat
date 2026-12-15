@@ -4,6 +4,10 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **std:** every prop that only changes how its own node looks takes a breakpoint map: `Stack`'s `background`, `overlay`, `shadow`, `radius`, and `clip`; `Text`'s `tone`; `RichText`'s `textStyle` and `tone`; `Image`'s `fit`, `aspect`, and `radius`; `Button`'s `tone` and `variant`; and `Icon`'s `tone`. Props that change content, state, or what children inherit (`colorScheme`) still don't. Web, server rendering, and React Native.
+
 ## [0.1.0-rc.2] - 2026-12-10
 
 ### Added

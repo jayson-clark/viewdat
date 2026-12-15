@@ -250,6 +250,33 @@ describe("layout", () => {
     expect(styleOf(screen.getByText("Hi")).color).toBe("#fafafa");
   });
 
+  it("style props take breakpoint maps: a Stack's background and radius, a Text's tone, an Image's aspect, a Button's variant", () => {
+    const media = { src: "a.jpg", width: 400, height: 200, alt: "A" };
+    render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: json({ background: { base: "base", md: "raised" }, radius: { base: "none", md: "lg" } }) as never,
+        children: [
+          { type: "Text", id: "t", props: json({ text: "Hi", tone: { base: "neutral", md: "danger" } }) as never },
+          { type: "Image", id: "i", props: json({ media, aspect: { base: 1, md: 2 } }) as never },
+          { type: "Button", id: "b", props: json({ label: "Go", variant: { base: "solid", md: "outline" } }) as never },
+        ],
+      }),
+    );
+    const stack = () => styleOf(document.querySelector("[data-style*='flexDirection']")!);
+    const image = () => styleOf(document.querySelector("[data-style*='aspectRatio']")!);
+    expect(stack()).toMatchObject({ backgroundColor: "#ffffff", borderRadius: 0 });
+    expect(styleOf(screen.getByText("Hi")).color).toBe("#18181b");
+    expect(image().aspectRatio).toBe(1);
+    expect(styleOf(screen.getByRole("button")).backgroundColor).toBe("#2563eb");
+    act(() => rn.setWindow({ width: 800, height: 600 }));
+    expect(stack()).toMatchObject({ backgroundColor: "#f4f4f5", borderRadius: 16 });
+    expect(styleOf(screen.getByText("Hi")).color).toBe("#dc2626");
+    expect(image().aspectRatio).toBe(2);
+    expect(styleOf(screen.getByRole("button")).backgroundColor).toBe("transparent");
+  });
+
   it("textStyle and align take breakpoint maps", () => {
     const props = { text: "Hi", textStyle: { base: "heading", md: "display" }, align: { base: "center", md: "end" } };
     render(view({ type: "Text", id: "t", props: json(props) as never }));

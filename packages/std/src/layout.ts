@@ -177,15 +177,23 @@ export function stackStyle(p: Props, theme: ThemeValues, level: Level, around = 
   if (reverse) style.justifyContent = FLIPPED[justify] ?? justify;
   else if (p.justify) style.justifyContent = justify;
   if (at(p.wrap, level)) style.flexWrap = "wrap";
-  if (p.background) style.backgroundColor = surfaceOf(theme, p.background);
+  const background = at<string>(p.background, level);
+  if (background) style.backgroundColor = surfaceOf(theme, background);
   // Over a background image, the gradient is a layer of its own (the image's `Backdrop`).
   if (!p.backgroundImage) put(style, "backgroundImage", gradientOf(theme, at(p.gradient, level)));
   Object.assign(style, borderStyle(p, theme, level));
-  if (p.shadow) style.boxShadow = themeValue<string>(around, "shadow", p.shadow);
-  put(style, "borderRadius", radiusOf(theme, p.radius));
-  if (p.clip) style.overflow = "hidden";
+  const shadow = at<string>(p.shadow, level);
+  if (shadow) style.boxShadow = themeValue<string>(around, "shadow", shadow);
+  put(style, "borderRadius", radiusOf(theme, at(p.radius, level)));
+  if (at(p.clip, level)) style.overflow = "hidden";
   return style;
 }
+
+/** Every value a prop takes: its value, or each level's of a breakpoint map. */
+export const valuesOf = (v: unknown): unknown[] => (isBreakpointMap(v) ? Object.values(v) : v === undefined ? [] : [v]);
+
+/** Whether a number prop (or breakpoint map of one) exceeds `n` at some level. */
+export const anyAbove = (v: unknown, n: number): boolean => valuesOf(v).some((x) => typeof x === "number" && x > n);
 
 const isFraction = (v: unknown): boolean => typeof v === "object" && v !== null && "fraction" in v;
 

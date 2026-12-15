@@ -20,6 +20,7 @@ import {
   ParentContext,
   BASE,
   at,
+  anyAbove,
   keepHeight,
   gradientOf,
   keepRatio,
@@ -39,6 +40,7 @@ import {
 } from "./layout.js";
 import { focalPosition, pickSource, placeholderColor } from "./media.js";
 import { ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
+import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, hasMark } from "./rich.js";
 import type { Block, Inline, Media } from "./schema.js";
@@ -51,7 +53,7 @@ type Props = Record<string, any>;
 // (a React `<style href precedence>`, emitted once per distinct stylesheet, in server output too), so the first
 // paint is right without JavaScript and hydration sees the same markup.
 
-const UNITLESS = new Set(["flexGrow", "flexShrink", "fontWeight", "lineHeight", "opacity", "order", "zIndex"]);
+const UNITLESS = new Set(["aspectRatio", "flexGrow", "flexShrink", "fontWeight", "lineHeight", "opacity", "order", "zIndex"]);
 /** Characters that could end the declaration. Production doesn't validate props, and some come from stored content. */
 const UNSAFE = /[;{}<\\]|\/\*/;
 const declaration = (key: string, value: string | number) => {
@@ -140,6 +142,8 @@ function typography(theme: ThemeValues, name: string | undefined, tone?: string)
   };
 }
 
+const withoutColor = ({ color: _, ...rest }: CSSProperties): CSSProperties => rest;
+
 // ── Links ──
 
 /** A real link: plain clicks run the action, and new-tab and new-window gestures are left to the browser. */
@@ -204,7 +208,7 @@ function Stack({ props, children, events, links }: { props: Props; children: Rea
     ...(props.colorScheme && merged && { colorScheme: merged.scheme }),
     ...(props.backgroundImage && BEHIND),
     ...stackStyle(props, theme, l, around),
-    ...(props.clip && keepHeight(parent, l)),
+    ...(at(props.clip, l) && keepHeight(parent, l)),
     ...sizeStyle(props, parent, theme, l),
   }));
   return (
@@ -295,7 +299,7 @@ function Text({ props }: { props: Props }) {
   const box = useBox(props, parent, (l) => {
     const align = at<string>(props.align, l);
     return {
-      ...(typography(theme, at(props.textStyle, l), props.tone) as Style),
+      ...(typography(theme, at(props.textStyle, l), at(props.tone, l)) as Style),
       ...(align && { textAlign: align }),
       ...(props.lines && keepHeight(parent, l)),
       ...sizeStyle(props, parent, theme, l),
@@ -417,22 +421,25 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
   });
 }
 
+const BLOCK: CSSProperties = { margin: 0 };
+
 function RichText({ props }: { props: Props }) {
   const theme = useTheme();
   const parent = useContext(ParentContext);
+  // Paragraph-level typography, on the container: the blocks inherit it (headings and code have their own), and
+  // add their own margins through its gap.
   const box = useBox(props, parent, (l) => ({
+    ...(typography(theme, at(props.textStyle, l), at(props.tone, l)) as Style),
     display: "flex",
     flexDirection: "column",
     gap: spacing(theme, "sm") ?? 0,
     ...sizeStyle(props, parent, theme, l),
   }));
-  // Paragraph-level typography; blocks add their own margins through the container's gap.
-  const base = typography(theme, props.textStyle, props.tone);
   return (
     <>
       {box.sheet}
       <div className={box.className} style={box.style} {...a11yProps(props)}>
-        <Blocks blocks={props.content.blocks} theme={theme} base={base} />
+        <Blocks blocks={props.content.blocks} theme={theme} base={BLOCK} />
       </div>
     </>
   );
@@ -469,6 +476,11 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
   const m = props.backgroundImage as Media;
   const ref = useRef<HTMLImageElement>(null);
   const gradient = useBox(props, null, (l) => ({ ...LAYER, backgroundImage: gradientOf(theme, at(props.gradient, l)) ?? "none" }));
+  const overlay = useBox(props, null, (l) => ({
+    ...LAYER,
+    background: surfaceOf(theme, at(props.background, l) ?? "base"),
+    opacity: at(props.overlay, l) ?? 0,
+  }));
   // It covers the Stack, so a tall one shows the image wider than itself.
   const source = useSource(ref, m, (el) => Math.max(el.clientWidth, (el.clientHeight * m.width) / m.height));
   const layer = LAYER as CSSProperties;
@@ -481,7 +493,12 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
         decoding="async"
         style={{ ...layer, objectFit: "cover", objectPosition: focalPosition(m), background: placeholderColor(m) }}
       />
-      {props.overlay > 0 && <div aria-hidden="true" style={{ ...layer, background: surfaceOf(theme, props.background ?? "base"), opacity: props.overlay }} />}
+      {anyAbove(props.overlay, 0) && (
+        <>
+          {overlay.sheet}
+          <div aria-hidden="true" className={overlay.className} style={overlay.style} />
+        </>
+      )}
       {props.gradient !== undefined && (
         <>
           {gradient.sheet}
@@ -492,6 +509,8 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
   );
 }
 
+const IMAGE: Style = { position: "absolute", inset: 0, width: "100%", height: "100%" };
+
 function Image({ props, events }: { props: Props; events: { appear?: (() => void) | undefined } }) {
   const theme = useTheme();
   const parent = useContext(ParentContext);
@@ -500,29 +519,29 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   useAppear(ref, events.appear);
   const sourced = useSource(ref, m, (el) => el.clientWidth);
   const box = useBox(props, parent, (l) => ({
+    position: "relative",
+    overflow: "hidden",
+    aspectRatio: at<number>(props.aspect, l) ?? `${m.width} / ${m.height}`,
+    ...(placeholderColor(m) && { background: placeholderColor(m)! }),
+    ...(radiusOf(theme, at(props.radius, l)) !== undefined && { borderRadius: radiusOf(theme, at(props.radius, l))! }),
     ...keepHeight(parent, l),
     ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
     ...keepRatio(parent, l),
   }));
-  const style: CSSProperties = {
-    position: "relative",
-    overflow: "hidden",
-    aspectRatio: props.aspect ?? `${m.width} / ${m.height}`,
-    background: placeholderColor(m),
-    borderRadius: radiusOf(theme, props.radius),
-    ...box.style,
-  };
+  const fit = useBox(props, null, (l) => ({ ...IMAGE, objectFit: at<string>(props.fit, l) ?? "cover", objectPosition: focalPosition(m) }));
   return (
     <>
       {box.sheet}
-      <div ref={ref} className={box.className} style={style}>
+      {fit.sheet}
+      <div ref={ref} className={box.className} style={box.style}>
         <img
           {...sourced}
           alt={m.alt}
           loading={props.priority ? "eager" : "lazy"}
           decoding="async"
           {...(props.priority && { fetchPriority: "high" as const })}
-          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: props.fit ?? "cover", objectPosition: focalPosition(m) }}
+          className={fit.className}
+          style={fit.style}
           {...a11yProps(props)}
         />
       </div>
@@ -532,20 +551,21 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
 
 function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["icons"]> }) {
   const theme = useTheme();
+  const size = props.size ?? 20;
+  // A tone that changes with the breakpoint is the element's CSS color, which the glyph follows as `currentColor`.
+  const box = useBox(props, null, (l) => ({ display: "inline-flex", flexShrink: 0, width: size, height: size, color: toneOf(theme, at(props.tone, l)).color }));
   const Glyph = icons[props.name];
   if (!Glyph) return null;
-  const size = props.size ?? 20;
-  const color = toneOf(theme, props.tone).color;
+  const color = isBreakpointMap(props.tone) ? "currentColor" : toneOf(theme, props.tone).color;
   const attrs = a11yProps(props);
   // Decorative unless it has a label.
   return (
-    <span
-      {...(props.a11yLabel ? { role: "img" } : { "aria-hidden": true })}
-      {...attrs}
-      style={{ display: "inline-flex", flexShrink: 0, width: size, height: size, color }}
-    >
-      <Glyph size={size} color={color} />
-    </span>
+    <>
+      {box.sheet}
+      <span {...(props.a11yLabel ? { role: "img" } : { "aria-hidden": true })} {...attrs} className={box.className} style={box.style}>
+        <Glyph size={size} color={color} />
+      </span>
+    </>
   );
 }
 
@@ -564,17 +584,27 @@ function Button({ props, events, links, icons }: { props: Props; events: PressEv
   const parent = useContext(ParentContext);
   const ref = useRef<HTMLElement>(null);
   useAppear(ref, events.appear);
-  const tone = toneOf(theme, props.tone ?? "primary");
-  const variant = props.variant ?? "solid";
   const inert = props.disabled || props.busy;
-  const fg = variant === "solid" ? tone.onColor : tone.color;
-  const box = useBox(props, parent, (l) => ({ ...sizeStyle(props, parent, theme, l) }));
+  /** The colors of the tone and variant at a level. */
+  const paint = (l: Level): Style => {
+    const tone = toneOf(theme, at(props.tone, l) ?? "primary");
+    const variant = at<string>(props.variant, l) ?? "solid";
+    return {
+      border: variant === "outline" ? `1px solid ${tone.color}` : "1px solid transparent",
+      background: variant === "solid" ? tone.color : "transparent",
+      color: variant === "solid" ? tone.onColor : tone.color,
+    };
+  };
+  const box = useBox(props, parent, (l) => ({ ...paint(l), ...sizeStyle(props, parent, theme, l) }));
+  // With colors that change with the breakpoint, the spinner and the glyph follow the element's CSS color.
+  const fg = isBreakpointMap(props.tone) || isBreakpointMap(props.variant) ? "currentColor" : String(paint(BASE).color);
   const Glyph = props.icon ? icons[props.icon] : undefined;
   const style: CSSProperties = {
     // A button has its own font and alignment by default, and a link doesn't: the same for both.
     fontFamily: "inherit",
     textAlign: "center",
-    ...typography(theme, "label"),
+    // Without the label style's color: the paint's (inline, or from the stylesheet) is the button's.
+    ...withoutColor(typography(theme, "label")),
     display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
@@ -582,9 +612,6 @@ function Button({ props, events, links, icons }: { props: Props; events: PressEv
     boxSizing: "border-box",
     padding: `${spacing(theme, "sm")}px ${spacing(theme, "md")}px`,
     borderRadius: radiusOf(theme, "md"),
-    border: variant === "outline" ? `1px solid ${tone.color}` : "1px solid transparent",
-    background: variant === "solid" ? tone.color : "transparent",
-    color: fg,
     cursor: props.disabled ? "not-allowed" : inert ? "progress" : "pointer",
     opacity: props.disabled ? 0.5 : 1,
     ...box.style,

@@ -65,10 +65,15 @@ type Props = Record<string, any>;
 // bindings. Without configured widths, the `base` values apply. A node re-renders on a change only when one of its
 // props (or the parent's direction, gap or alignment) is a map.
 
-function useStyle(p: Props, parent: FlexParent | null, styleAt: (level: Level) => Style): any {
+/** The layout level of a node: the breakpoints in effect, followed only when one of its props (or its parent's layout) is a map. */
+function useLevel(p: Props, parent: FlexParent | null): Level {
   const order = useBreakpoints()?.order ?? NONE;
   const breakpoint = useEnv("breakpoint", levelsOf(p, parent, order).length > 0);
-  return styleAt(levelAt(order, breakpoint === undefined ? 0 : levelOf(order, breakpoint)));
+  return levelAt(order, breakpoint === undefined ? 0 : levelOf(order, breakpoint));
+}
+
+function useStyle(p: Props, parent: FlexParent | null, styleAt: (level: Level) => Style): any {
+  return styleAt(useLevel(p, parent));
 }
 const NONE: readonly string[] = [];
 
@@ -283,7 +288,7 @@ function Text({ props }: { props: Props }) {
   const style = useStyle(props, parent, (l) => {
     const align = at<keyof typeof ALIGN>(props.align, l);
     return {
-      ...(typography(theme, at(props.textStyle, l), props.tone) as Style),
+      ...(typography(theme, at(props.textStyle, l), at(props.tone, l)) as Style),
       ...(align && { textAlign: ALIGN[align] }),
       ...sizeStyle(props, parent, theme, l),
     };
@@ -376,10 +381,11 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
 function RichText({ props }: { props: Props }) {
   const theme = useTheme();
   const parent = useParent(props);
-  const style = useStyle(props, parent, (l) => ({ gap: spacing(theme, "sm") ?? 0, ...sizeStyle(props, parent, theme, l) }));
+  const level = useLevel(props, parent);
+  const style = { gap: spacing(theme, "sm") ?? 0, ...sizeStyle(props, parent, theme, level) };
   return (
     <View style={style as ViewStyle} {...a11yProps(props)}>
-      <Blocks blocks={props.content.blocks} theme={theme} base={typography(theme, props.textStyle, props.tone)} />
+      <Blocks blocks={props.content.blocks} theme={theme} base={typography(theme, at(props.textStyle, level), at(props.tone, level))} />
     </View>
   );
 }
@@ -388,13 +394,15 @@ function RichText({ props }: { props: Props }) {
 function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
   const m = props.backgroundImage as Media;
   const [box, setBox] = useState<BoxSize | null>(null);
-  const gradient: string = useStyle(props, null, (l) => ({ g: gradientOf(theme, at(props.gradient, l)) ?? "" })).g;
+  const level = useLevel(props, null);
+  const gradient = gradientOf(theme, at(props.gradient, level));
+  const overlay = at<number>(props.overlay, level) ?? 0;
   const crop = box && box.width > 0 && box.height > 0 ? focalCrop(box, m) : null;
   return (
     <View
       pointerEvents="none"
       onLayout={(e) => setBox(e.nativeEvent.layout)}
-      style={{ ...FILL, overflow: "hidden", backgroundColor: placeholderColor(m), borderRadius: radiusOf(theme, props.radius) }}
+      style={{ ...FILL, overflow: "hidden", backgroundColor: placeholderColor(m), borderRadius: radiusOf(theme, at(props.radius, level)) }}
     >
       {crop && (
         <RNImage
@@ -406,7 +414,7 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
           accessibilityLabel={m.alt}
         />
       )}
-      {props.overlay > 0 && <View style={{ ...FILL, backgroundColor: surfaceOf(theme, props.background ?? "base"), opacity: props.overlay }} />}
+      {overlay > 0 && <View style={{ ...FILL, backgroundColor: surfaceOf(theme, at(props.background, level) ?? "base"), opacity: overlay }} />}
       {gradient && <View style={withGradient({ ...FILL }, gradient) as ViewStyle} />}
     </View>
   );
@@ -420,9 +428,10 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   useAppear(ref, events.appear);
   // The widest rendered width so far (a smaller one never swaps in a lower resolution).
   const [width, setWidth] = useState(0);
-  const ratio: number = props.aspect ?? m.width / m.height;
-  const size = useStyle(props, parent, (l) => ({ ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l), ...keepRatio(parent, l) }));
-  const contain = props.fit === "contain";
+  const level = useLevel(props, parent);
+  const ratio: number = at<number>(props.aspect, level) ?? m.width / m.height;
+  const size = { ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, level), ...keepRatio(parent, level) };
+  const contain = at(props.fit, level) === "contain";
   const crop = width > 0 && !contain ? focalCrop({ width, height: width / ratio }, m) : null;
   const uri = pickSource(m, width * PixelRatio.get());
   const label = m.alt;
@@ -430,7 +439,7 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
     <View
       ref={ref}
       onLayout={(e) => setWidth((prev) => Math.max(prev, e.nativeEvent.layout.width))}
-      style={[{ aspectRatio: ratio, overflow: "hidden", backgroundColor: placeholderColor(m), borderRadius: radiusOf(theme, props.radius) }, size]}
+      style={[{ aspectRatio: ratio, overflow: "hidden", backgroundColor: placeholderColor(m), borderRadius: radiusOf(theme, at(props.radius, level)) }, size]}
     >
       {width > 0 && (
         <RNImage
@@ -450,10 +459,11 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
 
 function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["icons"]> }) {
   const theme = useTheme();
+  const level = useLevel(props, null);
   const Glyph = icons[props.name];
   if (!Glyph) return null;
   const size = props.size ?? 20;
-  const color = toneOf(theme, props.tone).color;
+  const color = toneOf(theme, at(props.tone, level)).color;
   // Decorative unless it has a label.
   const hidden = props.a11yLabel ? {} : { accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" as const };
   return (
@@ -483,11 +493,12 @@ function Button({
   const parent = useParent(props);
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
-  const tone = toneOf(theme, props.tone ?? "primary");
-  const variant = props.variant ?? "solid";
+  const level = useLevel(props, parent);
+  const tone = toneOf(theme, at(props.tone, level) ?? "primary");
+  const variant = at<string>(props.variant, level) ?? "solid";
   const inert = props.disabled || props.busy;
   const fg = variant === "solid" ? tone.onColor : tone.color;
-  const size = useStyle(props, parent, (l) => sizeStyle(props, parent, theme, l));
+  const size = sizeStyle(props, parent, theme, level);
   const Glyph = props.icon ? icons[props.icon] : undefined;
   return (
     <Pressable

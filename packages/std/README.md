@@ -81,15 +81,19 @@ For a card, `border` draws a hairline in a `surface` color (`borderTop`, `border
 
 A `Stack` with a `press` action is pressable as a whole (a clickable card), and a real link when the action goes to a URL. Buttons and links inside it keep working: on the web the card's link sits behind its content, so nothing is nested. Screen readers name the card by its content. On native, give a card that has its own buttons an `a11yLabel`, or VoiceOver reads the whole card as one element and can't reach them.
 
-Every layout prop takes a breakpoint map, `{ base, sm?, md?, lg? }` (`breakpointMap(schema)` from `@viewdat/catalog`): `{ "direction": { "base": "column", "md": "row" } }` stacks on narrow screens and lays out in a row from the `md` breakpoint (768 px in `stdBreakpoints`) up. Each level applies from its breakpoint until a wider one sets another value, in the catalog's breakpoint order. The widths are the client's `breakpoints`. Without any, the `base` values apply. On the web, maps become media queries, so server-rendered pages are laid out correctly before JavaScript runs.
-
 A node sizes itself inside its parent `Stack` (or `Scroll`) with `width` and `height`: `"hug"` (the content), `"fill"` (the free space), `{ fixed: px }`, or `{ fraction: 0..1 }`, plus `minWidth`, `maxWidth`, `minHeight`, `maxHeight`. Fractions leave room for the parent's `gap`, so those that add up to 1 fill one line. For a grid that adapts to its width, give the children of a `wrap` row `"fill"` and a `minWidth`: as many fit on a line as their minimum allows, and they share the rest. Sizes follow the parent's axis, even when the parent's direction changes with the breakpoint. `Spacer` is a fixed gap (`size`) or all the free space; `Divider` is a hairline.
+
+## Breakpoint maps
+
+A prop that only changes how its own node looks takes a breakpoint map, `{ base, sm?, md?, lg? }` (`breakpointMap(schema)` from `@viewdat/catalog`): `{ "direction": { "base": "column", "md": "row" } }` stacks on narrow screens and lays out in a row from the `md` breakpoint (768 px in `stdBreakpoints`) up. Each level applies from its breakpoint until a wider one sets another value, in the catalog's breakpoint order. The widths are the client's `breakpoints`. Without any, the `base` values apply. On the web, maps become media queries, so server-rendered pages are laid out correctly before JavaScript runs.
+
+That covers layout, sizing, spacing, and borders, and also `Stack`'s `background`, `gradient`, `overlay`, `shadow`, `radius`, and `clip`, `Text`'s and `RichText`'s `textStyle` and `tone`, `Image`'s `fit`, `aspect`, and `radius`, `Button`'s `tone` and `variant`, and `Icon`'s `tone`. Props that change content (`text`, `label`, `icon`, `backgroundImage`, `media`), state (`busy`, `disabled`), or what a node's children inherit (`colorScheme`) don't: for those, render a variant per breakpoint with `visible` and `$env.breakpoint`. `Icon.size` doesn't either, because it is the pixel size the app's glyph is drawn at. A catalog editor can tell which props take maps from `x-viewdat-breakpoints` in `catalog.json`.
 
 Custom components can take the same props: spread `sizeProps` into a `z.object`, wrap a prop in `breakpointMap(...)` from `@viewdat/catalog`, and resolve it with `valueAtLevel`/`levelOf` (`@viewdat/catalog/runtime`) and `useBreakpoints()`.
 
 ## Text and rich text
 
-`Text` takes `textStyle` and `tone` tokens, `align`, `lines` (truncation), and `heading` (1 to 6: a real heading element on the web, the header role on native). `textStyle` and `align` take breakpoint maps, so a heading can be smaller on a phone: `{ "base": "title", "md": "display" }`.
+`Text` takes `textStyle` and `tone` tokens, `align`, `lines` (truncation), and `heading` (1 to 6: a real heading element on the web, the header role on native). `textStyle`, `tone`, and `align` take breakpoint maps, so a heading can be smaller on a phone: `{ "base": "title", "md": "display" }`.
 
 `RichText` renders its `content`, `{ blocks }`, on both platforms:
 
