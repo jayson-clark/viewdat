@@ -56,7 +56,7 @@ import {
   withFont,
   withScheme,
 } from "./layout.js";
-import { focalCrop, pickSource, placeholderColor } from "./media.js";
+import { focalCrop, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, hasMark } from "./rich.js";
 import { levelOf } from "@viewdat/catalog/runtime";
@@ -479,6 +479,12 @@ function RichText({ props }: { props: Props }) {
   );
 }
 
+/** The blurred placeholder of an image, under it until it has loaded. */
+function Blur({ m, loaded }: { m: Media; loaded: boolean }) {
+  const uri = useMemo(() => placeholderImage(m), [m]);
+  return uri && !loaded ? <RNImage source={{ uri }} resizeMode="cover" accessible={false} style={FILL} /> : null;
+}
+
 /** The image behind a Stack's content, under its overlay and then its gradient. */
 function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
   const m = props.backgroundImage as Media;
@@ -487,14 +493,17 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
   const gradient = gradientOf(theme, at(props.gradient, level));
   const overlay = at<number>(props.overlay, level) ?? 0;
   const crop = box && box.width > 0 && box.height > 0 ? focalCrop(box, m) : null;
+  const [loaded, setLoaded] = useState(false);
   return (
     <View
       pointerEvents="none"
       onLayout={(e) => setBox(e.nativeEvent.layout)}
       style={{ ...FILL, overflow: "hidden", backgroundColor: placeholderColor(m), ...nativeStyle(radiusStyle(props, theme, level)) }}
     >
+      <Blur m={m} loaded={loaded} />
       {crop && (
         <RNImage
+          onLoad={() => setLoaded(true)}
           source={{ uri: pickSource(m, crop.width * PixelRatio.get()) }}
           resizeMode="stretch"
           style={{ position: "absolute", ...crop }}
@@ -524,6 +533,7 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   const contain = at(props.fit, level) === "contain";
   const crop = width > 0 && !contain ? focalCrop({ width, height: width / ratio }, m) : null;
   const uri = pickSource(m, width * PixelRatio.get());
+  const [loaded, setLoaded] = useState(false);
   const label = m.alt;
   return (
     <View
@@ -540,8 +550,10 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
         size,
       ]}
     >
+      <Blur m={m} loaded={loaded} />
       {width > 0 && (
         <RNImage
+          onLoad={() => setLoaded(true)}
           source={{ uri }}
           resizeMode={contain ? "contain" : "stretch"}
           style={crop ? { position: "absolute", ...crop } : { width: "100%", height: "100%" }}

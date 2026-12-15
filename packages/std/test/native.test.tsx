@@ -75,7 +75,19 @@ vi.mock("react-native", async () => {
     Pressable: host("button", (p) => ({ type: "button", disabled: p.disabled, onClick: p.disabled ? undefined : p.onPress })),
     ScrollView: host("div", (p) => ({ "data-horizontal": String(!!p.horizontal), "data-content": JSON.stringify(flat(p.contentContainerStyle)) })),
     ActivityIndicator: host("i", () => ({ "data-testid": "spinner" })),
-    Image: host("img", (p) => ({ src: p.source?.uri, "data-resize": p.resizeMode, "data-accessible": String(p.accessible) })),
+    Image: forwardRef((p: any, _ref) =>
+      createElement("img", {
+        ref: (el: any) => {
+          if (el) el.__onLoad = p.onLoad;
+        },
+        src: p.source?.uri,
+        "data-style": JSON.stringify(flat(p.style)),
+        "data-resize": p.resizeMode,
+        "data-accessible": String(p.accessible),
+        "data-role": p.accessibilityRole,
+        "data-label": p.accessibilityLabel,
+      }),
+    ),
     TextInput: forwardRef((p: any, _ref) =>
       createElement("input", {
         value: p.value,
@@ -554,6 +566,19 @@ describe("Image", () => {
     ],
   };
   const layout = (el: Element, width: number) => (el as any).__onLayout({ nativeEvent: { layout: { width, height: width / 2 } } });
+
+  it("shows the decoded blurhash under the image until it loads", () => {
+    const media = json({ ...m, placeholder: { blurhash: "LKO2?U%2Tw=w]~RBVZRi};RPxuwH" } });
+    const { container } = render(view({ type: "Image", id: "i", props: { media } }));
+    const blur = () => [...container.querySelectorAll("img")].find((i) => i.getAttribute("src")?.startsWith("data:image/png"));
+    expect(blur()).toBeDefined();
+    const box = container.querySelector(SEL)!;
+    act(() => (box as any).__onLayout({ nativeEvent: { layout: { width: 300, height: 150 } } }));
+    const photo = [...container.querySelectorAll("img")].find((i) => !i.getAttribute("src")?.startsWith("data:"))!;
+    expect(photo).toBeDefined();
+    act(() => (photo as any).__onLoad?.());
+    expect(blur()).toBeUndefined();
+  });
 
   it("keeps the ratio, shows the placeholder, and picks the source for the laid out width x pixel ratio", () => {
     const { container } = render(view({ type: "Image", id: "i", props: { media: json(m) } }));

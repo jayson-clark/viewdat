@@ -9,7 +9,7 @@ The standard [Viewdat](https://github.com/jayson-clark/viewdat) catalog: what ne
 | Input | `Button`, `TextField`, `Checkbox`, `Switch` |
 
 - `@viewdat/std`: the catalog (`std`) and the schemas custom components can reuse (`richText()`, `media()`, `sizeProps`), for defining catalogs. Brings zod.
-- `@viewdat/std/client`: the default theme (`stdTheme`, `stdBreakpoints`) and helpers for components that show media (`pickSource`, `focalCrop`, `focalPosition`, `placeholderColor`). Without zod, like the registries.
+- `@viewdat/std/client`: the default theme (`stdTheme`, `stdBreakpoints`) and helpers for components that show media (`pickSource`, `focalCrop`, `focalPosition`, `placeholderColor`, `placeholderImage`). Without zod, like the registries.
 - `@viewdat/std/web`: `createStdRegistry({ icons })` for `@viewdat/react-dom`.
 - `@viewdat/std/native`: `createStdRegistry({ icons })` for `@viewdat/react-native`.
 
@@ -160,7 +160,7 @@ Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` 
 - A `"fill"` image takes the free space. Beside text that fills a row that doesn't `wrap` (a long caption), none is left: give the text `"fill"` or a fraction too, the image a fraction, fixed width, or `minWidth`, or let the row `wrap`.
 - The source is the smallest of `sources` (and `src`) at least as wide as the rendered width times the device pixel ratio.
 - When `aspect` makes the box differ from the image, `cover` crops around `focal`. `fit: "contain"` shows the whole image.
-- The placeholder is a `color`, or a `blurhash`, of which the average color (stored in its first characters) is used: the full blurhash blur is not decoded. An empty `alt` marks the image decorative.
+- The placeholder is a `color` or a `blurhash`. A blurhash is decoded to a small blurred image (at most 32 px on its long side, scaled up by the platform) and shown until the image loads. Server-rendered output has its average color instead (stored in its first characters), which the decoded blur replaces once the page is hydrated. `placeholderImage(media)` from `@viewdat/std/client` gives custom components the same `data:` URI. An empty `alt` marks the image decorative.
 
 ## Inputs
 

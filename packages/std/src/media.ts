@@ -1,3 +1,4 @@
+import { blurhashImage } from "./blurhash.js";
 import type { Media } from "./schema.js";
 
 /**
@@ -32,7 +33,7 @@ export function focalCrop(box: { width: number; height: number }, m: Media): { w
 
 const BASE83 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~";
 
-/** The color to show while the image loads: the value's `color`, or the average color a blurhash begins with. */
+/** The color to show while the image loads: the value's `color`, or the average color a blurhash begins with (before it is decoded). */
 export function placeholderColor(m: Media): string | undefined {
   const p = m.placeholder;
   if (!p) return undefined;
@@ -44,4 +45,13 @@ export function placeholderColor(m: Media): string | undefined {
     v = v * 83 + d;
   }
   return p.blurhash.length < 6 ? undefined : `rgb(${v >> 16}, ${(v >> 8) & 255}, ${v & 255})`;
+}
+
+/**
+ * The blurred image to show while the image loads: a blurhash placeholder decoded to a small PNG `data:` URI (at the
+ * image's aspect ratio), for the platform to scale up. Undefined for a color placeholder, none, or an invalid hash.
+ */
+export function placeholderImage(m: Media): string | undefined {
+  const p = m.placeholder;
+  return p && "blurhash" in p ? (blurhashImage(p.blurhash, m.width, m.height) ?? undefined) : undefined;
 }

@@ -398,6 +398,17 @@ describe("Image", () => {
     expect(img.getAttribute("loading")).toBe("lazy");
   });
 
+  it("shows the decoded blurhash until the image loads, but not in server output", () => {
+    const html = renderDocumentToString(doc({ type: "Image", id: "i", props: { media: json(m) } }), { registry, theme: stdTheme });
+    expect(html).not.toContain("data:image/png");
+    render(view({ type: "Image", id: "i", props: { media: json(m) } }));
+    const img = screen.getByAltText("A lake") as HTMLImageElement;
+    expect(img.style.backgroundImage).toMatch(/^url\("data:image\/png;base64,/);
+    expect(img.style.backgroundPosition).toBe("25% 75%");
+    fireEvent.load(img);
+    expect(img.style.backgroundImage).toBe("");
+  });
+
   it("in a row, keeps its ratio instead of stretching to the line's height", () => {
     const { container } = render(
       view({

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewdat/catalog";
 import { defineStd, media, richText, std, type Media } from "@viewdat/std";
-import { focalCrop, pickSource, placeholderColor, stdBreakpoints, stdTheme } from "@viewdat/std/client";
+import { focalCrop, pickSource, placeholderColor, placeholderImage, stdBreakpoints, stdTheme } from "@viewdat/std/client";
+import { decodeBlurhash } from "../src/blurhash.js";
 import { stdJson } from "../src/catalog.generated.ts";
 import {
   BASE,
@@ -412,6 +413,26 @@ describe("media", () => {
     expect(focalCrop({ width: 200, height: 200 }, { ...wide, focal: [0, 0.5] })).toMatchObject({ left: 0 });
     expect(focalCrop({ width: 200, height: 200 }, { ...wide, focal: [1, 0.5] })).toMatchObject({ left: -200 });
     expect(focalCrop({ width: 200, height: 200 }, { ...wide, focal: [0.75, 0.5] })).toMatchObject({ left: -200 });
+  });
+
+  it("decodes a blurhash as the reference implementation does, to a PNG at the image's aspect ratio", () => {
+    const hash = "LKO2?U%2Tw=w]~RBVZRi};RPxuwH";
+    const px = decodeBlurhash(hash, 8, 6)!;
+    const at = (x: number, y: number) => [...px.slice((y * 8 + x) * 3, (y * 8 + x) * 3 + 3)];
+    // Values from the woltapp/blurhash reference decoder.
+    expect(at(0, 0)).toEqual([251, 193, 161]);
+    expect(at(4, 3)).toEqual([196, 161, 159]);
+    expect(at(7, 5)).toEqual([194, 182, 173]);
+    expect(decodeBlurhash("LKO2?U%2Tw=w]~RBVZRi};RPxuw", 8, 6)).toBeNull(); // one character short
+    expect(decodeBlurhash('LKO2?U%2Tw=w]~RBVZRi};RPxu"H', 8, 6)).toBeNull(); // not base 83
+
+    const uri = placeholderImage({ ...m, width: 1600, height: 800, placeholder: { blurhash: hash } })!;
+    const png = Buffer.from(uri.replace("data:image/png;base64,", ""), "base64");
+    expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([32, 16]); // IHDR: 32 x 16
+    expect(placeholderImage({ ...m, width: 800, height: 1600, placeholder: { blurhash: hash } })).toMatch(/^data:image\/png;base64,/);
+    expect(placeholderImage({ ...m, placeholder: { color: "#123456" } })).toBeUndefined();
+    expect(placeholderImage({ ...m, placeholder: { blurhash: "nope" } })).toBeUndefined();
   });
 
   it("shows a color placeholder, or the average color of a blurhash", () => {

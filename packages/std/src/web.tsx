@@ -43,7 +43,7 @@ import {
   withFont,
   withScheme,
 } from "./layout.js";
-import { focalPosition, pickSource, placeholderColor } from "./media.js";
+import { focalPosition, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
@@ -492,6 +492,22 @@ function useSource(ref: RefObject<HTMLElement | null>, m: Media, width: (el: HTM
   return pixels > 0 || !srcSet ? { src: pickSource(m, pixels) } : { src: m.src, srcSet, sizes: "100vw" };
 }
 
+/**
+ * The blurred placeholder of an image in `ref`, as background styles for it: decoded after hydration (server output
+ * has the average color, and so the first paint and hydration agree), and gone once the image has loaded.
+ */
+function useBlur(ref: RefObject<HTMLImageElement | null>, m: Media, position: string) {
+  const [blur, setBlur] = useState<string | undefined>();
+  const [loaded, setLoaded] = useState(false);
+  useLayoutEffect(() => {
+    if (ref.current?.complete && ref.current.naturalWidth > 0) setLoaded(true);
+    else setBlur(placeholderImage(m));
+  }, [ref, m]);
+  const style: CSSProperties | undefined =
+    blur && !loaded ? { backgroundImage: `url("${blur}")`, backgroundSize: "cover", backgroundPosition: position } : undefined;
+  return { style, onLoad: () => setLoaded(true) };
+}
+
 const LAYER: Style = { position: "absolute", inset: 0, zIndex: -1, width: "100%", height: "100%", borderRadius: "inherit" };
 
 /** The image behind a Stack's content, under its overlay and then its gradient. */
@@ -506,6 +522,7 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
   }));
   // It covers the Stack, so a tall one shows the image wider than itself.
   const source = useSource(ref, m, (el) => Math.max(el.clientWidth, (el.clientHeight * m.width) / m.height));
+  const blur = useBlur(ref, m, focalPosition(m));
   const layer = LAYER as CSSProperties;
   return (
     <>
@@ -515,7 +532,8 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
         alt={m.alt}
         decoding="async"
         className={BEHIND_CLASS}
-        style={{ ...layer, objectFit: "cover", objectPosition: focalPosition(m), background: placeholderColor(m) }}
+        onLoad={blur.onLoad}
+        style={{ ...layer, objectFit: "cover", objectPosition: focalPosition(m), background: placeholderColor(m), ...blur.style }}
       />
       {anyAbove(props.overlay, 0) && (
         <>
@@ -540,8 +558,10 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   const parent = useContext(ParentContext);
   const m = props.media as Media;
   const ref = useRef<HTMLDivElement>(null);
+  const img = useRef<HTMLImageElement>(null);
   useAppear(ref, events.appear);
   const sourced = useSource(ref, m, (el) => el.clientWidth);
+  const blur = useBlur(img, m, focalPosition(m));
   const box = useBox(props, parent, (l) => ({
     position: "relative",
     overflow: "hidden",
@@ -560,13 +580,15 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
       {fit.sheet}
       <div ref={ref} className={box.className} style={box.style}>
         <img
+          ref={img}
           {...sourced}
           alt={m.alt}
           loading={props.priority ? "eager" : "lazy"}
           decoding="async"
           {...(props.priority && { fetchPriority: "high" as const })}
           className={fit.className}
-          style={fit.style}
+          onLoad={blur.onLoad}
+          style={blur.style ? { ...fit.style, ...blur.style } : fit.style}
           {...a11yProps(props)}
         />
       </div>
