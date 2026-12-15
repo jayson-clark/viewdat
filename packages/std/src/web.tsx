@@ -632,7 +632,8 @@ function Video({
   const pixels = usePixels(ref, VIDEO_WIDTH);
   const box = useBox(props, parent, (l) => ({ ...mediaBox(props, `${v.width} / ${v.height}`, parent, theme, l), background: "#000000" }));
   const fit = useBox(props, null, (l) => ({ ...IMAGE, objectFit: at<string>(props.fit, l) ?? "contain" }));
-  // React sets `muted` as a property, never in server output, where a browser would then refuse to autoplay: play once hydrated.
+  // `muted` is set here, not as a prop: React writes it as a property, never in server output, so a prop would
+  // mismatch on hydration. A browser refuses to autoplay unmuted, so it plays here, once muted.
   useLayoutEffect(() => {
     const el = player.current;
     if (!el) return;
@@ -653,7 +654,6 @@ function Video({
           playsInline
           controls={controls}
           loop={!!props.loop}
-          muted={muted}
           autoPlay={autoplay}
           // Captions from another origin load only with CORS.
           crossOrigin={v.captions?.length ? "anonymous" : undefined}
