@@ -1057,6 +1057,44 @@
               }
             ]
           },
+          "opacity": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            ]
+          },
           "priority": {
             "type": "boolean"
           },
@@ -3663,7 +3701,7 @@
     },
     "Stack": {
       "since": 1,
-      "description": "A flex container. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. A `gradient` (a theme value) paints over the background color, and over the image and its overlay. With a `press` action the whole container is a link or button.",
+      "description": "A flex container (`direction` row or column), or `layers`: the children on top of each other, the first setting the size and each later one covering it. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. A `gradient` (a theme value) paints over the background color, and over the image and its overlay. With a `press` action the whole container is a link or button.",
       "props": {
         "type": "object",
         "properties": {
@@ -3674,7 +3712,8 @@
                 "type": "string",
                 "enum": [
                   "row",
-                  "column"
+                  "column",
+                  "layers"
                 ]
               },
               {
@@ -3684,7 +3723,8 @@
                     "type": "string",
                     "enum": [
                       "row",
-                      "column"
+                      "column",
+                      "layers"
                     ]
                   }
                 },
@@ -3705,7 +3745,8 @@
                   "type": "string",
                   "enum": [
                     "row",
-                    "column"
+                    "column",
+                    "layers"
                   ]
                 }
               }
@@ -4732,6 +4773,134 @@
               }
             ]
           },
+          "radiusTopStart": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.radius"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.radius"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.radius"
+                }
+              }
+            ]
+          },
+          "radiusTopEnd": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.radius"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.radius"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.radius"
+                }
+              }
+            ]
+          },
+          "radiusBottomStart": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.radius"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.radius"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.radius"
+                }
+              }
+            ]
+          },
+          "radiusBottomEnd": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "$ref": "#/$defs/tokens.radius"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "$ref": "#/$defs/tokens.radius"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/tokens.radius"
+                }
+              }
+            ]
+          },
           "clip": {
             "x-viewdat-breakpoints": true,
             "anyOf": [
@@ -4760,6 +4929,44 @@
                 },
                 "additionalProperties": {
                   "type": "boolean"
+                }
+              }
+            ]
+          },
+          "opacity": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
                 }
               }
             ]

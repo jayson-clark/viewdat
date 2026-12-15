@@ -21,6 +21,7 @@ import {
   BASE,
   at,
   anyAbove,
+  isLayered,
   keepHeight,
   gradientOf,
   keepRatio,
@@ -30,6 +31,7 @@ import {
   type Level,
   paddingStyle,
   radiusOf,
+  radiusStyle,
   sizeStyle,
   spacing,
   stackStyle,
@@ -99,31 +101,43 @@ interface Box {
  * breakpoint widths, in the catalog's order) when a prop or the parent's direction, gap or alignment is a breakpoint map. Without
  * configured widths, the `base` values apply.
  */
-function useBox(p: Props, parent: FlexParent | null, styleAt: (level: Level) => Style): Box {
+function useBox(p: Props, parent: FlexParent | null, styleAt: (level: Level) => Style, select?: string): Box {
   const table = useBreakpoints();
   return useMemo(() => {
     const levels = table ? levelsOf(p, parent, table.order) : [];
-    if (!levels.length || !table) return { style: styleAt(BASE) as CSSProperties, sheet: null };
-    const css = stylesheet(styleAt, levels, table.order, table.byName);
-    const name = `viewdat-std-${hash(css)}`;
+    // A style for other elements than the node's own (`select`) is always a stylesheet.
+    if ((!levels.length || !table) && select === undefined) return { style: styleAt(BASE) as CSSProperties, sheet: null };
+    const css = stylesheet(styleAt, table ? levels : [], table?.order ?? [], table?.byName ?? {});
+    const name = `viewdat-std-${hash(css + (select ?? ""))}`;
     return {
       className: name,
       style: undefined,
       sheet: (
         <style href={`viewdat-std-${name}`} precedence="viewdat">
-          {css.replaceAll("&", `.${name}`)}
+          {css.replaceAll("&", `.${name}${select ?? ""}`)}
         </style>
       ),
     };
-  }, [p, table, parent, styleAt]);
+  }, [p, table, parent, styleAt, select]);
 }
 
 /** What a container tells its children (one object while it doesn't change, so they don't re-render). */
 const useFlexParent = (direction: FlexParent["direction"], { gap, gapX, gapY, align }: Props): FlexParent =>
   useMemo(() => ({ direction, gap, gapX, gapY, align }), [direction, gap, gapX, gapY, align]);
 
-/** A container with layers behind its content. */
+/** A container with layers behind its content, or over its first child. */
 const BEHIND: Style = { position: "relative", isolation: "isolate" };
+
+/** The class of what a Stack draws itself behind its content (a background image, a press target), which isn't a child. */
+const BEHIND_CLASS = "viewdat-std-behind";
+/**
+ * The children of a layered Stack after its first: not its own layers, and not the stylesheets React may put among
+ * the children in server output.
+ */
+const NOT_CONTENT = `.${BEHIND_CLASS},style,link,script,template`;
+const LATER_LAYERS = `>:not(${NOT_CONTENT})~:not(${NOT_CONTENT})`;
+/** Important: a child's own inline position (a Stack with layers of its own is `relative`) mustn't keep it in the flow. */
+const LAYER_OVER: Style = { position: "absolute !important", inset: "0 !important" };
 
 const flexBox: Style = { boxSizing: "border-box" };
 
@@ -166,7 +180,7 @@ const PRESS_CSS =
 
 function PressTarget({ props, press, href, labelledBy }: { props: Props; press: () => void; href: string | undefined; labelledBy: string }) {
   const attrs = {
-    className: "viewdat-std-press-target",
+    className: `viewdat-std-press-target ${BEHIND_CLASS}`,
     // Named by its label, else by the content.
     "aria-labelledby": props.a11yLabel === undefined ? labelledBy : undefined,
     tabIndex: props.a11yHidden ? -1 : undefined,
@@ -203,21 +217,26 @@ function Stack({ props, children, events, links }: { props: Props; children: Rea
   const id = useId();
   const press = events.press;
   const self = useFlexParent(props.direction ?? "column", props);
+  const layered = isLayered(props);
   const box = useBox(props, parent, (l) => ({
     ...flexBox,
     ...(props.colorScheme && merged && { colorScheme: merged.scheme }),
-    ...(props.backgroundImage && BEHIND),
+    ...((props.backgroundImage || layered) && BEHIND),
     ...stackStyle(props, theme, l, around),
     ...(at(props.clip, l) && keepHeight(parent, l)),
     ...sizeStyle(props, parent, theme, l),
   }));
+  // Over the first child, at the levels where the children are layers.
+  const layers = useBox(props, null, (l) => (layered && at(props.direction, l) === "layers" ? LAYER_OVER : {}), LATER_LAYERS);
+  const classes = [press && "viewdat-std-press", box.className, layered && layers.className].filter(Boolean).join(" ") || undefined;
   return (
     <>
       {box.sheet}
+      {layered && layers.sheet}
       <div
         ref={ref}
         id={press && id}
-        className={press ? `viewdat-std-press ${box.className ?? ""}`.trim() : box.className}
+        className={classes}
         style={box.style}
         {...a11yProps(press ? { a11yRole: props.a11yRole, a11yHidden: props.a11yHidden } : props)}
       >
@@ -491,18 +510,19 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
         {...source}
         alt={m.alt}
         decoding="async"
+        className={BEHIND_CLASS}
         style={{ ...layer, objectFit: "cover", objectPosition: focalPosition(m), background: placeholderColor(m) }}
       />
       {anyAbove(props.overlay, 0) && (
         <>
           {overlay.sheet}
-          <div aria-hidden="true" className={overlay.className} style={overlay.style} />
+          <div aria-hidden="true" className={`${BEHIND_CLASS} ${overlay.className ?? ""}`.trim()} style={overlay.style} />
         </>
       )}
       {props.gradient !== undefined && (
         <>
           {gradient.sheet}
-          <div aria-hidden="true" className={gradient.className} style={gradient.style} />
+          <div aria-hidden="true" className={`${BEHIND_CLASS} ${gradient.className ?? ""}`.trim()} style={gradient.style} />
         </>
       )}
     </>
@@ -523,7 +543,8 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
     overflow: "hidden",
     aspectRatio: at<number>(props.aspect, l) ?? `${m.width} / ${m.height}`,
     ...(placeholderColor(m) && { background: placeholderColor(m)! }),
-    ...(radiusOf(theme, at(props.radius, l)) !== undefined && { borderRadius: radiusOf(theme, at(props.radius, l))! }),
+    ...radiusStyle(props, theme, l),
+    ...(at(props.opacity, l) !== undefined && { opacity: at<number>(props.opacity, l)! }),
     ...keepHeight(parent, l),
     ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
     ...keepRatio(parent, l),

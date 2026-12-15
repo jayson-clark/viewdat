@@ -7,6 +7,8 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 ### Added
 
 - **std:** every prop that only changes how its own node looks takes a breakpoint map: `Stack`'s `background`, `overlay`, `shadow`, `radius`, and `clip`; `Text`'s `tone`; `RichText`'s `textStyle` and `tone`; `Image`'s `fit`, `aspect`, and `radius`; `Button`'s `tone` and `variant`; and `Icon`'s `tone`. Props that change content, state, or what children inherit (`colorScheme`) still don't. Web, server rendering, and React Native.
+- **std:** `Stack` takes `direction: "layers"`: the children on top of each other, the first setting the size and each later one covering it, with breakpoint maps (`{ "base": "column", "md": "layers" }`). React Native needs the New Architecture for it.
+- **std:** `Stack` takes a radius per corner (`radiusTopStart`, `radiusTopEnd`, `radiusBottomStart`, `radiusBottomEnd`, over `radius`), and `Stack` and `Image` take `opacity`, with breakpoint maps.
 
 ## [0.1.0-rc.2] - 2026-12-10
 

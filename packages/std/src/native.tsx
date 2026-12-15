@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Children, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Image as RNImage,
@@ -36,6 +36,7 @@ import {
   type BoxSize,
   at,
   gradientOf,
+  isLayered,
   keepRatio,
   levelAt,
   levelsOf,
@@ -43,6 +44,7 @@ import {
   type Level,
   paddingStyle,
   radiusOf,
+  radiusStyle,
   sizeStyle,
   spacing,
   stackStyle,
@@ -77,8 +79,12 @@ function useStyle(p: Props, parent: FlexParent | null, styleAt: (level: Level) =
 }
 const NONE: readonly string[] = [];
 
-/** React Native's names for CSS's logical inline border sides; it has no per-side border style (borders are solid). */
+/** React Native's names for CSS's logical inline border sides and corners; it has no per-side border style (borders are solid). */
 const NATIVE_BORDER: Record<string, string | null> = {
+  borderStartStartRadius: "borderTopStartRadius",
+  borderStartEndRadius: "borderTopEndRadius",
+  borderEndStartRadius: "borderBottomStartRadius",
+  borderEndEndRadius: "borderBottomEndRadius",
   borderInlineStartWidth: "borderStartWidth",
   borderInlineStartColor: "borderStartColor",
   borderInlineEndWidth: "borderEndWidth",
@@ -91,7 +97,7 @@ const NATIVE_BORDER: Record<string, string | null> = {
 /** A shared layout style in React Native's terms: its names for the border sides, and a gradient for older versions too. */
 function nativeStyle(style: Style): Style {
   const borders = "borderTopWidth" in style || "borderBottomWidth" in style || "borderInlineStartWidth" in style || "borderInlineEndWidth" in style;
-  if (!borders && !("backgroundImage" in style)) return style;
+  if (!borders && !("borderStartStartRadius" in style) && !("backgroundImage" in style)) return style;
   const out: Style = {};
   for (const [k, v] of Object.entries(style)) {
     const key = k in NATIVE_BORDER ? NATIVE_BORDER[k] : k;
@@ -176,6 +182,16 @@ function typography(theme: ThemeValues, name: string | undefined, tone?: string)
 // ── Layout ──
 
 const ACTIVATE = [{ name: "activate" }];
+
+/** Not a box of its own: its children are laid out as the parent's. */
+const CONTENTS = { display: "contents" } as const;
+
+/**
+ * The children of a Stack with layers at some level, each after the first in a wrapper that covers the first child
+ * where `layered`, and that is no box of its own elsewhere (so a change of breakpoint never remounts a child).
+ */
+const layer = (children: ReactNode, layered: boolean): ReactNode =>
+  Children.map(children, (child, i) => (i === 0 ? child : <View style={layered ? FILL : CONTENTS}>{child}</View>));
 const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
 
 function Stack({
@@ -196,12 +212,13 @@ function Stack({
   const parent = useParent(props);
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
-  const style = nativeStyle(useStyle(props, parent, (l) => ({ ...stackStyle(props, theme, l, around), ...sizeStyle(props, parent, theme, l) })));
+  const level = useLevel(props, parent);
+  const style = nativeStyle({ ...stackStyle(props, theme, level, around), ...sizeStyle(props, parent, theme, level) });
   const { self, onLayout } = useFlexParent(props, ref, style);
   const content = (
     <ThemeContext value={merged}>
       {props.backgroundImage && <Backdrop props={props} theme={theme} />}
-      <ParentContext value={self}>{children}</ParentContext>
+      <ParentContext value={self}>{isLayered(props) ? layer(children, at(props.direction, level) === "layers") : children}</ParentContext>
     </ThemeContext>
   );
   const press = events.press;
@@ -402,7 +419,7 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
     <View
       pointerEvents="none"
       onLayout={(e) => setBox(e.nativeEvent.layout)}
-      style={{ ...FILL, overflow: "hidden", backgroundColor: placeholderColor(m), borderRadius: radiusOf(theme, at(props.radius, level)) }}
+      style={{ ...FILL, overflow: "hidden", backgroundColor: placeholderColor(m), ...nativeStyle(radiusStyle(props, theme, level)) }}
     >
       {crop && (
         <RNImage
@@ -439,7 +456,16 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
     <View
       ref={ref}
       onLayout={(e) => setWidth((prev) => Math.max(prev, e.nativeEvent.layout.width))}
-      style={[{ aspectRatio: ratio, overflow: "hidden", backgroundColor: placeholderColor(m), borderRadius: radiusOf(theme, at(props.radius, level)) }, size]}
+      style={[
+        {
+          aspectRatio: ratio,
+          overflow: "hidden",
+          backgroundColor: placeholderColor(m),
+          opacity: at<number>(props.opacity, level),
+          ...radiusStyle(props, theme, level),
+        },
+        size,
+      ]}
     >
       {width > 0 && (
         <RNImage

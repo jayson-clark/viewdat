@@ -748,6 +748,48 @@ describe("style props take breakpoint maps", () => {
   });
 });
 
+describe("opacity, corners, and layers", () => {
+  const cssOf = () => Array.from(document.querySelectorAll("style"), (s) => s.textContent).join("");
+
+  it("a corner's own radius wins over `radius`, and follows the text direction", () => {
+    const { container } = render(view({ type: "Stack", id: "s", props: { radius: "lg", radiusBottomStart: "none", opacity: 0.5 }, children: [] }));
+    const el = top(container);
+    expect(el.style.borderStartStartRadius).toBe("16px");
+    expect(el.style.borderEndStartRadius).toBe("0px");
+    expect(el.style.borderEndEndRadius).toBe("16px");
+    expect(el.style.borderRadius).toBe("");
+    expect(el.style.opacity).toBe("0.5");
+  });
+
+  it("an Image's opacity, per breakpoint", () => {
+    const media = { src: "a.jpg", width: 4, height: 2, alt: "" };
+    const { container } = render(view({ type: "Image", id: "i", props: json({ media, opacity: { base: 1, md: 0.25 } }) as never }));
+    expect(cssOf()).toContain(`@media(min-width:768px){.${container.querySelector("img")!.parentElement!.className}{opacity:0.25}}`);
+  });
+
+  it("layers: the children after the first cover it, where the direction is `layers`", () => {
+    const props = json({ direction: { base: "column", md: "layers" } });
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: props as never,
+        children: [
+          { type: "Text", id: "a", props: { text: "A" } },
+          { type: "Text", id: "b", props: { text: "B" } },
+        ],
+      }),
+    );
+    const names = top(container).className.split(" ");
+    expect(names).toHaveLength(2);
+    const css = cssOf();
+    const later = `.${names[1]}>:not(.viewdat-std-behind,style,link,script,template)~:not(.viewdat-std-behind,style,link,script,template)`;
+    expect(css).toContain(`${later}{}@media(min-width:768px){${later}{position:absolute !important;inset:0 !important}}`);
+    // The container: a positioned column at every level.
+    expect(css).toContain(`.${names[0]}{box-sizing:border-box;position:relative;isolation:isolate;display:flex;flex-direction:column}`);
+  });
+});
+
 describe("links", () => {
   const button = (press: object, props: object = {}): RNode => ({ type: "Button", id: "b", props: { label: "Go", ...props }, on: { press: press as never } });
   const href = (press: object, extra: object = {}) => {

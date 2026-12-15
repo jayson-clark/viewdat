@@ -8,7 +8,7 @@ import { stdTheme, type TextStyleValue, type ToneValue } from "./theme.js";
 // (web: inline, or as media queries when a prop is a breakpoint map; native: for the current window width).
 
 export type Style = Record<string, string | number>;
-type Dir = "row" | "column";
+type Dir = "row" | "column" | "layers";
 type Props = Record<string, any>;
 
 export interface BoxSize {
@@ -164,10 +164,40 @@ export function borderStyle(p: Props, theme: ThemeValues, level: Level): Style {
 /** The same edge in a reversed container, whose main axis starts at the other one. */
 const FLIPPED: Record<string, string> = { "flex-start": "flex-end", "flex-end": "flex-start" };
 
-/** The flex container of a `Stack`. Its shadow falls on what is `around` it, which may be in another color scheme. */
+/** A corner's radius prop and its style key (CSS's logical one: `start` and `end` follow the text direction). */
+const CORNERS = [
+  ["radiusTopStart", "borderStartStartRadius"],
+  ["radiusTopEnd", "borderStartEndRadius"],
+  ["radiusBottomStart", "borderEndStartRadius"],
+  ["radiusBottomEnd", "borderEndEndRadius"],
+] as const;
+
+/** Whether a node rounds a corner of its own (at any level), so that its corners are set one at a time. */
+const hasCorner = (p: Props): boolean => CORNERS.some(([prop]) => p[prop] !== undefined);
+
+/**
+ * The rounded corners: `radius` all round, or with a corner's own prop (at any level, so levels never mix the shorthand
+ * with its parts), each corner: its own, else `radius`.
+ */
+export function radiusStyle(p: Props, theme: ThemeValues, level: Level): Style {
+  const style: Style = {};
+  const all = radiusOf(theme, at(p.radius, level));
+  if (!hasCorner(p)) put(style, "borderRadius", all);
+  else for (const [prop, key] of CORNERS) put(style, key, radiusOf(theme, at(p[prop], level)) ?? all);
+  return style;
+}
+
+/** Whether a `Stack` puts its children on top of each other at some level. */
+export const isLayered = (p: Props): boolean => valuesOf(p.direction).includes("layers");
+
+/**
+ * The flex container of a `Stack`. Its shadow falls on what is `around` it, which may be in another color scheme. With
+ * `layers` it is a column (for the first child, which sets the size) that the later children are laid over.
+ */
 export function stackStyle(p: Props, theme: ThemeValues, level: Level, around = theme): Style {
-  const direction: string = at(p.direction, level) ?? "column";
-  const reverse = at(p.reverse, level);
+  const layers = at(p.direction, level) === "layers";
+  const direction: string = layers ? "column" : (at(p.direction, level) ?? "column");
+  const reverse = !layers && at(p.reverse, level);
   const style: Style = { display: "flex", flexDirection: reverse ? `${direction}-reverse` : direction, ...paddingStyle(p, theme, level) };
   Object.assign(style, gapStyle(p, theme, level));
   const align = at<keyof typeof ALIGN>(p.align, level);
@@ -184,8 +214,9 @@ export function stackStyle(p: Props, theme: ThemeValues, level: Level, around = 
   Object.assign(style, borderStyle(p, theme, level));
   const shadow = at<string>(p.shadow, level);
   if (shadow) style.boxShadow = themeValue<string>(around, "shadow", shadow);
-  put(style, "borderRadius", radiusOf(theme, at(p.radius, level)));
+  Object.assign(style, radiusStyle(p, theme, level));
   if (at(p.clip, level)) style.overflow = "hidden";
+  put(style, "opacity", at(p.opacity, level));
   return style;
 }
 
@@ -236,7 +267,9 @@ export const keepRatio = (parent: FlexParent | null, level: Level): Style =>
 /** The size of a node along its parent's axis (`width`, `height`, and the `min`/`max` props). */
 export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValues, level: Level): Style {
   const style: Style = {};
-  const axis = at(parent?.direction, level);
+  // A layer covers the others rather than sharing a line with them: it sizes as if it had no flex parent.
+  const direction = at(parent?.direction, level);
+  const axis = direction === "layers" ? undefined : direction;
   for (const dim of ["width", "height"] as const) {
     const size = at<unknown>(p[dim], level);
     if (size === undefined) continue;

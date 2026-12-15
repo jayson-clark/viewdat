@@ -15,7 +15,10 @@ const padding = {
 };
 /** A hairline in a `surface` color, or `none` (a side without one, or no border below some breakpoint). */
 const hairline = breakpointMap(z.union([z.literal("none"), token("surface")])).optional();
-const direction = breakpointMap(z.enum(["row", "column"])).optional();
+/** `layers` puts the children on top of each other: the first sets the size, and each later one covers it. */
+const direction = breakpointMap(z.enum(["row", "column", "layers"])).optional();
+const radius = breakpointMap(token("radius")).optional();
+const opacity = breakpointMap(z.number().min(0).max(1)).optional();
 
 const field = { disabled: z.boolean().optional(), error: z.string().optional() };
 
@@ -40,7 +43,7 @@ export const std = defineCatalog({
   components: {
     Stack: component({
       description:
-        "A flex container. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. A `gradient` (a theme value) paints over the background color, and over the image and its overlay. With a `press` action the whole container is a link or button.",
+        "A flex container (`direction` row or column), or `layers`: the children on top of each other, the first setting the size and each later one covering it. Layout props take a breakpoint map: { base, sm?, md?, lg? }. `overlay` is how much of the `background` color covers the `backgroundImage`, 0 to 1. A `gradient` (a theme value) paints over the background color, and over the image and its overlay. With a `press` action the whole container is a link or button.",
       props: z.object({
         direction,
         reverse: breakpointMap(z.boolean()).optional(),
@@ -61,8 +64,13 @@ export const std = defineCatalog({
         borderStart: hairline,
         borderEnd: hairline,
         shadow: breakpointMap(token("shadow")).optional(),
-        radius: breakpointMap(token("radius")).optional(),
+        radius,
+        radiusTopStart: radius,
+        radiusTopEnd: radius,
+        radiusBottomStart: radius,
+        radiusBottomEnd: radius,
         clip: breakpointMap(z.boolean()).optional(),
+        opacity,
         colorScheme: z.enum(["light", "dark", "inverse"]).optional(),
         ...sizeProps,
       }),
@@ -109,7 +117,8 @@ export const std = defineCatalog({
         media: media(),
         fit: breakpointMap(z.enum(["cover", "contain"])).optional(),
         aspect: breakpointMap(z.number().positive()).optional(),
-        radius: breakpointMap(token("radius")).optional(),
+        radius,
+        opacity,
         priority: z.boolean().optional(),
         width: mediaWidth,
         maxWidth: sizeProps.maxWidth,

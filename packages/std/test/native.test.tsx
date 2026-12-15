@@ -277,6 +277,47 @@ describe("layout", () => {
     expect(styleOf(screen.getByRole("button")).backgroundColor).toBe("transparent");
   });
 
+  it("corners use React Native's start and end names, and an Image takes opacity", () => {
+    const media = { src: "a.jpg", width: 4, height: 2, alt: "" };
+    render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: { radius: "md", radiusTopEnd: "none" },
+        children: [{ type: "Image", id: "i", props: json({ media, opacity: 0.5 }) as never }],
+      }),
+    );
+    expect(styleOf(document.querySelector("[data-style*='flexDirection']")!)).toMatchObject({
+      borderTopStartRadius: 8,
+      borderTopEndRadius: 0,
+      borderBottomStartRadius: 8,
+      borderBottomEndRadius: 8,
+    });
+    expect(styleOf(document.querySelector("[data-style*='aspectRatio']")!).opacity).toBe(0.5);
+  });
+
+  it("layers: each child after the first is in a wrapper that covers it, and is no box where the direction isn't `layers`", () => {
+    render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: json({ direction: { base: "column", md: "layers" } }) as never,
+        children: [
+          { type: "Text", id: "a", props: { text: "A" } },
+          { type: "Text", id: "b", props: { text: "B" } },
+        ],
+      }),
+    );
+    const wrapper = () => screen.getByText("B").parentElement!;
+    expect(screen.getByText("A").parentElement!.querySelector("[data-style*='display']")).toBe(wrapper());
+    expect(styleOf(wrapper())).toEqual({ display: "contents" });
+    const b = screen.getByText("B");
+    act(() => rn.setWindow({ width: 800, height: 600 }));
+    expect(screen.getByText("B")).toBe(b); // not remounted
+    expect(styleOf(wrapper())).toMatchObject({ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 });
+    expect(styleOf(screen.getByText("A").parentElement!).flexDirection).toBe("column");
+  });
+
   it("textStyle and align take breakpoint maps", () => {
     const props = { text: "Hi", textStyle: { base: "heading", md: "display" }, align: { base: "center", md: "end" } };
     render(view({ type: "Text", id: "t", props: json(props) as never }));
