@@ -289,5 +289,12 @@ export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValue
     }
   }
   for (const key of ["minWidth", "maxWidth", "minHeight", "maxHeight"]) put(style, key, at<number>(p[key], level));
+  if (axis) put(style, "order", orderOf(p, parent, level));
   return style;
+}
+
+/** A node's place among its siblings at a level (none outside a Stack, or among layers, which keep document order). */
+export function orderOf(p: Props, parent: FlexParent | null, level: Level): number | undefined {
+  const direction = at(parent?.direction, level);
+  return direction && direction !== "layers" ? at<number>(p.order, level) : undefined;
 }

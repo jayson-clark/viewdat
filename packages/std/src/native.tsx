@@ -1,4 +1,4 @@
-import { Children, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Children, createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Image as RNImage,
@@ -40,6 +40,7 @@ import {
   keepRatio,
   levelAt,
   levelsOf,
+  orderOf,
   type FlexParent,
   type Level,
   paddingStyle,
@@ -186,12 +187,73 @@ const ACTIVATE = [{ name: "activate" }];
 /** Not a box of its own: its children are laid out as the parent's. */
 const CONTENTS = { display: "contents" } as const;
 
+// ── Order ──
+// Yoga has no `order`, so a container puts its children in order itself. Each std child reports its `order` at its
+// level to its slot (in a layout effect, so the container re-renders in order before paint); the container sorts
+// the slots, stably, and keeps their keys, so a move never remounts a child.
+
+/** The slot a child is in: where it reports its `order` (undefined: none, or it left). */
+const OrderContext = createContext<((order: number | undefined) => void) | null>(null);
+
+/** Reports a node's `order` at its level to the container it is in. */
+function useOrder(p: Props, parent: FlexParent | null, level: Level): void {
+  const report = useContext(OrderContext);
+  const value = orderOf(p, parent, level);
+  useLayoutEffect(() => report?.(value), [report, value]);
+  useLayoutEffect(() => () => report?.(undefined), [report]);
+}
+
 /**
- * The children of a Stack with layers at some level, each after the first in a wrapper that covers the first child
- * where `layered`, and that is no box of its own elsewhere (so a change of breakpoint never remounts a child).
+ * A container's children in their `order` (where `ordered`), each in its slot, and in a Stack with layers at some
+ * level, each after the first in a wrapper that covers the first child where `layered`, and that is no box of its own
+ * elsewhere (so a change of breakpoint never remounts a child).
  */
-const layer = (children: ReactNode, layered: boolean): ReactNode =>
-  Children.map(children, (child, i) => (i === 0 ? child : <View style={layered ? FILL : CONTENTS}>{child}</View>));
+function useSlots(children: ReactNode, { layers, layered, ordered }: { layers: boolean; layered: boolean; ordered: boolean }): ReactNode {
+  const [orders, setOrders] = useState<ReadonlyMap<string, number>>(NO_ORDERS);
+  const [reporters] = useState(() => new Map<string, (order: number | undefined) => void>());
+  const reporter = (key: string) => {
+    let r = reporters.get(key);
+    if (!r)
+      reporters.set(
+        key,
+        (r = (order) =>
+          setOrders((prev) => {
+            if (prev.get(key) === order) return prev;
+            const next = new Map(prev);
+            if (order === undefined) next.delete(key);
+            else next.set(key, order);
+            return next;
+          })),
+      );
+    return r;
+  };
+  const slots = Children.toArray(children).map((child, i) => {
+    const key = String((child as ReactElement).key ?? i);
+    const content =
+      layers && i > 0 ? (
+        <View key={key} style={layered ? FILL : CONTENTS}>
+          {child}
+        </View>
+      ) : (
+        child
+      );
+    return {
+      key,
+      element: (
+        <OrderContext key={key} value={reporter(key)}>
+          {content}
+        </OrderContext>
+      ),
+    };
+  });
+  if (reporters.size > slots.length) {
+    const present = new Set(slots.map((s) => s.key));
+    for (const key of reporters.keys()) if (!present.has(key)) reporters.delete(key);
+  }
+  if (ordered && orders.size) slots.sort((a, b) => (orders.get(a.key) ?? 0) - (orders.get(b.key) ?? 0));
+  return slots.map((s) => s.element);
+}
+const NO_ORDERS: ReadonlyMap<string, number> = new Map();
 const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
 
 function Stack({
@@ -215,10 +277,13 @@ function Stack({
   const level = useLevel(props, parent);
   const style = nativeStyle({ ...stackStyle(props, theme, level, around), ...sizeStyle(props, parent, theme, level) });
   const { self, onLayout } = useFlexParent(props, ref, style);
+  useOrder(props, parent, level);
+  const layered = at(props.direction, level) === "layers";
+  const slots = useSlots(children, { layers: isLayered(props), layered, ordered: !layered });
   const content = (
     <ThemeContext value={merged}>
       {props.backgroundImage && <Backdrop props={props} theme={theme} />}
-      <ParentContext value={self}>{isLayered(props) ? layer(children, at(props.direction, level) === "layers") : children}</ParentContext>
+      <ParentContext value={self}>{slots}</ParentContext>
     </ThemeContext>
   );
   const press = events.press;
@@ -252,7 +317,10 @@ function Scroll({ props, children }: { props: Props; children: ReactNode }) {
   const parent = useParent(props);
   const dir = props.horizontal ? "row" : "column";
   const self = useMemo<FlexParent>(() => ({ direction: dir, gap: props.gap, content: null }), [dir, props.gap]);
-  const style = useStyle(props, parent, (l) => sizeStyle(props, parent, theme, l));
+  const level = useLevel(props, parent);
+  useOrder(props, parent, level);
+  const slots = useSlots(children, { layers: false, layered: false, ordered: true });
+  const style = sizeStyle(props, parent, theme, level);
   const content = useStyle(props, parent, (l) => ({
     flexDirection: dir,
     ...paddingStyle(props, theme, l),
@@ -273,7 +341,7 @@ function Scroll({ props, children }: { props: Props; children: ReactNode }) {
         onContentSizeChange={notifyAppearScroll}
         {...a11yProps(props)}
       >
-        <ParentContext value={self}>{children}</ParentContext>
+        <ParentContext value={self}>{slots}</ParentContext>
       </ScrollView>
     </AppearViewport>
   );
@@ -302,14 +370,14 @@ function Divider({ props }: { props: Props }) {
 function Text({ props }: { props: Props }) {
   const theme = useTheme();
   const parent = useParent(props);
-  const style = useStyle(props, parent, (l) => {
-    const align = at<keyof typeof ALIGN>(props.align, l);
-    return {
-      ...(typography(theme, at(props.textStyle, l), at(props.tone, l)) as Style),
-      ...(align && { textAlign: ALIGN[align] }),
-      ...sizeStyle(props, parent, theme, l),
-    };
-  });
+  const level = useLevel(props, parent);
+  useOrder(props, parent, level);
+  const align = at<keyof typeof ALIGN>(props.align, level);
+  const style = {
+    ...(typography(theme, at(props.textStyle, level), at(props.tone, level)) as Style),
+    ...(align && { textAlign: ALIGN[align] }),
+    ...sizeStyle(props, parent, theme, level),
+  };
   return (
     <RNText numberOfLines={props.lines} style={style} {...(props.heading && { accessibilityRole: "header" as const })} {...a11yProps(props)}>
       {props.text}
@@ -399,6 +467,7 @@ function RichText({ props }: { props: Props }) {
   const theme = useTheme();
   const parent = useParent(props);
   const level = useLevel(props, parent);
+  useOrder(props, parent, level);
   const style = { gap: spacing(theme, "sm") ?? 0, ...sizeStyle(props, parent, theme, level) };
   return (
     <View style={style as ViewStyle} {...a11yProps(props)}>
@@ -446,6 +515,7 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   // The widest rendered width so far (a smaller one never swaps in a lower resolution).
   const [width, setWidth] = useState(0);
   const level = useLevel(props, parent);
+  useOrder(props, parent, level);
   const ratio: number = at<number>(props.aspect, level) ?? m.width / m.height;
   const size = { ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, level), ...keepRatio(parent, level) };
   const contain = at(props.fit, level) === "contain";
@@ -520,6 +590,7 @@ function Button({
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
   const level = useLevel(props, parent);
+  useOrder(props, parent, level);
   const tone = toneOf(theme, at(props.tone, level) ?? "primary");
   const variant = at<string>(props.variant, level) ?? "solid";
   const inert = props.disabled || props.busy;
@@ -579,7 +650,9 @@ function TextField({
 }) {
   const theme = useTheme();
   const parent = useParent(props);
-  const style = useStyle(props, parent, (l) => ({ gap: spacing(theme, "xs") ?? 0, ...sizeStyle(props, parent, theme, l) }));
+  const level = useLevel(props, parent);
+  useOrder(props, parent, level);
+  const style = { gap: spacing(theme, "xs") ?? 0, ...sizeStyle(props, parent, theme, level) };
   return (
     <View style={style as ViewStyle}>
       {props.label && <RNText style={typography(theme, "label")}>{props.label}</RNText>}

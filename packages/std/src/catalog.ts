@@ -122,6 +122,7 @@ export const std = defineCatalog({
         priority: z.boolean().optional(),
         width: mediaWidth,
         maxWidth: sizeProps.maxWidth,
+        order: sizeProps.order,
       }),
       events: ["appear"],
       a11y: true,

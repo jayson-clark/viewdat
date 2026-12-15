@@ -672,6 +672,38 @@
               }
             ]
           },
+          "order": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              }
+            ]
+          },
           "a11yLabel": {
             "type": "string"
           },
@@ -1251,6 +1283,38 @@
                 "additionalProperties": {
                   "type": "number",
                   "minimum": 0
+                }
+              }
+            ]
+          },
+          "order": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "integer"
                 }
               }
             ]
@@ -2919,6 +2983,38 @@
               }
             ]
           },
+          "order": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              }
+            ]
+          },
           "a11yLabel": {
             "type": "string"
           },
@@ -3619,6 +3715,38 @@
                 "additionalProperties": {
                   "type": "number",
                   "minimum": 0
+                }
+              }
+            ]
+          },
+          "order": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "integer"
                 }
               }
             ]
@@ -5387,6 +5515,38 @@
               }
             ]
           },
+          "order": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              }
+            ]
+          },
           "a11yLabel": {
             "type": "string"
           },
@@ -5991,6 +6151,38 @@
               }
             ]
           },
+          "order": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              }
+            ]
+          },
           "a11yLabel": {
             "type": "string"
           },
@@ -6451,6 +6643,38 @@
                 "additionalProperties": {
                   "type": "number",
                   "minimum": 0
+                }
+              }
+            ]
+          },
+          "order": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "integer"
                 }
               }
             ]

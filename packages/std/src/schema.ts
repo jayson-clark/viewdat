@@ -11,7 +11,13 @@ export type Size = z.infer<typeof size>;
 
 const limit = breakpointMap(z.number().min(0)).optional();
 
-/** The sizing props (`width`, `height`, and their `min`/`max`) shared by the layout-aware std components; spread them into a custom component's props. */
+/** Where a node goes among its siblings: lower first, siblings with the same value in document order (all are 0 by default). */
+export const order = breakpointMap(z.number().int()).optional();
+
+/**
+ * The props a node places and sizes itself with in its parent `Stack` (`width`, `height`, their `min`/`max`, and
+ * `order`), shared by the layout-aware std components; spread them into a custom component's props.
+ */
 export const sizeProps = {
   width: breakpointMap(size).optional(),
   height: breakpointMap(size).optional(),
@@ -19,6 +25,7 @@ export const sizeProps = {
   maxWidth: limit,
   minHeight: limit,
   maxHeight: limit,
+  order,
 };
 
 /** The width of something with no content width of its own (an `Image`): the free space, pixels, or a share of the parent. */

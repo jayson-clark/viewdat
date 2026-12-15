@@ -767,6 +767,19 @@ describe("opacity, corners, and layers", () => {
     expect(cssOf()).toContain(`@media(min-width:768px){.${container.querySelector("img")!.parentElement!.className}{opacity:0.25}}`);
   });
 
+  it("order moves one child among its siblings, per breakpoint, and not among layers", () => {
+    const children: RNode[] = [
+      { type: "Image", id: "i", props: json({ media: { src: "a.jpg", width: 4, height: 2, alt: "" }, order: { base: -1, md: 0 } }) as never },
+      { type: "Text", id: "t", props: json({ text: "T", order: 1 }) as never },
+    ];
+    const { container } = render(view({ type: "Stack", id: "s", props: json({ direction: { base: "column", md: "row", lg: "layers" } }) as never, children }));
+    const css = cssOf();
+    const image = container.querySelector("img")!.parentElement!.className;
+    expect(css).toMatch(new RegExp(`\\.${image}\\{[^}]*order:-1`));
+    expect(css).toMatch(new RegExp(`@media\\(min-width:768px\\)\\{\\.${image}\\{[^}]*order:0`));
+    expect(css).toMatch(new RegExp(`@media\\(min-width:1024px\\)\\{\\.${image}\\{[^}]*order:unset`));
+  });
+
   it("layers: the children after the first cover it, where the direction is `layers`", () => {
     const props = json({ direction: { base: "column", md: "layers" } });
     const { container } = render(

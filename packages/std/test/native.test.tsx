@@ -318,6 +318,28 @@ describe("layout", () => {
     expect(styleOf(screen.getByText("A").parentElement!).flexDirection).toBe("column");
   });
 
+  it("order puts the children in order (stably, and per breakpoint) without remounting them", () => {
+    const texts = (...names: string[]) => names.map((n) => screen.getByText(n));
+    render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: {},
+        children: [
+          { type: "Text", id: "a", props: json({ text: "A", order: { base: 1, md: 0 } }) as never },
+          { type: "Text", id: "b", props: { text: "B" } },
+          { type: "Text", id: "c", props: { text: "C" } },
+        ],
+      }),
+    );
+    const [a, b, c] = texts("A", "B", "C");
+    const shown = () => [...a!.parentElement!.children].map((el) => el.textContent);
+    expect(shown()).toEqual(["B", "C", "A"]);
+    act(() => rn.setWindow({ width: 800, height: 600 }));
+    expect(shown()).toEqual(["A", "B", "C"]);
+    expect(texts("A", "B", "C")).toEqual([a, b, c]);
+  });
+
   it("textStyle and align take breakpoint maps", () => {
     const props = { text: "Hi", textStyle: { base: "heading", md: "display" }, align: { base: "center", md: "end" } };
     render(view({ type: "Text", id: "t", props: json(props) as never }));
