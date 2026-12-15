@@ -13,13 +13,15 @@ import {
   type RefObject,
 } from "react";
 import type { ThemeValues } from "@viewdat/catalog";
-import { a11yProps, createRegistry, useAppear, useBreakpoints, useTheme, type RegistryImpls, type ViewdatRegistry } from "@viewdat/react-dom";
+import { a11yProps, createRegistry, useAppear, useBreakpoints, useEnv, type RegistryImpls, type ViewdatRegistry } from "@viewdat/react-dom";
 import type { Std } from "./catalog.js";
 import { stdRuntime } from "./runtime.js";
 import {
   ParentContext,
   BASE,
   at,
+  anyAbove,
+  isLayered,
   keepHeight,
   gradientOf,
   keepRatio,
@@ -29,6 +31,7 @@ import {
   type Level,
   paddingStyle,
   radiusOf,
+  radiusStyle,
   sizeStyle,
   spacing,
   stackStyle,
@@ -36,12 +39,18 @@ import {
   textStyleOf,
   toneOf,
   type Style,
+  useLook,
+  withFont,
+  withScheme,
 } from "./layout.js";
-import { focalPosition, pickSource, placeholderColor } from "./media.js";
+import { parseDate } from "./date.js";
+import { useEmbedAllowed } from "./embed.js";
+import { focalPosition, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
+import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, hasMark } from "./rich.js";
-import type { Block, Inline, Media } from "./schema.js";
+import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
 
 type Props = Record<string, any>;
@@ -51,7 +60,7 @@ type Props = Record<string, any>;
 // (a React `<style href precedence>`, emitted once per distinct stylesheet, in server output too), so the first
 // paint is right without JavaScript and hydration sees the same markup.
 
-const UNITLESS = new Set(["flexGrow", "flexShrink", "fontWeight", "lineHeight", "opacity", "order", "zIndex"]);
+const UNITLESS = new Set(["aspectRatio", "flexGrow", "flexShrink", "fontWeight", "lineHeight", "opacity", "order", "zIndex"]);
 /** Characters that could end the declaration. Production doesn't validate props, and some come from stored content. */
 const UNSAFE = /[;{}<\\]|\/\*/;
 const declaration = (key: string, value: string | number) => {
@@ -97,38 +106,51 @@ interface Box {
  * breakpoint widths, in the catalog's order) when a prop or the parent's direction, gap or alignment is a breakpoint map. Without
  * configured widths, the `base` values apply.
  */
-function useBox(p: Props, parent: FlexParent | null, styleAt: (level: Level) => Style): Box {
+function useBox(p: Props, parent: FlexParent | null, styleAt: (level: Level) => Style, select?: string): Box {
   const table = useBreakpoints();
   return useMemo(() => {
     const levels = table ? levelsOf(p, parent, table.order) : [];
-    if (!levels.length || !table) return { style: styleAt(BASE) as CSSProperties, sheet: null };
-    const css = stylesheet(styleAt, levels, table.order, table.byName);
-    const name = `viewdat-std-${hash(css)}`;
+    // A style for other elements than the node's own (`select`) is always a stylesheet.
+    if ((!levels.length || !table) && select === undefined) return { style: styleAt(BASE) as CSSProperties, sheet: null };
+    const css = stylesheet(styleAt, table ? levels : [], table?.order ?? [], table?.byName ?? {});
+    const name = `viewdat-std-${hash(css + (select ?? ""))}`;
     return {
       className: name,
       style: undefined,
       sheet: (
         <style href={`viewdat-std-${name}`} precedence="viewdat">
-          {css.replaceAll("&", `.${name}`)}
+          {css.replaceAll("&", `.${name}${select ?? ""}`)}
         </style>
       ),
     };
-  }, [p, table, parent, styleAt]);
+  }, [p, table, parent, styleAt, select]);
 }
 
 /** What a container tells its children (one object while it doesn't change, so they don't re-render). */
 const useFlexParent = (direction: FlexParent["direction"], { gap, gapX, gapY, align }: Props): FlexParent =>
   useMemo(() => ({ direction, gap, gapX, gapY, align }), [direction, gap, gapX, gapY, align]);
 
-/** A container with layers behind its content. */
+/** A container with layers behind its content, or over its first child. */
 const BEHIND: Style = { position: "relative", isolation: "isolate" };
+
+/** The class of what a Stack draws itself behind its content (a background image, a press target), which isn't a child. */
+const BEHIND_CLASS = "viewdat-std-behind";
+/**
+ * The children of a layered Stack after its first: not its own layers, and not the stylesheets React may put among
+ * the children in server output.
+ */
+const NOT_CONTENT = `.${BEHIND_CLASS},style,link,script,template`;
+const LATER_LAYERS = `>:not(${NOT_CONTENT})~:not(${NOT_CONTENT})`;
+/** Important: a child's own inline position (a Stack with layers of its own is `relative`) mustn't keep it in the flow. */
+const LAYER_OVER: Style = { position: "absolute !important", inset: "0 !important" };
 
 const flexBox: Style = { boxSizing: "border-box" };
 
 // ── Type ──
 
-function typography(theme: ThemeValues, name: string | undefined, tone?: string): CSSProperties {
-  const t = textStyleOf(theme, name);
+/** A text style and tone as CSS; with `own`, the node's own font props over the style, at that level. */
+function typography(theme: ThemeValues, name: string | undefined, tone?: unknown, own?: { props: Props; level: Level }): CSSProperties {
+  const t = own ? withFont(textStyleOf(theme, name), own.props, own.level) : textStyleOf(theme, name);
   return {
     margin: 0,
     fontSize: t.size,
@@ -139,6 +161,8 @@ function typography(theme: ThemeValues, name: string | undefined, tone?: string)
     color: toneOf(theme, tone).color,
   };
 }
+
+const withoutColor = ({ color: _, ...rest }: CSSProperties): CSSProperties => rest;
 
 // ── Links ──
 
@@ -162,7 +186,7 @@ const PRESS_CSS =
 
 function PressTarget({ props, press, href, labelledBy }: { props: Props; press: () => void; href: string | undefined; labelledBy: string }) {
   const attrs = {
-    className: "viewdat-std-press-target",
+    className: `viewdat-std-press-target ${BEHIND_CLASS}`,
     // Named by its label, else by the content.
     "aria-labelledby": props.a11yLabel === undefined ? labelledBy : undefined,
     tabIndex: props.a11yHidden ? -1 : undefined,
@@ -191,29 +215,34 @@ interface PressLinks {
 function Stack({ props, children, events, links }: { props: Props; children: ReactNode; events: PressEvents; links?: PressLinks }) {
   // The container's own colors are in its scheme too.
   const merged = useSchemeTheme(props.colorScheme);
-  const around = useTheme();
-  const theme = merged?.theme ?? around;
+  const around = useLook();
+  const theme = merged ? withScheme(merged.theme, merged.scheme) : around;
   const parent = useContext(ParentContext);
   const ref = useRef<HTMLDivElement>(null);
   useAppear(ref, events.appear);
   const id = useId();
   const press = events.press;
   const self = useFlexParent(props.direction ?? "column", props);
+  const layered = isLayered(props);
   const box = useBox(props, parent, (l) => ({
     ...flexBox,
     ...(props.colorScheme && merged && { colorScheme: merged.scheme }),
-    ...(props.backgroundImage && BEHIND),
+    ...((props.backgroundImage || layered) && BEHIND),
     ...stackStyle(props, theme, l, around),
-    ...(props.clip && keepHeight(parent, l)),
+    ...(at(props.clip, l) && keepHeight(parent, l)),
     ...sizeStyle(props, parent, theme, l),
   }));
+  // Over the first child, at the levels where the children are layers.
+  const layers = useBox(props, null, (l) => (layered && at(props.direction, l) === "layers" ? LAYER_OVER : {}), LATER_LAYERS);
+  const classes = [press && "viewdat-std-press", box.className, layered && layers.className].filter(Boolean).join(" ") || undefined;
   return (
     <>
       {box.sheet}
+      {layered && layers.sheet}
       <div
         ref={ref}
         id={press && id}
-        className={press ? `viewdat-std-press ${box.className ?? ""}`.trim() : box.className}
+        className={classes}
         style={box.style}
         {...a11yProps(press ? { a11yRole: props.a11yRole, a11yHidden: props.a11yHidden } : props)}
       >
@@ -228,7 +257,7 @@ function Stack({ props, children, events, links }: { props: Props; children: Rea
 }
 
 function Scroll({ props, children }: { props: Props; children: ReactNode }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
   const dir = props.horizontal ? "row" : "column";
   const self = useFlexParent(dir, { gap: props.gap });
@@ -260,7 +289,7 @@ function Scroll({ props, children }: { props: Props; children: ReactNode }) {
 }
 
 function Spacer({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const box = useBox(props, null, (l) => {
     const size = spacing(theme, at(props.size, l));
     return size === undefined ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 } : { flexGrow: 0, flexShrink: 0, flexBasis: size };
@@ -274,7 +303,7 @@ function Spacer({ props }: { props: Props }) {
 }
 
 function Divider({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const line = surfaceOf(theme, "border");
   const style: CSSProperties = {
     alignSelf: "stretch",
@@ -290,12 +319,12 @@ function Divider({ props }: { props: Props }) {
 // ── Content ──
 
 function Text({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
   const box = useBox(props, parent, (l) => {
     const align = at<string>(props.align, l);
     return {
-      ...(typography(theme, at(props.textStyle, l), props.tone) as Style),
+      ...(typography(theme, at(props.textStyle, l), at(props.tone, l), { props, level: l }) as Style),
       ...(align && { textAlign: align }),
       ...(props.lines && keepHeight(parent, l)),
       ...sizeStyle(props, parent, theme, l),
@@ -417,32 +446,32 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
   });
 }
 
+const BLOCK: CSSProperties = { margin: 0 };
+
 function RichText({ props }: { props: Props }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
+  // Paragraph-level typography, on the container: the blocks inherit it (headings and code have their own), and
+  // add their own margins through its gap.
   const box = useBox(props, parent, (l) => ({
+    ...(typography(theme, at(props.textStyle, l), at(props.tone, l)) as Style),
     display: "flex",
     flexDirection: "column",
     gap: spacing(theme, "sm") ?? 0,
     ...sizeStyle(props, parent, theme, l),
   }));
-  // Paragraph-level typography; blocks add their own margins through the container's gap.
-  const base = typography(theme, props.textStyle, props.tone);
   return (
     <>
       {box.sheet}
       <div className={box.className} style={box.style} {...a11yProps(props)}>
-        <Blocks blocks={props.content.blocks} theme={theme} base={base} />
+        <Blocks blocks={props.content.blocks} theme={theme} base={BLOCK} />
       </div>
     </>
   );
 }
 
-/**
- * The source of an image in `ref`, at `width` CSS px. Until it is measured (server render, first paint) the browser
- * chooses from `srcSet`; then it is the one for the measured size, and a smaller size never swaps in a lower resolution.
- */
-function useSource(ref: RefObject<HTMLElement | null>, m: Media, width: (el: HTMLElement) => number) {
+/** The widest device pixel width `ref` has had (0 until it is measured): a smaller size never swaps in a lower resolution. */
+function usePixels(ref: RefObject<HTMLElement | null>, width: (el: HTMLElement) => number): number {
   const [pixels, setPixels] = useState(0);
   const widthRef = useRef(width);
   useLayoutEffect(() => {
@@ -458,8 +487,33 @@ function useSource(ref: RefObject<HTMLElement | null>, m: Media, width: (el: HTM
     ro.observe(el);
     return () => ro.disconnect();
   }, [ref]);
+  return pixels;
+}
+
+/**
+ * The source of an image in `ref`, at `width` CSS px. Until it is measured (server render, first paint) the browser
+ * chooses from `srcSet`; then it is the one for the measured size, and a smaller size never swaps in a lower resolution.
+ */
+function useSource(ref: RefObject<HTMLElement | null>, m: Media, width: (el: HTMLElement) => number) {
+  const pixels = usePixels(ref, width);
   const srcSet = m.sources?.length ? [...m.sources, { width: m.width, src: m.src }].map((s) => `${s.src} ${s.width}w`).join(", ") : undefined;
   return pixels > 0 || !srcSet ? { src: pickSource(m, pixels) } : { src: m.src, srcSet, sizes: "100vw" };
+}
+
+/**
+ * The blurred placeholder of an image in `ref`, as background styles for it: decoded after hydration (server output
+ * has the average color, and so the first paint and hydration agree), and gone once the image has loaded.
+ */
+function useBlur(ref: RefObject<HTMLImageElement | null>, m: Media, position: string) {
+  const [blur, setBlur] = useState<string | undefined>();
+  const [loaded, setLoaded] = useState(false);
+  useLayoutEffect(() => {
+    if (ref.current?.complete && ref.current.naturalWidth > 0) setLoaded(true);
+    else setBlur(placeholderImage(m));
+  }, [ref, m]);
+  const style: CSSProperties | undefined =
+    blur && !loaded ? { backgroundImage: `url("${blur}")`, backgroundSize: "cover", backgroundPosition: position } : undefined;
+  return { style, onLoad: () => setLoaded(true) };
 }
 
 const LAYER: Style = { position: "absolute", inset: 0, zIndex: -1, width: "100%", height: "100%", borderRadius: "inherit" };
@@ -469,8 +523,14 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
   const m = props.backgroundImage as Media;
   const ref = useRef<HTMLImageElement>(null);
   const gradient = useBox(props, null, (l) => ({ ...LAYER, backgroundImage: gradientOf(theme, at(props.gradient, l)) ?? "none" }));
+  const overlay = useBox(props, null, (l) => ({
+    ...LAYER,
+    background: surfaceOf(theme, at(props.background, l) ?? "base"),
+    opacity: at(props.overlay, l) ?? 0,
+  }));
   // It covers the Stack, so a tall one shows the image wider than itself.
   const source = useSource(ref, m, (el) => Math.max(el.clientWidth, (el.clientHeight * m.width) / m.height));
+  const blur = useBlur(ref, m, focalPosition(m));
   const layer = LAYER as CSSProperties;
   return (
     <>
@@ -479,50 +539,57 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
         {...source}
         alt={m.alt}
         decoding="async"
-        style={{ ...layer, objectFit: "cover", objectPosition: focalPosition(m), background: placeholderColor(m) }}
+        className={BEHIND_CLASS}
+        onLoad={blur.onLoad}
+        style={{ ...layer, objectFit: "cover", objectPosition: focalPosition(m), background: placeholderColor(m), ...blur.style }}
       />
-      {props.overlay > 0 && <div aria-hidden="true" style={{ ...layer, background: surfaceOf(theme, props.background ?? "base"), opacity: props.overlay }} />}
+      {anyAbove(props.overlay, 0) && (
+        <>
+          {overlay.sheet}
+          <div aria-hidden="true" className={`${BEHIND_CLASS} ${overlay.className ?? ""}`.trim()} style={overlay.style} />
+        </>
+      )}
       {props.gradient !== undefined && (
         <>
           {gradient.sheet}
-          <div aria-hidden="true" className={gradient.className} style={gradient.style} />
+          <div aria-hidden="true" className={`${BEHIND_CLASS} ${gradient.className ?? ""}`.trim()} style={gradient.style} />
         </>
       )}
     </>
   );
 }
 
+const IMAGE: Style = { position: "absolute", inset: 0, width: "100%", height: "100%" };
+
 function Image({ props, events }: { props: Props; events: { appear?: (() => void) | undefined } }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
   const m = props.media as Media;
   const ref = useRef<HTMLDivElement>(null);
+  const img = useRef<HTMLImageElement>(null);
   useAppear(ref, events.appear);
   const sourced = useSource(ref, m, (el) => el.clientWidth);
+  const blur = useBlur(img, m, focalPosition(m));
   const box = useBox(props, parent, (l) => ({
-    ...keepHeight(parent, l),
-    ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
-    ...keepRatio(parent, l),
+    ...mediaBox(props, `${m.width} / ${m.height}`, parent, theme, l),
+    ...(placeholderColor(m) && { background: placeholderColor(m)! }),
   }));
-  const style: CSSProperties = {
-    position: "relative",
-    overflow: "hidden",
-    aspectRatio: props.aspect ?? `${m.width} / ${m.height}`,
-    background: placeholderColor(m),
-    borderRadius: radiusOf(theme, props.radius),
-    ...box.style,
-  };
+  const fit = useBox(props, null, (l) => ({ ...IMAGE, objectFit: at<string>(props.fit, l) ?? "cover", objectPosition: focalPosition(m) }));
   return (
     <>
       {box.sheet}
-      <div ref={ref} className={box.className} style={style}>
+      {fit.sheet}
+      <div ref={ref} className={box.className} style={box.style}>
         <img
+          ref={img}
           {...sourced}
           alt={m.alt}
           loading={props.priority ? "eager" : "lazy"}
           decoding="async"
           {...(props.priority && { fetchPriority: "high" as const })}
-          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: props.fit ?? "cover", objectPosition: focalPosition(m) }}
+          className={fit.className}
+          onLoad={blur.onLoad}
+          style={blur.style ? { ...fit.style, ...blur.style } : fit.style}
           {...a11yProps(props)}
         />
       </div>
@@ -530,22 +597,151 @@ function Image({ props, events }: { props: Props; events: { appear?: (() => void
   );
 }
 
+/** The box of an Image or a Video: its aspect ratio, radius, opacity, and size in its parent. */
+const mediaBox = (props: Props, ratio: string, parent: FlexParent | null, theme: ThemeValues, l: Level): Style => ({
+  position: "relative",
+  overflow: "hidden",
+  aspectRatio: at<number>(props.aspect, l) ?? ratio,
+  ...radiusStyle(props, theme, l),
+  ...(at(props.opacity, l) !== undefined && { opacity: at<number>(props.opacity, l)! }),
+  ...keepHeight(parent, l),
+  ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
+  ...keepRatio(parent, l),
+});
+
+const VIDEO_WIDTH = (el: HTMLElement) => el.clientWidth;
+
+function Video({
+  props,
+  events,
+}: {
+  props: Props;
+  events: { play?: (() => void) | undefined; end?: (() => void) | undefined; appear?: (() => void) | undefined };
+}) {
+  const theme = useLook();
+  const parent = useContext(ParentContext);
+  const v = props.video as VideoValue;
+  const ref = useRef<HTMLDivElement>(null);
+  const player = useRef<HTMLVideoElement>(null);
+  useAppear(ref, events.appear);
+  // Users who reduce motion get the controls instead of a video that plays by itself.
+  const reduced = useEnv("reducedMotion") === true;
+  const autoplay = !!props.autoplay && !reduced;
+  const controls = (props.controls ?? true) || (!!props.autoplay && reduced);
+  const muted = !!props.muted || autoplay;
+  const pixels = usePixels(ref, VIDEO_WIDTH);
+  const box = useBox(props, parent, (l) => ({ ...mediaBox(props, `${v.width} / ${v.height}`, parent, theme, l), background: "#000000" }));
+  const fit = useBox(props, null, (l) => ({ ...IMAGE, objectFit: at<string>(props.fit, l) ?? "contain" }));
+  // `muted` is set here, not as a prop: React writes it as a property, never in server output, so a prop would
+  // mismatch on hydration. A browser refuses to autoplay unmuted, so it plays here, once muted.
+  useLayoutEffect(() => {
+    const el = player.current;
+    if (!el) return;
+    el.muted = muted;
+    if (autoplay && el.paused) el.play()?.catch(() => {});
+  }, [autoplay, muted]);
+  return (
+    <>
+      {box.sheet}
+      {fit.sheet}
+      <div ref={ref} className={box.className} style={box.style}>
+        <video
+          ref={player}
+          className={fit.className}
+          style={fit.style}
+          poster={v.poster ? pickSource(v.poster, pixels || v.poster.width) : undefined}
+          preload={autoplay ? "auto" : "metadata"}
+          playsInline
+          controls={controls}
+          loop={!!props.loop}
+          autoPlay={autoplay}
+          // Captions from another origin load only with CORS.
+          crossOrigin={v.captions?.length ? "anonymous" : undefined}
+          onPlay={events.play}
+          onEnded={events.end}
+          {...(v.alt ? { "aria-label": v.alt } : !controls && { "aria-hidden": true })}
+          {...a11yProps(props)}
+        >
+          {v.sources.map((source) => (
+            <source key={source.src} src={source.src} type={source.type} />
+          ))}
+          {v.captions?.map((c) => (
+            <track key={c.src} kind="captions" src={c.src} srcLang={c.lang} label={c.label} default={c.default} />
+          ))}
+        </video>
+      </div>
+    </>
+  );
+}
+
+/**
+ * What an embedded page may do: run scripts in its own origin, submit forms, open popups (a map's "open in Maps"),
+ * which leave the sandbox, and play fullscreen. Never navigate the app's page.
+ */
+const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation";
+const EMBED_ALLOW = "fullscreen; picture-in-picture; encrypted-media";
+
+/** An Embed's box: the free width, and `aspect` (16:9 by default) at levels with no `height`. */
+const embedBox = (props: Props, parent: FlexParent | null, theme: ThemeValues, l: Level): Style => {
+  const height = at(props.height, l) !== undefined;
+  return {
+    display: "block",
+    border: 0,
+    overflow: "hidden",
+    ...(!height && { aspectRatio: at<number>(props.aspect, l) ?? "16 / 9" }),
+    ...radiusStyle(props, theme, l),
+    ...(!height && keepHeight(parent, l)),
+    ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
+    ...(!height && keepRatio(parent, l)),
+  };
+};
+
+function Embed({ props, events, embeds }: { props: Props; events: { appear?: (() => void) | undefined }; embeds: StdOptions["embeds"] }) {
+  const theme = useLook();
+  const parent = useContext(ParentContext);
+  const ref = useRef<HTMLIFrameElement>(null);
+  useAppear(ref, events.appear);
+  const box = useBox(props, parent, (l) => embedBox(props, parent, theme, l));
+  const allowed = useEmbedAllowed(props.url, embeds);
+  // A page the app doesn't allow is never loaded: the document can't put just any site in front of its users.
+  if (!allowed) return null;
+  return (
+    <>
+      {box.sheet}
+      <iframe
+        ref={ref}
+        src={props.url}
+        title={props.title}
+        className={box.className}
+        style={box.style}
+        sandbox={EMBED_SANDBOX}
+        allow={EMBED_ALLOW}
+        allowFullScreen
+        loading="lazy"
+        referrerPolicy="strict-origin-when-cross-origin"
+        {...a11yProps(props)}
+      />
+    </>
+  );
+}
+
 function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["icons"]> }) {
-  const theme = useTheme();
+  const theme = useLook();
+  const size = props.size ?? 20;
+  // A tone that changes with the breakpoint is the element's CSS color, which the glyph follows as `currentColor`.
+  const box = useBox(props, null, (l) => ({ display: "inline-flex", flexShrink: 0, width: size, height: size, color: toneOf(theme, at(props.tone, l)).color }));
   const Glyph = icons[props.name];
   if (!Glyph) return null;
-  const size = props.size ?? 20;
-  const color = toneOf(theme, props.tone).color;
+  const color = isBreakpointMap(props.tone) ? "currentColor" : toneOf(theme, props.tone).color;
   const attrs = a11yProps(props);
   // Decorative unless it has a label.
   return (
-    <span
-      {...(props.a11yLabel ? { role: "img" } : { "aria-hidden": true })}
-      {...attrs}
-      style={{ display: "inline-flex", flexShrink: 0, width: size, height: size, color }}
-    >
-      <Glyph size={size} color={color} />
-    </span>
+    <>
+      {box.sheet}
+      <span {...(props.a11yLabel ? { role: "img" } : { "aria-hidden": true })} {...attrs} className={box.className} style={box.style}>
+        <Glyph size={size} color={color} />
+      </span>
+    </>
   );
 }
 
@@ -560,21 +756,31 @@ const Spinner = ({ size, color }: { size: number; color: string }) => (
 );
 
 function Button({ props, events, links, icons }: { props: Props; events: PressEvents; links?: PressLinks; icons: NonNullable<StdOptions["icons"]> }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
   const ref = useRef<HTMLElement>(null);
   useAppear(ref, events.appear);
-  const tone = toneOf(theme, props.tone ?? "primary");
-  const variant = props.variant ?? "solid";
   const inert = props.disabled || props.busy;
-  const fg = variant === "solid" ? tone.onColor : tone.color;
-  const box = useBox(props, parent, (l) => ({ ...sizeStyle(props, parent, theme, l) }));
+  /** The colors of the tone and variant at a level. */
+  const paint = (l: Level): Style => {
+    const tone = toneOf(theme, at(props.tone, l) ?? "primary");
+    const variant = at<string>(props.variant, l) ?? "solid";
+    return {
+      border: variant === "outline" ? `1px solid ${tone.color}` : "1px solid transparent",
+      background: variant === "solid" ? tone.color : "transparent",
+      color: variant === "solid" ? tone.onColor : tone.color,
+    };
+  };
+  const box = useBox(props, parent, (l) => ({ ...paint(l), ...sizeStyle(props, parent, theme, l) }));
+  // With colors that change with the breakpoint, the spinner and the glyph follow the element's CSS color.
+  const fg = isBreakpointMap(props.tone) || isBreakpointMap(props.variant) ? "currentColor" : String(paint(BASE).color);
   const Glyph = props.icon ? icons[props.icon] : undefined;
   const style: CSSProperties = {
     // A button has its own font and alignment by default, and a link doesn't: the same for both.
     fontFamily: "inherit",
     textAlign: "center",
-    ...typography(theme, "label"),
+    // Without the label style's color: the paint's (inline, or from the stylesheet) is the button's.
+    ...withoutColor(typography(theme, "label")),
     display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
@@ -582,9 +788,6 @@ function Button({ props, events, links, icons }: { props: Props; events: PressEv
     boxSizing: "border-box",
     padding: `${spacing(theme, "sm")}px ${spacing(theme, "md")}px`,
     borderRadius: radiusOf(theme, "md"),
-    border: variant === "outline" ? `1px solid ${tone.color}` : "1px solid transparent",
-    background: variant === "solid" ? tone.color : "transparent",
-    color: fg,
     cursor: props.disabled ? "not-allowed" : inert ? "progress" : "pointer",
     opacity: props.disabled ? 0.5 : 1,
     ...box.style,
@@ -630,6 +833,117 @@ function Validation({ id, text, theme }: { id: string; text: string | undefined;
   ) : null;
 }
 
+/** The box of a text field, a select, and a date field. */
+const inputStyle = (theme: ThemeValues, error: string | undefined): CSSProperties => ({
+  ...typography(theme, "body"),
+  boxSizing: "border-box",
+  width: "100%",
+  padding: `${spacing(theme, "sm")}px ${spacing(theme, "md")}px`,
+  borderRadius: radiusOf(theme, "md"),
+  border: `1px solid ${error ? toneOf(theme, "danger").color : surfaceOf(theme, "border")}`,
+  background: surfaceOf(theme, "base"),
+});
+
+/** A labelled field: its label, the control, and its validation message, laid out in its parent like any node. */
+function Field({ props, id, children }: { props: Props; id: string; children: ReactNode }) {
+  const theme = useLook();
+  const parent = useContext(ParentContext);
+  const box = useBox(props, parent, (l) => ({
+    ...flexBox,
+    display: "flex",
+    flexDirection: "column",
+    gap: spacing(theme, "xs") ?? 0,
+    ...sizeStyle(props, parent, theme, l),
+  }));
+  return (
+    <>
+      {box.sheet}
+      <div className={box.className} style={box.style}>
+        {props.label && (
+          <label htmlFor={id} style={typography(theme, "label")}>
+            {props.label}
+          </label>
+        )}
+        {children}
+        <Validation id={`${id}-error`} text={props.error} theme={theme} />
+      </div>
+    </>
+  );
+}
+
+function Select({ props, bind, events }: { props: Props; bind: { value?: ((v: string) => void) | undefined }; events: { change?: (() => void) | undefined } }) {
+  const theme = useLook();
+  const id = useId();
+  const options: { value: string; label: string; disabled?: boolean }[] = props.options ?? [];
+  const value: string = props.value ?? "";
+  // Nothing chosen (or a value that isn't an option): the placeholder, which can't be chosen back.
+  const none = !options.some((o) => o.value === value);
+  return (
+    <Field props={props} id={id}>
+      <select
+        id={id}
+        value={none ? "" : value}
+        // A select can't be read-only: bound to a literal, it is disabled.
+        disabled={props.disabled || !bind.value}
+        aria-invalid={props.error ? true : undefined}
+        aria-describedby={props.error ? `${id}-error` : undefined}
+        style={{ ...inputStyle(theme, props.error), ...(none && { color: toneOf(theme, "muted").color }) }}
+        onChange={(e) => {
+          bind.value?.(e.target.value);
+          events.change?.();
+        }}
+        {...a11yProps(props)}
+      >
+        {none && (
+          <option value="" disabled>
+            {props.placeholder ?? ""}
+          </option>
+        )}
+        {options.map((o) => (
+          <option key={o.value} value={o.value} disabled={o.disabled} style={{ color: toneOf(theme, "neutral").color }}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+function DateField({
+  props,
+  bind,
+  events,
+}: {
+  props: Props;
+  bind: { value?: ((v: string) => void) | undefined };
+  events: { change?: (() => void) | undefined };
+}) {
+  const theme = useLook();
+  const id = useId();
+  const value = parseDate(props.value) ? (props.value as string) : "";
+  return (
+    <Field props={props} id={id}>
+      <input
+        id={id}
+        type="date"
+        value={value}
+        min={parseDate(props.min) ? props.min : undefined}
+        max={parseDate(props.max) ? props.max : undefined}
+        disabled={props.disabled}
+        readOnly={!bind.value}
+        aria-invalid={props.error ? true : undefined}
+        aria-describedby={props.error ? `${id}-error` : undefined}
+        style={inputStyle(theme, props.error)}
+        onChange={(e) => {
+          bind.value?.(e.target.value);
+          events.change?.();
+        }}
+        {...a11yProps(props)}
+      />
+    </Field>
+  );
+}
+
 const INPUT_TYPES = { text: "text", email: "email", number: "text", phone: "tel", url: "url", search: "search" } as const;
 
 function TextField({
@@ -641,7 +955,7 @@ function TextField({
   bind: { value?: ((v: string) => void) | undefined };
   events: { change?: (() => void) | undefined; submit?: (() => void) | undefined };
 }) {
-  const theme = useTheme();
+  const theme = useLook();
   const parent = useContext(ParentContext);
   const id = useId();
   const errorId = `${id}-error`;
@@ -660,15 +974,7 @@ function TextField({
     readOnly: !bind.value,
     "aria-invalid": props.error ? true : undefined,
     "aria-describedby": props.error ? errorId : undefined,
-    style: {
-      ...typography(theme, "body"),
-      boxSizing: "border-box",
-      width: "100%",
-      padding: `${spacing(theme, "sm")}px ${spacing(theme, "md")}px`,
-      borderRadius: radiusOf(theme, "md"),
-      border: `1px solid ${props.error ? toneOf(theme, "danger").color : surfaceOf(theme, "border")}`,
-      background: surfaceOf(theme, "base"),
-    } satisfies CSSProperties,
+    style: inputStyle(theme, props.error),
     ...a11yProps(props),
   };
   const change = (value: string) => {
@@ -713,7 +1019,7 @@ function Checkbox({
   bind: { checked?: ((v: boolean) => void) | undefined };
   events: { change?: (() => void) | undefined };
 }) {
-  const theme = useTheme();
+  const theme = useLook();
   const id = useId();
   const errorId = `${id}-error`;
   return (
@@ -758,7 +1064,7 @@ function Switch({
   bind: { checked?: ((v: boolean) => void) | undefined };
   events: { change?: (() => void) | undefined };
 }) {
-  const theme = useTheme();
+  const theme = useLook();
   const id = useId();
   const errorId = `${id}-error`;
   const on = !!props.checked;
@@ -832,11 +1138,16 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Text,
     RichText,
     Image,
+    Video,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Icon: (p: any) => <Icon {...p} icons={icons} />,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
+    Embed: (p: any) => <Embed {...p} embeds={options.embeds} />,
+    // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Button: (p: any) => <Button {...p} icons={icons} />,
     TextField,
+    Select,
+    DateField,
     Checkbox,
     Switch,
   } as never;

@@ -19,31 +19,44 @@ const registry = createStdRegistry({ icons: {} });
 const dir = mkdtempSync(join(tmpdir(), "viewdat-layout-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-/** The rendered size of each Image's box, per case: each case is the children of a 360px row. */
-async function measure(cases: Record<string, { props?: object; children: RNode[] }>): Promise<Record<string, { width: number; height: number }>> {
-  let body = "";
-  for (const [name, { props, children }] of Object.entries(cases)) {
-    const root: RNode = { type: "Stack", id: "r", props: { direction: "row", gap: "md", width: { fixed: 360 }, ...props }, children };
-    body += `<section data-name="${name}">${renderDocumentToString({ viewdat: "1.0", path: "/", root }, { registry, theme: stdTheme, breakpoints: stdBreakpoints, as: "region" })}</section>`;
-  }
-  const script = `const out = {};
-for (const s of document.querySelectorAll("section")) {
-  const r = s.querySelector("img").parentElement.getBoundingClientRect();
-  out[s.dataset.name] = { width: r.width, height: r.height };
-}
-document.body.textContent = "@@" + JSON.stringify(out) + "@@";`;
+/** Runs `script` (which leaves its result in `out`) on a page of `body`, `width` px wide, in headless Chrome. */
+async function inChrome<T>(body: string, script: string, width = 400): Promise<T> {
   const file = join(dir, "page.html");
-  writeFileSync(file, `<!doctype html><html><body style="margin:0;width:400px">${body}<script>${script}</script></body></html>`);
+  writeFileSync(
+    file,
+    `<!doctype html><html><body style="margin:0">${body}<script>const out = {};${script}
+document.body.textContent = "@@" + JSON.stringify(out) + "@@";</script></body></html>`,
+  );
   const { stdout } = await promisify(execFile)(CHROME!, [
     "--headless=new",
     "--disable-gpu",
     "--no-first-run",
     ...(process.env.CI ? ["--no-sandbox"] : []),
     `--user-data-dir=${join(dir, "profile")}`,
+    `--window-size=${width},800`,
     "--dump-dom",
     `file://${file}`,
   ]);
   return JSON.parse(stdout.slice(stdout.indexOf("@@") + 2, stdout.lastIndexOf("@@")));
+}
+
+const html = (root: RNode) =>
+  renderDocumentToString({ viewdat: "1.0", path: "/", root }, { registry, theme: stdTheme, breakpoints: stdBreakpoints, as: "region" });
+
+/** The rendered size of each Image's box, per case: each case is the children of a 360px row. */
+async function measure(cases: Record<string, { props?: object; children: RNode[] }>): Promise<Record<string, { width: number; height: number }>> {
+  let body = "";
+  for (const [name, { props, children }] of Object.entries(cases)) {
+    const root: RNode = { type: "Stack", id: "r", props: { direction: "row", gap: "md", width: { fixed: 360 }, ...props }, children };
+    body += `<section data-name="${name}">${html(root)}</section>`;
+  }
+  return inChrome(
+    `<div style="width:400px">${body}</div>`,
+    `for (const s of document.querySelectorAll("section")) {
+  const r = s.querySelector("img").parentElement.getBoundingClientRect();
+  out[s.dataset.name] = { width: r.width, height: r.height };
+}`,
+  );
 }
 
 const image = (props: object = {}): RNode => ({ type: "Image", id: "img", props: { media: { src: "data:,", width: 3, height: 2, alt: "" }, ...props } });
@@ -68,5 +81,44 @@ describe.skipIf(!CHROME)("std layout in a browser", () => {
       expect(width, name).toBeGreaterThan(50);
       expect(Math.abs(height - width / ratio), name).toBeLessThan(0.5);
     }
+  }, 30_000);
+
+  /** The boxes of a layered Stack (`data-name` on each part) at a window width. */
+  const layout = (direction: unknown, width: number) => {
+    const root: RNode = {
+      type: "Stack",
+      id: "r",
+      props: { direction: direction as never, width: { fixed: 360 }, a11yLabel: "stack" },
+      children: [
+        image({ a11yLabel: "image" }),
+        { type: "Stack", id: "over", props: { justify: "end", padding: "md", a11yLabel: "over" }, children: [text(1, { a11yLabel: "caption" })] },
+      ],
+    };
+    return inChrome<Record<string, { top: number; bottom: number; height: number }>>(
+      html(root),
+      `for (const el of document.querySelectorAll("[aria-label]")) {
+  const r = (el.tagName === "IMG" ? el.parentElement : el).getBoundingClientRect();
+  out[el.getAttribute("aria-label")] = { top: r.top, bottom: r.bottom, height: r.height };
+}`,
+      width,
+    );
+  };
+
+  it("layers: the first child sets the size, and a later one covers it, its content placed by its own justify", async () => {
+    const box = await layout("layers", 400);
+    expect(box.stack!.height).toBeCloseTo(240, 0);
+    expect(box.over!.top).toBeCloseTo(box.image!.top, 0);
+    expect(box.over!.bottom).toBeCloseTo(box.image!.bottom, 0);
+    expect(box.image!.bottom - box.caption!.bottom).toBeCloseTo(16, 0);
+  }, 30_000);
+
+  it("layers per breakpoint: a column on a narrow screen, layers from md up", async () => {
+    const direction = { base: "column", md: "layers" };
+    const narrow = await layout(direction, 400);
+    expect(narrow.over!.top).toBeCloseTo(narrow.image!.bottom, 0);
+    expect(narrow.stack!.height).toBeGreaterThan(240);
+    const wide = await layout(direction, 1000);
+    expect(wide.stack!.height).toBeCloseTo(240, 0);
+    expect(wide.over!.top).toBeCloseTo(wide.image!.top, 0);
   }, 30_000);
 });

@@ -1,5 +1,7 @@
-import { createContext } from "react";
+import { createContext, useContext } from "react";
 import type { Responsive, ThemeValues } from "@viewdat/catalog";
+import { useTheme } from "@viewdat/react";
+import { ThemeContext } from "@viewdat/react/internal";
 import { isBreakpointMap, levelsIn } from "@viewdat/catalog/runtime";
 import { stdTheme, type TextStyleValue, type ToneValue } from "./theme.js";
 
@@ -8,7 +10,7 @@ import { stdTheme, type TextStyleValue, type ToneValue } from "./theme.js";
 // (web: inline, or as media queries when a prop is a breakpoint map; native: for the current window width).
 
 export type Style = Record<string, string | number>;
-type Dir = "row" | "column";
+type Dir = "row" | "column" | "layers";
 type Props = Record<string, any>;
 
 export interface BoxSize {
@@ -77,19 +79,102 @@ export function levelsOf(props: Props, parent: FlexParent | null, order: readonl
 export function themeValue<T>(theme: ThemeValues, group: string, name: string): T {
   return ((theme[group] as Props | undefined)?.[name] ?? (stdTheme as Props)[group]?.[name]) as T;
 }
-export const spacing = (theme: ThemeValues, name: string | undefined): number | undefined =>
-  name === undefined ? undefined : Number(themeValue(theme, "space", name) ?? 0);
-export const toneOf = (theme: ThemeValues, name: string | undefined): ToneValue => themeValue(theme, "tone", name ?? "neutral");
+
+// Raw values (`defineStd({ raw })`): a number of px for a `space` or `radius` token, and a hex color, or one per
+// scheme, for a `surface` or `tone` token. Production clients don't validate props, so the resolvers check what they
+// read: a raw value that isn't one resolves like no value at all.
+
+const SCHEME = Symbol("viewdat-std-scheme");
+const schemed = new WeakMap<ThemeValues, Partial<Record<"light" | "dark", ThemeValues>>>();
+/**
+ * The theme with the color scheme it is in, for raw `{ light, dark }` colors. The same object for the same theme
+ * and scheme (theme values are read through it, unchanged).
+ */
+export function withScheme(theme: ThemeValues, scheme: "light" | "dark"): ThemeValues {
+  let byScheme = schemed.get(theme);
+  if (!byScheme) schemed.set(theme, (byScheme = {}));
+  return (byScheme[scheme] ??= Object.create(theme, { [SCHEME]: { value: scheme } }) as ThemeValues);
+}
+/** The view's theme (`useTheme()`), in the color scheme it is in. */
+export function useLook(): ThemeValues {
+  const merged = useContext(ThemeContext);
+  return withScheme(useTheme(), merged?.scheme ?? "light");
+}
+const schemeOf = (theme: ThemeValues): "light" | "dark" => ((theme as Record<symbol, unknown>)[SCHEME] as "light" | "dark" | undefined) ?? "light";
+
+const HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const isHex = (v: unknown): v is string => typeof v === "string" && HEX.test(v);
+/** A raw color in the theme's scheme; undefined for a value that isn't one (a token name, or something invalid). */
+export function rawColorOf(theme: ThemeValues, v: unknown): string | undefined {
+  if (isHex(v)) return v;
+  if (v && typeof v === "object") {
+    const c = (v as Props)[schemeOf(theme)];
+    return isHex(c) ? c : undefined;
+  }
+  return undefined;
+}
+const isRaw = (v: unknown): boolean => typeof v === "object" || (typeof v === "string" && v.startsWith("#"));
+
+/** A raw size in px (finite and not negative), else undefined. */
+const rawPx = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+
+export const spacing = (theme: ThemeValues, name: string | number | undefined): number | undefined =>
+  name === undefined ? undefined : typeof name === "number" ? (rawPx(name) ?? 0) : Number(themeValue(theme, "space", name) ?? 0);
+
+/** The text drawn on a fill of `hex`: black or white, whichever contrasts more (WCAG relative luminance). */
+function onColorOf(hex: string): string {
+  const h = hex.length <= 5 ? [...hex.slice(1, 4)].map((c) => c + c).join("") : hex.slice(1, 7);
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const c = Number.parseInt(h.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // Contrast with white is 1.05 / (l + 0.05), with black (l + 0.05) / 0.05: white wins below l ≈ 0.179.
+  return l < 0.179 ? "#ffffff" : "#000000";
+}
+
+/** A tone token's value, or a raw color as a tone: its own color, the text on it, and itself as the subtle tint. */
+export function toneOf(theme: ThemeValues, name: unknown): ToneValue {
+  if (isRaw(name)) {
+    const color = rawColorOf(theme, name);
+    if (color) return { color, onColor: onColorOf(color), subtle: color };
+    return themeValue(theme, "tone", "neutral");
+  }
+  return themeValue(theme, "tone", (name as string | undefined) ?? "neutral");
+}
 export const textStyleOf = (theme: ThemeValues, name: string | undefined): TextStyleValue => themeValue(theme, "textStyle", name ?? "body");
-export const surfaceOf = (theme: ThemeValues, name: string): string => themeValue(theme, "surface", name);
+/** A surface token's color, or a raw color (`transparent` for an invalid one). */
+export const surfaceOf = (theme: ThemeValues, name: unknown): string =>
+  isRaw(name) ? (rawColorOf(theme, name) ?? "transparent") : themeValue(theme, "surface", name as string);
 /** A `gradient` token's CSS `linear-gradient(...)`; undefined for `none`, or a theme value that isn't one (never a `url`). */
 export function gradientOf(theme: ThemeValues, name: string | undefined): string | undefined {
   if (name === undefined) return undefined;
   const value = themeValue<unknown>(theme, "gradient", name);
   return typeof value === "string" && value.startsWith("linear-gradient(") && !/url\(/i.test(value) ? value : undefined;
 }
-export const radiusOf = (theme: ThemeValues, name: string | undefined): number | undefined =>
-  name === undefined ? undefined : Number(themeValue(theme, "radius", name));
+export const radiusOf = (theme: ThemeValues, name: string | number | undefined): number | undefined =>
+  name === undefined ? undefined : typeof name === "number" ? rawPx(name) : Number(themeValue(theme, "radius", name));
+
+// ── Raw type (`defineStd({ raw: ["font"] })`) ──
+
+/** A text style with a node's own `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, and `letterSpacing` over it, at a level. */
+export function withFont(t: TextStyleValue, p: Props, level: Level): TextStyleValue {
+  const family = at<unknown>(p.fontFamily, level);
+  const size = at<unknown>(p.fontSize, level);
+  const weight = at<unknown>(p.fontWeight, level);
+  const lineHeight = at<unknown>(p.lineHeight, level);
+  const letterSpacing = at<unknown>(p.letterSpacing, level);
+  if (family === undefined && size === undefined && weight === undefined && lineHeight === undefined && letterSpacing === undefined) return t;
+  const positive = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
+  const out = { ...t };
+  if (typeof family === "string" && /^[A-Za-z0-9 _-]{1,64}$/.test(family)) out.family = family;
+  out.size = positive(size) ?? t.size;
+  if (typeof weight === "string" && /^[1-9]00$/.test(weight)) out.weight = weight as TextStyleValue["weight"];
+  // A node that sets its size but not its line height keeps the style's proportion.
+  out.lineHeight = positive(lineHeight) ?? (out.size === t.size ? t.lineHeight : Math.round((t.lineHeight / t.size) * out.size));
+  if (typeof letterSpacing === "number" && Number.isFinite(letterSpacing)) out.letterSpacing = letterSpacing;
+  return out;
+}
 
 // ── Styles ──
 
@@ -164,10 +249,40 @@ export function borderStyle(p: Props, theme: ThemeValues, level: Level): Style {
 /** The same edge in a reversed container, whose main axis starts at the other one. */
 const FLIPPED: Record<string, string> = { "flex-start": "flex-end", "flex-end": "flex-start" };
 
-/** The flex container of a `Stack`. Its shadow falls on what is `around` it, which may be in another color scheme. */
+/** A corner's radius prop and its style key (CSS's logical one: `start` and `end` follow the text direction). */
+const CORNERS = [
+  ["radiusTopStart", "borderStartStartRadius"],
+  ["radiusTopEnd", "borderStartEndRadius"],
+  ["radiusBottomStart", "borderEndStartRadius"],
+  ["radiusBottomEnd", "borderEndEndRadius"],
+] as const;
+
+/** Whether a node rounds a corner of its own (at any level), so that its corners are set one at a time. */
+const hasCorner = (p: Props): boolean => CORNERS.some(([prop]) => p[prop] !== undefined);
+
+/**
+ * The rounded corners: `radius` all round, or with a corner's own prop (at any level, so levels never mix the shorthand
+ * with its parts), each corner: its own, else `radius`.
+ */
+export function radiusStyle(p: Props, theme: ThemeValues, level: Level): Style {
+  const style: Style = {};
+  const all = radiusOf(theme, at(p.radius, level));
+  if (!hasCorner(p)) put(style, "borderRadius", all);
+  else for (const [prop, key] of CORNERS) put(style, key, radiusOf(theme, at(p[prop], level)) ?? all);
+  return style;
+}
+
+/** Whether a `Stack` puts its children on top of each other at some level. */
+export const isLayered = (p: Props): boolean => valuesOf(p.direction).includes("layers");
+
+/**
+ * The flex container of a `Stack`. Its shadow falls on what is `around` it, which may be in another color scheme. With
+ * `layers` it is a column (for the first child, which sets the size) that the later children are laid over.
+ */
 export function stackStyle(p: Props, theme: ThemeValues, level: Level, around = theme): Style {
-  const direction: string = at(p.direction, level) ?? "column";
-  const reverse = at(p.reverse, level);
+  const layers = at(p.direction, level) === "layers";
+  const direction: string = layers ? "column" : (at(p.direction, level) ?? "column");
+  const reverse = !layers && at(p.reverse, level);
   const style: Style = { display: "flex", flexDirection: reverse ? `${direction}-reverse` : direction, ...paddingStyle(p, theme, level) };
   Object.assign(style, gapStyle(p, theme, level));
   const align = at<keyof typeof ALIGN>(p.align, level);
@@ -177,15 +292,24 @@ export function stackStyle(p: Props, theme: ThemeValues, level: Level, around = 
   if (reverse) style.justifyContent = FLIPPED[justify] ?? justify;
   else if (p.justify) style.justifyContent = justify;
   if (at(p.wrap, level)) style.flexWrap = "wrap";
-  if (p.background) style.backgroundColor = surfaceOf(theme, p.background);
+  const background = at<string>(p.background, level);
+  if (background) style.backgroundColor = surfaceOf(theme, background);
   // Over a background image, the gradient is a layer of its own (the image's `Backdrop`).
   if (!p.backgroundImage) put(style, "backgroundImage", gradientOf(theme, at(p.gradient, level)));
   Object.assign(style, borderStyle(p, theme, level));
-  if (p.shadow) style.boxShadow = themeValue<string>(around, "shadow", p.shadow);
-  put(style, "borderRadius", radiusOf(theme, p.radius));
-  if (p.clip) style.overflow = "hidden";
+  const shadow = at<string>(p.shadow, level);
+  if (shadow) style.boxShadow = themeValue<string>(around, "shadow", shadow);
+  Object.assign(style, radiusStyle(p, theme, level));
+  if (at(p.clip, level)) style.overflow = "hidden";
+  put(style, "opacity", at(p.opacity, level));
   return style;
 }
+
+/** Every value a prop takes: its value, or each level's of a breakpoint map. */
+export const valuesOf = (v: unknown): unknown[] => (isBreakpointMap(v) ? Object.values(v) : v === undefined ? [] : [v]);
+
+/** Whether a number prop (or breakpoint map of one) exceeds `n` at some level. */
+export const anyAbove = (v: unknown, n: number): boolean => valuesOf(v).some((x) => typeof x === "number" && x > n);
 
 const isFraction = (v: unknown): boolean => typeof v === "object" && v !== null && "fraction" in v;
 
@@ -228,7 +352,9 @@ export const keepRatio = (parent: FlexParent | null, level: Level): Style =>
 /** The size of a node along its parent's axis (`width`, `height`, and the `min`/`max` props). */
 export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValues, level: Level): Style {
   const style: Style = {};
-  const axis = at(parent?.direction, level);
+  // A layer covers the others rather than sharing a line with them: it sizes as if it had no flex parent.
+  const direction = at(parent?.direction, level);
+  const axis = direction === "layers" ? undefined : direction;
   for (const dim of ["width", "height"] as const) {
     const size = at<unknown>(p[dim], level);
     if (size === undefined) continue;
@@ -248,5 +374,12 @@ export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValue
     }
   }
   for (const key of ["minWidth", "maxWidth", "minHeight", "maxHeight"]) put(style, key, at<number>(p[key], level));
+  if (axis) put(style, "order", orderOf(p, parent, level));
   return style;
+}
+
+/** A node's place among its siblings at a level (none outside a Stack, or among layers, which keep document order). */
+export function orderOf(p: Props, parent: FlexParent | null, level: Level): number | undefined {
+  const direction = at(parent?.direction, level);
+  return direction && direction !== "layers" ? at<number>(p.order, level) : undefined;
 }

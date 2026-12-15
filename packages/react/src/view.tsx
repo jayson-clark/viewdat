@@ -360,6 +360,13 @@ export function useViewDispatch(): ViewContextValue["dispatch"] | null {
   return useContext(ViewContext)?.dispatch ?? null;
 }
 
+/** Reports a diagnostic from a component, on the nearest provider, with the path of the view it is in. */
+export function useDiagnostic(): (d: Diagnostic) => void {
+  const { rt } = useViewdatContext();
+  const store = useContext(ViewContext)?.store;
+  return useCallback((d) => rt.diagnostic(d, store?.getPath()), [rt, store]);
+}
+
 /** `actionHref` for the nearest provider: the URL an action goes to, if it goes to one. */
 export function useActionHref(): (action: Parameters<typeof actionHref>[0]) => string | undefined {
   const { rt } = useViewdatContext();

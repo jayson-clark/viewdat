@@ -11,7 +11,13 @@ export type Size = z.infer<typeof size>;
 
 const limit = breakpointMap(z.number().min(0)).optional();
 
-/** The sizing props (`width`, `height`, and their `min`/`max`) shared by the layout-aware std components; spread them into a custom component's props. */
+/** Where a node goes among its siblings: lower first, siblings with the same value in document order (all are 0 by default). */
+export const order = breakpointMap(z.number().int()).optional();
+
+/**
+ * The props a node places and sizes itself with in its parent `Stack` (`width`, `height`, their `min`/`max`, and
+ * `order`), shared by the layout-aware std components; spread them into a custom component's props.
+ */
 export const sizeProps = {
   width: breakpointMap(size).optional(),
   height: breakpointMap(size).optional(),
@@ -19,6 +25,7 @@ export const sizeProps = {
   maxWidth: limit,
   minHeight: limit,
   maxHeight: limit,
+  order,
 };
 
 /** The width of something with no content width of its own (an `Image`): the free space, pixels, or a share of the parent. */
@@ -100,3 +107,31 @@ const mediaSchema: z.ZodType<Media> = z.object({
 }) as z.ZodType<Media>;
 /** The schema of the std media value; use it for a prop of a custom component that shows an image. */
 export const media = (): z.ZodType<Media> => mediaSchema;
+
+// ── Video ──────────────────────────────────────────────────────────────────
+
+/** A video: its sources, its size, a poster, and captions. */
+export interface Video {
+  /** The files or streams of the video, in order of preference (a player takes the first it can play): `type` is the MIME type (`video/mp4`, `application/x-mpegURL` for HLS). */
+  sources: { src: string; type?: string }[];
+  /** Its size in pixels; sets the aspect ratio before it loads. */
+  width: number;
+  height: number;
+  /** What it shows, for screen readers: `""` marks it decorative (a looping background). */
+  alt: string;
+  /** Shown until it plays. */
+  poster?: Media;
+  /** WebVTT captions (the web; a native player shows the captions in the stream, such as HLS's). */
+  captions?: { src: string; lang: string; label: string; default?: boolean }[];
+}
+
+const videoSchema: z.ZodType<Video> = z.object({
+  sources: z.array(z.object({ src: z.string(), type: z.string().optional() })).min(1),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  alt: z.string(),
+  poster: mediaSchema.optional(),
+  captions: z.array(z.object({ src: z.string(), lang: z.string(), label: z.string(), default: z.boolean().optional() })).optional(),
+}) as z.ZodType<Video>;
+/** The schema of the std video value; use it for a prop of a custom component that plays a video. */
+export const video = (): z.ZodType<Video> => videoSchema;

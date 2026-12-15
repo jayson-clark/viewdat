@@ -34,7 +34,8 @@ const shadow = (t: ThemeValues, name = "flat"): CSSProperties["boxShadow"] => {
 };
 
 /** The std components, which the app's own compose and wrap. */
-const std = stdComponents();
+// The pages std's Embed may show: the /std view's map. Any other Embed renders nothing.
+const std = stdComponents({ embeds: ["https://www.openstreetmap.org/export/embed.html"] });
 type Part = ComponentType<{ props: object; events?: object; children?: ReactNode }>;
 const { Stack: StdStack, Image: StdImage, Text: StdText } = std as unknown as Record<"Stack" | "Image" | "Text", Part>;
 

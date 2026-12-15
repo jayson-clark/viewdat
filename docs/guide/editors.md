@@ -13,6 +13,8 @@ Viewdat doesn't include a visual editor, but it's designed to be the **rendering
 | Property panels | `catalog.json` prop schemas (JSON Schema) plus `meta` (labels, icons, categories) |
 | Valid-structure rules (what can go where) | Catalog `children`, `slots`, `types` |
 | Token pickers (spacing, tones) | Catalog `tokens` |
+| Custom values next to tokens (37 px, a hex color, a font size) | `defineStd({ raw })` in the app's catalog: the props' schemas then offer the raw value as an alternative to the token |
+| Per-breakpoint overrides | Props marked `x-viewdat-breakpoints` in `catalog.json` |
 | Edit operations | The protocol's ops: `insert`, `move`, `remove`, `update`, `replace` |
 | Undo/redo, history, collaboration | Op batches are data, so you can log, invert, and broadcast them |
 | Validation | `@viewdat/protocol` and catalog validators |

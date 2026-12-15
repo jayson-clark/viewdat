@@ -5,13 +5,13 @@ The standard [Viewdat](https://github.com/jayson-clark/viewdat) catalog: what ne
 | | Components |
 | --- | --- |
 | Layout | `Stack`, `Scroll`, `Spacer`, `Divider` |
-| Content | `Text`, `RichText`, `Image`, `Icon` |
-| Input | `Button`, `TextField`, `Checkbox`, `Switch` |
+| Content | `Text`, `RichText`, `Image`, `Video`, `Embed`, `Icon` |
+| Input | `Button`, `TextField`, `Select`, `DateField`, `Checkbox`, `Switch` |
 
-- `@viewdat/std`: the catalog (`std`) and the schemas custom components can reuse (`richText()`, `media()`, `sizeProps`), for defining catalogs. Brings zod.
-- `@viewdat/std/client`: the default theme (`stdTheme`, `stdBreakpoints`) and helpers for components that show media (`pickSource`, `focalCrop`, `focalPosition`, `placeholderColor`). Without zod, like the registries.
-- `@viewdat/std/web`: `createStdRegistry({ icons })` for `@viewdat/react-dom`.
-- `@viewdat/std/native`: `createStdRegistry({ icons })` for `@viewdat/react-native`.
+- `@viewdat/std`: the catalog (`std`, `defineStd()`) and the schemas custom components can reuse (`richText()`, `media()`, `video()`, `sizeProps`), for defining catalogs. Brings zod.
+- `@viewdat/std/client`: the default theme (`stdTheme`, `stdBreakpoints`) and helpers for components that show media (`pickSource`, `focalCrop`, `focalPosition`, `placeholderColor`, `placeholderImage`). Without zod, like the registries.
+- `@viewdat/std/web`: `createStdRegistry({ icons, embeds })` for `@viewdat/react-dom`.
+- `@viewdat/std/native`: `createStdRegistry({ icons, embeds })` for `@viewdat/react-native`.
 
 ```sh
 npm install @viewdat/std @viewdat/catalog zod
@@ -61,9 +61,37 @@ Then build the registry, with `stdComponents` from the same module as `createStd
 const registry = createRegistry(catalog, { ...stdComponents({ icons }), ProductCard });
 ```
 
+## Raw values
+
+std's props take tokens: the theme names every color, space, and radius, and a server can only choose among them. An app whose documents are written by the brand owner (a visual site or page builder) can let them take raw values too, for one-offs, by including `defineStd({ raw })` in its catalog instead of `std`:
+
+```ts
+import { defineStd } from "@viewdat/std";
+
+export const catalog = defineCatalog({
+  name: "sites",
+  version: 1,
+  include: [{ catalog: defineStd({ raw: ["space", "radius", "color", "font"] }), adopted: { 1: 1 } }],
+  components: {},
+});
+```
+
+| Group | Where | Raw value |
+| --- | --- | --- |
+| `space` | wherever a `space` token goes: padding, gaps, `Spacer.size` | a number of px: `{ "padding": 37 }` |
+| `radius` | wherever a `radius` token goes, the corners too | a number of px |
+| `color` | wherever a `surface` or `tone` token goes: `background`, borders, text and icon tones, `Button.tone` | a hex color (`"#1a2b3c"`, `#rgb`, `#rrggbbaa`), or `{ "light": "#...", "dark": "#..." }` |
+| `font` | `Text` only: `fontFamily`, `fontSize`, `fontWeight` (`"100"` to `"900"`), `lineHeight`, `letterSpacing` | over the text's `textStyle`, field by field |
+
+Each takes breakpoint maps where the token does (`{ "base": 12, "md": "lg" }` mixes them). A raw `Button.tone` gets black or white text, whichever contrasts more. A `fontSize` without a `lineHeight` keeps the text style's proportion. A `fontFamily` names a family the theme loads (its `fonts`), or `monospace`, which works on every platform; a name the device doesn't have falls back to its default font.
+
+Raw values are deliberately narrow: never CSS text, so nothing can be injected and React Native shows the same thing. A value that isn't one (a malformed hex) renders like no value. A single hex color is the same in both color schemes: give `{ light, dark }` where dark mode matters, and mind the contrast, which a token would have guaranteed. A value used twice belongs in the theme. In `catalog.json`, a raw value is an alternative to the token in the prop's schema, so an editor can offer a token picker with a custom value next to it.
+
+The registries render raw values whichever catalog they are built from; the app's catalog decides whether a server may send them. Plain `std` stays token-only.
+
 ## Layout
 
-`Stack` is a flex container: `direction`, `reverse`, `gap` (`gapX`, `gapY`), `padding` (`paddingX`, `paddingY`, and the sides), `align`, `justify`, `wrap`, `background`, `gradient`, `border`, `shadow`, `radius`, `clip`. `space`, `radius`, `surface`, `shadow`, `gradient`, and `tone` props are tokens; the theme gives their values.
+`Stack` is a flex container: `direction` (`row`, `column`, or `layers`), `reverse`, `gap` (`gapX`, `gapY`), `padding` (`paddingX`, `paddingY`, and the sides), `align`, `justify`, `wrap`, `background`, `gradient`, `border`, `shadow`, `radius` (and per corner), `clip`, `opacity`. `space`, `radius`, `surface`, `shadow`, `gradient`, and `tone` props are tokens; the theme gives their values.
 
 `gapX` is the space between children side by side and `gapY` between children one above another, which in a `wrap` row is the space between its lines: `{ "gap": "sm", "gapY": "lg" }` is a grid with tight columns and well-spaced rows. Either wins over `gap`.
 
@@ -79,17 +107,27 @@ For a card, `border` draws a hairline in a `surface` color (`borderTop`, `border
 
 `reverse` shows the children in the opposite order. `{ "direction": { "base": "column", "md": "row" }, "reverse": { "base": false, "md": true } }` puts an image above its text on a phone and to the right of it on a wide screen. Only the look changes: screen readers and the Tab key follow the document's order, so use it where either order reads well, and not to reorder several buttons or fields.
 
+`direction: "layers"` puts the children on top of each other, the way a design tool stacks layers: the first child sets the size, and each later one covers it edge to edge, in document order (later ones on top). A later layer places its own content with its own `align`, `justify`, and `padding`, so a caption over a photo is `{ "direction": "layers" }` with an `Image` and then `{ "justify": "end", "padding": "md" }` around the text. Like any direction it takes a breakpoint map: `{ "base": "column", "md": "layers" }` puts the caption under the photo on a phone and over it on a wide screen. `gap`, `reverse`, `align`, `justify`, and `order` don't apply to layers. Lower layers are for show: what can be pressed belongs in the top one, which covers them. A `backgroundImage` is simpler when all you need is a photo behind content: layers are for when the content under is any node (a video, a map, a whole card). On React Native, layered Stacks need the New Architecture (`display: contents`).
+
+`radius` rounds every corner; `radiusTopStart`, `radiusTopEnd`, `radiusBottomStart`, and `radiusBottomEnd` round one, over `radius` (`{ "radius": "lg", "radiusBottomStart": "none", "radiusBottomEnd": "none" }` for a tab). `start` and `end` follow the text direction. `opacity` (0 to 1, on `Stack` and `Image`) fades a node and everything in it; text has none of its own, because a faded label is how contrast gets lost.
+
+`order` moves one child: siblings go in ascending `order` (0 by default), those with the same value in the document's order. `{ "order": { "base": -1, "md": 0 } }` on an image puts it above the text beside it on a phone, and back in its place from `md` up. It is a child's prop, next to `width` and `height`, so moving one child never means rewriting its siblings, and it takes a breakpoint map. It has no effect among layers or outside a `Stack` or `Scroll`. Like `reverse`, it moves what you see: on the web, screen readers and the Tab key follow the document's order, while on React Native they follow the order on screen. Every std component that takes `width` takes `order`; a custom component next to them keeps its place unless it applies `order` itself.
+
 A `Stack` with a `press` action is pressable as a whole (a clickable card), and a real link when the action goes to a URL. Buttons and links inside it keep working: on the web the card's link sits behind its content, so nothing is nested. Screen readers name the card by its content. On native, give a card that has its own buttons an `a11yLabel`, or VoiceOver reads the whole card as one element and can't reach them.
 
-Every layout prop takes a breakpoint map, `{ base, sm?, md?, lg? }` (`breakpointMap(schema)` from `@viewdat/catalog`): `{ "direction": { "base": "column", "md": "row" } }` stacks on narrow screens and lays out in a row from the `md` breakpoint (768 px in `stdBreakpoints`) up. Each level applies from its breakpoint until a wider one sets another value, in the catalog's breakpoint order. The widths are the client's `breakpoints`. Without any, the `base` values apply. On the web, maps become media queries, so server-rendered pages are laid out correctly before JavaScript runs.
-
 A node sizes itself inside its parent `Stack` (or `Scroll`) with `width` and `height`: `"hug"` (the content), `"fill"` (the free space), `{ fixed: px }`, or `{ fraction: 0..1 }`, plus `minWidth`, `maxWidth`, `minHeight`, `maxHeight`. Fractions leave room for the parent's `gap`, so those that add up to 1 fill one line. For a grid that adapts to its width, give the children of a `wrap` row `"fill"` and a `minWidth`: as many fit on a line as their minimum allows, and they share the rest. Sizes follow the parent's axis, even when the parent's direction changes with the breakpoint. `Spacer` is a fixed gap (`size`) or all the free space; `Divider` is a hairline.
+
+## Breakpoint maps
+
+A prop that only changes how its own node looks takes a breakpoint map, `{ base, sm?, md?, lg? }` (`breakpointMap(schema)` from `@viewdat/catalog`): `{ "direction": { "base": "column", "md": "row" } }` stacks on narrow screens and lays out in a row from the `md` breakpoint (768 px in `stdBreakpoints`) up. Each level applies from its breakpoint until a wider one sets another value, in the catalog's breakpoint order. The widths are the client's `breakpoints`. Without any, the `base` values apply. On the web, maps become media queries, so server-rendered pages are laid out correctly before JavaScript runs.
+
+That covers layout, sizing, spacing, and borders, and also `Stack`'s `background`, `gradient`, `overlay`, `shadow`, the radii, `clip`, and `opacity`, `Text`'s and `RichText`'s `textStyle` and `tone`, `Image`'s `fit`, `aspect`, `radius`, and `opacity`, `Button`'s `tone` and `variant`, and `Icon`'s `tone`. Props that change content (`text`, `label`, `icon`, `backgroundImage`, `media`), state (`busy`, `disabled`), or what a node's children inherit (`colorScheme`) don't: for those, render a variant per breakpoint with `visible` and `$env.breakpoint`. `Icon.size` doesn't either, because it is the pixel size the app's glyph is drawn at. A catalog editor can tell which props take maps from `x-viewdat-breakpoints` in `catalog.json`.
 
 Custom components can take the same props: spread `sizeProps` into a `z.object`, wrap a prop in `breakpointMap(...)` from `@viewdat/catalog`, and resolve it with `valueAtLevel`/`levelOf` (`@viewdat/catalog/runtime`) and `useBreakpoints()`.
 
 ## Text and rich text
 
-`Text` takes `textStyle` and `tone` tokens, `align`, `lines` (truncation), and `heading` (1 to 6: a real heading element on the web, the header role on native). `textStyle` and `align` take breakpoint maps, so a heading can be smaller on a phone: `{ "base": "title", "md": "display" }`.
+`Text` takes `textStyle` and `tone` tokens, `align`, `lines` (truncation), and `heading` (1 to 6: a real heading element on the web, the header role on native). `textStyle`, `tone`, and `align` take breakpoint maps, so a heading can be smaller on a phone: `{ "base": "title", "md": "display" }`.
 
 `RichText` renders its `content`, `{ blocks }`, on both platforms:
 
@@ -122,10 +160,47 @@ Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` 
 - A `"fill"` image takes the free space. Beside text that fills a row that doesn't `wrap` (a long caption), none is left: give the text `"fill"` or a fraction too, the image a fraction, fixed width, or `minWidth`, or let the row `wrap`.
 - The source is the smallest of `sources` (and `src`) at least as wide as the rendered width times the device pixel ratio.
 - When `aspect` makes the box differ from the image, `cover` crops around `focal`. `fit: "contain"` shows the whole image.
-- The placeholder is a `color`, or a `blurhash`, of which the average color (stored in its first characters) is used: the full blurhash blur is not decoded. An empty `alt` marks the image decorative.
+- The placeholder is a `color` or a `blurhash`. A blurhash is decoded to a small blurred image (at most 32 px on its long side, scaled up by the platform) and shown until the image loads. Server-rendered output has its average color instead (stored in its first characters), which the decoded blur replaces once the page is hydrated. `placeholderImage(media)` from `@viewdat/std/client` gives custom components the same `data:` URI. An empty `alt` marks the image decorative.
+
+## Video
+
+`Video` plays a `video` value:
+
+```jsonc
+{ "sources": [{ "src": "https://cdn.example.com/tour.m3u8", "type": "application/x-mpegURL" }, { "src": "https://cdn.example.com/tour.mp4", "type": "video/mp4" }],
+  "width": 1920, "height": 1080, "alt": "A walk through the shop",
+  "poster": { "src": "https://cdn.example.com/tour.jpg", "width": 1920, "height": 1080, "alt": "" },
+  "captions": [{ "src": "https://cdn.example.com/tour.en.vtt", "lang": "en", "label": "English", "default": true }] }
+```
+
+- The box keeps the video's aspect ratio (or `aspect`), like an `Image`, and takes `fit` (`contain` by default, `cover` to fill the box), `radius`, `opacity`, `width`, `maxWidth`, and `order`. The poster shows until it plays.
+- `controls` (default `true`), `loop`, `muted`. `autoplay` plays it muted, which is what browsers and phones allow. Users who reduce motion don't get a video that plays by itself: for them `autoplay` is ignored and the controls show, so a background loop (`{ "autoplay": true, "loop": true, "controls": false }`) is still one they can start.
+- `alt` is what the video shows, for screen readers; `""` marks it decorative.
+- Events: `play` each time it starts playing, `end` when it ends, and `appear`.
+- On the web it is `<video>` with every source (the browser takes the first it can play) and the `captions` as WebVTT tracks. Captions from another origin need CORS headers on the video and the captions, because the element then asks for them with `crossorigin`.
+- On React Native it uses `expo-video` when the app has it (an optional peer, in Expo Go too): an HLS stream if there is one, else the first MP4 or QuickTime file. A native player shows the captions carried in the stream (HLS's); it has no separate caption files, so give HLS with subtitles where captions matter on a phone. Until it first plays, it shows the poster and a play button. Without `expo-video`, the poster opens the video with `openUrl`, through the app's URL allowlist.
+
+## Embeds
+
+`Embed` shows a page from another site, such as a map or a booking form, in a frame: `url`, a `title` for screen readers, and `aspect` (16:9 by default, unless it has a `height`), with `radius` and the size props.
+
+A document can only embed what the app allows. The registry takes the list, and an `Embed` of any other page renders nothing and reports a `url_blocked` diagnostic:
+
+```ts
+createStdRegistry({ icons, embeds: ["https://www.google.com/maps/embed", "https://www.youtube-nocookie.com/embed"] });
+```
+
+An entry works like an entry of the client's `allowUrls`: a URL allows pages under its path (same scheme and host, and port if it has one), a scheme (`"https:"`) allows every page with it, and a function `(url) => boolean` decides for itself. Only `https:` and `http:` pages are ever embedded. The default is none.
+
+- On the web it is an `<iframe>`, loaded lazily and sandboxed. The page runs scripts and submits forms in its own origin and opens popups, but it can't navigate the app. Allow only sites you trust with that, and never your app's own origin: a page from your own origin with scripts and its origin can lift its sandbox.
+- On React Native it uses `react-native-webview` when the app has it (an optional peer, in Expo Go too). The page can move to other pages the list allows. A link anywhere else, or a new window, opens with `openUrl`, through the app's URL allowlist, as it would leave a frame on the web. Without `react-native-webview`, it is a link to the page.
 
 ## Inputs
 
-`TextField` (`value`), `Checkbox` and `Switch` (`checked`) are bindable: bind them to state with `{ "$state": "key" }` and they write back as the user edits. Their `change` event fires after each edit, and `TextField` fires `submit` on Enter. Each takes `disabled` and an `error` message, which is shown under the field and announced by screen readers. A field bound to a literal rather than a state key is read-only.
+`TextField`, `Select`, and `DateField` (`value`), `Checkbox` and `Switch` (`checked`) are bindable: bind them to state with `{ "$state": "key" }` and they write back as the user edits. Their `change` event fires after each edit, and `TextField` fires `submit` on Enter. Each takes `disabled` and an `error` message, which is shown under the field and announced by screen readers. A field bound to a literal rather than a state key is read-only.
+
+`Select` is one of its `options` (`{ value, label, disabled? }`), bound by `value`: the chosen option's value, or `""` for none, which shows the `placeholder`. Once something is chosen there is no going back to none. On the web it is a real `<select>`; on React Native, a field that opens a dialog listing the options (no extra dependency).
+
+`DateField` is a calendar date, bound by `value` as `YYYY-MM-DD` (`""` for none), between `min` and `max`. A date has no time or time zone, so it never shifts a day: read it as one. On the web it is `<input type="date">`. On React Native it uses `@react-native-community/datetimepicker` when the app has it (an optional peer, in Expo Go too): Android's date dialog, and on iOS a calendar in a dialog, where choosing a day is the answer. Without it, the date is typed as `YYYY-MM-DD`.
 
 `Button` takes `label`, `tone`, `variant` (`solid`, `outline`, `text`), `icon`, `busy` (shows a spinner and ignores presses), and `disabled`; its `press` event fires on click, tap, or keyboard. On the web, a button that goes to a URL or path is a real link. Every component takes the standard `a11yLabel`, `a11yHint`, `a11yRole`, and `a11yHidden` props.

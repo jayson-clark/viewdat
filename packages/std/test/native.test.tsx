@@ -22,6 +22,27 @@ const rn = vi.hoisted(() => {
   };
 });
 
+/** A stand-in for react-native-webview's view: the props it last rendered with are `webViewProps.current`. */
+const webViewProps: { current: any } = { current: null };
+const FakeWebView = (props: any) => {
+  webViewProps.current = props;
+  return <div data-testid="webview" />;
+};
+
+/** A stand-in for expo-video's view. */
+const FakeVideoView = (p: any) => (
+  <div data-testid="video" data-controls={String(p.nativeControls)} data-fit={p.contentFit} data-label={p.accessibilityLabel} />
+);
+const Nothing = () => null;
+
+/** A stand-in for the date picker's calendar: pressed, it chooses 14 March 2026. */
+const Calendar = (p: any) => (
+  <button type="button" data-testid="calendar" data-value={p.value.toDateString()} onClick={() => p.onChange({ type: "set" }, new Date(2026, 2, 14))} />
+);
+
+const optional = vi.hoisted(() => ({ datePicker: vi.fn(() => null), video: vi.fn(() => null), webView: vi.fn(() => null) }));
+vi.mock("../src/optional.js", () => ({ datePickerModule: optional.datePicker, videoModule: optional.video, webViewModule: optional.webView }));
+
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
   const flat = (s: unknown): Record<string, unknown> =>
@@ -70,12 +91,26 @@ vi.mock("react-native", async () => {
       },
     },
     Linking: { openURL: async () => true },
+    Modal: (p: any) =>
+      p.visible ? createElement("div", { "data-modal": "y", onKeyDown: (e: any) => e.key === "Escape" && p.onRequestClose() }, p.children) : null,
     View: host("div", (p) => ({ onLoad: undefined, "data-layout": p.onLayout ? "y" : undefined })),
     Text: host("span"),
     Pressable: host("button", (p) => ({ type: "button", disabled: p.disabled, onClick: p.disabled ? undefined : p.onPress })),
     ScrollView: host("div", (p) => ({ "data-horizontal": String(!!p.horizontal), "data-content": JSON.stringify(flat(p.contentContainerStyle)) })),
     ActivityIndicator: host("i", () => ({ "data-testid": "spinner" })),
-    Image: host("img", (p) => ({ src: p.source?.uri, "data-resize": p.resizeMode, "data-accessible": String(p.accessible) })),
+    Image: forwardRef((p: any, _ref) =>
+      createElement("img", {
+        ref: (el: any) => {
+          if (el) el.__onLoad = p.onLoad;
+        },
+        src: p.source?.uri,
+        "data-style": JSON.stringify(flat(p.style)),
+        "data-resize": p.resizeMode,
+        "data-accessible": String(p.accessible),
+        "data-role": p.accessibilityRole,
+        "data-label": p.accessibilityLabel,
+      }),
+    ),
     TextInput: forwardRef((p: any, _ref) =>
       createElement("input", {
         value: p.value,
@@ -248,6 +283,114 @@ describe("layout", () => {
   it("a Stack sets the color scheme of everything in it", () => {
     render(view({ type: "Stack", id: "s", props: { colorScheme: "inverse" }, children: [{ type: "Text", id: "t", props: { text: "Hi" } }] }));
     expect(styleOf(screen.getByText("Hi")).color).toBe("#fafafa");
+  });
+
+  it("style props take breakpoint maps: a Stack's background and radius, a Text's tone, an Image's aspect, a Button's variant", () => {
+    const media = { src: "a.jpg", width: 400, height: 200, alt: "A" };
+    render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: json({ background: { base: "base", md: "raised" }, radius: { base: "none", md: "lg" } }) as never,
+        children: [
+          { type: "Text", id: "t", props: json({ text: "Hi", tone: { base: "neutral", md: "danger" } }) as never },
+          { type: "Image", id: "i", props: json({ media, aspect: { base: 1, md: 2 } }) as never },
+          { type: "Button", id: "b", props: json({ label: "Go", variant: { base: "solid", md: "outline" } }) as never },
+        ],
+      }),
+    );
+    const stack = () => styleOf(document.querySelector("[data-style*='flexDirection']")!);
+    const image = () => styleOf(document.querySelector("[data-style*='aspectRatio']")!);
+    expect(stack()).toMatchObject({ backgroundColor: "#ffffff", borderRadius: 0 });
+    expect(styleOf(screen.getByText("Hi")).color).toBe("#18181b");
+    expect(image().aspectRatio).toBe(1);
+    expect(styleOf(screen.getByRole("button")).backgroundColor).toBe("#2563eb");
+    act(() => rn.setWindow({ width: 800, height: 600 }));
+    expect(stack()).toMatchObject({ backgroundColor: "#f4f4f5", borderRadius: 16 });
+    expect(styleOf(screen.getByText("Hi")).color).toBe("#dc2626");
+    expect(image().aspectRatio).toBe(2);
+    expect(styleOf(screen.getByRole("button")).backgroundColor).toBe("transparent");
+  });
+
+  it("corners use React Native's start and end names, and an Image takes opacity", () => {
+    const media = { src: "a.jpg", width: 4, height: 2, alt: "" };
+    render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: { radius: "md", radiusTopEnd: "none" },
+        children: [{ type: "Image", id: "i", props: json({ media, opacity: 0.5 }) as never }],
+      }),
+    );
+    expect(styleOf(document.querySelector("[data-style*='flexDirection']")!)).toMatchObject({
+      borderTopStartRadius: 8,
+      borderTopEndRadius: 0,
+      borderBottomStartRadius: 8,
+      borderBottomEndRadius: 8,
+    });
+    expect(styleOf(document.querySelector("[data-style*='aspectRatio']")!).opacity).toBe(0.5);
+  });
+
+  it("layers: each child after the first is in a wrapper that covers it, and is no box where the direction isn't `layers`", () => {
+    render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: json({ direction: { base: "column", md: "layers" } }) as never,
+        children: [
+          { type: "Text", id: "a", props: { text: "A" } },
+          { type: "Text", id: "b", props: { text: "B" } },
+        ],
+      }),
+    );
+    const wrapper = () => screen.getByText("B").parentElement!;
+    expect(screen.getByText("A").parentElement!.querySelector("[data-style*='display']")).toBe(wrapper());
+    expect(styleOf(wrapper())).toEqual({ display: "contents" });
+    const b = screen.getByText("B");
+    act(() => rn.setWindow({ width: 800, height: 600 }));
+    expect(screen.getByText("B")).toBe(b); // not remounted
+    expect(styleOf(wrapper())).toMatchObject({ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 });
+    expect(styleOf(screen.getByText("A").parentElement!).flexDirection).toBe("column");
+  });
+
+  it("order puts the children in order (stably, and per breakpoint) without remounting them", () => {
+    const texts = (...names: string[]) => names.map((n) => screen.getByText(n));
+    render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: {},
+        children: [
+          { type: "Text", id: "a", props: json({ text: "A", order: { base: 1, md: 0 } }) as never },
+          { type: "Text", id: "b", props: { text: "B" } },
+          { type: "Text", id: "c", props: { text: "C" } },
+        ],
+      }),
+    );
+    const [a, b, c] = texts("A", "B", "C");
+    const shown = () => [...a!.parentElement!.children].map((el) => el.textContent);
+    expect(shown()).toEqual(["B", "C", "A"]);
+    act(() => rn.setWindow({ width: 800, height: 600 }));
+    expect(shown()).toEqual(["A", "B", "C"]);
+    expect(texts("A", "B", "C")).toEqual([a, b, c]);
+  });
+
+  it("raw values: px, hex colors, colors per scheme, and a node's own font", () => {
+    render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: json({ padding: 37, background: { light: "#fafafa", dark: "#050505" }, radius: 3 }) as never,
+        children: [
+          { type: "Text", id: "t", props: json({ text: "Hi", tone: "#aa0000", fontSize: 18, fontFamily: "monospace" }) as never },
+          { type: "Stack", id: "d", props: { colorScheme: "dark", background: json({ light: "#fafafa", dark: "#050505" }) as never }, children: [] },
+        ],
+      }),
+    );
+    const [outer, inner] = [...document.querySelectorAll("[data-style*='flexDirection']")].map(styleOf);
+    expect(outer).toMatchObject({ paddingTop: 37, paddingInlineStart: 37, backgroundColor: "#fafafa", borderRadius: 3 });
+    expect(inner!.backgroundColor).toBe("#050505");
+    expect(styleOf(screen.getByText("Hi"))).toMatchObject({ color: "#aa0000", fontSize: 18, lineHeight: 27, fontFamily: "Menlo" });
   });
 
   it("textStyle and align take breakpoint maps", () => {
@@ -447,6 +590,19 @@ describe("Image", () => {
   };
   const layout = (el: Element, width: number) => (el as any).__onLayout({ nativeEvent: { layout: { width, height: width / 2 } } });
 
+  it("shows the decoded blurhash under the image until it loads", () => {
+    const media = json({ ...m, placeholder: { blurhash: "LKO2?U%2Tw=w]~RBVZRi};RPxuwH" } });
+    const { container } = render(view({ type: "Image", id: "i", props: { media } }));
+    const blur = () => [...container.querySelectorAll("img")].find((i) => i.getAttribute("src")?.startsWith("data:image/png"));
+    expect(blur()).toBeDefined();
+    const box = container.querySelector(SEL)!;
+    act(() => (box as any).__onLayout({ nativeEvent: { layout: { width: 300, height: 150 } } }));
+    const photo = [...container.querySelectorAll("img")].find((i) => !i.getAttribute("src")?.startsWith("data:"))!;
+    expect(photo).toBeDefined();
+    act(() => (photo as any).__onLoad?.());
+    expect(blur()).toBeUndefined();
+  });
+
   it("keeps the ratio, shows the placeholder, and picks the source for the laid out width x pixel ratio", () => {
     const { container } = render(view({ type: "Image", id: "i", props: { media: json(m) } }));
     const box = container.querySelector(SEL)!;
@@ -496,6 +652,143 @@ describe("Image", () => {
 });
 
 describe("inputs", () => {
+  describe("Video", () => {
+    const video = {
+      sources: [
+        { src: "https://cdn.example.com/a.mp4", type: "video/mp4" },
+        { src: "https://cdn.example.com/a.m3u8", type: "application/x-mpegURL" },
+      ],
+      width: 1600,
+      height: 900,
+      alt: "A tour",
+      poster: { src: "https://cdn.example.com/p.jpg", width: 1600, height: 900, alt: "" },
+    };
+    type Listener = (payload?: { isPlaying: boolean }) => void;
+    const fakePlayer = () => {
+      const listeners: Record<string, Listener> = {};
+      return {
+        loop: false,
+        muted: false,
+        played: 0,
+        source: null as unknown,
+        play() {
+          this.played++;
+        },
+        addListener(event: string, l: Listener) {
+          listeners[event] = l;
+          return { remove: () => delete listeners[event] };
+        },
+        emit: (event: string, payload?: { isPlaying: boolean }) => listeners[event]?.(payload),
+      };
+    };
+    afterEach(() => optional.video.mockReset());
+    const play = (props: object, extra: object = {}) =>
+      render(
+        <ViewdatProvider registry={registry} theme={stdTheme} actions={{}} {...extra}>
+          <ViewdatView
+            document={doc(
+              stackOf(
+                { type: "Video", id: "v", props: json({ video, ...props }) as never, on: { play: { do: "setState", values: { p: "played" } } } },
+                { type: "Text", id: "t", props: { text: { $state: "p" } } },
+              ),
+              { p: "" },
+            )}
+          />
+        </ViewdatProvider>,
+      );
+    const layout = (c: HTMLElement) =>
+      act(() => (c.querySelector("[data-style*='aspectRatio']") as any).__onLayout({ nativeEvent: { layout: { width: 320, height: 180 } } }));
+
+    it("plays the HLS stream with expo-video, with the poster and a play button until it starts", () => {
+      const player = fakePlayer();
+      optional.video.mockReturnValue({
+        useVideoPlayer: (source: unknown, setup: (p: unknown) => void) => {
+          if (!player.source) setup(player);
+          player.source = source;
+          return player;
+        },
+        VideoView: FakeVideoView,
+      } as never);
+      const { container } = play({ loop: true });
+      layout(container);
+      expect(player.source).toEqual({ uri: "https://cdn.example.com/a.m3u8", contentType: "hls" });
+      expect([player.loop, player.muted, player.played]).toEqual([true, false, 0]);
+      expect(screen.getByTestId("video").getAttribute("data-controls")).toBe("false");
+      expect(screen.getByTestId("video").getAttribute("data-label")).toBe("A tour");
+      expect(container.querySelector("img")!.getAttribute("src")).toBe("https://cdn.example.com/p.jpg");
+      fireEvent.click(document.querySelector("[data-label='A tour'][data-role='button']")!);
+      expect(player.played).toBe(1);
+      act(() => player.emit("playingChange", { isPlaying: true }));
+      expect(container.querySelector("img")).toBeNull();
+      expect(screen.getByTestId("video").getAttribute("data-controls")).toBe("true");
+      expect(screen.getByText("played")).toBeTruthy();
+    });
+
+    it("autoplays muted, unless motion is reduced", () => {
+      const player = fakePlayer();
+      optional.video.mockReturnValue({ useVideoPlayer: (_s: unknown, setup: (p: unknown) => void) => (setup(player), player), VideoView: Nothing } as never);
+      play({ autoplay: true });
+      expect([player.muted, player.played]).toEqual([true, 1]);
+      cleanup();
+      const calm = fakePlayer();
+      optional.video.mockReturnValue({ useVideoPlayer: (_s: unknown, setup: (p: unknown) => void) => (setup(calm), calm), VideoView: Nothing } as never);
+      play({ autoplay: true }, { initialEnv: { reducedMotion: true } });
+      expect([calm.muted, calm.played]).toEqual([false, 0]);
+    });
+
+    it("without expo-video, the poster opens the video through openUrl", async () => {
+      const opened: string[] = [];
+      const navigation = { navigate: () => {}, back: () => {}, openUrl: (url: string) => void opened.push(url) };
+      const { container } = play({}, { navigation });
+      layout(container);
+      fireEvent.click(document.querySelector("[data-label='A tour'][data-role='button']")!);
+      await act(async () => {});
+      expect(opened).toEqual(["https://cdn.example.com/a.m3u8"]);
+    });
+  });
+
+  describe("Embed", () => {
+    const embeds = createStdRegistry({ icons, embeds: ["https://www.google.com/maps/embed"] });
+    afterEach(() => optional.webView.mockReset());
+    const page = (url: string) => {
+      const opened: string[] = [];
+      const navigation = { navigate: () => {}, back: () => {}, openUrl: (u: string) => void opened.push(u) };
+      const r = render(
+        <ViewdatProvider registry={embeds} theme={stdTheme} actions={{}} navigation={navigation}>
+          <ViewdatView document={doc({ type: "Embed", id: "e", props: { url, title: "Our shop on a map" } })} />
+        </ViewdatProvider>,
+      );
+      return { ...r, opened };
+    };
+
+    it("loads an allowed page in a web view that keeps to the allowlist, and opens other pages outside", async () => {
+      optional.webView.mockReturnValue({ WebView: FakeWebView } as never);
+      const { opened } = page("https://www.google.com/maps/embed?pb=1");
+      const web = webViewProps.current;
+      expect(web.source).toEqual({ uri: "https://www.google.com/maps/embed?pb=1" });
+      expect(web.onShouldStartLoadWithRequest({ url: "https://www.google.com/maps/embed/v2", isTopFrame: true })).toBe(true);
+      expect(web.onShouldStartLoadWithRequest({ url: "https://ads.example/frame", isTopFrame: false })).toBe(true);
+      expect(web.onShouldStartLoadWithRequest({ url: "https://www.google.com/maps/place/x", isTopFrame: true })).toBe(false);
+      web.onOpenWindow({ nativeEvent: { targetUrl: "https://maps.example/dir" } });
+      await act(async () => {});
+      expect(opened).toEqual(["https://www.google.com/maps/place/x", "https://maps.example/dir"]);
+      expect(document.querySelector("[data-label='Our shop on a map']")).not.toBeNull();
+    });
+
+    it("renders nothing for a page the app doesn't allow, and a link without a web view", async () => {
+      optional.webView.mockReturnValue({ WebView: FakeWebView } as never);
+      page("https://evil.example/");
+      expect(screen.queryByTestId("webview")).toBeNull();
+      expect(screen.queryByText("Our shop on a map")).toBeNull();
+      cleanup();
+      optional.webView.mockReturnValue(null as never);
+      const { opened } = page("https://www.google.com/maps/embed?pb=1");
+      fireEvent.click(screen.getByText("Our shop on a map"));
+      await act(async () => {});
+      expect(opened).toEqual(["https://www.google.com/maps/embed?pb=1"]);
+    });
+  });
+
   it("Button reports busy and disabled state, and only presses when idle", () => {
     const navigate = vi.fn();
     const tree = (props: object) => (
@@ -541,6 +834,82 @@ describe("inputs", () => {
     fireEvent.change(input, { target: { value: "Grace" } });
     expect(screen.getAllByText("Grace")).toHaveLength(1);
     expect(input.value).toBe("Grace");
+  });
+
+  it("Select opens a dialog of its options, and binds the one chosen", () => {
+    const options = [
+      { value: "s", label: "Small" },
+      { value: "l", label: "Large", disabled: true },
+    ];
+    render(
+      view(
+        stackOf(
+          { type: "Select", id: "f", props: json({ value: { $state: "size" }, options, label: "Size", placeholder: "Pick one" }) as never },
+          { type: "Text", id: "echo", props: { text: { $state: "size" } } },
+        ),
+        { size: "" },
+      ),
+    );
+    const box = document.querySelector("[data-role='combobox']") as HTMLElement;
+    expect(box.getAttribute("data-label")).toBe("Size");
+    expect(screen.getByText("Pick one")).toBeTruthy();
+    expect(document.querySelector("[data-modal]")).toBeNull();
+    fireEvent.click(box);
+    const radios = document.querySelectorAll("[data-role='radio']");
+    expect(radios).toHaveLength(2);
+    expect((radios[1] as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(radios[0]!);
+    expect(document.querySelector("[data-modal]")).toBeNull();
+    expect(screen.getAllByText("Small")).toHaveLength(1);
+    expect(screen.getByText("s")).toBeTruthy();
+  });
+
+  describe("DateField", () => {
+    const picked: Record<string, unknown>[] = [];
+    const install = (module: unknown) => optional.datePicker.mockReturnValue(module as never);
+    afterEach(() => {
+      optional.datePicker.mockReset();
+      rn.os = "ios";
+    });
+    const field = (props: object = {}) =>
+      view(
+        stackOf(
+          { type: "DateField", id: "d", props: json({ value: { $state: "day" }, label: "Day", min: "2026-01-01", ...props }) as never },
+          { type: "Text", id: "echo", props: { text: { $state: "day" } } },
+        ),
+        { day: "" },
+      );
+
+    it("on iOS, choosing a day in the calendar dialog binds it", () => {
+      install({ default: Calendar });
+      render(field());
+      fireEvent.click(document.querySelector("[data-role='combobox']")!);
+      // Nothing chosen yet: it opens at today, kept within min and max.
+      expect(screen.getByTestId("calendar")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("calendar"));
+      expect(document.querySelector("[data-modal]")).toBeNull();
+      expect(screen.getByText("2026-03-14")).toBeTruthy();
+    });
+
+    it("on Android, it opens the system dialog", () => {
+      rn.os = "android";
+      install({ default: Calendar, DateTimePickerAndroid: { open: (o: Record<string, unknown>) => picked.push(o) } });
+      render(field({ max: "2026-01-31" }));
+      fireEvent.click(document.querySelector("[data-role='combobox']")!);
+      expect(picked[0]).toMatchObject({ mode: "date", value: new Date(2026, 0, 31), minimumDate: new Date(2026, 0, 1), maximumDate: new Date(2026, 0, 31) });
+      act(() => (picked[0]!.onChange as (e: object, d: Date) => void)({ type: "set" }, new Date(2026, 0, 5)));
+      expect(screen.getByText("2026-01-05")).toBeTruthy();
+    });
+
+    it("without the date picker, the date is typed, and written once it is one", () => {
+      install(null);
+      render(field());
+      const input = screen.getByPlaceholderText("YYYY-MM-DD");
+      fireEvent.change(input, { target: { value: "2026-03" } });
+      expect(screen.queryByText("2026-03")).toBeNull();
+      fireEvent.change(input, { target: { value: "2026-03-14" } });
+      expect(screen.getByText("2026-03-14")).toBeTruthy();
+    });
   });
 
   it("Checkbox and Switch bind `checked`", () => {

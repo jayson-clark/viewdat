@@ -398,6 +398,17 @@ describe("Image", () => {
     expect(img.getAttribute("loading")).toBe("lazy");
   });
 
+  it("shows the decoded blurhash until the image loads, but not in server output", () => {
+    const html = renderDocumentToString(doc({ type: "Image", id: "i", props: { media: json(m) } }), { registry, theme: stdTheme });
+    expect(html).not.toContain("data:image/png");
+    render(view({ type: "Image", id: "i", props: { media: json(m) } }));
+    const img = screen.getByAltText("A lake") as HTMLImageElement;
+    expect(img.style.backgroundImage).toMatch(/^url\("data:image\/png;base64,/);
+    expect(img.style.backgroundPosition).toBe("25% 75%");
+    fireEvent.load(img);
+    expect(img.style.backgroundImage).toBe("");
+  });
+
   it("in a row, keeps its ratio instead of stretching to the line's height", () => {
     const { container } = render(
       view({
@@ -448,6 +459,97 @@ describe("Image", () => {
 });
 
 describe("inputs", () => {
+  it("Video plays its sources with a poster and captions, autoplays muted unless motion is reduced, and reports play and end", () => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const video = {
+      sources: [
+        { src: "https://cdn.example.com/a.m3u8", type: "application/x-mpegURL" },
+        { src: "https://cdn.example.com/a.mp4", type: "video/mp4" },
+      ],
+      width: 1920,
+      height: 1080,
+      alt: "A tour",
+      poster: { src: "https://cdn.example.com/p.jpg", width: 1920, height: 1080, alt: "" },
+      captions: [{ src: "/en.vtt", lang: "en", label: "English", default: true }],
+    };
+    const tree = (reducedMotion: boolean, props: object = {}) => (
+      <ViewdatProvider key={String(reducedMotion)} registry={registry} theme={stdTheme} actions={{}} initialEnv={{ reducedMotion }}>
+        <ViewdatView
+          document={doc(
+            stackOf(
+              {
+                type: "Video",
+                id: "v",
+                props: json({ video, autoplay: true, loop: true, ...props }) as never,
+                on: { play: { do: "setState", values: { played: "played" } }, end: { do: "setState", values: { ended: "ended" } } },
+              },
+              { type: "Text", id: "p", props: { text: { $state: "played" } } },
+              { type: "Text", id: "e", props: { text: { $state: "ended" } } },
+            ),
+            { played: "", ended: "" },
+          )}
+        />
+      </ViewdatProvider>
+    );
+    const { container, rerender } = render(tree(false, { controls: false }));
+    const el = container.querySelector("video")!;
+    expect([...el.querySelectorAll("source")].map((s) => s.getAttribute("type"))).toEqual(["application/x-mpegURL", "video/mp4"]);
+    const track = el.querySelector("track")!;
+    expect([track.getAttribute("kind"), track.getAttribute("srclang"), track.getAttribute("label"), track.hasAttribute("default")]).toEqual([
+      "captions",
+      "en",
+      "English",
+      true,
+    ]);
+    expect(el.getAttribute("crossorigin")).toBe("anonymous");
+    expect(el.getAttribute("poster")).toBe("https://cdn.example.com/p.jpg");
+    expect([el.muted, el.autoplay, el.loop, el.controls, el.getAttribute("playsinline")]).toEqual([true, true, true, false, ""]);
+    expect(el.getAttribute("aria-label")).toBe("A tour");
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
+    fireEvent.play(el);
+    fireEvent.ended(el);
+    expect(screen.getByText("played")).toBeTruthy();
+    expect(screen.getByText("ended")).toBeTruthy();
+    rerender(tree(true, { controls: false }));
+    const calm = container.querySelector("video")!;
+    expect([calm.autoplay, calm.controls, calm.muted]).toEqual([false, true, false]);
+  });
+
+  it("Embed frames an allowed page, sandboxed, at 16:9 unless it has a height, and nothing else", () => {
+    const embeds = createStdRegistry({ icons, embeds: ["https://www.google.com/maps/embed"] });
+    const diagnostics: string[] = [];
+    const page = (props: object) =>
+      render(
+        <ViewdatProvider registry={embeds} theme={stdTheme} actions={{}} onDiagnostic={(d) => diagnostics.push(d.code)}>
+          <ViewdatView document={doc({ type: "Embed", id: "e", props: json({ title: "Our shop on a map", ...props }) as never })} />
+        </ViewdatProvider>,
+      );
+    const { container } = page({ url: "https://www.google.com/maps/embed?pb=1" });
+    const frame = screen.getByTitle("Our shop on a map") as HTMLIFrameElement;
+    expect(frame.getAttribute("src")).toBe("https://www.google.com/maps/embed?pb=1");
+    expect(frame.getAttribute("sandbox")).toContain("allow-scripts");
+    expect(frame.getAttribute("sandbox")).not.toContain("allow-top-navigation");
+    expect(frame.getAttribute("loading")).toBe("lazy");
+    expect(frame.style.aspectRatio).toBe("16 / 9");
+    cleanup();
+    page({ url: "https://www.google.com/maps/embed?pb=1", height: { fixed: 300 } });
+    const tall = screen.getByTitle("Our shop on a map") as HTMLIFrameElement;
+    expect([tall.style.aspectRatio, tall.style.height]).toEqual(["", "300px"]);
+    cleanup();
+    const blocked = page({ url: "https://evil.example/" });
+    expect(blocked.container.querySelector("iframe")).toBeNull();
+    expect(diagnostics).toEqual(["url_blocked"]);
+    cleanup();
+    // The registry without embeds allows none.
+    render(
+      <ViewdatProvider registry={registry} theme={stdTheme} actions={{}}>
+        <ViewdatView document={doc({ type: "Embed", id: "e", props: { url: "https://www.google.com/maps/embed", title: "Map" } })} />
+      </ViewdatProvider>,
+    );
+    expect(document.querySelector("iframe")).toBeNull();
+    expect(container).toBeTruthy();
+  });
+
   it("Button presses, and is inert and announced while busy or disabled", () => {
     const presses: string[] = [];
     const tree = (props: object) => (
@@ -529,6 +631,58 @@ describe("inputs", () => {
     expect(screen.getByLabelText("Notes").tagName).toBe("TEXTAREA");
     expect(screen.getByLabelText("Qty").getAttribute("inputmode")).toBe("decimal");
     expect(container).toBeTruthy();
+  });
+
+  it("Select is bound to state, labelled, shows its placeholder until something is chosen, and its validation message", () => {
+    const options = [
+      { value: "s", label: "Small" },
+      { value: "m", label: "Medium" },
+      { value: "l", label: "Large", disabled: true },
+    ];
+    const { rerender } = render(
+      view(
+        stackOf(
+          { type: "Select", id: "f", props: json({ value: { $state: "size" }, options, label: "Size", placeholder: "Pick one", error: "Required" }) as never },
+          { type: "Text", id: "echo", props: { text: { $state: "size" } } },
+        ),
+        { size: "" },
+      ),
+    );
+    const select = screen.getByLabelText("Size") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(select.options[0]!.textContent).toBe("Pick one");
+    expect(select.options[0]!.disabled).toBe(true);
+    expect(select.options[3]!.disabled).toBe(true);
+    expect(select.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+    fireEvent.change(select, { target: { value: "m" } });
+    expect(select.value).toBe("m");
+    expect(screen.getByText("m", { selector: "p" })).toBeTruthy();
+    expect(select.options).toHaveLength(3); // nothing to go back to
+    rerender(view({ type: "Select", id: "f", props: json({ value: "s", options }) as never }));
+    expect((screen.getByDisplayValue("Small") as HTMLSelectElement).disabled).toBe(true); // bound to a literal
+  });
+
+  it("DateField is a date input bound to a YYYY-MM-DD value, between min and max", () => {
+    const { rerender } = render(
+      view(
+        stackOf(
+          { type: "DateField", id: "d", props: json({ value: { $state: "day" }, label: "Day", min: "2026-01-01", max: "2026-12-31" }) as never },
+          { type: "Text", id: "echo", props: { text: { $state: "day" } } },
+        ),
+        { day: "" },
+      ),
+    );
+    const input = screen.getByLabelText("Day") as HTMLInputElement;
+    expect(input.type).toBe("date");
+    expect([input.min, input.max]).toEqual(["2026-01-01", "2026-12-31"]);
+    fireEvent.change(input, { target: { value: "2026-03-14" } });
+    expect(screen.getByText("2026-03-14", { selector: "p" })).toBeTruthy();
+    rerender(view({ type: "DateField", id: "d", props: json({ value: "2026-02-30", label: "Day", min: "nope" }) as never }));
+    const fixed = screen.getByLabelText("Day") as HTMLInputElement;
+    expect(fixed.value).toBe(""); // not a date
+    expect(fixed.min).toBe("");
+    expect(fixed.readOnly).toBe(true);
+    diagnostics.length = 0; // the invalid value is reported in development
   });
 
   it("Checkbox and Switch bind `checked` and expose their state", () => {
@@ -667,6 +821,176 @@ describe("responsive text", () => {
   it("truncation still applies next to a map", () => {
     const { container } = render(view({ type: "Text", id: "t", props: { text: "Hi", lines: 2, width: { base: "fill", md: "hug" } } }));
     expect(container.querySelector("p")!.style.overflow).toBe("hidden");
+  });
+});
+
+describe("style props take breakpoint maps", () => {
+  const cssOf = () => Array.from(document.querySelectorAll("style"), (s) => s.textContent).join("");
+
+  it("a Stack's background, shadow, radius, and clip", () => {
+    const props = json({
+      background: { base: "base", md: "raised" },
+      shadow: { base: "none", md: "md" },
+      radius: { base: "none", lg: "lg" },
+      clip: { base: false, md: true },
+    });
+    const { container } = render(view({ type: "Stack", id: "s", props: props as never, children: [] }));
+    const name = top(container).className;
+    const css = cssOf();
+    expect(css).toContain(`@media(min-width:768px){.${name}{background-color:#f4f4f5;box-shadow:0 4px 12px rgba(0, 0, 0, 0.12);overflow:hidden}}`);
+    expect(css).toContain(`@media(min-width:1024px){.${name}{border-radius:16px}}`);
+  });
+
+  it("an overlay, in its background color at each level", () => {
+    const backgroundImage = { src: "a.jpg", width: 10, height: 10, alt: "" };
+    const props = json({ backgroundImage, overlay: { base: 0, md: 0.5 }, background: { base: "base", md: "sunken" } });
+    render(view({ type: "Stack", id: "s", props: props as never, children: [] }));
+    expect(cssOf()).toMatch(/@media\(min-width:768px\)\{\.viewdat-std-\w+\{background:#e4e4e7;opacity:0\.5\}\}/);
+  });
+
+  it("a Text's tone, and a RichText's text style and tone, which its blocks inherit", () => {
+    const { container } = render(
+      view(
+        stackOf(
+          { type: "Text", id: "t", props: json({ text: "Hi", tone: { base: "neutral", md: "primary" } }) as never },
+          {
+            type: "RichText",
+            id: "r",
+            props: json({
+              content: { blocks: [{ type: "paragraph", content: [{ text: "Body" }] }] },
+              textStyle: { base: "body", md: "heading" },
+              tone: { base: "muted" },
+            }) as never,
+          },
+        ),
+      ),
+    );
+    const css = cssOf();
+    expect(css).toContain(`@media(min-width:768px){.${container.querySelector("p")!.className}{color:#2563eb}}`);
+    const rich = screen.getByText("Body").closest("div")!;
+    expect(css).toContain(`.${rich.className}{margin:0;font-size:16px;line-height:24px;font-weight:400;color:#71717a;`);
+    expect(css).toContain(`@media(min-width:768px){.${rich.className}{font-size:24px;line-height:32px;font-weight:600}}`);
+    expect(screen.getByText("Body").closest("p")!.getAttribute("style")).toBe("margin: 0px;");
+  });
+
+  it("an Image's fit, aspect, and radius", () => {
+    const media = { src: "a.jpg", width: 400, height: 200, alt: "A" };
+    const props = json({ media, fit: { base: "cover", md: "contain" }, aspect: { base: 1, md: 2 }, radius: { base: "none", md: "md" } });
+    const { container } = render(view({ type: "Image", id: "i", props: props as never }));
+    const css = cssOf();
+    const box = container.querySelector("img")!.parentElement!;
+    expect(css).toContain(`@media(min-width:768px){.${box.className}{aspect-ratio:2;border-radius:8px}}`);
+    expect(css).toContain(`@media(min-width:768px){.${container.querySelector("img")!.className}{object-fit:contain}}`);
+  });
+
+  it("a Button's tone and variant, which its glyph follows as the CSS color", () => {
+    const props = json({ label: "Go", icon: "star", tone: { base: "primary", md: "danger" }, variant: { base: "solid", lg: "outline" } });
+    render(view({ type: "Button", id: "b", props: props as never }));
+    const button = screen.getByRole("button");
+    expect(button.style.color).toBe("");
+    expect(screen.getByTestId("star").getAttribute("fill")).toBe("currentColor");
+    const css = cssOf();
+    expect(css).toContain(`.${button.className}{border:1px solid transparent;background:#2563eb;color:#ffffff}`);
+    expect(css).toContain(`@media(min-width:768px){.${button.className}{background:#dc2626}}`);
+    expect(css).toContain(`@media(min-width:1024px){.${button.className}{border:1px solid #dc2626;background:transparent;color:#dc2626}}`);
+  });
+
+  it("an Icon's tone", () => {
+    render(view({ type: "Icon", id: "i", props: json({ name: "star", tone: { base: "muted", md: "primary" } }) as never }));
+    expect(screen.getByTestId("star").getAttribute("fill")).toBe("currentColor");
+    expect(cssOf()).toMatch(/@media\(min-width:768px\)\{\.viewdat-std-\w+\{color:#2563eb\}\}/);
+  });
+});
+
+describe("opacity, corners, and layers", () => {
+  const cssOf = () => Array.from(document.querySelectorAll("style"), (s) => s.textContent).join("");
+
+  it("a corner's own radius wins over `radius`, and follows the text direction", () => {
+    const { container } = render(view({ type: "Stack", id: "s", props: { radius: "lg", radiusBottomStart: "none", opacity: 0.5 }, children: [] }));
+    const el = top(container);
+    expect(el.style.borderStartStartRadius).toBe("16px");
+    expect(el.style.borderEndStartRadius).toBe("0px");
+    expect(el.style.borderEndEndRadius).toBe("16px");
+    expect(el.style.borderRadius).toBe("");
+    expect(el.style.opacity).toBe("0.5");
+  });
+
+  it("an Image's opacity, per breakpoint", () => {
+    const media = { src: "a.jpg", width: 4, height: 2, alt: "" };
+    const { container } = render(view({ type: "Image", id: "i", props: json({ media, opacity: { base: 1, md: 0.25 } }) as never }));
+    expect(cssOf()).toContain(`@media(min-width:768px){.${container.querySelector("img")!.parentElement!.className}{opacity:0.25}}`);
+  });
+
+  it("order moves one child among its siblings, per breakpoint, and not among layers", () => {
+    const children: RNode[] = [
+      { type: "Image", id: "i", props: json({ media: { src: "a.jpg", width: 4, height: 2, alt: "" }, order: { base: -1, md: 0 } }) as never },
+      { type: "Text", id: "t", props: json({ text: "T", order: 1 }) as never },
+    ];
+    const { container } = render(view({ type: "Stack", id: "s", props: json({ direction: { base: "column", md: "row", lg: "layers" } }) as never, children }));
+    const css = cssOf();
+    const image = container.querySelector("img")!.parentElement!.className;
+    expect(css).toMatch(new RegExp(`\\.${image}\\{[^}]*order:-1`));
+    expect(css).toMatch(new RegExp(`@media\\(min-width:768px\\)\\{\\.${image}\\{[^}]*order:0`));
+    expect(css).toMatch(new RegExp(`@media\\(min-width:1024px\\)\\{\\.${image}\\{[^}]*order:unset`));
+  });
+
+  it("layers: the children after the first cover it, where the direction is `layers`", () => {
+    const props = json({ direction: { base: "column", md: "layers" } });
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: props as never,
+        children: [
+          { type: "Text", id: "a", props: { text: "A" } },
+          { type: "Text", id: "b", props: { text: "B" } },
+        ],
+      }),
+    );
+    const names = top(container).className.split(" ");
+    expect(names).toHaveLength(2);
+    const css = cssOf();
+    const later = `.${names[1]}>:not(.viewdat-std-behind,style,link,script,template)~:not(.viewdat-std-behind,style,link,script,template)`;
+    expect(css).toContain(`${later}{}@media(min-width:768px){${later}{position:absolute !important;inset:0 !important}}`);
+    // The container: a positioned column at every level.
+    expect(css).toContain(`.${names[0]}{box-sizing:border-box;position:relative;isolation:isolate;display:flex;flex-direction:column}`);
+  });
+});
+
+describe("raw values (defineStd({ raw }))", () => {
+  it("px, hex colors, colors per scheme, and a node's own font, inline and per breakpoint", () => {
+    const { container } = render(
+      view({
+        type: "Stack",
+        id: "s",
+        props: json({ padding: 37, gap: { base: 6, md: "lg" }, radius: 3, background: "#123456", border: { light: "#cccccc", dark: "#333333" } }) as never,
+        children: [
+          { type: "Text", id: "t", props: json({ text: "Hi", tone: "#aa0000", fontSize: 18, fontWeight: "800", fontFamily: "Inter" }) as never },
+          { type: "Button", id: "b", props: json({ label: "Go", tone: "#fde047" }) as never },
+          {
+            type: "Stack",
+            id: "dark",
+            props: { colorScheme: "dark" },
+            children: [{ type: "Text", id: "d", props: json({ text: "Dark", tone: { light: "#111111", dark: "#eeeeee" } }) as never }],
+          },
+        ],
+      }),
+    );
+    const el = top(container);
+    const css = Array.from(document.querySelectorAll("style"), (s) => s.textContent).join("");
+    expect(css).toMatch(/padding-top:37px;padding-bottom:37px;padding-inline-start:37px;padding-inline-end:37px;gap:6px/);
+    expect(css).toContain(`@media(min-width:768px){.${el.className}{gap:24px}}`);
+    expect(css).toContain("background-color:#123456");
+    expect(css).toContain("border-top-color:#cccccc");
+    expect(css).toContain("border-radius:3px");
+    const hi = screen.getByText("Hi");
+    expect(hi.style.fontSize).toBe("18px");
+    expect(hi.style.lineHeight).toBe("27px");
+    expect(hi.style.fontWeight).toBe("800");
+    expect(hi.style.fontFamily).toBe("Inter");
+    expect(hi.style.color).toBe("rgb(170, 0, 0)");
+    expect(screen.getByRole("button").style.color).toBe("rgb(0, 0, 0)");
+    expect(screen.getByText("Dark").style.color).toBe("rgb(238, 238, 238)");
   });
 });
 

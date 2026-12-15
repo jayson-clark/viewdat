@@ -89,3 +89,62 @@ it("theme fonts the allowlist refuses aren't in the markup", () => {
   const html = serverRender(page(), { initialTheme: brand, allowUrls: ["https://cdn.test/a"] });
   expect(html).not.toContain("b.woff2");
 });
+
+it("the second-pass components hydrate without a mismatch: layers, order, maps, Video, Embed, Select, DateField, a blurhash", async () => {
+  const photo = { src: "https://cdn.test/p.jpg", width: 1200, height: 800, alt: "A river", placeholder: { blurhash: "LuDwzS%JV@R.Y8NLkCs.xvR.S6ad" } };
+  const video = {
+    sources: [{ src: "https://cdn.test/v.mp4", type: "video/mp4" }],
+    width: 1920,
+    height: 1080,
+    alt: "",
+    poster: photo,
+    captions: [{ src: "https://cdn.test/en.vtt", lang: "en", label: "English" }],
+  };
+  const doc: Document = {
+    ...page(
+      {
+        type: "Stack",
+        id: "hero",
+        props: { direction: { base: "column", md: "layers" }, radius: "lg", radiusTopStart: { base: "none", md: "sm" }, opacity: { base: 1, md: 0.9 } },
+        children: [
+          { type: "Image", id: "i", props: { media: photo, aspect: { base: 1.5, md: 2.3 } } },
+          { type: "Text", id: "c", props: { text: "Caption", order: { base: -1, md: 0 }, tone: { base: "neutral", md: "primary" } } },
+        ],
+      },
+      { type: "Video", id: "v", props: { video, autoplay: true, loop: true, controls: false } },
+      { type: "Embed", id: "e", props: { url: "https://maps.test/embed?x=1", title: "Map" } },
+      { type: "Embed", id: "blocked", props: { url: "https://evil.test/", title: "Nope" } },
+      { type: "Select", id: "s", props: { label: "Size", placeholder: "Choose", value: { $state: "size" }, options: [{ value: "m", label: "Medium" }] } },
+      { type: "DateField", id: "d", props: { label: "Date", value: { $state: "date" }, min: "2026-01-01" } },
+    ),
+    state: { name: "", size: "", date: "2026-03-14" },
+  };
+  const withEmbeds = createStdRegistry({ embeds: ["https://maps.test/embed"] });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  const html = serverRender(doc, { registry: withEmbeds });
+  expect(html).toContain("<video");
+  expect(html).toContain('src="https://maps.test/embed?x=1"');
+  expect(html).not.toContain("evil.test");
+  // The blurhash is decoded on the client only: the server output keeps the average color.
+  expect(html).not.toContain("data:image/png");
+  const el = document.createElement("div");
+  el.innerHTML = html;
+  document.body.append(el);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const recoverable = vi.fn();
+  const transport = { loadDocument: vi.fn(), sendEvent: vi.fn(), loadTheme: vi.fn() } as never;
+  const client = createClient({ baseUrl: "https://x.test", catalog: std, breakpoints: stdBreakpoints, transport });
+  await act(async () => {
+    root = hydrateRoot(
+      el,
+      <ViewdatProvider client={client} registry={withEmbeds} theme={builtIn} onDiagnostic={() => {}}>
+        <ViewdatView path="/a" initialDocument={doc} />
+      </ViewdatProvider>,
+      { onRecoverableError: recoverable },
+    );
+  });
+  expect(recoverable).not.toHaveBeenCalled();
+  expect(errors.mock.calls.filter((c) => !String(c[0]).includes("multiple renderers")).map((c) => c.map(String).join(" ").slice(-1500))).toEqual([]);
+  expect((el.querySelector("video") as HTMLVideoElement).muted).toBe(true);
+  expect((el.querySelector("input[type=date]") as HTMLInputElement).value).toBe("2026-03-14");
+});

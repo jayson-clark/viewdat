@@ -1,7 +1,7 @@
 {
   "name": "@viewdat/std",
   "version": "0.1.0-rc.2",
-  "description": "The standard Viewdat catalog: layout, text, rich text, images, icons, buttons, and inputs, with web and React Native registries, a default theme, and the rich text and media value schemas.",
+  "description": "The standard Viewdat catalog: layout, text, rich text, images, video, embeds, icons, buttons, and inputs, with web and React Native registries, a default theme, and the rich text, media, and video value schemas.",
   "keywords": [
     "viewdat",
     "server-driven-ui",
@@ -57,14 +57,20 @@
     "@viewdat/protocol": "workspace:*"
   },
   "peerDependencies": {
+    "@react-native-community/datetimepicker": ">=8",
     "@viewdat/react": "workspace:^",
     "@viewdat/react-dom": "workspace:^",
     "@viewdat/react-native": "workspace:^",
+    "expo-video": ">=2",
     "react": "^19.0.0",
     "react-native": ">=0.78 <1",
+    "react-native-webview": ">=13",
     "zod": "^4.6.7"
   },
   "peerDependenciesMeta": {
+    "@react-native-community/datetimepicker": {
+      "optional": true
+    },
     "@viewdat/react": {
       "optional": true
     },
@@ -74,10 +80,16 @@
     "@viewdat/react-native": {
       "optional": true
     },
+    "expo-video": {
+      "optional": true
+    },
     "react": {
       "optional": true
     },
     "react-native": {
+      "optional": true
+    },
+    "react-native-webview": {
       "optional": true
     }
   },

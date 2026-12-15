@@ -4,6 +4,19 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **std:** `Embed`, a page from another site in a frame, only from the pages the app allows with `createStdRegistry({ embeds })`. A sandboxed `<iframe>` on the web; on React Native, `react-native-webview` (an optional peer dependency) that opens pages outside the list with `openUrl`, else a link.
+- **std:** `Video` and the `video()` value schema: sources, size, `alt`, a poster, and WebVTT captions, with `autoplay` (muted, and off for users who reduce motion), `loop`, `muted`, `controls`, `fit`, `aspect`, and `play` and `end` events. `<video>` on the web; `expo-video` on React Native (an optional peer dependency), else the poster opens the video.
+- **std:** `DateField`, a calendar date bound to `value` as `YYYY-MM-DD`, between `min` and `max`: `<input type="date">` on the web; on React Native, the system date picker from `@react-native-community/datetimepicker` (an optional peer dependency), else a typed date.
+- **std:** `Select`, one of a list of options, bound to `value`, with a `placeholder` for none: a `<select>` on the web, a dialog of options on React Native.
+- **std:** `defineStd({ raw })`, the standard catalog with props that take raw values next to tokens, for apps that opt in (a site builder): `space` and `radius` (a number of px), `color` (a hex color, or `{ light, dark }`, wherever a `surface` or `tone` token goes), and `font` (`Text`'s `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`). `std` itself stays token-only. Theme text styles take weights from `100` to `900`.
+- **std:** every prop that only changes how its own node looks takes a breakpoint map: `Stack`'s `background`, `overlay`, `shadow`, `radius`, and `clip`; `Text`'s `tone`; `RichText`'s `textStyle` and `tone`; `Image`'s `fit`, `aspect`, and `radius`; `Button`'s `tone` and `variant`; and `Icon`'s `tone`. Props that change content, state, or what children inherit (`colorScheme`) still don't. Web, server rendering, and React Native.
+- **std:** `Stack` takes `direction: "layers"`: the children on top of each other, the first setting the size and each later one covering it, with breakpoint maps (`{ "base": "column", "md": "layers" }`). React Native needs the New Architecture for it.
+- **std:** `order` moves one child among its siblings (lower first, stable), with breakpoint maps: on every std component that takes `width`, and in `sizeProps`. CSS `order` on the web; on React Native, where Yoga has none, the container sorts its children before paint without remounting them.
+- **std:** a `blurhash` placeholder is decoded: a blurred image (a small PNG `data:` URI, at most 32 px on its long side) under the image until it loads, on the web after hydration (server output keeps the average color) and on React Native. `placeholderImage(media)` in `@viewdat/std/client` for custom components.
+- **std:** `Stack` takes a radius per corner (`radiusTopStart`, `radiusTopEnd`, `radiusBottomStart`, `radiusBottomEnd`, over `radius`), and `Stack` and `Image` take `opacity`, with breakpoint maps.
+
 ## [0.1.0-rc.2] - 2026-12-10
 
 ### Added

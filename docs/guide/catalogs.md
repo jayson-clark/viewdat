@@ -174,7 +174,7 @@ A theme's values can have dark-mode variants, and the server can override the pa
 
 **Breakpoints.** A `breakpoint` token group lists the app's breakpoints, narrowest first. Each client sets their widths with `createClient({ breakpoints })`, so they aren't part of a theme. You can insert a new breakpoint anywhere later, but the existing ones keep their order. To let a prop vary by breakpoint, wrap its schema in `breakpointMap(schema)`: it then takes a plain value or a map such as `{ "base": "column", "md": "row" }`. Documents can also read the current breakpoint ([environment](client.md#environment)).
 
-**Escape hatch:** if an app really needs arbitrary styling, declare it explicitly in its own catalog, e.g. a `Box` component with `backgroundColor: z.string()`. It's the app's choice, visible in the contract, and not part of the protocol.
+**Raw values:** if an app really needs values its tokens don't name, it declares that in its own catalog. For the standard catalog, that is `defineStd({ raw: ["space", "radius", "color", "font"] })` in place of `std`: its props then take a number of px, a hex color (or one per color scheme), and a text's own font, next to tokens ([std](https://github.com/jayson-clark/viewdat/tree/main/packages/std#raw-values)). A visual site builder, whose users are the brand owners, is the case it is for. For your own components, give a prop the schema you want, e.g. `backgroundColor: z.string()`. Either way it is the app's choice, visible in the contract, and not part of the protocol.
 
 ## Accessibility
 

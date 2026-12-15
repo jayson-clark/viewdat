@@ -4,8 +4,29 @@ import { back, components, createApp, defer, env, event, navigate, ops, refresh,
 import { FEED_PAGES, PROMOS, cartOf, page, post, productImage, products, userData, type Post } from "./data.js";
 
 // The std components (Stack, Text, Button, ...) and the app's own (Screen, Card, ProductCard, ...) come from one catalog.
-const { Screen, Stack, Card, Text, Button, TextField, Checkbox, Image, List, ListItem, Divider, Badge, Skeleton, PagePlaceholder, ProductCard, action } =
-  components(catalog);
+const {
+  Screen,
+  Stack,
+  Card,
+  Text,
+  Button,
+  TextField,
+  Select,
+  DateField,
+  Checkbox,
+  Switch,
+  Image,
+  Video,
+  Embed,
+  List,
+  ListItem,
+  Divider,
+  Badge,
+  Skeleton,
+  PagePlaceholder,
+  ProductCard,
+  action,
+} = components(catalog);
 
 /** The brand theme (protocol §15) every view names. The id is immutable: a changed theme gets a new id (`shop@2`). */
 const THEME = "shop@1";
@@ -87,6 +108,7 @@ app.view("/", {
                 <ListItem id="go-cart" title="Cart" subtitle="Ops, concurrency keys, pending state" onPress={navigate("/cart")} />
                 <ListItem id="go-signup" title="Sign up" subtitle="Server-side form validation" onPress={navigate("/signup")} />
                 <ListItem id="go-feed" title="Feed" subtitle="Infinite scroll with server windowing" onPress={navigate("/feed")} />
+                <ListItem id="go-std" title="std components" subtitle="Layers, video, embeds, pickers: every std feature" onPress={navigate("/std")} />
               </List>
               <Text text="Featured" textStyle="heading" heading={2} />
               <Stack id="featured" direction="row" wrap gap="md">
@@ -521,4 +543,108 @@ app.view("/feed", {
       },
     }),
   },
+});
+
+// ── std: one view with every std feature, for checking them on each platform ──
+
+/** A photo with sizes for the srcset and its real blurhash (picsum.photos serves any size of the same picture). */
+const PHOTO = {
+  src: "https://picsum.photos/id/1015/1200/800",
+  width: 1200,
+  height: 800,
+  alt: "A river between steep wooded hills",
+  focal: [0.5, 0.6] as [number, number],
+  placeholder: { blurhash: "LuDwzS%JV@R.Y8NLkCs.xvR.S6ad" },
+  sources: [600, 1200, 2400].map((w) => ({ width: w, src: `https://picsum.photos/id/1015/${w}/${(w * 2) / 3}` })),
+};
+
+/** Apple's HLS example (with subtitles in the stream), then an MP4 for browsers without HLS. */
+const TOUR = {
+  sources: [
+    { src: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8", type: "application/x-mpegURL" },
+    { src: "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4", type: "video/mp4" },
+  ],
+  width: 1920,
+  height: 1080,
+  alt: "A sample video",
+  poster: { ...PHOTO, alt: "" },
+};
+
+/** The map std's Embed shows; the registries allow `https://www.openstreetmap.org/export/embed.html`. */
+const MAP = "https://www.openstreetmap.org/export/embed.html?bbox=-0.1300%2C51.5040%2C-0.1180%2C51.5100&layer=mapnik";
+
+app.view("/std", {
+  render: () => ({
+    root: (
+      <Screen id="root" title="std components">
+        <Stack gap="lg" padding="lg">
+          <Text text="std components" textStyle="title" heading={1} />
+
+          {/* Layers: the photo sets the size and the caption covers it, from md up; below md the caption is under it. */}
+          <Text text="Layers" textStyle="heading" heading={2} />
+          <Stack id="hero" direction={{ base: "column", md: "layers" }} radius="lg" clip>
+            <Image id="hero-photo" media={PHOTO} aspect={{ base: 3 / 2, md: 21 / 9 }} />
+            <Stack id="hero-caption" justify="end" align="start" padding={{ base: "none", md: "lg" }}>
+              <Stack id="hero-card" gap="xs" padding="md" background="base" radius={{ base: "none", md: "md" }} shadow={{ base: "none", md: "md" }}>
+                <Text text="Over the photo from md up" textStyle="heading" />
+                <Text text="Below md, under it: one prop, a breakpoint map." tone="muted" />
+              </Stack>
+            </Stack>
+          </Stack>
+
+          {/* Corners, opacity, and order. */}
+          <Text text="Corners, opacity, order" textStyle="heading" heading={2} />
+          <Stack id="tiles" direction="row" gap="md" wrap>
+            <Stack id="tile-a" padding="md" background="sunken" radiusTopStart="lg" radiusBottomEnd="lg" order={{ base: 0, md: 2 }}>
+              <Text text="A: last from md up" />
+            </Stack>
+            <Stack id="tile-b" padding="md" background="sunken" radius="full" opacity={0.5}>
+              <Text text="B: half opacity" />
+            </Stack>
+            <Stack id="tile-c" padding="md" background="sunken" radius={{ base: "none", md: "lg" }} order={{ base: -1, md: 0 }}>
+              <Text text="C: first below md" />
+            </Stack>
+          </Stack>
+
+          {/* Images: a blurhash until it loads, the focal point kept by the crop. */}
+          <Text text="Image" textStyle="heading" heading={2} />
+          <Stack id="images" direction="row" gap="md">
+            <Image id="img-wide" media={PHOTO} width={{ fraction: 0.6 }} radius="md" />
+            <Image id="img-square" media={PHOTO} aspect={1} width={{ fraction: 0.4 }} radius={{ base: "md", md: "full" }} />
+          </Stack>
+
+          <Text text="Video" textStyle="heading" heading={2} />
+          <Video id="tour" video={TOUR} radius="md" maxWidth={720} />
+          <Video id="loop" video={{ ...TOUR, alt: "" }} autoplay loop controls={false} aspect={21 / 9} fit="cover" radius="md" maxWidth={720} />
+
+          <Text text="Embed" textStyle="heading" heading={2} />
+          <Embed id="map" url={MAP} title="A map of Westminster" aspect={{ base: 4 / 3, md: 16 / 9 }} radius="md" maxWidth={720} />
+          <Embed id="blocked" url="https://example.com/" title="Not allowed: renders nothing" />
+
+          <Text text="Inputs" textStyle="heading" heading={2} />
+          <Stack id="inputs" gap="md" maxWidth={420}>
+            <TextField value={state("name")} label="Name" placeholder="Ada" />
+            <Select
+              value={state("size")}
+              label="Size"
+              placeholder="Choose a size"
+              options={[
+                { value: "s", label: "Small" },
+                { value: "m", label: "Medium" },
+                { value: "l", label: "Large" },
+                { value: "xl", label: "Extra large (sold out)", disabled: true },
+              ]}
+            />
+            <DateField value={state("date")} label="Delivery date" min="2026-01-01" max="2027-12-31" />
+            <Checkbox checked={state("gift")} label="It's a gift" />
+            <Switch checked={state("news")} label="Send me news" />
+            <Text text={state("size")} tone="primary" />
+            <Text text={state("date")} tone="primary" />
+          </Stack>
+        </Stack>
+      </Screen>
+    ),
+    state: { name: "", size: "", date: "", gift: false, news: true },
+    theme: THEME,
+  }),
 });
