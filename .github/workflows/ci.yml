@@ -433,10 +433,7 @@ jobs:
         run: |
           (cd sdks/python && uv export --frozen --format requirements-txt --no-emit-project --all-extras --all-groups -o "$RUNNER_TEMP/req-sdk.txt")
           (cd examples/server-python && uv export --frozen --format requirements-txt --no-emit-project --no-emit-local -o "$RUNNER_TEMP/req-example.txt")
-          # Ignored 2026-12-14: orjson advisories with no fixed release yet (3.13.0, the latest, is affected). Remove
-          # these and raise the SDK's orjson floor once orjson ships a fix.
-          uvx pip-audit@2.10.1 --disable-pip --require-hashes -r "$RUNNER_TEMP/req-sdk.txt" -r "$RUNNER_TEMP/req-example.txt" \
-            --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
+          uvx pip-audit@2.10.1 --disable-pip --require-hashes -r "$RUNNER_TEMP/req-sdk.txt" -r "$RUNNER_TEMP/req-example.txt"
       - name: Rust SDK (cargo-deny)
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:

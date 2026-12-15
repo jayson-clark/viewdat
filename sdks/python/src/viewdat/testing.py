@@ -23,8 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
-import orjson
-
+from . import _json
 from ._app import App
 from ._expand import expand_document
 from ._http import CONTENT_TYPE, NDJSON_CONTENT_TYPE
@@ -110,7 +109,7 @@ class TestStream:
                     block, buf = buf[:at], buf[at + 2 :]
                     for ln in block.split("\n"):
                         if ln.startswith("data: "):
-                            self._messages.append(orjson.loads(ln[6:]))
+                            self._messages.append(_json.loads(ln[6:]))
                 self._wake()
         finally:
             self._ended = True
@@ -266,7 +265,7 @@ class TestClient:
         lines: list[Any] = [r.document]
         try:
             async for line in r.parts:
-                lines.append(orjson.loads(line))
+                lines.append(_json.loads(line))
         finally:
             if r.cancel is not None:
                 r.cancel()

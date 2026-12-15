@@ -10,13 +10,12 @@ import hmac
 import json
 from typing import Any
 
-import orjson
 import pytest
 from asgi_driver import request
 from conftest import FIXTURES, Lines, load_fixtures
 from test_conformance_args import SHAPES
 
-from viewdat import App, Cors, ViewdatError
+from viewdat import App, Cors, ViewdatError, _json
 from viewdat._jcs import jcs
 
 ENCODE = load_fixtures("encode")
@@ -110,7 +109,7 @@ async def run_encode(fx: dict[str, Any]) -> tuple[int, Any]:
         headers["Content-Type"] = "application/json"
         ex = await request(app.asgi(), "POST", "/", headers=headers, body=b'{"event":"fx.encode"}')
     await ex.done()
-    return ex.status, orjson.loads(ex.body())
+    return ex.status, _json.loads(ex.body())
 
 
 @pytest.mark.parametrize("name", sorted(ENCODE))
@@ -238,9 +237,7 @@ async def run_http(fx: dict[str, Any]) -> None:
                     v = v.replace("{{" + name + "}}", value)
                 headers[k] = v
         body = r.get("body")
-        raw = (
-            b"" if body is None else body.encode() if isinstance(body, str) else orjson.dumps(body)
-        )
+        raw = b"" if body is None else body.encode() if isinstance(body, str) else _json.dumps(body)
         path, _, query = r["path"].partition("?")
         ex = await request(asgi, method, path, query=query, headers=headers, body=raw)
         await ex.done()
@@ -269,15 +266,15 @@ async def run_http(fx: dict[str, Any]) -> None:
         if "body" in want or "bodyContains" in want or want.get("bodySorted"):
             data = decode(b"".join(ex.chunks), got_h.get("content-encoding"))
             if want.get("bodySorted"):
-                assert data == sorted_json(orjson.loads(data)), (where, data)
+                assert data == sorted_json(_json.loads(data)), (where, data)
             if "bodyContains" in want:
-                assert contains(orjson.loads(data), want["bodyContains"]), (where, data)
+                assert contains(_json.loads(data), want["bodyContains"]), (where, data)
         if "body" in want:
             wb = want["body"]
             if wb is None:
                 assert data == b"", (where, data)
                 continue
-            gb = open_seals(orjson.loads(data), fx.get("sealKeys") or [])
+            gb = open_seals(_json.loads(data), fx.get("sealKeys") or [])
             if isinstance(wb, dict) and isinstance(wb.get("error"), dict):
                 we, ge = wb["error"], gb.get("error") or {}
                 assert ge.get("code") == we["code"], (where, gb)
@@ -308,7 +305,7 @@ def open_seals(v: Any, keys: list[dict[str, str]]) -> Any:
             .decode()
         )
         if key and mac == parts[2]:
-            out[k] = {"kid": parts[0], **orjson.loads(base64.urlsafe_b64decode(parts[1] + "==="))}
+            out[k] = {"kid": parts[0], **_json.loads(base64.urlsafe_b64decode(parts[1] + "==="))}
         else:
             out[k] = open_seals(x, keys)
     return out
@@ -324,7 +321,7 @@ def sorted_json(v: Any) -> bytes:
             return [walk(i) for i in x]
         return x
 
-    return orjson.dumps(walk(v))
+    return _json.dumps(walk(v))
 
 
 def contains(got: Any, want: Any) -> bool:

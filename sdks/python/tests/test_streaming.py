@@ -10,7 +10,6 @@ import zlib
 from collections.abc import Awaitable
 from typing import Any, assert_type
 
-import orjson
 import pytest
 from asgi_driver import SseReader, request
 from conftest import SHOP_CATALOG, Lines
@@ -22,6 +21,7 @@ from viewdat import (
     MemoryBackend,
     StreamOptions,
     ViewdatError,
+    _json,
     defer,
     ops,
     section,
@@ -107,7 +107,7 @@ def test_authenticates_before_the_response_starts() -> None:
         ex = await request(app.asgi(), "GET", "/_viewdat/stream", query="channels=a")
         await ex.done()
         assert ex.status == 401
-        assert orjson.loads(ex.body())["error"]["code"] == "unauthorized"
+        assert _json.loads(ex.body())["error"]["code"] == "unauthorized"
 
     run(main())
 
@@ -526,7 +526,7 @@ def test_publish_warns_about_inline_strings_awaits_defers_and_validates() -> Non
         await app.publish("order/2", [ops.replace("d", defer("d", Text(text="..."), later))])
         stored = await app.backend.replay("order/2", 0)
         assert stored is not None
-        assert orjson.loads(stored[0].ops) == [
+        assert _json.loads(stored[0].ops) == [
             {
                 "op": "replace",
                 "id": "d",
@@ -646,8 +646,8 @@ def test_ndjson_compressed_and_flushed_per_line(encoding: str) -> None:
             out = d.decompress(chunk) if encoding == "gzip" else d.process(chunk)
             decoded.append(out)
         lines = [ln for c in decoded for ln in c.split(b"\n") if ln]
-        assert orjson.loads(lines[0])["deferred"] == ["fast", "slow"]
-        assert [orjson.loads(ln)["ops"][0]["id"] for ln in lines[1:]] == ["fast", "slow"]
+        assert _json.loads(lines[0])["deferred"] == ["fast", "slow"]
+        assert [_json.loads(ln)["ops"][0]["id"] for ln in lines[1:]] == ["fast", "slow"]
         # Every line decoded as soon as its chunk arrived.
         assert all(c.endswith(b"\n") for c in decoded if c)
 

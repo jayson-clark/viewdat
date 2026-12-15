@@ -9,13 +9,23 @@ import subprocess
 import sys
 from typing import Any
 
-import orjson
 import pytest
 from conftest import SHOP_CATALOG, Lines
 from pydantic import BaseModel
 from shop_components import Button, Stack, Text
 
-from viewdat import App, Cors, Document, Request, ViewdatError, feed_window, ops, section, server
+from viewdat import (
+    App,
+    Cors,
+    Document,
+    Request,
+    ViewdatError,
+    _json,
+    feed_window,
+    ops,
+    section,
+    server,
+)
 from viewdat._encode import PROTOCOL_VERSION, Encoder
 from viewdat._seal import SealKeys, Unsealable, routed_path
 from viewdat.testing import TestClient
@@ -36,11 +46,11 @@ async def call(
     app: App, method: str, path: str, body: Any = None, **headers: str
 ) -> tuple[int, dict[str, str], Any]:
     h = {"viewdat-protocol": "1.0", "content-type": "application/json", **headers}
-    raw = body if isinstance(body, bytes) else b"" if body is None else orjson.dumps(body)
+    raw = body if isinstance(body, bytes) else b"" if body is None else _json.dumps(body)
     p, _, q = path.partition("?")
     r = await app.handle(Request(method, p, query_string=q, headers=h, body=raw))
     out = {k.lower(): v for k, v in r.headers}
-    return r.status, out, orjson.loads(r.body) if r.body else None
+    return r.status, out, _json.loads(r.body) if r.body else None
 
 
 # ── Protocol 1.0 ────────────────────────────────────────────────────────────
@@ -68,7 +78,7 @@ def test_clients_are_sealed_for_by_minor_as_an_integer(header: str | None, gets_
         h = {} if header is None else {"viewdat-protocol": header}
         r = await app.handle(Request("GET", "/", headers=h))
         assert r.status == 200
-        doc = orjson.loads(r.body)
+        doc = _json.loads(r.body)
         assert doc["viewdat"] == "1.0" and r.header("viewdat-protocol") == "1.0"
         press = doc["root"]["on"]["press"]
         assert ("sealed" in press) is gets_seal and ("args" in press) is not gets_seal
@@ -169,7 +179,7 @@ def test_seal_without_keys_is_a_500_for_every_client() -> None:
     async def main() -> None:
         for proto in ("1.0", "1.0"):
             r = await app.handle(Request("GET", "/", headers={"viewdat-protocol": proto}))
-            assert r.status == 500 and orjson.loads(r.body) == {"error": {"code": "internal"}}
+            assert r.status == 500 and _json.loads(r.body) == {"error": {"code": "internal"}}
 
     run(main())
 
@@ -535,8 +545,8 @@ def test_the_manifest_has_params_for_every_section_and_is_sorted_compact_json() 
     assert m["plain"] == {"params": {"type": "object"}}
     assert m["recs"]["meta"] == {"label": "Recs"}
     assert m["recs"]["params"]["properties"]["limit"]["default"] == 8
-    text = orjson.dumps(app.sections_manifest(), option=orjson.OPT_SORT_KEYS)
-    assert text == orjson.dumps(json.loads(text), option=orjson.OPT_SORT_KEYS)
+    text = _json.dumps(app.sections_manifest(), sort_keys=True)
+    assert text == _json.dumps(json.loads(text), sort_keys=True)
     assert b" " not in text.replace(b"Recs", b"").replace(b"Limit", b"")
 
     async def main() -> None:

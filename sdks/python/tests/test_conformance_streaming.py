@@ -12,12 +12,11 @@ import secrets
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-import orjson
 import pytest
 from asgi_driver import SseReader, request
 from conftest import SHOP_CATALOG, Lines, load_fixtures
 
-from viewdat import App, MemoryBackend, StreamOptions, defer
+from viewdat import App, MemoryBackend, StreamOptions, _json, defer
 from viewdat._jcs import jcs
 from viewdat._sse import parse_last_event_id
 
@@ -155,7 +154,7 @@ async def run_progressive(fx: dict[str, Any]) -> dict[str, Any]:
     )
     if ex.status != 200:
         await ex.done()
-        progressive: Any = {"error": orjson.loads(ex.body())["error"]["code"]}
+        progressive: Any = {"error": _json.loads(ex.body())["error"]["code"]}
     elif "ndjson" not in ex.headers["content-type"]:
         await ex.done()
         progressive = {"plain": True}
@@ -166,14 +165,14 @@ async def run_progressive(fx: dict[str, Any]) -> dict[str, Any]:
             await gates.settled(k)
             await asyncio.sleep(0.015)
         await ex.done()
-        progressive = {"lines": [orjson.loads(ln) for ln in ex.body().split(b"\n") if ln]}
+        progressive = {"lines": [_json.loads(ln) for ln in ex.body().split(b"\n") if ln]}
 
     app2, _, _ = progressive_app(fx, True)
     ex2 = await request(
         app2.asgi(), "GET", p, query=q, headers={"Accept": "application/vnd.viewdat+json"}
     )
     await ex2.done()
-    body = orjson.loads(ex2.body())
+    body = _json.loads(ex2.body())
     plain = {"document": body} if ex2.status == 200 else {"error": body["error"]["code"]}
     return {"progressive": progressive, "plain": plain}
 
@@ -304,7 +303,7 @@ async def run_stream(fx: dict[str, Any], redis_url: str | None = None) -> dict[s
             await ex.done()
             refusal: dict[str, Any] = {
                 "status": ex.status,
-                "error": orjson.loads(ex.body())["error"]["code"],
+                "error": _json.loads(ex.body())["error"]["code"],
             }
             if "retry-after" in ex.headers:
                 refusal["retryAfter"] = ex.headers["retry-after"]
@@ -378,4 +377,4 @@ def check_stream(fx: dict[str, Any], got: dict[str, Any]) -> None:
         else:
             assert [jcs(m) for m in g["expect"]] == [jcs(m) for m in w["expect"]]
     for i, (g, w) in enumerate(zip(got["steps"], fx.get("steps") or [], strict=True)):
-        assert same(g, w), f"step {i}: {orjson.dumps(g).decode()}"
+        assert same(g, w), f"step {i}: {_json.dumps(g).decode()}"

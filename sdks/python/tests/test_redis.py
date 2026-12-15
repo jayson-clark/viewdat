@@ -13,13 +13,12 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
-import orjson
 import pytest
 from conftest import REPO
 from shop_components import Text
 from test_streaming import connect, stream_app
 
-from viewdat import ops, section
+from viewdat import _json, ops, section
 from viewdat.channels import PublishedBatch
 from viewdat.redis import _AGE, _PUBLISH, _READ, RedisBackend
 
@@ -222,7 +221,7 @@ def test_ops_with_line_feeds_and_unicode_survive() -> None:
         async with tier(2) as (a, b):
             got: list[PublishedBatch] = []
             await b.listen("é/c", got.append)
-            text = orjson.dumps([{"op": "update", "id": "x", "props": {"t": "a\nb   é"}}])
+            text = _json.dumps([{"op": "update", "id": "x", "props": {"t": "a\nb   é"}}])
             await a.publish("é/c", text.decode())
             async with asyncio.timeout(5):
                 while not got:
@@ -426,7 +425,7 @@ def test_the_hub_shares_renders_but_never_a_user_variant() -> None:
             cached = await keys_of(ba, "exp")
             assert len(cached) == 1
             value = (await value_of(ba, cached[0])).decode()
-            assert value.startswith("M") and orjson.loads(value[1:])["seq"] == msg["seq"]
+            assert value.startswith("M") and _json.loads(value[1:])["seq"] == msg["seq"]
             await a.publish("order/1", [ops.replace(section("mine", id="m"))])
             msg = (await r.take(1))[0]
             assert msg["ops"][0]["node"]["props"]["text"] == "hi u7"

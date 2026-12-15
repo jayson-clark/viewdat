@@ -23,7 +23,7 @@ from asgi_driver import Exchange, request
 from conftest import SHOP_CATALOG, Lines
 from shop_components import Text
 from test_budgets import (
-    REFERENCE_ORJSON_MS,
+    REFERENCE_JSON_MS,
     ROOT,
     TIME_REGRESSION,
     median_ms,
@@ -62,12 +62,12 @@ def _asyncio_work() -> None:
 def slowdown() -> float:
     """How much slower this machine is than the reference, for the work fan-out does.
 
-    Fan-out is pure-Python asyncio work, so a C-only baseline (orjson) underestimates slow CI
-    runners; take the larger of the orjson ratio and a pure-Python asyncio ratio.
+    Fan-out is pure-Python asyncio work, so a JSON-encoding baseline alone (mostly C) underestimates
+    slow CI runners; take the larger of the JSON ratio and a pure-Python asyncio ratio.
     """
     json_ms = median_ms(lambda: dumps({"viewdat": "1.0", "path": "/cart", "root": ROOT}), 100)
     asyncio_ms = median_ms(_asyncio_work, 15)
-    return max(1.0, json_ms / REFERENCE_ORJSON_MS, asyncio_ms / REFERENCE_ASYNCIO_MS)
+    return max(1.0, json_ms / REFERENCE_JSON_MS, asyncio_ms / REFERENCE_ASYNCIO_MS)
 
 
 def stream_app(ping_interval: float = 20.0) -> App:

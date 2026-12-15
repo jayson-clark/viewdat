@@ -13,8 +13,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import unquote_to_bytes
 
-import orjson
-
+from . import _json
 from ._errors import ViewdatError
 
 _KID = re.compile(r"[A-Za-z0-9_-]{1,32}")
@@ -45,7 +44,7 @@ def routed_path(path: str) -> str:
 
 
 def _check_json(v: Any, at: str) -> None:
-    """One walk: ``orjson`` writes NaN and the infinities as ``null`` without a word."""
+    """One walk: the encoder writes NaN and the infinities as ``null`` without a word."""
     if isinstance(v, float):
         if v != v or v in (float("inf"), float("-inf")):
             raise Unsealable(f"the arg {at} is {v}, which isn't JSON")
@@ -94,8 +93,8 @@ class SealKeys:
         """The ``sealed`` string for ``args`` (``None``: ``{}``) and a routed ``path``."""
         _check_json(args, "args")
         try:
-            payload = orjson.dumps({"e": event, "a": args if args is not None else {}, "p": path})
-        except (orjson.JSONEncodeError, TypeError) as e:  # not JSON, or a lone surrogate
+            payload = _json.dumps({"e": event, "a": args if args is not None else {}, "p": path})
+        except TypeError as e:  # not JSON, or a lone surrogate
             raise Unsealable(str(e)) from None
         head = f"{self.kid}.{_b64(payload)}"
         return f"{head}.{_b64(hmac.digest(self._secret, head.encode(), 'sha256'))}"
@@ -111,7 +110,7 @@ class SealKeys:
         if not hmac.compare_digest(_b64(hmac.digest(secret, head.encode(), "sha256")), m.group(3)):
             return None
         try:
-            p = orjson.loads(base64.urlsafe_b64decode(m.group(2) + "=" * (-len(m.group(2)) % 4)))
+            p = _json.loads(base64.urlsafe_b64decode(m.group(2) + "=" * (-len(m.group(2)) % 4)))
         except ValueError:
             return None
         if not isinstance(p, dict) or p.get("e") != event or p.get("p") != path:

@@ -29,7 +29,6 @@ classifiers = [
 # shouldn't force upgrades on the apps that install it. CI tests the newest (uv.lock).
 dependencies = [
     "pydantic>=2.7",
-    "orjson>=3.10",
     "xxhash>=3.4",
 ]
 
