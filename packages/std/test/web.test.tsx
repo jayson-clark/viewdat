@@ -225,6 +225,38 @@ describe("text", () => {
     expect(screen.getByText("Small").style.fontSize).toBe("16px");
   });
 
+  it("Text takes inline runs: marks as inline elements and real links, inside its heading, alignment, and truncation", () => {
+    const text = [
+      { text: "Read the " },
+      { text: "docs", link: { do: "navigate", to: "/docs" } },
+      { text: " now", marks: ["bold"] },
+      { text: " (was $40)", marks: ["strike"] },
+    ];
+    render(view({ type: "Text", id: "t", props: { text: json(text), textStyle: "title", heading: 2, lines: 1, align: "center" } }));
+    const h = screen.getByRole("heading", { level: 2 });
+    expect(h.textContent).toBe("Read the docs now (was $40)");
+    expect([h.style.fontSize, h.style.textAlign, h.style.getPropertyValue("-webkit-line-clamp")]).toEqual(["32px", "center", "1"]);
+    const link = screen.getByRole("link", { name: "docs" });
+    expect(link.getAttribute("href")).toBe("/docs");
+    expect(link.style.textDecoration).toBe("underline");
+    expect(h.querySelector("strong")!.textContent).toBe(" now");
+    expect(h.querySelector("s")!.textContent).toBe(" (was $40)");
+  });
+
+  it("a link in a Text inside a pressable Stack isn't nested in the Stack's link", () => {
+    const card: RNode = {
+      type: "Stack",
+      id: "card",
+      props: { padding: "md" },
+      on: { press: { do: "navigate", to: "/card" } },
+      children: [{ type: "Text", id: "t", props: { text: json([{ text: "See " }, { text: "terms", link: { do: "navigate", to: "/terms" } }]) } }],
+    };
+    const { container } = render(view(card));
+    const links = [...container.querySelectorAll("a")];
+    expect(links.map((a) => a.getAttribute("href")).sort()).toEqual(["/card", "/terms"]);
+    for (const a of links) expect(a.parentElement!.closest("a")).toBeNull();
+  });
+
   it("Icon draws the app's glyph, decorative unless labelled, and nothing for an unknown name", () => {
     const { container } = render(
       view(

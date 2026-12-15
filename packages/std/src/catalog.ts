@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { breakpointMap, component, defineCatalog, token, type TokenSchema } from "@viewdat/catalog";
-import { media, mediaWidth, richText, sizeProps, video } from "./schema.js";
+import { inlineText, media, mediaWidth, richText, sizeProps, video } from "./schema.js";
 
 /**
  * The groups of raw values an app can let std's props take, next to tokens (`defineStd({ raw })`):
@@ -132,8 +132,10 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
       }),
       Divider: component({ description: "A hairline rule across the parent Stack.", props: z.object({ vertical: z.boolean().optional() }) }),
       Text: component({
+        description:
+          "A line or paragraph of text, styled as a unit. `text` is a string, or inline runs (`{ text, marks?, link? }`, as in RichText) to make some words bold, italic, or a link. `heading` (1 to 6) makes it a heading; `lines` truncates it.",
         props: z.object({
-          text: z.string(),
+          text: inlineText(),
           textStyle: breakpointMap(token("textStyle")).optional(),
           tone,
           align: breakpointMap(z.enum(["start", "center", "end"])).optional(),

@@ -8,7 +8,7 @@ The standard [Viewdat](https://github.com/jayson-clark/viewdat) catalog: what ne
 | Content | `Text`, `RichText`, `Image`, `Video`, `Embed`, `Icon` |
 | Input | `Button`, `TextField`, `Select`, `DateField`, `Checkbox`, `Switch` |
 
-- `@viewdat/std`: the catalog (`std`, `defineStd()`) and the schemas custom components can reuse (`richText()`, `media()`, `video()`, `sizeProps`), for defining catalogs. Brings zod.
+- `@viewdat/std`: the catalog (`std`, `defineStd()`) and the schemas custom components can reuse (`inlineText()`, `richText()`, `media()`, `video()`, `sizeProps`), for defining catalogs. Brings zod.
 - `@viewdat/std/client`: the default theme (`stdTheme`, `stdBreakpoints`) and helpers for components that show media (`pickSource`, `focalCrop`, `focalPosition`, `placeholderColor`, `placeholderImage`). Without zod, like the registries.
 - `@viewdat/std/web`: `createStdRegistry({ icons, embeds })` for `@viewdat/react-dom`.
 - `@viewdat/std/native`: `createStdRegistry({ icons, embeds })` for `@viewdat/react-native`.
@@ -129,6 +129,25 @@ Custom components can take the same props: spread `sizeProps` into a `z.object`,
 
 `Text` takes `textStyle` and `tone` tokens, `align`, `lines` (truncation), and `heading` (1 to 6: a real heading element on the web, the header role on native). `textStyle`, `tone`, and `align` take breakpoint maps, so a heading can be smaller on a phone: `{ "base": "title", "md": "display" }`.
 
+A `Text`'s `text` is a string, or inline runs, the same as rich text's (below), for a line with some words bold, italic, or linked. The runs are styled by the `Text` as a whole, with its `align`, `heading`, `lines`, and font props (where the catalog takes [raw](#raw-values) `font` values, as below):
+
+```jsonc
+{ "type": "Text", "props": { "textStyle": "display", "align": "center", "heading": 1, "fontFamily": "Brand", "text": [
+  { "text": "Make it " },
+  { "text": "yours", "marks": ["bold"] },
+  { "text": ". " },
+  { "text": "See how", "link": { "do": "navigate", "to": "/how" } }
+] } }
+```
+
+- `Text` is a line or paragraph styled as a unit; `RichText` is flowing content (paragraphs, lists, quotes, headings of their own). Both render runs the same way.
+- Bold is heavier than the text around it, whatever its weight (CSS's `bolder`: 400 becomes 700, 600 becomes 900), on both platforms.
+- Links work as in rich text: inside a pressable `Stack` too, where they stay links of their own. A screen reader reaches each one on its own, except inside a pressable `Stack` on React Native, which it reads as one element unless the `Stack` has an `a11yLabel` (as with buttons in a card), and in a `Text` with an `a11yLabel`, which replaces its words, links included. On React Native, links aren't focusable from a keyboard.
+- Screen readers don't announce bold, italic, or strikethrough. If a mark means something (an old price, struck through), say it in the words too.
+- With `lines`, a link cut off by the truncation can still be reached with the Tab key on the web. Keep links where they won't be cut off.
+- Runs don't take breakpoint maps: they are content. For different words per breakpoint, render a variant per breakpoint.
+- `inlineText()` from `@viewdat/std` is the schema of `text`, for a custom component's prop.
+
 `RichText` renders its `content`, `{ blocks }`, on both platforms:
 
 ```jsonc
@@ -212,7 +231,7 @@ On the web, std renders on the server (`renderDocumentToString`) to markup that 
 
 - Layout, sizes, breakpoint maps, `order`, and `layers` are CSS, with media queries at the breakpoint widths.
 - `Image` and `backgroundImage` give the browser a `srcset` to choose from (with `sizes="100vw"`, so a small image may load a larger source than it needs until the page hydrates).
-- Links that go to a URL or path are real links: in `RichText`, a `Button`, a pressable `Stack`.
+- Links that go to a URL or path are real links: in `RichText` and `Text`, a `Button`, a pressable `Stack`.
 - `Embed` frames its page, and `Video` autoplays muted, with a still for users who reduce motion.
 - Theme fonts are `@font-face` rules in the markup.
 

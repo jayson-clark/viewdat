@@ -339,7 +339,7 @@ function Text({ props }: { props: Props }) {
     <>
       {box.sheet}
       <Tag className={box.className} style={style} {...a11yProps(props)}>
-        {props.text}
+        {typeof props.text === "string" ? props.text : <Runs runs={props.text as Inline[]} theme={theme} />}
       </Tag>
     </>
   );

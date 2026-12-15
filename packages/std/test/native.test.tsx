@@ -95,7 +95,7 @@ vi.mock("react-native", async () => {
     Modal: (p: any) =>
       p.visible ? createElement("div", { "data-modal": "y", onKeyDown: (e: any) => e.key === "Escape" && p.onRequestClose() }, p.children) : null,
     View: host("div", (p) => ({ onLoad: undefined, "data-layout": p.onLayout ? "y" : undefined })),
-    Text: host("span"),
+    Text: host("span", (p) => ({ "data-lines": p.numberOfLines })),
     Pressable: host("button", (p) => ({ type: "button", disabled: p.disabled, onClick: p.disabled ? undefined : p.onPress })),
     ScrollView: host("div", (p) => ({ "data-horizontal": String(!!p.horizontal), "data-content": JSON.stringify(flat(p.contentContainerStyle)) })),
     ActivityIndicator: host("i", () => ({ "data-testid": "spinner" })),
@@ -472,6 +472,34 @@ describe("text", () => {
     const t = screen.getByText("Big");
     expect(styleOf(t)).toMatchObject({ fontSize: 32, lineHeight: 40, fontWeight: "700", color: "#dc2626", textAlign: "center" });
     expect(t.getAttribute("data-role")).toBe("header");
+  });
+
+  it("Text takes inline runs: nested text with marks, a link that dispatches, under the Text's style, heading, and lines", async () => {
+    const navigate = vi.fn();
+    const { createClient } = await import("@viewdat/react-native");
+    const text = [{ text: "Read the " }, { text: "docs", link: { do: "navigate", to: "/docs" } }, { text: " now", marks: ["bold", "italic"] }];
+    const page = doc({ type: "Text", id: "t", props: { text: json(text), textStyle: "heading", heading: 2, lines: 1, align: "center" } });
+    const client = createClient({
+      baseUrl: "https://x",
+      catalog: (await import("@viewdat/std")).std,
+      transport: { loadDocument: async () => ({ kind: "document", document: page, url: "/p" }), sendEvent: async () => ({ ok: true, ops: [] }) },
+    });
+    render(
+      <ViewdatProvider client={client} registry={registry} theme={stdTheme} navigation={{ navigate, back: vi.fn(), openUrl: vi.fn() }}>
+        <ViewdatView path="/p" initialDocument={page} />
+      </ViewdatProvider>,
+    );
+    const link = await screen.findByText("docs");
+    const outer = link.parentElement!;
+    expect(outer.textContent).toBe("Read the docs now");
+    expect([outer.getAttribute("data-role"), outer.getAttribute("data-lines")]).toEqual(["header", "1"]);
+    expect(styleOf(outer)).toMatchObject({ fontSize: 24, fontWeight: "600", textAlign: "center" });
+    expect(link.getAttribute("data-role")).toBe("link");
+    expect(styleOf(link)).toMatchObject({ color: "#2563eb", textDecorationLine: "underline" });
+    // Bold over a 600 heading is heavier (CSS's `bolder`), not a fixed 700.
+    expect(styleOf(screen.getByText("now"))).toMatchObject({ fontWeight: "900", fontStyle: "italic" });
+    fireEvent.click(link);
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/docs" })));
   });
 
   it("code uses Menlo on iOS and the generic monospace family elsewhere", () => {

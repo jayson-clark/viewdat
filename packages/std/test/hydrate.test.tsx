@@ -3,7 +3,7 @@
 import { act } from "@testing-library/react";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Document, Node as RNode } from "@viewdat/protocol";
+import type { Document, Node as RNode, Value } from "@viewdat/protocol";
 import { defineTheme } from "@viewdat/catalog";
 import { ViewdatProvider, ViewdatView, createClient, readDocumentScript } from "@viewdat/react-dom";
 import { documentScript, renderDocumentToString, type RenderDocumentOptions } from "@viewdat/react-dom/server";
@@ -155,6 +155,15 @@ it("the second-pass components hydrate without a mismatch: layers, order, maps, 
   expect(errors.mock.calls.filter((c) => !String(c[0]).includes("multiple renderers")).map((c) => c.map(String).join(" ").slice(-1500))).toEqual([]);
   expect((el.querySelector("video") as HTMLVideoElement).muted).toBe(true);
   expect((el.querySelector("input[type=date]") as HTMLInputElement).value).toBe("2026-03-14");
+});
+
+it("a Text with inline runs hydrates, its URL links real links before JavaScript runs", async () => {
+  const runs = [{ text: "Read the " }, { text: "docs", link: { do: "navigate", to: "/docs" } }, { text: " now", marks: ["bold"] }];
+  const doc = page({ type: "Text", id: "t", props: { text: runs as unknown as Value, heading: 2, lines: 2 } });
+  const html = serverRender(doc);
+  expect(html).toMatch(/<h2[^>]*>.*<a href="\/docs"[^>]*>docs<\/a>.*<strong> now<\/strong>.*<\/h2>/);
+  const { el } = await hydrate(html, doc);
+  expect(el.querySelector("h2")!.textContent).toBe("Read the docs now");
 });
 
 describe("an autoplaying Video in server output", () => {

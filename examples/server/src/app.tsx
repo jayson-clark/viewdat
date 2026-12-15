@@ -580,6 +580,32 @@ app.view("/std", {
         <Stack gap="lg" padding="lg">
           <Text text="std components" textStyle="title" heading={1} />
 
+          {/* Inline runs: one Text with bold, struck-through, and linked words, keeping its own style, heading, and lines. */}
+          <Text text="Inline text" textStyle="heading" heading={2} />
+          <Text
+            id="runs-title"
+            textStyle="title"
+            align="center"
+            heading={3}
+            text={[{ text: "A centered title with one " }, { text: "bold", marks: ["bold"] }, { text: " word" }]}
+          />
+          <Text
+            id="runs-price"
+            lines={1}
+            text={[
+              { text: "Now $30, " },
+              { text: "was $40", marks: ["strike"] },
+              { text: ". See the " },
+              { text: "size guide", link: navigate("/size-guide") },
+              { text: " or " },
+              { text: "viewdat.dev", link: { do: "openUrl", url: "https://example.com/" } },
+              { text: ", on one line however narrow the screen is." },
+            ]}
+          />
+          <Stack id="runs-card" padding="md" background="sunken" radius="md" a11yLabel="Back to the shop" onPress={navigate("/")}>
+            <Text text={[{ text: "A pressable card, with a " }, { text: "link of its own", link: navigate("/size-guide") }, { text: " inside." }]} />
+          </Stack>
+
           {/* Layers: the photo sets the size and the caption covers it, from md up; below md the caption is under it. */}
           <Text text="Layers" textStyle="heading" heading={2} />
           <Stack id="hero" direction={{ base: "column", md: "layers" }} radius="lg" clip>

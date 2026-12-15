@@ -4,6 +4,14 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **std:** `Text` takes inline runs as its `text`, as well as a string: rich text's runs (`text`, `marks`, `link`), styled by the `Text` as a whole, with its `align`, `heading`, `lines`, and font props, for a line with some words bold, italic, or linked. Links that go to a URL or path are real links on the web, in server output too. `inlineText()` is the schema, for custom components.
+
+### Changed
+
+- **std:** bold text on React Native is CSS's `bolder` over the weight around it (400 becomes 700, 600 becomes 900), as on the web, instead of always 700, which made bold in a heavy heading lighter.
+
 ### Fixed
 
 - **std:** an autoplaying `Video` plays on a server-rendered page before it hydrates, and on one that never does: server output has `muted`, which browsers require. Until the page hydrates, CSS shows users who reduce motion the poster instead.
