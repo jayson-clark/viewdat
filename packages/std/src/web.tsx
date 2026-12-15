@@ -704,6 +704,82 @@ function Validation({ id, text, theme }: { id: string; text: string | undefined;
   ) : null;
 }
 
+/** The box of a text field, a select, and a date field. */
+const inputStyle = (theme: ThemeValues, error: string | undefined): CSSProperties => ({
+  ...typography(theme, "body"),
+  boxSizing: "border-box",
+  width: "100%",
+  padding: `${spacing(theme, "sm")}px ${spacing(theme, "md")}px`,
+  borderRadius: radiusOf(theme, "md"),
+  border: `1px solid ${error ? toneOf(theme, "danger").color : surfaceOf(theme, "border")}`,
+  background: surfaceOf(theme, "base"),
+});
+
+/** A labelled field: its label, the control, and its validation message, laid out in its parent like any node. */
+function Field({ props, id, children }: { props: Props; id: string; children: ReactNode }) {
+  const theme = useLook();
+  const parent = useContext(ParentContext);
+  const box = useBox(props, parent, (l) => ({
+    ...flexBox,
+    display: "flex",
+    flexDirection: "column",
+    gap: spacing(theme, "xs") ?? 0,
+    ...sizeStyle(props, parent, theme, l),
+  }));
+  return (
+    <>
+      {box.sheet}
+      <div className={box.className} style={box.style}>
+        {props.label && (
+          <label htmlFor={id} style={typography(theme, "label")}>
+            {props.label}
+          </label>
+        )}
+        {children}
+        <Validation id={`${id}-error`} text={props.error} theme={theme} />
+      </div>
+    </>
+  );
+}
+
+function Select({ props, bind, events }: { props: Props; bind: { value?: ((v: string) => void) | undefined }; events: { change?: (() => void) | undefined } }) {
+  const theme = useLook();
+  const id = useId();
+  const options: { value: string; label: string; disabled?: boolean }[] = props.options ?? [];
+  const value: string = props.value ?? "";
+  // Nothing chosen (or a value that isn't an option): the placeholder, which can't be chosen back.
+  const none = !options.some((o) => o.value === value);
+  return (
+    <Field props={props} id={id}>
+      <select
+        id={id}
+        value={none ? "" : value}
+        // A select can't be read-only: bound to a literal, it is disabled.
+        disabled={props.disabled || !bind.value}
+        aria-invalid={props.error ? true : undefined}
+        aria-describedby={props.error ? `${id}-error` : undefined}
+        style={{ ...inputStyle(theme, props.error), ...(none && { color: toneOf(theme, "muted").color }) }}
+        onChange={(e) => {
+          bind.value?.(e.target.value);
+          events.change?.();
+        }}
+        {...a11yProps(props)}
+      >
+        {none && (
+          <option value="" disabled>
+            {props.placeholder ?? ""}
+          </option>
+        )}
+        {options.map((o) => (
+          <option key={o.value} value={o.value} disabled={o.disabled} style={{ color: toneOf(theme, "neutral").color }}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
 const INPUT_TYPES = { text: "text", email: "email", number: "text", phone: "tel", url: "url", search: "search" } as const;
 
 function TextField({
@@ -734,15 +810,7 @@ function TextField({
     readOnly: !bind.value,
     "aria-invalid": props.error ? true : undefined,
     "aria-describedby": props.error ? errorId : undefined,
-    style: {
-      ...typography(theme, "body"),
-      boxSizing: "border-box",
-      width: "100%",
-      padding: `${spacing(theme, "sm")}px ${spacing(theme, "md")}px`,
-      borderRadius: radiusOf(theme, "md"),
-      border: `1px solid ${props.error ? toneOf(theme, "danger").color : surfaceOf(theme, "border")}`,
-      background: surfaceOf(theme, "base"),
-    } satisfies CSSProperties,
+    style: inputStyle(theme, props.error),
     ...a11yProps(props),
   };
   const change = (value: string) => {
@@ -911,6 +979,7 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Button: (p: any) => <Button {...p} icons={icons} />,
     TextField,
+    Select,
     Checkbox,
     Switch,
   } as never;

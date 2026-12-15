@@ -3767,6 +3767,516 @@
       },
       "children": true
     },
+    "Select": {
+      "since": 1,
+      "description": "One of `options`, bound to `value`: an option's value, or \"\" for none (then `placeholder` shows).",
+      "props": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "disabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "value",
+                "label"
+              ]
+            }
+          },
+          "label": {
+            "type": "string"
+          },
+          "placeholder": {
+            "type": "string"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "width": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "hug"
+                  },
+                  {
+                    "type": "string",
+                    "const": "fill"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "fixed": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "fixed"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "fraction": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "fraction"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "hug"
+                      },
+                      {
+                        "type": "string",
+                        "const": "fill"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "fixed": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "fixed"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "fraction": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          }
+                        },
+                        "required": [
+                          "fraction"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "hug"
+                    },
+                    {
+                      "type": "string",
+                      "const": "fill"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "fixed": {
+                          "type": "number",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "fixed"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "fraction": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "fraction"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "height": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "hug"
+                  },
+                  {
+                    "type": "string",
+                    "const": "fill"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "fixed": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "fixed"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "fraction": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "fraction"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "hug"
+                      },
+                      {
+                        "type": "string",
+                        "const": "fill"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "fixed": {
+                            "type": "number",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "fixed"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "fraction": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          }
+                        },
+                        "required": [
+                          "fraction"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "hug"
+                    },
+                    {
+                      "type": "string",
+                      "const": "fill"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "fixed": {
+                          "type": "number",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "fixed"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "fraction": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "fraction"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "minWidth": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            ]
+          },
+          "maxWidth": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            ]
+          },
+          "minHeight": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            ]
+          },
+          "maxHeight": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            ]
+          },
+          "order": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              }
+            ]
+          },
+          "a11yLabel": {
+            "type": "string"
+          },
+          "a11yHint": {
+            "type": "string"
+          },
+          "a11yRole": {
+            "type": "string"
+          },
+          "a11yHidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "value",
+          "options"
+        ]
+      },
+      "bindable": [
+        "value"
+      ],
+      "events": {
+        "change": {
+          "since": 1
+        }
+      },
+      "children": false
+    },
     "Skeleton": {
       "since": 1,
       "props": {

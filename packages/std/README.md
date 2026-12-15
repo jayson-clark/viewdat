@@ -6,7 +6,7 @@ The standard [Viewdat](https://github.com/jayson-clark/viewdat) catalog: what ne
 | --- | --- |
 | Layout | `Stack`, `Scroll`, `Spacer`, `Divider` |
 | Content | `Text`, `RichText`, `Image`, `Icon` |
-| Input | `Button`, `TextField`, `Checkbox`, `Switch` |
+| Input | `Button`, `TextField`, `Select`, `Checkbox`, `Switch` |
 
 - `@viewdat/std`: the catalog (`std`) and the schemas custom components can reuse (`richText()`, `media()`, `sizeProps`), for defining catalogs. Brings zod.
 - `@viewdat/std/client`: the default theme (`stdTheme`, `stdBreakpoints`) and helpers for components that show media (`pickSource`, `focalCrop`, `focalPosition`, `placeholderColor`, `placeholderImage`). Without zod, like the registries.
@@ -164,6 +164,8 @@ Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` 
 
 ## Inputs
 
-`TextField` (`value`), `Checkbox` and `Switch` (`checked`) are bindable: bind them to state with `{ "$state": "key" }` and they write back as the user edits. Their `change` event fires after each edit, and `TextField` fires `submit` on Enter. Each takes `disabled` and an `error` message, which is shown under the field and announced by screen readers. A field bound to a literal rather than a state key is read-only.
+`TextField` and `Select` (`value`), `Checkbox` and `Switch` (`checked`) are bindable: bind them to state with `{ "$state": "key" }` and they write back as the user edits. Their `change` event fires after each edit, and `TextField` fires `submit` on Enter. Each takes `disabled` and an `error` message, which is shown under the field and announced by screen readers. A field bound to a literal rather than a state key is read-only.
+
+`Select` is one of its `options` (`{ value, label, disabled? }`), bound by `value`: the chosen option's value, or `""` for none, which shows the `placeholder`. Once something is chosen there is no going back to none. On the web it is a real `<select>`; on React Native, a field that opens a dialog listing the options (no extra dependency).
 
 `Button` takes `label`, `tone`, `variant` (`solid`, `outline`, `text`), `icon`, `busy` (shows a spinner and ignores presses), and `disabled`; its `press` event fires on click, tap, or keyboard. On the web, a button that goes to a URL or path is a real link. Every component takes the standard `a11yLabel`, `a11yHint`, `a11yRole`, and `a11yHidden` props.

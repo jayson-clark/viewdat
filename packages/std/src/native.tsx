@@ -2,6 +2,7 @@ import { Children, createContext, useContext, useLayoutEffect, useMemo, useRef, 
 import {
   ActivityIndicator,
   Image as RNImage,
+  Modal,
   PixelRatio,
   Platform,
   Pressable,
@@ -652,6 +653,147 @@ function Validation({ text, theme }: { text: string | undefined; theme: ThemeVal
   ) : null;
 }
 
+/** The box of a text field, a select, and a date field. */
+const fieldBox = (theme: ThemeValues, error: string | undefined): ViewStyle => ({
+  paddingHorizontal: spacing(theme, "md"),
+  paddingVertical: spacing(theme, "sm"),
+  minHeight: 44,
+  borderRadius: radiusOf(theme, "md"),
+  borderWidth: 1,
+  borderColor: error ? toneOf(theme, "danger").color : surfaceOf(theme, "border"),
+  backgroundColor: surfaceOf(theme, "base"),
+});
+
+/** A labelled field that opens a choice: its label, a pressable box showing the value, and its validation message. */
+function Picker({
+  props,
+  shown,
+  dead,
+  onOpen,
+  expanded,
+  children,
+}: {
+  props: Props;
+  /** The text in the box: the value, else the placeholder (muted). */
+  shown: string | undefined;
+  dead: boolean;
+  onOpen: () => void;
+  expanded: boolean;
+  children?: ReactNode;
+}) {
+  const theme = useLook();
+  const parent = useParent(props);
+  const level = useLevel(props, parent);
+  useOrder(props, parent, level);
+  return (
+    <View style={{ gap: spacing(theme, "xs") ?? 0, ...sizeStyle(props, parent, theme, level) } as ViewStyle}>
+      {props.label && <RNText style={typography(theme, "label")}>{props.label}</RNText>}
+      <Pressable
+        disabled={dead}
+        onPress={onOpen}
+        accessibilityRole="combobox"
+        accessibilityLabel={props.label}
+        accessibilityValue={shown === undefined ? undefined : { text: shown }}
+        accessibilityHint={props.error}
+        accessibilityState={{ disabled: dead, expanded }}
+        style={{ ...fieldBox(theme, props.error), flexDirection: "row", alignItems: "center", gap: spacing(theme, "sm"), opacity: dead ? 0.5 : 1 }}
+        {...a11yProps(props)}
+      >
+        <RNText numberOfLines={1} style={{ ...typography(theme, "body", shown === undefined ? "muted" : undefined), flex: 1 }}>
+          {shown ?? props.placeholder ?? ""}
+        </RNText>
+        {/* biome-ignore lint/correctness/noReactNativeRawText: inside a Text (RNText). */}
+        <RNText style={typography(theme, "body", "muted")}>{"▾"}</RNText>
+      </Pressable>
+      <Validation text={props.error} theme={theme} />
+      {children}
+    </View>
+  );
+}
+
+/** A dialog over the screen (closed by its backdrop and the back button), with `title` and `children`. */
+function Dialog({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
+  const theme = useLook();
+  return (
+    <Modal visible={open} transparent animationType="fade" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
+      <Pressable
+        accessible={false}
+        onPress={onClose}
+        style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0, 0, 0, 0.4)" }}
+      >
+        {/* Presses inside the dialog stay in it. */}
+        <Pressable
+          accessible={false}
+          accessibilityViewIsModal
+          style={{
+            width: "85%",
+            maxWidth: 420,
+            maxHeight: "70%",
+            paddingVertical: spacing(theme, "sm"),
+            borderRadius: radiusOf(theme, "lg"),
+            backgroundColor: surfaceOf(theme, "base"),
+          }}
+        >
+          {title && (
+            <RNText
+              accessibilityRole="header"
+              style={{ ...typography(theme, "label", "muted"), paddingHorizontal: spacing(theme, "md"), paddingVertical: spacing(theme, "sm") }}
+            >
+              {title}
+            </RNText>
+          )}
+          {children}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+function Select({ props, bind, events }: { props: Props; bind: { value?: ((v: string) => void) | undefined }; events: { change?: (() => void) | undefined } }) {
+  const theme = useLook();
+  const [open, setOpen] = useState(false);
+  const options: { value: string; label: string; disabled?: boolean }[] = props.options ?? [];
+  const chosen = options.find((o) => o.value === props.value);
+  const pick = (value: string) => {
+    setOpen(false);
+    if (value === props.value) return;
+    bind.value?.(value);
+    events.change?.();
+  };
+  return (
+    <Picker props={props} shown={chosen?.label} dead={!!props.disabled || !bind.value} onOpen={() => setOpen(true)} expanded={open}>
+      <Dialog open={open} onClose={() => setOpen(false)} title={props.label}>
+        <ScrollView>
+          {options.map((o) => {
+            const on = o.value === props.value;
+            return (
+              <Pressable
+                key={o.value}
+                disabled={o.disabled}
+                onPress={() => pick(o.value)}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: on, disabled: !!o.disabled }}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  minHeight: 44,
+                  paddingHorizontal: spacing(theme, "md"),
+                  gap: spacing(theme, "sm"),
+                  opacity: o.disabled ? 0.5 : 1,
+                }}
+              >
+                <RNText style={{ ...typography(theme, "body", on ? "primary" : undefined), flex: 1 }}>{o.label}</RNText>
+                {/* biome-ignore lint/correctness/noReactNativeRawText: inside a Text (RNText). */}
+                {on && <RNText style={typography(theme, "body", "primary")}>{"✓"}</RNText>}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </Dialog>
+    </Picker>
+  );
+}
+
 const KEYBOARDS = { text: "default", email: "email-address", number: "decimal-pad", phone: "phone-pad", url: "url", search: "web-search" } as const;
 
 function TextField({
@@ -689,14 +831,9 @@ function TextField({
         accessibilityHint={props.error}
         style={{
           ...typography(theme, "body"),
-          paddingHorizontal: spacing(theme, "md"),
-          paddingVertical: spacing(theme, "sm"),
+          ...fieldBox(theme, props.error),
           minHeight: props.multiline ? 88 : 44,
           textAlignVertical: props.multiline ? "top" : "center",
-          borderRadius: radiusOf(theme, "md"),
-          borderWidth: 1,
-          borderColor: props.error ? toneOf(theme, "danger").color : surfaceOf(theme, "border"),
-          backgroundColor: surfaceOf(theme, "base"),
         }}
         {...a11yProps(props)}
       />
@@ -816,6 +953,7 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Button: (p: any) => <Button {...p} icons={icons} />,
     TextField,
+    Select,
     Checkbox,
     Switch,
   } as never;

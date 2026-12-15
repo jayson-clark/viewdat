@@ -542,6 +542,35 @@ describe("inputs", () => {
     expect(container).toBeTruthy();
   });
 
+  it("Select is bound to state, labelled, shows its placeholder until something is chosen, and its validation message", () => {
+    const options = [
+      { value: "s", label: "Small" },
+      { value: "m", label: "Medium" },
+      { value: "l", label: "Large", disabled: true },
+    ];
+    const { rerender } = render(
+      view(
+        stackOf(
+          { type: "Select", id: "f", props: json({ value: { $state: "size" }, options, label: "Size", placeholder: "Pick one", error: "Required" }) as never },
+          { type: "Text", id: "echo", props: { text: { $state: "size" } } },
+        ),
+        { size: "" },
+      ),
+    );
+    const select = screen.getByLabelText("Size") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(select.options[0]!.textContent).toBe("Pick one");
+    expect(select.options[0]!.disabled).toBe(true);
+    expect(select.options[3]!.disabled).toBe(true);
+    expect(select.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+    fireEvent.change(select, { target: { value: "m" } });
+    expect(select.value).toBe("m");
+    expect(screen.getByText("m", { selector: "p" })).toBeTruthy();
+    expect(select.options).toHaveLength(3); // nothing to go back to
+    rerender(view({ type: "Select", id: "f", props: json({ value: "s", options }) as never }));
+    expect((screen.getByDisplayValue("Small") as HTMLSelectElement).disabled).toBe(true); // bound to a literal
+  });
+
   it("Checkbox and Switch bind `checked` and expose their state", () => {
     render(
       view(

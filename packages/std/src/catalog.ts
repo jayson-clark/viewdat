@@ -201,6 +201,20 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
         events: ["change", "submit"],
         a11y: true,
       }),
+      Select: component({
+        description: 'One of `options`, bound to `value`: an option\'s value, or "" for none (then `placeholder` shows).',
+        bindable: ["value"],
+        props: z.object({
+          value: z.string(),
+          options: z.array(z.object({ value: z.string(), label: z.string(), disabled: z.boolean().optional() })),
+          label: z.string().optional(),
+          placeholder: z.string().optional(),
+          ...field,
+          ...sizeProps,
+        }),
+        events: ["change"],
+        a11y: true,
+      }),
       Checkbox: component({
         bindable: ["checked"],
         props: z.object({ checked: z.boolean(), label: z.string().optional(), ...field }),

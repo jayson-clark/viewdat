@@ -70,6 +70,8 @@ vi.mock("react-native", async () => {
       },
     },
     Linking: { openURL: async () => true },
+    Modal: (p: any) =>
+      p.visible ? createElement("div", { "data-modal": "y", onKeyDown: (e: any) => e.key === "Escape" && p.onRequestClose() }, p.children) : null,
     View: host("div", (p) => ({ onLoad: undefined, "data-layout": p.onLayout ? "y" : undefined })),
     Text: host("span"),
     Pressable: host("button", (p) => ({ type: "button", disabled: p.disabled, onClick: p.disabled ? undefined : p.onPress })),
@@ -674,6 +676,34 @@ describe("inputs", () => {
     fireEvent.change(input, { target: { value: "Grace" } });
     expect(screen.getAllByText("Grace")).toHaveLength(1);
     expect(input.value).toBe("Grace");
+  });
+
+  it("Select opens a dialog of its options, and binds the one chosen", () => {
+    const options = [
+      { value: "s", label: "Small" },
+      { value: "l", label: "Large", disabled: true },
+    ];
+    render(
+      view(
+        stackOf(
+          { type: "Select", id: "f", props: json({ value: { $state: "size" }, options, label: "Size", placeholder: "Pick one" }) as never },
+          { type: "Text", id: "echo", props: { text: { $state: "size" } } },
+        ),
+        { size: "" },
+      ),
+    );
+    const box = document.querySelector("[data-role='combobox']") as HTMLElement;
+    expect(box.getAttribute("data-label")).toBe("Size");
+    expect(screen.getByText("Pick one")).toBeTruthy();
+    expect(document.querySelector("[data-modal]")).toBeNull();
+    fireEvent.click(box);
+    const radios = document.querySelectorAll("[data-role='radio']");
+    expect(radios).toHaveLength(2);
+    expect((radios[1] as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(radios[0]!);
+    expect(document.querySelector("[data-modal]")).toBeNull();
+    expect(screen.getAllByText("Small")).toHaveLength(1);
+    expect(screen.getByText("s")).toBeTruthy();
   });
 
   it("Checkbox and Switch bind `checked`", () => {
