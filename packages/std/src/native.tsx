@@ -57,6 +57,8 @@ import {
   withFont,
   withScheme,
 } from "./layout.js";
+import { clampDate, formatDate, parseDate } from "./date.js";
+import { datePickerModule } from "./optional.js";
 import { focalCrop, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, hasMark } from "./rich.js";
@@ -794,6 +796,118 @@ function Select({ props, bind, events }: { props: Props; bind: { value?: ((v: st
   );
 }
 
+function DateField({
+  props,
+  bind,
+  events,
+}: {
+  props: Props;
+  bind: { value?: ((v: string) => void) | undefined };
+  events: { change?: (() => void) | undefined };
+}) {
+  const theme = useLook();
+  const scheme = useContext(ThemeContext)?.scheme ?? "light";
+  const picker = datePickerModule();
+  const [draft, setDraft] = useState<Date | null>(null);
+  const value = parseDate(props.value);
+  const min = parseDate(props.min);
+  const max = parseDate(props.max);
+  const dead = !!props.disabled || !bind.value;
+  const commit = (date: Date) => {
+    const next = formatDate(date);
+    if (next === props.value) return;
+    bind.value?.(next);
+    events.change?.();
+  };
+  if (!picker) return <DateText props={props} bind={bind} events={events} />;
+  const start = clampDate(value ?? new Date(), min, max);
+  const open = () => {
+    // Android has a system dialog; iOS shows the calendar in a dialog of ours.
+    if (Platform.OS === "android" && picker.DateTimePickerAndroid)
+      picker.DateTimePickerAndroid.open({
+        value: start,
+        mode: "date",
+        ...(min && { minimumDate: min }),
+        ...(max && { maximumDate: max }),
+        onChange: (event: { type: string }, date?: Date) => event.type === "set" && date && commit(date),
+      });
+    else setDraft(start);
+  };
+  const Calendar = picker.default;
+  // Choosing a day is the answer (std has no words of its own for a Done button); the backdrop closes it unchanged.
+  return (
+    <Picker
+      props={props}
+      shown={value?.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}
+      dead={dead}
+      onOpen={open}
+      expanded={draft !== null}
+    >
+      <Dialog open={draft !== null} onClose={() => setDraft(null)} title={props.label}>
+        {draft && (
+          <Calendar
+            value={draft}
+            mode="date"
+            display="inline"
+            themeVariant={scheme}
+            accentColor={toneOf(theme, "primary").color}
+            {...(min && { minimumDate: min })}
+            {...(max && { maximumDate: max })}
+            onChange={(event: { type?: string } | undefined, date?: Date) => {
+              if (!date || event?.type === "dismissed") return;
+              setDraft(null);
+              commit(date);
+            }}
+          />
+        )}
+      </Dialog>
+    </Picker>
+  );
+}
+
+/** A date typed as `YYYY-MM-DD`, without a date picker: written to the value once it is a date (or empty). */
+function DateText({
+  props,
+  bind,
+  events,
+}: {
+  props: Props;
+  bind: { value?: ((v: string) => void) | undefined };
+  events: { change?: (() => void) | undefined };
+}) {
+  const theme = useLook();
+  const parent = useParent(props);
+  const level = useLevel(props, parent);
+  useOrder(props, parent, level);
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <View style={{ gap: spacing(theme, "xs") ?? 0, ...sizeStyle(props, parent, theme, level) } as ViewStyle}>
+      {props.label && <RNText style={typography(theme, "label")}>{props.label}</RNText>}
+      <TextInput
+        value={text ?? (parseDate(props.value) ? props.value : "")}
+        placeholder={props.placeholder ?? "YYYY-MM-DD"}
+        placeholderTextColor={toneOf(theme, "muted").color}
+        editable={!props.disabled && !!bind.value}
+        keyboardType="numbers-and-punctuation"
+        maxLength={10}
+        onChangeText={(next) => {
+          setText(next);
+          if ((next === "" || parseDate(next)) && next !== props.value) {
+            bind.value?.(next);
+            events.change?.();
+          }
+        }}
+        onBlur={() => setText(null)}
+        accessibilityLabel={props.label}
+        accessibilityHint={props.error}
+        style={{ ...typography(theme, "body"), ...fieldBox(theme, props.error) }}
+        {...a11yProps(props)}
+      />
+      <Validation text={props.error} theme={theme} />
+    </View>
+  );
+}
+
 const KEYBOARDS = { text: "default", email: "email-address", number: "decimal-pad", phone: "phone-pad", url: "url", search: "web-search" } as const;
 
 function TextField({
@@ -954,6 +1068,7 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Button: (p: any) => <Button {...p} icons={icons} />,
     TextField,
     Select,
+    DateField,
     Checkbox,
     Switch,
   } as never;

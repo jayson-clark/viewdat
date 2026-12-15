@@ -57,6 +57,7 @@
     "@viewdat/protocol": "workspace:*"
   },
   "peerDependencies": {
+    "@react-native-community/datetimepicker": ">=8",
     "@viewdat/react": "workspace:^",
     "@viewdat/react-dom": "workspace:^",
     "@viewdat/react-native": "workspace:^",
@@ -65,6 +66,9 @@
     "zod": "^4.6.7"
   },
   "peerDependenciesMeta": {
+    "@react-native-community/datetimepicker": {
+      "optional": true
+    },
     "@viewdat/react": {
       "optional": true
     },

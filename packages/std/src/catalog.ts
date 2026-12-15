@@ -66,6 +66,8 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
   const opacity = breakpointMap(z.number().min(0).max(1)).optional();
 
   const field = { disabled: z.boolean().optional(), error: z.string().optional() };
+  /** A calendar date, with no time or time zone to shift it. */
+  const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
   return defineCatalog({
     name: "std",
@@ -209,6 +211,21 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
           options: z.array(z.object({ value: z.string(), label: z.string(), disabled: z.boolean().optional() })),
           label: z.string().optional(),
           placeholder: z.string().optional(),
+          ...field,
+          ...sizeProps,
+        }),
+        events: ["change"],
+        a11y: true,
+      }),
+      DateField: component({
+        description: 'A date, bound to `value` as `YYYY-MM-DD` ("" for none), between `min` and `max`.',
+        bindable: ["value"],
+        props: z.object({
+          value: z.union([z.literal(""), isoDate]),
+          label: z.string().optional(),
+          placeholder: z.string().optional(),
+          min: isoDate.optional(),
+          max: isoDate.optional(),
           ...field,
           ...sizeProps,
         }),

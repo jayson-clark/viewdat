@@ -43,6 +43,7 @@ import {
   withFont,
   withScheme,
 } from "./layout.js";
+import { parseDate } from "./date.js";
 import { focalPosition, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
@@ -780,6 +781,41 @@ function Select({ props, bind, events }: { props: Props; bind: { value?: ((v: st
   );
 }
 
+function DateField({
+  props,
+  bind,
+  events,
+}: {
+  props: Props;
+  bind: { value?: ((v: string) => void) | undefined };
+  events: { change?: (() => void) | undefined };
+}) {
+  const theme = useLook();
+  const id = useId();
+  const value = parseDate(props.value) ? (props.value as string) : "";
+  return (
+    <Field props={props} id={id}>
+      <input
+        id={id}
+        type="date"
+        value={value}
+        min={parseDate(props.min) ? props.min : undefined}
+        max={parseDate(props.max) ? props.max : undefined}
+        disabled={props.disabled}
+        readOnly={!bind.value}
+        aria-invalid={props.error ? true : undefined}
+        aria-describedby={props.error ? `${id}-error` : undefined}
+        style={inputStyle(theme, props.error)}
+        onChange={(e) => {
+          bind.value?.(e.target.value);
+          events.change?.();
+        }}
+        {...a11yProps(props)}
+      />
+    </Field>
+  );
+}
+
 const INPUT_TYPES = { text: "text", email: "email", number: "text", phone: "tel", url: "url", search: "search" } as const;
 
 function TextField({
@@ -980,6 +1016,7 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Button: (p: any) => <Button {...p} icons={icons} />,
     TextField,
     Select,
+    DateField,
     Checkbox,
     Switch,
   } as never;

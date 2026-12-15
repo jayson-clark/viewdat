@@ -22,6 +22,14 @@ const rn = vi.hoisted(() => {
   };
 });
 
+/** A stand-in for the date picker's calendar: pressed, it chooses 14 March 2026. */
+const Calendar = (p: any) => (
+  <button type="button" data-testid="calendar" data-value={p.value.toDateString()} onClick={() => p.onChange({ type: "set" }, new Date(2026, 2, 14))} />
+);
+
+const optional = vi.hoisted(() => ({ datePicker: vi.fn(() => null) }));
+vi.mock("../src/optional.js", () => ({ datePickerModule: optional.datePicker }));
+
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
   const flat = (s: unknown): Record<string, unknown> =>
@@ -704,6 +712,54 @@ describe("inputs", () => {
     expect(document.querySelector("[data-modal]")).toBeNull();
     expect(screen.getAllByText("Small")).toHaveLength(1);
     expect(screen.getByText("s")).toBeTruthy();
+  });
+
+  describe("DateField", () => {
+    const picked: Record<string, unknown>[] = [];
+    const install = (module: unknown) => optional.datePicker.mockReturnValue(module as never);
+    afterEach(() => {
+      optional.datePicker.mockReset();
+      rn.os = "ios";
+    });
+    const field = (props: object = {}) =>
+      view(
+        stackOf(
+          { type: "DateField", id: "d", props: json({ value: { $state: "day" }, label: "Day", min: "2026-01-01", ...props }) as never },
+          { type: "Text", id: "echo", props: { text: { $state: "day" } } },
+        ),
+        { day: "" },
+      );
+
+    it("on iOS, choosing a day in the calendar dialog binds it", () => {
+      install({ default: Calendar });
+      render(field());
+      fireEvent.click(document.querySelector("[data-role='combobox']")!);
+      // Nothing chosen yet: it opens at today, kept within min and max.
+      expect(screen.getByTestId("calendar")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("calendar"));
+      expect(document.querySelector("[data-modal]")).toBeNull();
+      expect(screen.getByText("2026-03-14")).toBeTruthy();
+    });
+
+    it("on Android, it opens the system dialog", () => {
+      rn.os = "android";
+      install({ default: Calendar, DateTimePickerAndroid: { open: (o: Record<string, unknown>) => picked.push(o) } });
+      render(field({ max: "2026-01-31" }));
+      fireEvent.click(document.querySelector("[data-role='combobox']")!);
+      expect(picked[0]).toMatchObject({ mode: "date", value: new Date(2026, 0, 31), minimumDate: new Date(2026, 0, 1), maximumDate: new Date(2026, 0, 31) });
+      act(() => (picked[0]!.onChange as (e: object, d: Date) => void)({ type: "set" }, new Date(2026, 0, 5)));
+      expect(screen.getByText("2026-01-05")).toBeTruthy();
+    });
+
+    it("without the date picker, the date is typed, and written once it is one", () => {
+      install(null);
+      render(field());
+      const input = screen.getByPlaceholderText("YYYY-MM-DD");
+      fireEvent.change(input, { target: { value: "2026-03" } });
+      expect(screen.queryByText("2026-03")).toBeNull();
+      fireEvent.change(input, { target: { value: "2026-03-14" } });
+      expect(screen.getByText("2026-03-14")).toBeTruthy();
+    });
   });
 
   it("Checkbox and Switch bind `checked`", () => {

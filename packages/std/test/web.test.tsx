@@ -571,6 +571,29 @@ describe("inputs", () => {
     expect((screen.getByDisplayValue("Small") as HTMLSelectElement).disabled).toBe(true); // bound to a literal
   });
 
+  it("DateField is a date input bound to a YYYY-MM-DD value, between min and max", () => {
+    const { rerender } = render(
+      view(
+        stackOf(
+          { type: "DateField", id: "d", props: json({ value: { $state: "day" }, label: "Day", min: "2026-01-01", max: "2026-12-31" }) as never },
+          { type: "Text", id: "echo", props: { text: { $state: "day" } } },
+        ),
+        { day: "" },
+      ),
+    );
+    const input = screen.getByLabelText("Day") as HTMLInputElement;
+    expect(input.type).toBe("date");
+    expect([input.min, input.max]).toEqual(["2026-01-01", "2026-12-31"]);
+    fireEvent.change(input, { target: { value: "2026-03-14" } });
+    expect(screen.getByText("2026-03-14", { selector: "p" })).toBeTruthy();
+    rerender(view({ type: "DateField", id: "d", props: json({ value: "2026-02-30", label: "Day", min: "nope" }) as never }));
+    const fixed = screen.getByLabelText("Day") as HTMLInputElement;
+    expect(fixed.value).toBe(""); // not a date
+    expect(fixed.min).toBe("");
+    expect(fixed.readOnly).toBe(true);
+    diagnostics.length = 0; // the invalid value is reported in development
+  });
+
   it("Checkbox and Switch bind `checked` and expose their state", () => {
     render(
       view(
