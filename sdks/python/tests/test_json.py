@@ -65,7 +65,9 @@ def test_loads_takes_utf8_json_only() -> None:
         b'"\xff"',  # not UTF-8
         '{"a":1}'.encode("utf-16"),  # the standard library would sniff and accept it
         b"{",
-        b"[" * 100_000 + b"]" * 100_000,  # deeper than the parser recurses: an error, not a crash
+        # Deeper than the parser can go (about what a 1 MB body allows): a decode error, a 400, never
+        # a RecursionError, a 500. How deep it can go depends on the Python version and the stack.
+        b"[" * 500_000 + b"]" * 500_000,
     ):
         with pytest.raises(_json.JSONDecodeError):
             _json.loads(bad)
