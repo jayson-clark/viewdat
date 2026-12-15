@@ -4,6 +4,8 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-rc.3] - 2026-12-15
+
 ### Added
 
 - **std:** `Embed`, a page from another site in a frame, only from the pages the app allows with `createStdRegistry({ embeds })`. A sandboxed `<iframe>` on the web; on React Native, `react-native-webview` (an optional peer dependency) that opens pages outside the list with `openUrl`, else a link.
@@ -59,6 +61,7 @@ Included: protocol 1.0, clients for web and React Native, and server SDKs for Ty
 
 - The default channel backend is in memory, so more than one stream instance needs Redis (a single primary; Redis Cluster is not supported).
 
-[Unreleased]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.2...HEAD
+[Unreleased]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.3...HEAD
+[0.1.0-rc.3]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.2...v0.1.0-rc.3
 [0.1.0-rc.2]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.1...v0.1.0-rc.2
 [0.1.0-rc.1]: https://github.com/jayson-clark/viewdat/releases/tag/v0.1.0-rc.1
