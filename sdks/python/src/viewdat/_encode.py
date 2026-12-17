@@ -146,8 +146,9 @@ class Encoder:
             o = {}
             if opts.get("refreshOnFocus"):
                 o["refreshOnFocus"] = True
-            if opts.get("offline"):
-                o["offline"] = True
+            offline = opts.get("offline")
+            if offline:
+                o["offline"] = "first" if offline == "first" else True
             if o:
                 out["options"] = o
         self._ids = None

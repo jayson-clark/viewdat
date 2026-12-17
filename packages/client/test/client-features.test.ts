@@ -238,6 +238,34 @@ describe("offline persistence", () => {
     expect(await persistence.keys()).toEqual([]);
   });
 
+  it('opens an offline: "first" copy at once online, then revalidates it', async () => {
+    const persistence = memoryPersistence();
+    const first = (text: string) => doc("/f", text, { options: { offline: "first" } });
+    await persistence.set("viewdat:default:en:/f", JSON.stringify({ path: "/f", document: first("saved"), catalog: "shop@14", locale: "en" }));
+    let answer!: (r: Response) => void;
+    const { client, calls } = env(() => new Promise<Response>((r) => (answer = r)), { persistence });
+    const s = client.openView("/f", host());
+    await s.load();
+    const text = () => (s.getSnapshot().store!.toDocument().root as unknown as { children: { props: { text: string } }[] }).children[0]!.props.text;
+    expect(s.getSnapshot()).toMatchObject({ status: "ready", stale: false });
+    expect(text()).toBe("saved");
+    await flush();
+    expect(calls).toHaveLength(1); // revalidating
+    answer(json(first("fresh")));
+    await vi.waitFor(() => expect(text()).toBe("fresh"));
+    s.dispose();
+  });
+
+  it("waits for the server online when the copy is plain offline: true", async () => {
+    const persistence = memoryPersistence();
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc("/o", "saved"), catalog: "shop@14", locale: "en" }));
+    const { client } = env(() => json(offlineDoc("/o", "fresh")), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    expect((s.getSnapshot().store!.toDocument().root as unknown as { children: { props: { text: string } }[] }).children[0]!.props.text).toBe("fresh");
+    s.dispose();
+  });
+
   it("drops an entry in the format before snapshots", async () => {
     const persistence = memoryPersistence();
     await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@14", doc: offlineDoc() }));

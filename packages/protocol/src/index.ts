@@ -63,10 +63,13 @@ export interface Node {
   $src?: Record<string, Json>;
 }
 
-/** Client behavior hints on a document (§2): refresh when the view becomes visible again, and whether it may be persisted for offline use (§10). */
+/**
+ * Client behavior hints on a document (§2): refresh when the view becomes visible again, and whether it may be
+ * persisted for offline use (§10); `"first"` also opens the saved copy at once, online too, and then revalidates it.
+ */
 export interface DocumentOptions {
   refreshOnFocus?: boolean;
-  offline?: boolean;
+  offline?: boolean | "first";
 }
 
 /** One view's document: the tree, its initial state, and view-level fields (§2). */

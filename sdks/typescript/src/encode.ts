@@ -144,7 +144,7 @@ export class Encoder {
     if (d.options) {
       const o: Document["options"] = {};
       if (d.options.refreshOnFocus) o.refreshOnFocus = true;
-      if (d.options.offline) o.offline = true;
+      if (d.options.offline) o.offline = d.options.offline === "first" ? "first" : true;
       if (hasKeys(o)) out.options = o;
     }
     this.ids = null;

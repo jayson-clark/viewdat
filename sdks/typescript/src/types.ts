@@ -67,7 +67,8 @@ export interface SourceDocument {
   state?: Record<string, Value>;
   channels?: string[];
   meta?: Record<string, Json>;
-  options?: { refreshOnFocus?: boolean; offline?: boolean };
+  /** `offline: "first"` also opens the saved copy at once, online too, then revalidates it (protocol §10). */
+  options?: { refreshOnFocus?: boolean; offline?: boolean | "first" };
 }
 
 // ── Source ops: protocol ops whose nodes may be section references ──────────

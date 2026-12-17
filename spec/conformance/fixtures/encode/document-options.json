@@ -1,0 +1,71 @@
+[
+  {
+    "kind": "encode",
+    "description": "Document options: offline \"first\" is written as is",
+    "catalog": "fx",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "a"
+        }
+      },
+      "options": {
+        "refreshOnFocus": true,
+        "offline": "first"
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Text",
+          "props": {
+            "text": "a"
+          }
+        },
+        "options": {
+          "refreshOnFocus": true,
+          "offline": "first"
+        }
+      }
+    }
+  },
+  {
+    "kind": "encode",
+    "description": "Document options: false options are left out",
+    "catalog": "fx",
+    "input": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Text",
+        "props": {
+          "text": "a"
+        }
+      },
+      "options": {
+        "refreshOnFocus": false,
+        "offline": true
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Text",
+          "props": {
+            "text": "a"
+          }
+        },
+        "options": {
+          "offline": true
+        }
+      }
+    }
+  }
+]

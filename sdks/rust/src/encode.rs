@@ -298,7 +298,7 @@ impl<'a> Encoder<'a> {
             }
             if d.offline {
                 w.member(&mut first, "offline");
-                w.raw("true");
+                w.raw(if d.offline_first { "\"first\"" } else { "true" });
             }
             w.byte(b'}');
         }

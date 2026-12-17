@@ -95,7 +95,8 @@
               "type": "boolean"
             },
             "offline": {
-              "type": "boolean"
+              "oneOf": [{ "type": "boolean" }, { "const": "first" }],
+              "description": "true: the client may persist the document for offline use (§10). \"first\": also open the saved copy at once, online too, then revalidate it."
             }
           },
           "additionalProperties": false

@@ -182,7 +182,7 @@ App::new(catalog())
 ## Views and events
 
 - **A view's events answer only at that view's path.** A global event (`app.event("recs.dismiss", ...)`) answers on every path, and its name must contain a dot. A view's own event wins over a global one of the same name.
-- **A view returns** its `root`, and optionally `state`, `meta`, `channels`, a `theme`, and `options`: `refreshOnFocus` reloads it when the user comes back, and `offline` keeps a copy on the device. In Python, the options are arguments of `Document`; in Rust, `.with_refresh_on_focus()` and `.with_offline()`.
+- **A view returns** its `root`, and optionally `state`, `meta`, `channels`, a `theme`, and `options`: `refreshOnFocus` reloads it when the user comes back, and `offline` keeps a copy on the device. `offline: "first"` also opens that copy at once next time, online too, and then reloads it ([client](client.md#offline)): use it for views that are the same for everyone or change slowly. In Python, the options are arguments of `Document` (`offline="first"`); in Rust, `.with_refresh_on_focus()`, `.with_offline()`, and `.with_offline_first()`.
 - **An event handler returns a list** of ops, and actions for the client to run after them. Any action works except `server`. `publish` and an error's `ops` take the same list.
 - **Input is validated first.** Args and state are checked against their schemas, with no type coercion. A mismatch is `400 invalid_args` or `400 invalid_state`.
 - **`ctx`** has the request, path params, `user` (from your `auth` hook), and `client`: protocol, catalog version, platform, app version, `locale`, `timezone`, and `supports(name)`. Event handlers also get `ctx.state`, and `ctx.sectionId` when the event came from inside a section.

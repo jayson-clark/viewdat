@@ -26,6 +26,7 @@ pub struct Document {
     pub(crate) theme: Option<String>,
     pub(crate) refresh_on_focus: bool,
     pub(crate) offline: bool,
+    pub(crate) offline_first: bool,
 }
 
 impl Document {
@@ -59,6 +60,7 @@ impl Document {
             theme: None,
             refresh_on_focus: false,
             offline: false,
+            offline_first: false,
         }
     }
 
@@ -111,6 +113,14 @@ impl Document {
         self
     }
 
+    /// `options.offline: "first"`: kept for offline use, and the client opens the saved copy at once, online too,
+    /// then revalidates it (protocol §10).
+    pub fn with_offline_first(mut self) -> Self {
+        self.offline = true;
+        self.offline_first = true;
+        self
+    }
+
     /// Canonical path; default: the request path (with its query string).
     pub fn with_path(mut self, path: impl Into<String>) -> Self {
         self.path = Some(path.into());
@@ -148,5 +158,9 @@ impl Document {
     /// Whether the view may be kept for offline use.
     pub fn offline(&self) -> bool {
         self.offline
+    }
+    /// Whether the client opens the saved copy first (`options.offline: "first"`).
+    pub fn offline_first(&self) -> bool {
+        self.offline_first
     }
 }

@@ -412,6 +412,7 @@ createClient({
 
 - **An app with users must set `identity`** to the user's id. Saved views are separated by it, so without it the next person to log in can see the previous user's views. Also call `client.clearPersisted()` on logout, which deletes every saved view.
 - **A view opened offline** is `ready` with `stale: true`, so you can show a banner.
+- **`offline: "first"`** opens the saved copy whenever there is one, online too, so the view shows with no wait. It then loads again at once, and a changed document replaces the copy the way a refresh does (bound input is kept; scroll position isn't). The server chooses it per view (below): it suits views that are the same for everyone or change slowly, such as a home screen or a menu.
 - **Reconnecting** refreshes the view. React Native has no `online` event, so call `client.refreshAll("online")` from your connectivity listener.
 - **Writes** are delayed by half a second. On React Native, call `client.flushPersisted()` when `AppState` changes to `background`. The web does this by itself. Views saved with another catalog version are ignored.
 - **Saved views are snapshots** ([protocol §10.1](../../spec/protocol.md#101-snapshots)): `{ path, document, etag?, catalog, locale }`, one JSON string per view under a `viewdat:` key. A server-rendered page carries the same shape (`readDocumentScript()` returns one), and so do documents bundled with an app. The `Snapshot` type and `isSnapshot` come from `@viewdat/client`.

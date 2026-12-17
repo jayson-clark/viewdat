@@ -241,6 +241,25 @@ export class View {
       if (this.snapshot.store) void this.performRefresh({ keep: null, recovery: "revalidate" });
       return;
     }
+    // `options.offline: "first"`: the saved copy opens at once, online too, then revalidates (protocol §10).
+    if (this.client.persister) {
+      const ctl = new AbortController();
+      this.op = ctl;
+      const p = await this.client.persister;
+      const saved = p ? await p.load(this.path) : null;
+      if (this.disposed || ctl.signal.aborted) return;
+      const first = saved?.document?.options?.offline === "first" ? saved.document : null;
+      const gate = first ? this.themeGate(first.theme, ctl.signal) : undefined;
+      if (gate) await gate;
+      if (this.op === ctl) this.op = null;
+      if (this.disposed || ctl.signal.aborted) return;
+      if (first) {
+        this.requestedAt = Date.now();
+        this.install(first, saved?.etag);
+        if (this.snapshot.store) void this.performRefresh({ keep: null, recovery: "revalidate" });
+        return;
+      }
+    }
     const ctl = new AbortController();
     this.op = ctl;
     this.set({ status: "loading", error: null, refreshing: false, refreshError: null });

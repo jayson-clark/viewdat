@@ -46,7 +46,7 @@ A **document** describes one view. A **view** is the unit a server serves: a pat
 | `meta` | object | no | Free-form, app-defined (title, analytics view name, ...). Changed with the `meta` op. |
 | `theme` | string | no | The id of the server theme this view uses ([§15](#15-themes)): 1 to 128 characters from `A-Za-z0-9._@-`. Absent: the client's default theme. Changed with the `theme` op (§6.12). |
 | `options.refreshOnFocus` | boolean | no | If true, the client refreshes (§6.10) when the view becomes visible again after being hidden. |
-| `options.offline` | boolean | no | If true, the client MAY persist this document and its latest state, and show it when the view is opened without connectivity ([offline](#10-offline)). Default `false`: personalized or sensitive views are never persisted unless the server opts in. |
+| `options.offline` | boolean or `"first"` | no | If true, the client MAY persist this document and its latest state, and show it when the view is opened without connectivity ([offline](#10-offline)). `"first"` is `true`, and the client SHOULD also open the saved copy at once when online, then revalidate it (§10). Default `false`: personalized or sensitive views are never persisted unless the server opts in. |
 
 ### 2.1 Empty views
 
@@ -578,6 +578,7 @@ Stored or authored documents may contain **section references** (`{ "section": "
 
 - A client MUST NOT queue server events for later delivery. An event dispatched without connectivity fails immediately, with error code `offline` passed to `onError`.
 - Documents with `options.offline: true` MAY be persisted with their latest state. Opening such a view offline renders the persisted copy, and the client reports it as stale to the app (so it can show a banner). On reconnect the client `refresh`es it.
+- A persisted document with `options.offline: "first"` opens from its copy whenever there is one, online too, so the view shows at once. The client then loads it again at once (with `If-None-Match` when the copy has an `etag`, §10.1), and a changed document replaces the copy by a recovery refresh (§6.10), which carries bound state over. The copy isn't stale: the view is `ready` while it revalidates. Servers use it for views that are the same for everyone or change slowly, where showing the last copy for a moment is better than waiting.
 - A client that persists a document also persists the theme resource it names ([§15](#15-themes)), so the view renders with its theme offline.
 - Local actions (`setState`, `toggleState`, `apply`, app actions) work offline as usual.
 
