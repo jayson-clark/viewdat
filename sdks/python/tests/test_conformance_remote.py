@@ -8,7 +8,7 @@ from conftest import load_fixtures
 
 from viewdat import ViewdatError
 from viewdat._jcs import jcs
-from viewdat.remote import Rewriter, parse_envelope
+from viewdat._remote import Rewriter, split_section_id
 
 FIXTURES = load_fixtures("remote")
 
@@ -20,10 +20,10 @@ def test_remote(name: str) -> None:
         for e in fx["envelopes"]:
             if "error" in e:
                 with pytest.raises(ViewdatError) as info:
-                    parse_envelope(e["sectionId"])
+                    split_section_id(e["sectionId"])
                 assert info.value.code == e["error"], e["sectionId"]
             else:
-                path, sid = parse_envelope(e["sectionId"])
+                path, sid = split_section_id(e["sectionId"])
                 got = {"path": path} if sid is None else {"path": path, "sectionId": sid}
                 assert got == e["expect"], e["sectionId"]
         return

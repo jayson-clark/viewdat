@@ -46,6 +46,7 @@ from ._plan import (
 from ._probe import check, probe
 from ._progressive import ViewOut, accepts_ndjson, render_progressive
 from ._progressive import respond as respond_progressive
+from ._remote import RemoteSink, merged_cache, send_request, with_sink, with_sink_ops
 from ._request import Context, Request, Response, too_large
 from ._seal import Sealing, open_request
 from ._sse import (
@@ -56,16 +57,7 @@ from ._sse import (
 )
 from ._tasks import in_thread
 from ._types import DIMENSIONS, Dimension, Op, as_source_document
-from .remote import (
-    DEFAULT_TIMEOUT,
-    ForwardTarget,
-    RemoteSink,
-    default_transport,
-    merged_cache,
-    sign_batch,
-    sink_ops,
-    with_sink,
-)
+from .remote import ForwardTarget, Remote, shared_transport, sign_batch
 
 if TYPE_CHECKING:
     from ._app import App
@@ -184,7 +176,7 @@ class Pipeline:
         except Exception as e:  # noqa: BLE001 - every failure becomes an error envelope
             return await self._error_response(request, e, method == "HEAD", label)
 
-    async def _remote_publish(self, request: Request, remote: Any) -> Response:
+    async def _remote_publish(self, request: Request, remote: Remote) -> Response:
         """``POST /_viewdat/remote/{ns}/publish``: a platform's signed channel batch, published
         on ``ns/{channel}`` (sections §8.4)."""
         if request.method != "POST":
@@ -194,8 +186,9 @@ class Pipeline:
                 status=405,
                 headers={"Allow": "POST"},
             )
+        # Read within the body limit (413) before the signature is checked.
         body = await request.body(self.app.max_body_bytes)
-        channel, ops = remote.received(request.headers.get("viewdat-signature"), body)
+        channel, ops = remote._receive_batch(request.headers.get("viewdat-signature"), body)
         await self.app.publish(channel, ops)
         return Response(204, [("Viewdat-Protocol", PROTOCOL_VERSION)])
 
@@ -735,7 +728,7 @@ class Pipeline:
                 rctx, _ = await self.context(request, rel, {}, user)
                 encoder = self._encoder(rctx.client, validate)
                 try:
-                    forwarded = encoder.ops(await remote.forward(rctx, req, idempotency_key))
+                    forwarded = encoder.ops(await remote._forward(rctx, req, idempotency_key))
                 except ViewdatError as e:
                     if not e.ops:
                         raise
@@ -743,7 +736,7 @@ class Pipeline:
                         e.code,
                         e.message,
                         status=e.status,
-                        ops=self._encoder(rctx.client, validate).ops(e.ops),
+                        ops=encoder.ops(e.ops),
                         headers=e.headers,
                     ) from e
                 return forwarded, dumps({"ops": forwarded})
@@ -785,9 +778,7 @@ class Pipeline:
             ctx.idempotency_key = idempotency_key
 
         async def finish(lst: Sequence[Any]) -> list[Op]:
-            expanded = await expand_ops(lst, env)
-            if ctx._remote_sink is not None:
-                expanded.extend(sink_ops(ctx._remote_sink))
+            expanded = with_sink_ops(await expand_ops(lst, env), ctx._remote_sink)
             return self._encoder(ctx.client, validate, rel).ops(expanded)
 
         async def execute() -> tuple[list[Op], bytes]:
@@ -878,18 +869,22 @@ class Pipeline:
         varies: set[Dimension] = set()
         # Production rules for every subscriber: failures are removed, too-new output stripped
         # (streaming §2.2.2).
-        # Its own ``nothing``: the connection's env lives as long as the connection.
         renv = dataclasses.replace(
-            env, lenient=True, logger=logger, track=varies.update, no_seal=True, nothing={}
+            env, lenient=True, logger=logger, track=varies.update, no_seal=True
         )
         base = ctx._copy(ctx.section_id)
         base._env = renv
-        if self.app._remotes:
-            base._remote_sink = RemoteSink()
+        # A fresh sink per render: what this render's remote sections add goes to its own
+        # subscribers.
+        sink = base._remote_sink = RemoteSink() if self.app._remotes else None
         renv.ctx = base._copy
-        expanded = await expand_ops(ops, renv)
-        if base._remote_sink is not None:
-            expanded.extend(sink_ops(base._remote_sink))
+        expanded = with_sink_ops(await expand_ops(ops, renv), sink)
+        if sink is not None:
+            # The platform's answers say what they vary on; one it forbids storing is rendered
+            # per subscriber (sections §8.1).
+            varies.update(sink.varies)
+            if sink.no_store:
+                varies.add("user")
         enc = Encoder(
             self.app.info,
             version=client.catalog.version,
@@ -904,8 +899,16 @@ class Pipeline:
     ) -> None:
         """Posts a published batch, signed, to each host that shows this app's views as remote
         sections (sections §8.4): expanded once with a context that has no user, encoded for this
-        app's own catalog version. A host that fails is logged; the publish itself has already
-        happened."""
+        app's own catalog version. It never raises: the publish itself has already happened, so a
+        failure (here or at a host) is logged."""
+        try:
+            await self._post_batch(channel, ops, targets)
+        except Exception as e:  # noqa: BLE001 - logged: publish() has already returned
+            self.app.logger.error(f'forwarding a batch of "{channel}" failed', exc_info=e)
+
+    async def _post_batch(
+        self, channel: str, ops: Sequence[Any], targets: Sequence[ForwardTarget]
+    ) -> None:
         ctx, env = await self.context(Request("GET", self.app.base_path + "/"), "/", {}, None)
         renv = dataclasses.replace(env, lenient=True, no_seal=True)
         base = ctx._copy(None)
@@ -919,21 +922,20 @@ class Pipeline:
         ).ops(await expand_ops(ops, renv))
 
         async def send(t: ForwardTarget) -> None:
-            path = t.path(channel) if t.path is not None else "/"
-            body = dumps({"channel": channel, "ops": encoded, "path": path})
-            headers = {
-                "Content-Type": "application/json",
-                "Viewdat-Signature": sign_batch(body, t.key),
-            }
-            transport = t.transport or default_transport()
             try:
-                async with asyncio.timeout(DEFAULT_TIMEOUT):
-                    res = await transport("POST", t.url, headers, body)
+                path = t.path(channel) if t.path is not None else "/"
+                body = dumps({"channel": channel, "ops": encoded, "path": path})
+                headers = {
+                    "Content-Type": "application/json",
+                    "Viewdat-Signature": sign_batch(body, t.key),
+                }
+                transport = t.transport or shared_transport()
+                res = await send_request(transport, t.timeout, "POST", t.url, headers, body)
                 if not 200 <= res.status < 300:
                     self.app.logger.error(
                         f'forwarding a batch of "{channel}" to {t.url}: {res.status}'
                     )
-            except Exception as e:  # noqa: BLE001 - one host failing doesn't fail the publish
+            except Exception as e:  # noqa: BLE001 - one host failing doesn't fail the others
                 self.app.logger.error(
                     f'forwarding a batch of "{channel}" to {t.url} failed', exc_info=e
                 )

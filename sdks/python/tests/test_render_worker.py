@@ -23,6 +23,9 @@ FAKE = textwrap.dedent(
             sys.exit(3)
         elif doc["path"] == "/hang":
             time.sleep(60)
+        elif doc["path"] == "/junk":
+            sys.stdout.write('[1]\\n"text"\\nnot json\\n')
+            out = {"id": req["id"], "body": "after junk", "head": "", "script": ""}
         elif doc["path"] == "/pid":
             out = {"id": req["id"], "body": "", "head": str(os.getpid()), "script": ""}
         else:
@@ -100,3 +103,23 @@ async def test_a_pool_spreads_concurrent_renders_over_its_processes(script: str)
         assert len({p.head for p in pages}) == 3
     with pytest.raises(ValueError, match="at least 1"):
         RenderWorker([sys.executable, script], processes=0)
+
+
+@pytest.mark.anyio
+async def test_lines_that_arent_answers_are_skipped(worker: RenderWorker) -> None:
+    async with worker:
+        assert (await worker.render(snap("/junk"))).body == "after junk"
+
+
+@pytest.mark.anyio
+async def test_a_line_over_the_limit_fails_its_renders_and_restarts(
+    script: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import viewdat.render_worker as rw
+
+    monkeypatch.setattr(rw, "_LINE_LIMIT", 100_000)
+    async with RenderWorker([sys.executable, script]) as worker:
+        first = (await worker.render(snap("/pid"))).head
+        with pytest.raises(RenderWorkerError, match="longer than 100000 bytes"):
+            await asyncio.wait_for(worker.render(snap("/big")), 5)
+        assert (await worker.render(snap("/pid"))).head != first

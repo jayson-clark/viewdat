@@ -9,7 +9,7 @@ from conftest import SHOP_CATALOG, Lines
 from pydantic import BaseModel
 from shop_components import Button, Stack, Text
 
-from viewdat import App, Document, ViewdatError, ops, section, server
+from viewdat import App, Document, Request, ViewdatError, ops, section, server
 from viewdat._encode import canonicalize
 from viewdat.testing import TestClient
 
@@ -194,3 +194,58 @@ def test_sections_manifest() -> None:
     m = app.sections_manifest()["sections"]["recs"]
     assert m["meta"] == {"label": "Recommended"}
     assert m["params"]["properties"]["limit"]["default"] == 8
+
+
+#: One reference object shared by every request.
+SHARED_ROOT = {"section": "flaky"}
+
+
+def test_a_shared_reference_that_had_nothing_to_show_can_fail_the_next_time() -> None:
+    app = App(SHOP_CATALOG, mode="production", logger=Lines())
+    calls = [0]
+
+    @app.section("flaky")
+    def flaky(ctx):
+        calls[0] += 1
+        if calls[0] == 1:
+            return None
+        raise RuntimeError("down")
+
+    app.route("/").view()(lambda ctx: {"root": SHARED_ROOT})
+
+    async def run() -> list[int]:
+        out = []
+        for _ in range(2):
+            res = await app.handle(Request("GET", "/", headers={"Viewdat-Protocol": "1.0"}))
+            out.append(res.status)
+        return out
+
+    # Nothing to show empties the view; a failure of the same reference is a failure.
+    assert asyncio.run(run()) == [204, 500]
+
+
+def test_ctx_section_refuses_a_section_whose_output_shows_nothing() -> None:
+    app = App(SHOP_CATALOG, mode="production", logger=Lines())
+    app.section("empty")(lambda ctx: None)
+    app.section("outer")(lambda ctx: {"section": "empty"})
+
+    @app.route("/").view()
+    async def view(ctx):
+        try:
+            await ctx.section("outer")
+        except ViewdatError as e:
+            return {"root": Text(text=e.code)}
+        return {"root": Text(text="shown")}
+
+    doc = asyncio.run(TestClient(app).view("/"))
+    assert doc.document is not None
+    assert doc.document["root"]["props"]["text"] == "render_failed"
+
+
+def test_a_section_with_nothing_to_show_in_a_list_or_fallback_is_left_out() -> None:
+    app = App(SHOP_CATALOG, mode="production", logger=Lines())
+    app.section("empty")(lambda ctx: None)
+    app.section("outer")(lambda ctx: {"section": "empty"})
+    root = Stack(children=[section("outer"), Text(text="b")])
+    out = asyncio.run(TestClient(app).expand({"path": "/", "root": root}))
+    assert out["root"]["children"] == [{"type": "Text", "props": {"text": "b"}}]

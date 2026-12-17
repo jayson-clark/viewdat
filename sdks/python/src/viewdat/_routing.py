@@ -35,7 +35,9 @@ def _compile(pattern: str) -> tuple[re.Pattern[str], tuple[str, ...], bool]:
             if i != len(segs) - 1:
                 raise ValueError(f'route "{pattern}": a rest segment ({seg}) must be the last')
             keys.append(rest.group(1))
-            src += "(?:/(.*?))?"  # zero or more segments: ``/docs/:path*`` matches ``/docs`` too
+            # Zero or more segments: ``/docs/:path*`` matches ``/docs`` too. A present group holds
+            # at least one character, so ``/docs//`` is an empty segment, not an empty rest.
+            src += "(?:/(.+?))?"
             return re.compile("^" + src + "/?\\Z"), tuple(keys), True
         if i:
             src += "/"
@@ -129,7 +131,8 @@ class Routes[T]:
             m = r.regex.match(path)
             if not m:
                 continue
-            params = {k: unquote(m.group(i + 1) or "") for i, k in enumerate(r.keys)}
+            n = len(r.keys) - 1 if r.rest else len(r.keys)
+            params = {r.keys[i]: unquote(m.group(i + 1) or "") for i in range(n)}
             if r.rest:
                 value = _rest(m.group(len(r.keys)))
                 if value is None:

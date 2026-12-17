@@ -126,20 +126,29 @@ class _Process:
         try:
             assert proc.stdin is not None
             line = json.dumps({"id": request_id, **request}, separators=(",", ":")).encode()
-            proc.stdin.write(line + b"\n")
-            await proc.stdin.drain()
             try:
-                return await asyncio.wait_for(asyncio.shield(future), timeout)
+                proc.stdin.write(line + b"\n")
+                await proc.stdin.drain()
+            except (BrokenPipeError, ConnectionResetError) as e:
+                # The process exited: the next render starts another.
+                self._stop(proc)
+                raise RenderWorkerError(f"write failed: {e}") from e
+            try:
+                return await asyncio.wait_for(future, timeout)
             except TimeoutError:
                 # A render that doesn't finish holds the process's only thread: stop it, and let the
                 # next render start another.
-                if self._proc is proc:
-                    self._proc = None
-                if proc.returncode is None:
-                    proc.kill()
-                raise RenderWorkerError(f"the render took longer than {timeout} s") from None
+                self._stop(proc)
+                raise RenderWorkerError(f"the render took longer than {timeout:g} s") from None
         finally:
             pending.pop(request_id, None)
+
+    def _stop(self, proc: asyncio.subprocess.Process) -> None:
+        """Kills ``proc``; the next render starts another."""
+        if self._proc is proc:
+            self._proc = None
+        if proc.returncode is None:
+            proc.kill()
 
     async def aclose(self) -> None:
         proc, self._proc = self._proc, None
@@ -180,13 +189,27 @@ class _Process:
         self, proc: asyncio.subprocess.Process, pending: dict[int, asyncio.Future[dict[str, Any]]]
     ) -> None:
         assert proc.stdout is not None
-        while line := await proc.stdout.readline():
-            with contextlib.suppress(ValueError):
-                answer = json.loads(line)
-                future = pending.get(answer.get("id"))
-                if future is not None and not future.done():
-                    future.set_result(answer)
-        code = await proc.wait()
-        for future in pending.values():
-            if not future.done():
-                future.set_exception(RenderWorkerError(f"the render worker exited ({code})"))
+        why = "the render worker exited"
+        broken = True
+        try:
+            while line := await proc.stdout.readline():
+                with contextlib.suppress(ValueError):  # a line that isn't JSON
+                    answer = json.loads(line)
+                    rid = answer.get("id") if isinstance(answer, dict) else None
+                    future = pending.get(rid) if isinstance(rid, int) else None
+                    if future is not None and not future.done():
+                        future.set_result(answer)
+            broken = False
+        except ValueError:
+            why = f"the render worker sent a line longer than {_LINE_LIMIT} bytes"
+        except Exception as e:  # noqa: BLE001 - the renders waiting on it fail instead
+            why = f"reading from the render worker failed: {e}"
+        finally:
+            if broken:
+                # Nothing reads this process's answers any more: stop it (the next render starts
+                # another), and fail what waits on it.
+                self._stop(proc)
+            code = await proc.wait()
+            for future in pending.values():
+                if not future.done():
+                    future.set_exception(RenderWorkerError(f"{why} ({code})"))

@@ -24,9 +24,9 @@ from ._expand import (
     stamp_node,
 )
 from ._http import NDJSON_CONTENT_TYPE, LineCompressor, dumps, pick_encoding
+from ._remote import RemoteSink, with_sink, with_sink_ops
 from ._request import Response
 from ._types import Node
-from .remote import RemoteSink, sink_ops, with_sink
 
 #: Builds an encoder for one response; the argument is the view path seals are bound to
 #: (``None``: a document uses its own).
@@ -236,7 +236,9 @@ async def _render_part(
         stamped = stamp_node(node, sid) if sid is not None else node
         # A remote section rendered in this part adds its state and channels after it (sections
         # §8.1).
-        ops = encoder(path).ops([{"op": "replace", "id": did, "node": stamped}, *sink_ops(sink)])
+        ops = encoder(path).ops(
+            with_sink_ops([{"op": "replace", "id": did, "node": stamped}], sink)
+        )
         if not ops:
             raise ViewdatError(
                 "catalog_incompatible",

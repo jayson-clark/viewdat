@@ -3,6 +3,7 @@ requests to the platform routed to the platform's ``handle``."""
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -12,13 +13,12 @@ import pydantic
 import pytest
 
 from viewdat import App, Request, ViewdatError, _json, defer, node, ops, server
+from viewdat._remote import Rewriter, is_platform_path, split_section_id
 from viewdat.remote import (
     ForwardTarget,
     RemoteKey,
     RemoteResponse,
-    Rewriter,
     default_transport,
-    parse_envelope,
     sign_batch,
     verify_signature,
 )
@@ -176,6 +176,12 @@ def host(p: Platform, cache: str = "max-age=300") -> App:
     return app
 
 
+async def forwarded(app: App) -> None:
+    """Waits for the batches ``app.publish`` is forwarding in the background."""
+    while app._forwarding:
+        await asyncio.gather(*app._forwarding)
+
+
 async def get(app: App, headers: Mapping[str, str] = H) -> tuple[Any, Any]:
     res = await app.handle(Request("GET", "/home", headers=headers))
     return res, _json.loads(res.body) if res.body else None
@@ -218,7 +224,7 @@ async def test_shows_a_platform_view_in_the_namespace_with_state_channels_and_ca
     assert sent["viewdat-catalog"] == "acme-menu@3"
     assert sent["viewdat-locale"] == "en"
     assert sent["authorization"] == "Bearer visitor-token"
-    assert sent["accept"] == "application/json"
+    assert sent["accept"] == "application/vnd.viewdat+json"
 
 
 @pytest.mark.anyio
@@ -385,6 +391,7 @@ async def test_publishes_a_platforms_signed_batches_on_the_hosts_channel_rewritt
         ],
     )
     await plat.publish("other", [ops.remove("i1")])  # not a channel the host takes
+    await forwarded(plat)
     assert calls == [
         (
             "acme/menu:5",
@@ -422,6 +429,7 @@ async def test_a_host_that_refuses_a_forwarded_batch_is_logged(lines: Any) -> No
         forward_publishes=[ForwardTarget(url="https://shop.test/x", key=KEY, transport=refuse)],
     )
     await plat.publish("menu:5", [ops.remove("i1")])
+    await forwarded(plat)
     assert lines == ['error: forwarding a batch of "menu:5" to https://shop.test/x: 401']
 
 
@@ -582,11 +590,13 @@ def test_keeps_the_platforms_own_section_id_behind_its_path_and_reads_it_back() 
         "optimistic": [{"op": "remove", "id": "acme/i1"}],
         "onError": {"do": "setState", "values": {"acme/err": True}},
     }
-    assert parse_envelope("/menu/5#recs") == ("/menu/5", "recs")
-    assert parse_envelope("/menu/5") == ("/menu/5", None)
-    for bad in ["menu", "//evil.test/x", "/a\\b", "/a\x00"]:
-        with pytest.raises(ViewdatError, match="single"):
-            parse_envelope(bad)
+    assert split_section_id("/menu/5#recs") == ("/menu/5", "recs")
+    assert split_section_id("/menu/5") == ("/menu/5", None)
+    for bad in ["menu", "//evil.test/x", "/a\\b", "/a\x00", "/a/../b", "/%2e%2e/x", "/%zz"]:
+        with pytest.raises(ViewdatError, match="platform path"):
+            split_section_id(bad)
+    assert is_platform_path("/a?b=../c") and is_platform_path("/caf%C3%A9")
+    assert not is_platform_path("/%ff")  # not UTF-8
 
 
 def test_signs_and_verifies_batches() -> None:
@@ -693,3 +703,224 @@ async def test_a_failed_answer_uses_the_fallback_and_leaves_the_hosts_caching_al
     assert res.status == 200
     assert res.header("cache-control") == "max-age=300"
     assert doc["root"]["children"][0] == {"type": "Page", "id": "menu"}
+
+
+# ── Platform paths, what isn't a node, credentials, and batches ─────────────
+
+
+def answering(status: int, doc: Any = None, headers: Mapping[str, str] | None = None) -> Any:
+    """A transport that answers every request with ``doc`` (as JSON), recording the requests."""
+    seen: list[tuple[str, str, dict[str, str]]] = []
+
+    async def send(
+        method: str, url: str, h: Mapping[str, str], body: bytes | None
+    ) -> RemoteResponse:
+        seen.append((method, url, dict(h)))
+        raw = b"" if doc is None else _json.dumps(doc)
+        return RemoteResponse(status, dict(headers or {}), raw)
+
+    send.seen = seen  # type: ignore[attr-defined]
+    return send
+
+
+def fallback_host(transport: Any, path: str = "/menu/5") -> App:
+    app = App(SHOP_CATALOG, mode="production")
+    acme = app.remote(
+        "acme", base_url="https://menu.acme.test", part="acme-menu", transport=transport
+    )
+
+    @app.section("menu", varies=[])
+    async def menu(ctx: Any) -> Any:
+        return await acme.view(ctx, path)
+
+    @app.route("/home").view(varies=["catalog"])
+    def home(ctx: Any) -> Any:
+        ref = {"section": "menu", "fallback": node("Page", id="fb")}
+        return {"root": node("Page", id="page", children=[ref])}
+
+    @app.event("page.go")
+    def go(ctx: Any) -> Any:
+        return []
+
+    return app
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "transport, path",
+    [
+        # The view's own path isn't a platform path: the request isn't sent.
+        (answering(200, {"root": None}), "/menu/../admin"),
+        # The document says its actions post somewhere that isn't a platform path.
+        (answering(200, {"root": {"type": "MenuItem"}, "path": "/%2e%2e/admin"}), "/menu/5"),
+        # Its root isn't a node (a section reference of the host's).
+        (answering(200, {"root": {"section": "host.secret"}}), "/menu/5"),
+        # A redirect isn't followed.
+        (answering(302, None, {"location": "https://evil.test/"}), "/menu/5"),
+    ],
+)
+async def test_a_platform_answer_that_isnt_a_view_uses_the_fallback(
+    transport: Any, path: str
+) -> None:
+    res, doc = await get(fallback_host(transport, path))
+    assert res.status == 200
+    assert doc["root"]["children"] == [{"type": "Page", "id": "fb"}]
+    if ".." in path:
+        assert transport.seen == []
+
+
+@pytest.mark.anyio
+async def test_a_platform_that_refuses_the_hosts_credentials_is_remote_failed() -> None:
+    t = answering(401, {"error": {"code": "unauthorized", "message": "bad token"}})
+    res = await post(fallback_host(t), {"event": "acme/menu.add", "sectionId": "/menu/5"})
+    assert res.status == 502
+    assert _json.loads(res.body)["error"]["code"] == "remote_failed"
+    assert t.seen[0][2]["Accept"] == "application/vnd.viewdat+json"
+
+
+@pytest.mark.anyio
+async def test_an_event_for_a_part_the_app_version_doesnt_have_is_unknown_event() -> None:
+    t = answering(200, {"ops": []})
+    res = await post(
+        fallback_host(t),
+        {"event": "acme/menu.add", "sectionId": "/menu/5"},
+        {"Viewdat-Catalog": "shop@1"},
+    )
+    assert res.status == 400
+    error = _json.loads(res.body)["error"]
+    assert error["code"] == "unknown_event"
+    assert "this app version doesn't have the catalog part" in error["message"]
+    assert t.seen == []
+
+
+@pytest.mark.anyio
+async def test_refuses_a_batch_with_a_long_channel_a_bad_path_or_too_large() -> None:
+    h = host(Platform())
+
+    async def send(batch: Any) -> Any:
+        body = _json.dumps(batch)
+        headers = {"Content-Type": "application/json", "Viewdat-Signature": sign_batch(body, KEY)}
+        res = await h.handle(
+            Request("POST", "/_viewdat/remote/acme/publish", headers=headers, body=body)
+        )
+        return res.status, _json.loads(res.body)["error"]["code"] if res.body else None
+
+    assert await send({"channel": "x" * 252, "ops": []}) == (400, "invalid_request")
+    assert await send({"channel": "x" * 251, "ops": []}) == (204, None)
+    assert await send({"channel": "menu:5", "ops": [], "path": "/a/../b"}) == (
+        400,
+        "invalid_request",
+    )
+    too_big = {"channel": "menu:5", "ops": [], "path": "/" + "a" * (1 << 20)}
+    assert await send(too_big) == (413, "payload_too_large")
+
+
+@pytest.mark.anyio
+async def test_a_no_store_platform_answer_in_a_channel_batch_is_rendered_per_subscriber() -> None:
+    async def per_user(method: str, url: str, h: Mapping[str, str], body: bytes | None) -> Any:
+        doc = {"root": {"type": "MenuItem"}, "state": {"who": h["Authorization"]}}
+        return RemoteResponse(200, {"cache-control": "no-store"}, _json.dumps(doc))
+
+    app = App(SHOP_CATALOG, mode="production")
+    acme = app.remote(
+        "acme",
+        base_url="https://menu.acme.test",
+        part="acme-menu",
+        headers=lambda ctx: {"Authorization": str(ctx.user)},
+        transport=per_user,
+    )
+
+    @app.section("menu", varies=[])
+    async def menu(ctx: Any) -> Any:
+        return await acme.view(ctx, "/menu/5")
+
+    @app.channel("page")
+    def can(ctx: Any) -> bool:
+        return True
+
+    t = TestClient(app)
+    async with (
+        await t.stream(channels=["page"], user="ann", headers=H) as ann,
+        await t.stream(channels=["page"], user="bob", headers=H) as bob,
+    ):
+        await ann.next()
+        await bob.next()
+        await app.publish("page", [ops.replace("menu", {"section": "menu", "id": "menu"})])
+        got = [(await s.next())["ops"][1] for s in (ann, bob)]
+    assert got == [
+        {"op": "setState", "values": {"acme/who": "ann"}},
+        {"op": "setState", "values": {"acme/who": "bob"}},
+    ]
+
+
+@pytest.mark.anyio
+async def test_publish_doesnt_wait_for_the_hosts_it_forwards_to() -> None:
+    release = asyncio.Event()
+    posted: list[str] = []
+
+    async def slow(method: str, url: str, h: Mapping[str, str], body: bytes | None) -> Any:
+        await release.wait()
+        posted.append(url)
+        return RemoteResponse(204)
+
+    plat = App(
+        MENU_CATALOG,
+        mode="production",
+        forward_publishes=[ForwardTarget(url="https://shop.test/x", key=KEY, transport=slow)],
+    )
+    await asyncio.wait_for(plat.publish("menu:5", [ops.remove("i1")]), 1)
+    assert posted == []
+    release.set()
+    await forwarded(plat)
+    assert posted == ["https://shop.test/x"]
+
+
+@pytest.mark.anyio
+async def test_a_forwarded_batch_that_fails_to_render_is_logged(lines: Any) -> None:
+    async def never(*_: Any) -> RemoteResponse:
+        raise AssertionError("not sent")
+
+    def bad_path(channel: str) -> str:
+        raise RuntimeError("no path")
+
+    plat = App(
+        MENU_CATALOG,
+        mode="production",
+        logger=lines,
+        forward_publishes=[
+            ForwardTarget(url="https://shop.test/x", key=KEY, path=bad_path, transport=never)
+        ],
+    )
+    await plat.publish("menu:5", [ops.remove("i1")])
+    await forwarded(plat)
+    assert lines == ['error: forwarding a batch of "menu:5" to https://shop.test/x failed']
+
+
+@pytest.mark.anyio
+async def test_the_default_transport_doesnt_follow_redirects() -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    hits: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            hits.append(self.path)
+            self.send_response(302 if self.path == "/from" else 200)
+            self.send_header("Location", "/to")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server_ = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server_.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server_.server_address[1]}"
+        res = await default_transport(5)("GET", f"{base}/from", {"Authorization": "x"}, None)
+        assert (res.status, res.headers["location"], hits) == (302, "/to", ["/from"])
+    finally:
+        server_.shutdown()
+        server_.server_close()

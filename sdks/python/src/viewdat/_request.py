@@ -13,7 +13,7 @@ from ._types import Mode, Node
 
 if TYPE_CHECKING:
     from ._expand import ExpandEnv
-    from .remote import RemoteSink
+    from ._remote import RemoteSink
 
 
 class Headers(Mapping[str, str]):

@@ -327,6 +327,9 @@ class App:
         #: Platforms whose views this app shows as remote sections (sections §8), by namespace.
         self._remotes: dict[str, Remote] = {}
         self._forward_publishes: tuple[ForwardTarget, ...] = tuple(forward_publishes or ())
+        #: Batches being forwarded (``forward_publishes``): held so they aren't collected before
+        #: they finish.
+        self._forwarding: set[asyncio.Task[None]] = set()
         self._pipeline = Pipeline(self)
 
     def identity_of(self, user: Any) -> str:
@@ -614,7 +617,8 @@ class App:
         unchanged: in development the SDK warns about string props on them.
 
         With ``forward_publishes``, the batch is then posted to each target that takes the
-        channel (sections §8.4); a host that fails is logged."""
+        channel (sections §8.4), in the background: hosts that are slow to answer don't hold up
+        ``publish``, and a failure is logged."""
         if not valid_channel(channel):
             raise TypeError("publish: the channel must be a string of 1 to 256 characters")
         if not isinstance(ops, (list, tuple)):
@@ -633,7 +637,10 @@ class App:
         seq = await self.backend.publish(channel, dumps(lst).decode())
         targets = [t for t in self._forward_publishes if t.takes(channel)]
         if targets:
-            await self._pipeline.forward_batch(channel, lst, targets)
+            # Not awaited (sections §8.4); ``forward_batch`` never raises.
+            task = asyncio.ensure_future(self._pipeline.forward_batch(channel, lst, targets))
+            self._forwarding.add(task)
+            task.add_done_callback(self._forwarding.discard)
         return seq
 
     def stream_metrics(self) -> StreamMetrics:
