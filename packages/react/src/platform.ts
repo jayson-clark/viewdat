@@ -30,7 +30,11 @@ export interface ViewdatPlatform {
    * The frame of a `<ViewdatView>` that is not a route's view (a region): reports whether it intersects the
    * viewport through `onViewport`. It sizes to its content.
    */
-  Region?: ComponentType<{ onViewport(inViewport: boolean): void; children?: ReactNode }>;
+  Region?: ComponentType<{
+    /** Called with whether the region intersects the viewport, when that changes. */
+    onViewport(inViewport: boolean): void;
+    children?: ReactNode;
+  }>;
   /** What server-rendered markup needs to load a theme's fonts before JavaScript runs (nothing on the client, which has `loadFonts`). */
   serverFonts?(fonts: Readonly<Record<string, ThemeFont>>): ReactNode;
   /** Loads a theme's fonts (called once per theme, with the fonts the app allows and the URL allowlist let through). */

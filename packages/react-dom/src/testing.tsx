@@ -5,6 +5,7 @@ import type { Document } from "@viewdat/protocol";
 import { ViewdatView, type AppActions, type ViewdatRegistry } from "@viewdat/react";
 import { ViewdatProvider } from "./provider.js";
 
+/** Options for `renderMatrix`: the registry, and the widths, environments and themes to render at. */
 export interface RenderMatrixOptions {
   /** The registry to check, with its catalog (its catalog is the one the client validates against). */
   registry: ViewdatRegistry<any>;

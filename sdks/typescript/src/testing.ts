@@ -30,6 +30,7 @@ export interface TestClientInfo {
   timezone?: string;
 }
 
+/** A view loaded as a progressive (NDJSON) response by `testClient(app).progressive`. */
 export interface TestProgressive {
   status: 200 | 204 | 304;
   headers: Record<string, string>;
@@ -65,6 +66,7 @@ interface TestViewBase {
 /** A rendered view: the document, or a 204 (an empty view) or 304 (no document). Check `status` to narrow. */
 export type TestView = (TestViewBase & { status: 200; document: Document }) | (TestViewBase & { status: 204 | 304; document: undefined });
 
+/** Renders views, invokes events, and opens streams on an app without HTTP; made by `testClient(app)`. */
 export interface TestClient<U> {
   /** Renders a view, validating its output fully. */
   view(path: string, opts?: { user?: U; client?: TestClientInfo; headers?: Record<string, string> }): Promise<TestView>;
@@ -103,6 +105,7 @@ export interface TestClient<U> {
   expand<D extends SourceDocument>(doc: D, opts?: { request?: Request; user?: U; client?: TestClientInfo }): Promise<D>;
 }
 
+/** A test client for `app`: views, events, progressive loads, and streams through its fetch handler, with full output validation. */
 export function testClient<Cat extends Catalog<any, any, any>, U>(app: App<Cat, U>): TestClient<U> {
   const i = internals.get(app);
   if (!i) throw new TypeError("testClient: not an app made by createApp");

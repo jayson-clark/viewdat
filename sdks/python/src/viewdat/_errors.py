@@ -42,9 +42,17 @@ class ViewdatError(Exception):
 class Logger(Protocol):
     """What the SDK logs to. A stdlib ``logging.Logger`` satisfies it."""
 
-    def info(self, msg: str, /) -> Any: ...
-    def warning(self, msg: str, /) -> Any: ...
-    def error(self, msg: str, /, *, exc_info: Any = ...) -> Any: ...
+    def info(self, msg: str, /) -> Any:
+        """Logs an informational message, such as the mode at startup."""
+        ...
+
+    def warning(self, msg: str, /) -> Any:
+        """Logs a problem the SDK recovered from, such as output removed for an older client."""
+        ...
+
+    def error(self, msg: str, /, *, exc_info: Any = ...) -> Any:
+        """Logs a failure, with the exception when there is one."""
+        ...
 
 
 default_logger: Logger = logging.getLogger("viewdat")

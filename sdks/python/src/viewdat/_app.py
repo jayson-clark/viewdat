@@ -59,8 +59,13 @@ class DedupeStore(Protocol):
     twice (http.md §5). Scope keys by user: idempotency keys come from clients.
     Methods may be async."""
 
-    def get(self, idempotency_key: str, ctx: Context) -> Any: ...
-    def set(self, idempotency_key: str, ctx: Context, body: bytes) -> Any: ...
+    def get(self, idempotency_key: str, ctx: Context) -> Any:
+        """The response body remembered for this key, or ``None``."""
+        ...
+
+    def set(self, idempotency_key: str, ctx: Context, body: bytes) -> Any:
+        """Remembers the response body for this key."""
+        ...
 
 
 def _env_mode() -> Mode | None:

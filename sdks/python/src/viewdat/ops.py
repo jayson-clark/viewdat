@@ -74,6 +74,8 @@ def insert(
     at: Position | None = None,
     animate: Animate | None = None,
 ) -> Op:
+    """Inserts nodes into ``parent``'s ``slot`` (default ``"children"``) at ``at`` (default
+    ``"end"``; ``ops.before(id)`` and ``ops.after(id)`` name a sibling) (protocol §6.4)."""
     out: Op = {"op": "insert", "parent": parent, "nodes": flatten(nodes)}
     if slot is not None:
         out["slot"] = slot
@@ -83,6 +85,8 @@ def insert(
 
 
 def remove(id: str, *, animate: Animate | None = None, if_exists: bool | None = None) -> Op:
+    """Removes a node and its subtree; ``if_exists=True`` skips it when the node is already gone
+    (protocol §6.5)."""
     return _target({"op": "remove", "id": id}, animate, if_exists)
 
 
@@ -95,6 +99,8 @@ def move(
     animate: Animate | None = None,
     if_exists: bool | None = None,
 ) -> Op:
+    """Moves a node to ``parent``'s ``slot`` at ``at``, keeping its component state
+    (protocol §6.6)."""
     out: Op = {"op": "move", "id": id, "parent": parent}
     if slot is not None:
         out["slot"] = slot
@@ -155,6 +161,7 @@ def form_errors(
 
 
 def meta(values: Mapping[str, Any]) -> Op:
+    """Shallow-merges into the document's ``meta``; ``None`` deletes a key."""
     return {"op": "meta", "values": dict(values)}
 
 
@@ -165,10 +172,12 @@ def theme(theme: str | None) -> Op:
 
 
 def subscribe(channel: str) -> Op:
+    """Subscribes the view to a channel (protocol §6.11)."""
     return {"op": "subscribe", "channel": channel}
 
 
 def unsubscribe(channel: str) -> Op:
+    """Unsubscribes the view from a channel (protocol §6.11)."""
     return {"op": "unsubscribe", "channel": channel}
 
 

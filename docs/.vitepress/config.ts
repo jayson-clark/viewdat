@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,9 +19,27 @@ function route(file: string): string | undefined {
   if (file === "docs/index.md") return "index.md";
   if (file === "CHANGELOG.md") return "changelog.md";
   if (file === "spec/conformance/README.md") return "spec/conformance.md";
-  if (/^docs\/(guide|contributing)\/.+\.md$/.test(file)) return file.slice("docs/".length);
+  if (/^docs\/(guide|contributing|reference)\/.+\.md$/.test(file)) return file.slice("docs/".length);
   if (/^spec\/[^/]+\.md$/.test(file)) return file;
   return undefined;
+}
+
+/** The generated reference's sidebars (`pnpm docs:build` writes them; see docs/scripts/reference.mjs). */
+function referenceSidebar() {
+  const ts = join(root, "docs/reference/typescript/typedoc-sidebar.json");
+  const pyDir = join(root, "docs/reference/python");
+  const python = existsSync(pyDir)
+    ? readdirSync(pyDir)
+        .filter((f) => f.endsWith(".md") && f !== "index.md")
+        .sort()
+        .map((f) => ({ text: f === "viewdat.md" ? "viewdat" : `viewdat.${f.slice(0, -3)}`, link: `/reference/python/${f.slice(0, -3)}` }))
+    : [];
+  return [
+    { text: "Reference", items: [{ text: "Overview", link: "/reference/" }] },
+    { text: "TypeScript", link: "/reference/typescript/", items: existsSync(ts) ? JSON.parse(readFileSync(ts, "utf8")) : [] },
+    { text: "Python", link: "/reference/python/", items: python },
+    { text: "Rust", items: [{ text: "docs.rs/viewdat", link: "https://docs.rs/viewdat" }] },
+  ];
 }
 
 /** GitHub's heading ids, so `file.md#anchor` links work on the site and on GitHub alike. */
@@ -112,12 +130,25 @@ export default defineConfig({
           }
         }
       });
+      // The generated reference quotes doc comments, whose examples (`<Button onPress={...} />`) aren't HTML:
+      // show them as text and code, keeping only the anchors the generator writes.
+      md.core.ruler.push("viewdat_reference_text", (state) => {
+        const env = state.env as { realPath?: string; path?: string };
+        if (!(env.realPath ?? env.path ?? "").includes("/docs/reference/")) return;
+        for (const block of state.tokens) {
+          if (block.type === "html_block") block.type = "code_block";
+          for (const token of block.children ?? []) {
+            if (token.type === "html_inline" && !/^<\/?a[\s>]/.test(token.content)) token.type = "text";
+          }
+        }
+      });
     },
   },
   themeConfig: {
     nav: [
       { text: "Guide", link: "/guide/getting-started", activeMatch: "^/guide/" },
       { text: "Spec", link: "/spec/protocol", activeMatch: "^/spec/" },
+      { text: "Reference", link: "/reference/", activeMatch: "^/reference/" },
       { text: "Contributing", link: "/contributing/", activeMatch: "^/contributing/" },
       { text: version, items: [{ text: "Changelog", link: "/changelog" }] },
     ],
@@ -138,6 +169,7 @@ export default defineConfig({
             { text: "Interactivity", link: "/guide/interactivity" },
             { text: "Server SDKs", link: "/guide/server" },
             { text: "Client", link: "/guide/client" },
+            { text: "Packages", link: "/guide/packages" },
           ],
         },
         {
@@ -164,6 +196,7 @@ export default defineConfig({
           ],
         },
       ],
+      "/reference/": referenceSidebar(),
       "/spec/": [
         {
           text: "Specification",

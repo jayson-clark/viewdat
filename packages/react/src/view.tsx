@@ -382,6 +382,7 @@ export function useViewSelector<T>(select: (store: ViewStore) => T): T {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** What `useViewStatus` returns: the nearest view's load and refresh status. */
 export interface ViewStatus {
   status: ViewSnapshot["status"];
   error: ViewError | null;
@@ -430,6 +431,7 @@ export function useViewStatus(): ViewStatus {
   );
 }
 
+/** What `useDeferred` returns for one node. */
 export interface DeferredStatus {
   /** This node is a placeholder of a progressive load whose content hasn't arrived (streaming §1.2). */
   deferred: boolean;

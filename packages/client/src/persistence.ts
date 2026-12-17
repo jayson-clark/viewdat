@@ -13,6 +13,7 @@ export function memoryPersistence(): Persistence {
   };
 }
 
+/** Options for `webStoragePersistence`. */
 export interface WebStoragePersistenceOptions {
   /** Largest entry written, in UTF-16 code units. Bigger documents aren't persisted. Default 512 KiB. */
   maxEntryChars?: number;

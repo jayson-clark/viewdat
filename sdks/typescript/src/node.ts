@@ -5,6 +5,7 @@ import type { Logger } from "./errors.js";
 import { CONTENT_TYPE } from "./http.js";
 import { internals } from "./internal.js";
 
+/** Options for `toNodeListener`, the `node:http` adapter. */
 export interface NodeListenerOptions {
   /** Largest request body read, in bytes; larger requests get 413. Default: the app's `maxBodyBytes` when given an app, else 1 MiB. */
   maxBodyBytes?: number;
@@ -266,6 +267,7 @@ function send(res: ServerResponse, response: Response) {
 
 // ── serve ───────────────────────────────────────────────────────────────────
 
+/** Options for `app.serve()`. */
 export interface ServeOptions {
   /** Default: `PORT` from the environment, else 8787. 0 picks a free port. */
   port?: number;
@@ -280,6 +282,7 @@ export interface ServeOptions {
   listener?: NodeListenerOptions;
 }
 
+/** A running `app.serve()` server: the bound host and port (the real one when `port` was 0) and its shutdown. */
 export interface ServeHandle {
   readonly server: Server;
   readonly host: string;

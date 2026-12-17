@@ -50,6 +50,8 @@ class TestClientInfo:
 
 @dataclass(slots=True)
 class TestView:
+    """A view load made by ``TestClient.view``: the status, ``ETag``, headers, and document."""
+
     __test__ = False  # not a pytest test class
     status: int
     etag: str
@@ -65,6 +67,8 @@ class TestView:
 
 @dataclass(slots=True)
 class TestProgressive:
+    """A progressive view load made by ``TestClient.progressive``: the NDJSON lines as sent."""
+
     __test__ = False  # not a pytest test class
     status: int
     headers: dict[str, str]
@@ -153,6 +157,7 @@ class TestStream:
             self._response.close()
 
     async def aclose(self) -> None:
+        """Closes the connection and waits for the background reader to finish."""
         self.close()
         await asyncio.gather(self._task, return_exceptions=True)
 

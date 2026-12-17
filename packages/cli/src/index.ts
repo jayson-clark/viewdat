@@ -7,6 +7,7 @@ import { catalogJsonErrors, catalogJsonOf, checkCatalog, checkCatalogCompat, isC
 import { runDevtools } from "./devtools.js";
 import { generators } from "./gen/index.js";
 
+/** Options for `loadCatalog` and `loadChecked`. */
 export interface LoadOptions {
   /** Module export holding the catalog. Default: `catalog`, then `default`, then the only export that is a catalog. */
   exportName?: string;
@@ -66,6 +67,7 @@ export async function sectionsManifest(file: string, exportName?: string): Promi
   return JSON.stringify(app.sectionsManifest());
 }
 
+/** catalog.json as the CLI writes it: two-space indented, with a trailing newline. */
 export const stringifyCatalog = (json: CatalogJson) => `${JSON.stringify(json, null, 2)}\n`;
 
 /** Loads a catalog (module or catalog.json) and checks it on its own (every `since`, `$defs`). `issues` is empty when valid. */
@@ -74,8 +76,11 @@ export async function loadChecked(file: string, options: LoadOptions = {}): Prom
   return { json, issues: checkCatalog(json) };
 }
 
+/** Where `main` writes; defaults to the process's stdout and stderr. */
 export interface CliIO {
+  /** Writes command output (help, generated code, catalog.json, results). */
   out(s: string): void;
+  /** Writes errors, violations, and status messages. */
   err(s: string): void;
 }
 

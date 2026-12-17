@@ -21,6 +21,7 @@ import { ViewdatError, consoleLogger, type Logger } from "./errors.js";
 import { routedPath, type Sealer, Unsealable } from "./seal.js";
 import { isDeferRef, isSectionRef, toOps, type OpList, type Source, type SourceDocument, type SourceOp, type SourceNode } from "./types.js";
 
+/** The app's mode: `"development"` adds checks and warnings (output validation by default, undeclared `varies`); `"production"` is for deployed apps. */
 export type Mode = "development" | "production";
 
 export interface EncoderOptions {

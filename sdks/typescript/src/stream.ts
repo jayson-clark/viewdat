@@ -14,6 +14,7 @@ const AUTHORIZE_CONCURRENCY = 16;
 /** In development, one publish rendering more variants than this on an instance is warned about (sections §2.1). */
 const RENDER_WARNING = 50;
 
+/** The `stream` option of `createApp`: live channels' backend, SSE timing, limits, and metrics hook (streaming §2). */
 export interface StreamOptions {
   /** Where seqs, replay buffers, and the expansion cache live. Default: a MemoryBackend. */
   backend?: ChannelBackend;
@@ -51,6 +52,7 @@ export interface StreamOptions {
   maxConnectionAge?: number;
 }
 
+/** What `onDelivered` gets for each published batch delivered on this instance. */
 export interface DeliveryInfo {
   channel: string;
   seq: number;

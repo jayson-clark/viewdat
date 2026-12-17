@@ -24,13 +24,17 @@ export class ViewdatError extends Error {
   }
 }
 
+/** Where the SDK writes its log lines; `console` fits. */
 export interface Logger {
   /** Informational lines (the resolved mode at startup). Optional: loggers without it skip them. */
   info?(message: string): void;
+  /** Problems that don't fail a request (development warnings, stripped output). */
   warn(message: string): void;
+  /** Failures, with the error that caused them when there is one. */
   error(message: string, error?: unknown): void;
 }
 
+/** The default logger: every line goes to stderr with a `[viewdat]` prefix. */
 export const consoleLogger: Logger = {
   // stderr, like warn/error: a library's own log lines must never mix into a program's stdout
   // (e.g. `viewdat sections export > sections.json`).

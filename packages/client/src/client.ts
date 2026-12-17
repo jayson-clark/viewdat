@@ -15,6 +15,7 @@ import type { ObserveHooks } from "./observe.js";
 
 // ── Options ────────────────────────────────────────────────────────────────
 
+/** When the client validates app-action params against the catalog: development builds only (`dev`), `always`, or `never`. */
 export type ValidateMode = "dev" | "always" | "never";
 
 /** Streaming (spec/streaming.md). Off unless configured. */
@@ -34,6 +35,7 @@ export interface IncompleteInfo {
   retry(): void;
 }
 
+/** Options for `createClient`. Only `baseUrl` and `catalog` are required. */
 export interface ClientOptions {
   /** e.g. "https://api.example.com/ui". */
   baseUrl: string;
@@ -42,14 +44,19 @@ export interface ClientOptions {
   /** "web" (default), "ios", "android", ... (set by the platform package). */
   platform?: string;
   appVersion?: string;
+  /** Extra headers for every request (auth), read before each one. */
   headers?: () => Record<string, string> | Promise<Record<string, string>>;
   /** The resolved app locale. Default: the runtime's Intl locale. */
   locale?: () => string;
+  /** The IANA time zone sent as `Viewdat-Timezone`. Default: the runtime's Intl time zone, else `UTC`. */
   timezone?: () => string;
   /** Connectivity. Default: navigator.onLine where available, else true. */
   online?: () => boolean;
+  /** Called when a load, event or channel connection gets a 401 or 403 (e.g. to send the user to sign in). */
   onUnauthorized?: () => void;
+  /** Called when a load or event gets a 426: the server no longer supports this app version. */
   onUpgradeRequired?: () => void;
+  /** Receives every diagnostic the client reports, with the path of the view it came from when there is one. */
   onDiagnostic?: (d: Diagnostic & { path?: string }) => void;
   /** Payload and tree limits (protocol §11). */
   limits?: Partial<Limits>;
@@ -63,6 +70,7 @@ export interface ClientOptions {
   validate?: ValidateMode;
   /** Swap the transport (tests, custom protocols). */
   transport?: Transport;
+  /** The `fetch` the default HTTP transport uses. Default: the global `fetch`. */
   fetch?: typeof fetch;
   /**
    * How long a page load or event may take, in ms, before it fails like a lost connection (`network`). Default 60,000;
@@ -104,6 +112,7 @@ export interface ClientOptions {
   breakpoints?: Readonly<Record<string, number>>;
 }
 
+/** Where the live-channel connection is (streaming §2). */
 export type ChannelState =
   /** `streaming.channels` is off (only reported by hooks; `client.channels` is null then). */
   | "off"
@@ -118,6 +127,7 @@ export type ChannelState =
   /** The server has no stream endpoint (404); subscriptions are ignored. */
   | "unsupported";
 
+/** A snapshot of the live-channel connection: its state and the channels it carries. */
 export interface ChannelStatus {
   readonly state: ChannelState;
   /** Channels the connection has. */
@@ -126,7 +136,9 @@ export interface ChannelStatus {
 
 /** The client's live-channel connection (streaming §2). */
 export interface Channels {
+  /** The current connection status. Stable until it changes (for `useSyncExternalStore`). */
   getSnapshot(): ChannelStatus;
+  /** Calls `fn` when the status changes. Returns the unsubscribe function. */
   subscribe(fn: () => void): () => void;
   /** Resolves once the channel code has loaded (it is loaded on demand). */
   readonly ready: Promise<void>;
@@ -159,6 +171,7 @@ export type ClientEvent =
   | { type: "channel"; channel: string; seq?: number; ops?: readonly Op[]; error?: { code: string } }
   | { type: "channelStatus"; status: ChannelStatus };
 
+/** One mounted view as `client.inspect()` reports it. `status` is the view's `ViewSnapshot` status. */
 export interface ViewInspection {
   viewId: number;
   path: string;

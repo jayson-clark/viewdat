@@ -11,12 +11,16 @@ export const PROGRESSIVE_ACCEPT = `${NDJSON_MEDIA_TYPE}, ${MEDIA_TYPE};q=0.9`;
 /** A response whose body is read incrementally, as decoded text chunks. */
 export interface StreamingResponse {
   status: number;
-  headers: { get(name: string): string | null };
+  headers: {
+    /** A response header, or `null` when absent (case-insensitive, like `Headers.get`). */
+    get(name: string): string | null;
+  };
   url: string;
   /** Decoded text, chunked as it arrives. Ends with the response; throws if the connection breaks or the signal aborts. */
   body: AsyncIterable<string>;
 }
 
+/** The request a `StreamFetch` opens. */
 export interface StreamRequest {
   method: "GET" | "POST";
   headers: Record<string, string>;
@@ -197,6 +201,7 @@ export interface HttpTransportOptions {
   streamFetch?: StreamFetch;
 }
 
+/** The outcome of a document load: a document, not modified (`304`), empty (`204`), or a failure (returned, not thrown). */
 export type LoadResult =
   | {
       kind: "document";
@@ -213,6 +218,7 @@ export type LoadResult =
   | { kind: "network"; message: string }
   | { kind: "invalid"; message: string; code?: "limit_exceeded" };
 
+/** Per-load options: the cached ETag to revalidate with (`If-None-Match`), an abort signal, and progressive mode. */
 export interface LoadOptions {
   etag?: string;
   signal?: AbortSignal;

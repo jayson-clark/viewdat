@@ -3,11 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vitepress dev",
-    "build": "vitepress build",
+    "dev": "node scripts/reference.mjs && vitepress dev",
+    "build": "node scripts/reference.mjs --check && vitepress build",
+    "reference": "node scripts/reference.mjs",
     "preview": "vitepress preview"
   },
   "devDependencies": {
+    "typedoc": "0.28.20",
+    "typedoc-plugin-markdown": "4.14.1",
+    "typedoc-vitepress-theme": "1.1.4",
+    "typescript": "6.0.3",
     "vitepress": "2.0.0-alpha.21",
     "vue": "3.5.46"
   }

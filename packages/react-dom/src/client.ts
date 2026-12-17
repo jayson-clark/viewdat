@@ -1,6 +1,7 @@
 import { createClient as createCoreClient, type ClientOptions, type ViewdatClient } from "@viewdat/client";
 import { isCatalog } from "@viewdat/catalog/runtime";
 
+/** Options for the web `createClient`: the client options (`platform` defaults to `"web"`). */
 export type WebClientOptions = ClientOptions;
 
 declare const process: { env: { NODE_ENV?: string } };

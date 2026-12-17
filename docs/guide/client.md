@@ -92,7 +92,7 @@ What a web page downloads to run Viewdat, minified and gzipped, without React an
 
 Live channels, offline persistence, server themes, and `observe()` are separate chunks that load only when used (about 10 KB more in all). The first two rows are budgets that CI enforces ([performance](performance.md#budgets)).
 
-So import the TypeScript catalog in client code only for its types, and pass `catalog.json` through `catalogFromJson` ([setup](#setup)). In a development build, `createClient` from `@viewdat/react-dom` warns in the browser console when it gets the TypeScript catalog. The client then also skips the zod check of app action params, which only development builds make.
+[Packages](packages.md) says which entry points belong in client code. So import the TypeScript catalog in client code only for its types, and pass `catalog.json` through `catalogFromJson` ([setup](#setup)). In a development build, `createClient` from `@viewdat/react-dom` warns in the browser console when it gets the TypeScript catalog. The client then also skips the zod check of app action params, which only development builds make.
 
 ## Views
 

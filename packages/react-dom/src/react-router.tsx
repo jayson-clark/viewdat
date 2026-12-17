@@ -7,6 +7,7 @@ import { webAdapter, type ViewdatRouteScreenProps, type WebAdapterOptions } from
 
 export type { ViewdatRouteScreenProps };
 
+/** Options for `reactRouterAdapter`: the options every web adapter shares. */
 export type ReactRouterAdapterOptions = WebAdapterOptions;
 
 /**

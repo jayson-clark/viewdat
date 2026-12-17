@@ -10,13 +10,19 @@ import { setKey } from "./values.js";
 
 /** What a view needs from the app: navigation and compiled-in app actions. */
 export interface ViewHost {
+  /** Navigates within the app (a `navigate` action). */
   navigate(req: NavigateRequest): void | Promise<void>;
+  /** Goes back (a `back` action). */
   back(): void | Promise<void>;
+  /** Opens an external URL. Only URLs the allowlist accepts reach it. */
   openUrl(url: string): void | Promise<void>;
+  /** True if the app implements this app action. */
   hasAppAction(name: string): boolean;
+  /** Runs an app action with resolved params. */
   runAppAction(name: string, params: Record<string, Json>, ctx: AppActionContext): unknown;
 }
 
+/** Why a view load or refresh failed. `kind` classifies it: `http` is any other HTTP error status, `network` a lost connection or timeout. */
 export interface ViewError {
   kind: "not_found" | "unauthorized" | "upgrade_required" | "overloaded" | "http" | "network" | "invalid_document";
   status?: number;
@@ -25,6 +31,7 @@ export interface ViewError {
   message: string;
 }
 
+/** What a view shows right now; replaced (never mutated) on every change. */
 export interface ViewSnapshot {
   /** `error` only when there is nothing to show: a failed refresh keeps a `ready` view (see `refreshError`). */
   readonly status: "loading" | "ready" | "empty" | "error";
@@ -51,6 +58,7 @@ export interface ViewSnapshot {
   readonly incomplete: boolean;
 }
 
+/** A server theme (protocol §15): its id and the resource fetched for it. */
 export interface ViewTheme {
   id: string;
   resource: ThemeResource;
@@ -95,12 +103,12 @@ type Fetched =
   | { kind: "error"; error: ViewError }
   | { kind: "aborted" };
 
+let nextViewId = 1;
+
 /**
  * One mounted view: loads its document, owns its store and dispatcher, and
  * performs refreshes (protocol §6.10) with the carry-over rules.
  */
-let nextViewId = 1;
-
 export class View {
   /** Identifies the view in observer events. */
   readonly id = nextViewId++;
@@ -159,7 +167,9 @@ export class View {
 
   // ── observing ──
 
+  /** The current `ViewSnapshot`. Stable until the view changes (for `useSyncExternalStore`). */
   getSnapshot = (): ViewSnapshot => this.snapshot;
+  /** Calls `fn` when the snapshot changes. Returns the unsubscribe function. */
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -818,6 +828,7 @@ export class View {
     }
   }
 
+  /** Unmounts the view: aborts its requests and stream, cancels its timers and drops its listeners. Safe to call twice. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;

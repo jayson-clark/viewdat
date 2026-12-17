@@ -71,6 +71,8 @@ cargo add viewdat --features axum
 
 :::
 
+[Packages](packages.md) lists every package and entry point, and where each one runs. The [API reference](../reference/index.md) lists what each exports.
+
 ## The three parts
 
 **Catalog** (TypeScript, shared by every client and exported for every server):

@@ -7,3 +7,5 @@ target/
 __pycache__/
 *.log
 **/.vitepress/cache/
+docs/reference/typescript/
+docs/reference/python/

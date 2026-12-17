@@ -11,6 +11,7 @@ import { inlineText, media, mediaWidth, richText, sizeProps, video } from "./sch
  */
 export type RawGroup = "space" | "radius" | "color" | "font";
 
+/** Options for `defineStd`. */
 export interface DefineStdOptions<R extends RawGroup = never> {
   /** The groups of raw values std's props take next to tokens. Default: none (tokens only). */
   raw?: readonly R[];
@@ -20,6 +21,7 @@ const HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const hex = z.string().regex(HEX);
 /** A raw color: a hex color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), the same in both schemes, or one per scheme. */
 const rawColor = z.union([hex, z.object({ light: hex, dark: hex })]);
+/** A raw color value: a hex color for both schemes, or one per scheme (`{ light, dark }`). */
 export type RawColor = string | { light: string; dark: string };
 
 const px = z.number().min(0);
@@ -300,4 +302,5 @@ export function defineStd<const R extends RawGroup = never>(options: DefineStdOp
  */
 export const std = defineStd();
 
+/** The type of the standard catalog (`std`), tokens only. */
 export type Std = typeof std;

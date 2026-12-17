@@ -78,6 +78,7 @@ export class Preview {
 
 export type PreviewResult = { ok: true; preview: Preview; effects: SideEffectOp[]; stats: ApplyStats } | { ok: false; error: ApplyError };
 
+/** Payload and tree limits (protocol §11). `ClientOptions.limits` overrides any of them. */
 export interface Limits {
   /**
    * Decoded size of one document, batch, event response, NDJSON line, or channel message
@@ -105,6 +106,7 @@ export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
   liveTreeNodes: 50_000,
 });
 
+/** A problem the client reports instead of throwing (`onDiagnostic`, `client.observe`): a stable `code`, a message, and optional detail. */
 export interface Diagnostic {
   code: string;
   message: string;

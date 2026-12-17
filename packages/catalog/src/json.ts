@@ -15,6 +15,7 @@ export interface CatalogJson {
   components: Record<string, ComponentJson>;
   actions?: Record<string, ActionJson>;
 }
+/** A component in catalog.json (catalog-format §2). */
 export interface ComponentJson {
   since: number;
   deprecated?: { since: number; use?: string };
@@ -26,6 +27,7 @@ export interface ComponentJson {
   slots?: Record<string, { since: number; types?: string[]; description?: string }>;
   meta?: Record<string, unknown>;
 }
+/** An app action in catalog.json (catalog-format §2). */
 export interface ActionJson {
   since: number;
   deprecated?: { since: number; use?: string };
@@ -33,6 +35,7 @@ export interface ActionJson {
   params?: JsonSchema;
   meta?: Record<string, unknown>;
 }
+/** A JSON Schema object (draft 2020-12), untyped. */
 export type JsonSchema = { [k: string]: unknown };
 
 const SAFE = Number.MAX_SAFE_INTEGER;

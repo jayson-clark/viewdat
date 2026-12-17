@@ -28,7 +28,12 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter @viewdat/docs
+      # The API reference reads every package's sources (TypeScript) and the Python SDK (uv).
+      - run: pnpm install --frozen-lockfile
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
       - name: Build (fails on dead links)
         run: pnpm docs:build
       - if: github.event_name != 'pull_request'

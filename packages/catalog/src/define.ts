@@ -103,17 +103,21 @@ function bindTokens(schemas: Iterable<[string, z.ZodType]>, tokens: Record<strin
 
 /** The catalog version that introduced something. Optional everywhere; defaults to 1. */
 export type Since = number;
+/** Marks a component or action as deprecated from catalog version `since`; `use` names its replacement (catalog-format §2). */
 export interface Deprecated {
   since: Since;
   use?: string;
 }
+/** A slot: the catalog version that introduced it, or `{ since?, types? }` to also restrict it to these component types. */
 export type SlotSpec = Since | { since?: Since; types?: string[] };
 /** Event or slot names: a list (all since 1) or a map of name to since (slots: or a spec). */
 type Names<V> = readonly string[] | Readonly<Record<string, V>>;
 /** The normalized map form of a `Names` input. */
 type Normalized<I, V> = I extends readonly (infer N extends string)[] ? { [K in N]: V } : I;
+/** Whether a component takes children: `false` (none), `true` (any), or `{ types }` (only these components). */
 export type ChildrenSpec = boolean | { types: string[] };
 
+/** What `component()` takes; every field is optional. Events and slots may be a list of names (all since 1) or a map. */
 export interface ComponentInput<
   P extends z.ZodObject = z.ZodObject,
   E extends Names<Since> = Names<Since>,
@@ -135,6 +139,7 @@ export interface ComponentInput<
   meta?: Record<string, unknown>;
 }
 
+/** A component definition, normalized by `component()`: defaults filled in, events and slots in map form. */
 export interface ComponentDef<
   P extends z.ZodObject = z.ZodObject,
   E extends Record<string, Since> = Record<string, Since>,
@@ -176,6 +181,7 @@ function named<V>(input: Names<V> | undefined, one: V): Record<string, V> {
   return Array.isArray(input) ? Object.fromEntries((input as readonly string[]).map((n) => [n, one])) : { ...(input as Record<string, V>) };
 }
 
+/** Defines a catalog component. Omitted fields default to since 1, no props, no events, no children, and no slots. */
 export function component<const D extends ComponentInput<z.ZodObject, Names<Since>, Names<SlotSpec>, ChildrenSpec, boolean>>(
   def: D & { bindable?: readonly PropNames<D>[] },
 ): ComponentOf<D> {
@@ -194,6 +200,7 @@ export function component<const D extends ComponentInput<z.ZodObject, Names<Sinc
   } as unknown as ComponentOf<D>;
 }
 
+/** An app action definition, normalized by `action()`. */
 export interface ActionDef<P extends z.ZodObject = z.ZodObject> {
   readonly kind: "action";
   since: Since;
@@ -203,6 +210,7 @@ export interface ActionDef<P extends z.ZodObject = z.ZodObject> {
   meta?: Record<string, unknown>;
 }
 
+/** Defines an app action. Omitted fields default to since 1 and no params. */
 export function action<P extends z.ZodObject = typeof EMPTY>(def: {
   since?: Since;
   params?: P;
@@ -236,6 +244,7 @@ export interface Include {
   adopted: Readonly<Record<number, number>>;
 }
 
+/** What `defineCatalog` takes. */
 export interface CatalogInput<
   C extends Record<string, ComponentDef<any, any, any, any, any>>,
   A extends Record<string, ActionDef<any>>,
@@ -253,6 +262,7 @@ export interface CatalogInput<
   actions?: A;
 }
 
+/** A catalog made by `defineCatalog`: its components, app actions, and token groups, normalized. */
 export interface Catalog<
   C extends Record<string, ComponentDef<any, any, any, any, any>> = Record<string, ComponentDef<any, any, any, any, any>>,
   A extends Record<string, ActionDef<any>> = Record<string, ActionDef<any>>,

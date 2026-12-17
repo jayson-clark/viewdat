@@ -11,8 +11,11 @@ import type { ViewStore } from "./store.js";
  * large); the client reports a `persist_failed` diagnostic and carries on.
  */
 export interface Persistence {
+  /** The stored value, or `null` when there is none. */
   get(key: string): Promise<string | null>;
+  /** Stores `value` under `key`. May reject (storage full, entry too large). */
   set(key: string, value: string): Promise<void>;
+  /** Removes `key`; a missing key is not an error. */
   delete(key: string): Promise<void>;
   /** Every key in the store (the client filters to its own `viewdat:` prefix). */
   keys(): Promise<readonly string[]>;

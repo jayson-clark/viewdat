@@ -24,6 +24,7 @@ export interface Env {
   reducedMotion?: boolean;
 }
 
+/** The name of one environment fact (`breakpoint`, `orientation`, `colorScheme`, `reducedMotion`). */
 export type EnvKey = keyof Env;
 
 export const ENV_KEYS: readonly EnvKey[] = ["breakpoint", "orientation", "colorScheme", "reducedMotion"];

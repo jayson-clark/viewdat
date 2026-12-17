@@ -9,6 +9,7 @@ import { RouteFrame } from "./route-frame.js";
 export { documentScript, escapeJsonForScript, DOCUMENT_SCRIPT_ID } from "./document-script.js";
 export { headTags } from "./head.js";
 
+/** Options for `renderDocumentToString`: what the client tree it hydrates under is given. */
 export interface RenderDocumentOptions {
   /** The registry the client hydrates with (its catalog is the one the document was rendered against). */
   registry: ViewdatRegistry<any>;
@@ -41,6 +42,7 @@ export interface RenderDocumentOptions {
   allowUrls?: ViewdatProviderProps["allowUrls"];
 }
 
+/** Options for `renderDocumentToStream`: `RenderDocumentOptions` plus `renderToReadableStream`'s. */
 export interface RenderDocumentStreamOptions extends RenderDocumentOptions {
   /** Aborts the render; unfinished Suspense boundaries are left for the client. */
   signal?: AbortSignal;

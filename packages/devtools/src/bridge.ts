@@ -2,6 +2,7 @@ import { type BridgeMessage, type ClientEvent, type Observable, WIRE_VERSION } f
 
 declare const process: { env: { NODE_ENV?: string } };
 
+/** Options for `connectDevtools`. */
 export interface DevtoolsOptions {
   /** The `viewdat devtools` server. Default `ws://localhost:7357`. React Native devices use the host's IP; the Android emulator uses `ws://10.0.2.2:7357`. */
   url?: string;

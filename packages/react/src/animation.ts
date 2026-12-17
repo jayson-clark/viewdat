@@ -44,6 +44,7 @@ export function animationHint(ops: readonly Op[]): AnimationHint | null {
  * update of a batch that has hints. Opt-in: `<ViewdatProvider animator>`.
  */
 export interface Animator {
+  /** Wraps a store listener: the returned function is what the store calls, and decides when `notify` runs. */
   gate(store: ViewStore, notify: () => void): () => void;
 }
 

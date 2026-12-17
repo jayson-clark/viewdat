@@ -12,6 +12,7 @@ import { RouteFrame, titledRoute } from "./route-frame.js";
 /** The route names `ViewdatStack` registers (override with its `routes` prop). */
 export const VIEWDAT_ROUTES = { view: "Viewdat", modal: "ViewdatModal", sheet: "ViewdatSheet" } as const;
 
+/** The route names the Viewdat screens are registered under. */
 export interface ViewdatRoutes {
   /** Route for pushed Viewdat views: one instance per path, with the path in its `PATH_PARAM` (`__viewdatPath`) param. Default `"Viewdat"`. */
   view?: string;
@@ -23,12 +24,17 @@ export interface ViewdatRoutes {
 
 /** What the adapter needs of a React Navigation `navigation` object (a view's, or `useNavigation()`'s). */
 export interface NavigationLike {
+  /** Dispatches a navigation action (the adapter sends `StackActions.push` and `replace`). */
   dispatch(action: never): void;
+  /** Goes back one screen. */
   goBack(): void;
+  /** True if there is a screen to go back to. */
   canGoBack(): boolean;
 }
 
+/** Options for `reactNavigationAdapter`. */
 export interface ReactNavigationAdapterOptions {
+  /** The route names, when `ViewdatStack` registers them under other names. Default: `VIEWDAT_ROUTES`. */
   routes?: ViewdatRoutes;
   /**
    * Maps a Viewdat path to one of your own routes (to mix native screens with Viewdat ones).
@@ -106,6 +112,7 @@ export interface StackLike {
   Group: ComponentType<any>;
 }
 
+/** Props of `ViewdatStack`. */
 export interface ViewdatStackProps {
   /** `const Stack = createNativeStackNavigator()`. */
   Stack: StackLike;

@@ -90,6 +90,7 @@ export type ViewHandler<U, P, Cat> = (ctx: ViewContext<U, P, Cat>, params: P) =>
 /** Handles an event: `args` are validated against the event's `args` schema, the state keys are in `ctx.state`. */
 export type EventHandler<U, A, S, Cat, P = {}> = (ctx: EventContext<U, S, Cat, P>, args: A) => OpList | Promise<OpList>;
 
+/** The schemas and seal requirement of an event, without its handler. */
 export interface EventOptions<A extends Schema, S extends Schema> {
   /** Validates the action's `args`; the handler's second parameter is typed from it. */
   args?: A;
@@ -123,6 +124,7 @@ export function event<const A extends Schema = undefined, const S extends Schema
   return spec;
 }
 
+/** A view registered with `app.view(path, def)`: its render function and its caching and event options. */
 export interface ViewDef<U, P, Cat> {
   render: ViewHandler<U, P, Cat>;
   /** A cheap version of the view's data. It becomes the ETag, and a match answers 304 before rendering (http.md §3.1). */
@@ -138,12 +140,15 @@ export interface ViewDef<U, P, Cat> {
   events?: Record<string, EventEntry<U, Cat, P>>;
 }
 
+/** A section registered with `app.section(name, def)` (spec/sections.md). */
 export interface SectionOptions<U, P extends Schema, Cat> {
+  /** Validates the reference's `params`; `render`'s second parameter is typed from it. */
   params?: P;
   /** What the output depends on (sections §2). Default: everything. Checked in development like a view's `varies`. */
   varies?: Dimension[];
   /** For editors: label, category, icon (sections §6). */
   meta?: Record<string, Json>;
+  /** Produces the section's output for a reference, given its validated params. */
   render: (ctx: Context<U, Cat>, params: Infer<P, Record<string, Json>>) => Source | Promise<Source>;
 }
 
@@ -158,9 +163,11 @@ export interface SectionOptions<U, P extends Schema, Cat> {
 export interface DedupeStore<U = unknown> {
   /** A stored response body for this idempotency key and user, if any. Scope keys by user: idempotency keys come from clients. */
   get(idempotencyKey: string, ctx: EventContext<U>): string | undefined | Promise<string | undefined>;
+  /** Stores the response body of a handled event under this idempotency key and user. */
   set(idempotencyKey: string, ctx: EventContext<U>, body: string): void | Promise<void>;
 }
 
+/** Options for `createApp`. */
 export interface AppOptions<Cat extends Catalog<any, any, any>, U> {
   catalog: Cat;
   /**
@@ -221,6 +228,7 @@ export type { ThemeResource } from "./themes.js";
 
 // ── App ─────────────────────────────────────────────────────────────────────
 
+/** A Viewdat server app: register views, events, sections, and channels on it, then serve it with `fetch` or `serve()`. Create one with `createApp`. */
 export class App<Cat extends Catalog<any, any, any>, U = undefined> {
   readonly catalog: Cat;
   readonly mode: Mode;

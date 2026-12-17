@@ -35,18 +35,27 @@ export { breakpointWidthErrors, isBreakpointMap, levelOf, levelsIn, valueAtLevel
 export interface CatalogInfo {
   readonly name: string;
   readonly version: number;
+  /** Whether the catalog defines component `type`. */
   has(type: string): boolean;
   /** Whether `type` accepts `slot` ("children" included). Unknown types accept any slot. */
   hasSlot(type: string, slot: string): boolean;
+  /** The bindable props of `type` (protocol §5.1); empty for an unknown type. */
   bindable(type: string): readonly string[];
+  /** Whether the catalog defines app action `name`. */
   hasAction(name: string): boolean;
+  /** The catalog version that introduced `type`; undefined if unknown. */
   componentSince(type: string): number | undefined;
   /** `x-viewdat-since` of a prop, or the component's since. */
   propSince(type: string, prop: string): number | undefined;
+  /** The catalog version that introduced an event of `type`; undefined if unknown. */
   eventSince(type: string, event: string): number | undefined;
+  /** The catalog version that introduced a slot of `type` (for "children", the component's since); undefined if unknown. */
   slotSince(type: string, slot: string): number | undefined;
+  /** The catalog version that introduced app action `name`; undefined if unknown. */
   actionSince(name: string): number | undefined;
+  /** `x-viewdat-since` of an action param, or the action's since; undefined if unknown. */
   paramSince(action: string, param: string): number | undefined;
+  /** The catalog version that introduced a token value; undefined if unknown. */
   tokenSince(group: string, value: string): number | undefined;
   /** Token group of a top-level prop (or of its array items), if token-typed. */
   propTokenGroup(type: string, prop: string): string | undefined;
@@ -54,6 +63,7 @@ export interface CatalogInfo {
   propBreakpoints(type: string, prop: string): boolean;
   /** The `breakpoint` group's values, narrowest first (empty without the group). */
   readonly breakpoints: readonly string[];
+  /** Token group of a top-level action param (or of its array items), if token-typed. */
   paramTokenGroup(action: string, param: string): string | undefined;
   readonly json: CatalogJson;
 }
@@ -89,6 +99,7 @@ function propsOf(schema: JsonSchema | undefined, since: number): Map<string, Pro
   return props;
 }
 
+/** Builds the lookup tables for a catalog.json. `infoOf` caches them per catalog. */
 export function catalogInfo(json: CatalogJson): CatalogInfo {
   const components = new Map<string, ComponentInfo>();
   for (const [name, c] of Object.entries(json.components)) {

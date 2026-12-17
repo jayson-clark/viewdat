@@ -7,6 +7,7 @@ const fixedSize = z.object({ fixed: z.number().min(0) });
 const fractionSize = z.object({ fraction: z.number().min(0).max(1) });
 /** How a node sizes itself along an axis inside its parent `Stack`: content (`hug`), the free space (`fill`), pixels, or a share of the parent. */
 const size = z.union([z.literal("hug"), z.literal("fill"), fixedSize, fractionSize]);
+/** How a node sizes itself along an axis in its parent `Stack`: `"hug"`, `"fill"`, `{ fixed }` pixels, or `{ fraction }` of the parent (0 to 1). */
 export type Size = z.infer<typeof size>;
 
 const limit = breakpointMap(z.number().min(0)).optional();
@@ -33,7 +34,9 @@ export const mediaWidth = breakpointMap(z.union([z.literal("fill"), fixedSize, f
 
 // ── Rich text ──────────────────────────────────────────────────────────────
 
+/** The inline marks rich text supports. */
 export const MARKS = ["bold", "italic", "underline", "strike", "code"] as const;
+/** One inline mark: bold, italic, underline, strike, or code. */
 export type Mark = (typeof MARKS)[number];
 
 /** A link target: any Viewdat action (`navigate`, `openUrl`, a server or app action, a sequence, ...), dispatched when the link is activated. */
@@ -41,11 +44,13 @@ export interface LinkAction {
   do: string;
   [param: string]: unknown;
 }
+/** A run of rich text with its marks and an optional link. */
 export interface Inline {
   text: string;
   marks?: Mark[];
   link?: LinkAction;
 }
+/** A rich text block: a paragraph, quote, heading (level 1 to 6), code block, or list (each item a list of blocks). */
 export type Block =
   | { type: "paragraph" | "quote"; content?: Inline[] }
   | { type: "heading"; level: number; content?: Inline[] }
@@ -88,6 +93,7 @@ export const richText = (): z.ZodType<RichText> => richTextSchema;
 
 // ── Media ──────────────────────────────────────────────────────────────────
 
+/** An image value: what std's image props and `media()` take. */
 export interface Media {
   src: string;
   /** Intrinsic size of `src` in pixels; sets the aspect ratio before the image loads. */

@@ -16,6 +16,7 @@ export interface NativeNode {
 /** Renders an element and returns its host tree: `{ type, props, children }` nodes and strings, or a list of them, or `null`. */
 export type NativeRender = (element: ReactElement) => unknown | Promise<unknown>;
 
+/** Options for `renderMatrixNative`: the registry, the widths, environments and themes to render at, and the render function. */
 export interface RenderMatrixNativeOptions {
   /** The registry to check. It runs under whatever `react-native` the test environment provides (the jest preset, or a mock). */
   registry: ViewdatRegistry<any>;

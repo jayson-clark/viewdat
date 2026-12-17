@@ -2,6 +2,7 @@ import { flushSync } from "react-dom";
 import type { Animator } from "@viewdat/react";
 import { createAnimator, type AnimationHint } from "@viewdat/react/internal";
 
+/** Options for `viewTransitions`. */
 export interface ViewTransitionsOptions {
   /**
    * The theme's `transition` tokens: transition name to `view-transition-class` (default: the

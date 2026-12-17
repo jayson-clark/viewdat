@@ -11,6 +11,7 @@ import { Runtime, devBuild } from "./runtime.js";
 import { ViewdatView } from "./view.js";
 import type { AppActions, DiagnosticHandler, NavigationAdapter, ViewdatRegistry, ViewDefaults } from "./types.js";
 
+/** Props of `ViewdatProvider`. */
 export interface ViewdatProviderProps {
   /** Required for `<ViewdatView path>`; optional for apps that only render documents they hold (`<ViewdatView document>`). */
   client?: ViewdatClient;

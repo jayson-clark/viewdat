@@ -2,9 +2,13 @@ import type { Persistence } from "@viewdat/client";
 
 /** The part of `@react-native-async-storage/async-storage` the adapter uses. The app passes the module, so there is no hard dependency. */
 export interface AsyncStorageLike {
+  /** The stored value, or `null` when there is none. */
   getItem(key: string): Promise<string | null>;
+  /** Stores `value` under `key`. */
   setItem(key: string, value: string): Promise<unknown>;
+  /** Removes `key`. */
   removeItem(key: string): Promise<unknown>;
+  /** Every key in the store. */
   getAllKeys(): Promise<readonly string[]>;
 }
 
