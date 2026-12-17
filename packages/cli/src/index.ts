@@ -111,6 +111,9 @@ const USAGE = `Usage:
       Load each path from the server as a signed-out client of the catalog would, once per --locale, and write the
       snapshots (protocol §10.1) as a JSON array, for createClient({ seed }). --paths is a file of paths, one per
       line. Documents served private or no-store are refused unless --allow-private.
+  viewdat render-worker init [--out render-worker.tsx] [--registry ./src/registry] [--export registry]
+      Write a render worker script for a server in another language: it imports the app's registry (the --export of
+      the --registry module) and serves HTML renders over stdin and stdout (serveRenderWorker). Never overwrites.
 
 <catalog> is a catalog.json or a module (.ts, .js) exporting a catalog.`;
 
@@ -122,6 +125,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   export: ["out", "export"],
   sections: ["app", "export"],
   devtools: ["port", "host", "allow-origin"],
+  "render-worker": ["out", "registry", "export"],
   snapshot: ["base-url", "catalog", "locale", "platform", "timezone", "paths", "out", "allow-private"],
 };
 
@@ -234,6 +238,17 @@ export async function main(argv: string[], io: CliIO = { out: (s) => process.std
         return rest.length === 0 ? await runDevtools(flags, io) : usage();
       case "snapshot":
         return await runSnapshot(flags, rest, io);
+      case "render-worker": {
+        if (rest.length !== 1 || rest[0] !== "init") return usage();
+        const out = flags.get("out") ?? "render-worker.tsx";
+        if (existsSync(out)) {
+          io.err(`viewdat render-worker init: ${out} exists; pass another --out\n`);
+          return 1;
+        }
+        await writeFile(out, renderWorkerScript(flags.get("registry") ?? "./src/registry", exportName ?? "registry"));
+        io.err(`wrote ${out}\n`);
+        return 0;
+      }
     }
   } catch (e) {
     io.err(`${(e as Error).message}\n`);
@@ -284,4 +299,21 @@ async function runSnapshot(flags: Map<string, string>, positional: string[], io:
     io.err(`wrote ${out} (${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"}, ${catalog.name}@${catalog.version})\n`);
   } else io.out(text);
   return 0;
+}
+
+/** The script `viewdat render-worker init` writes. */
+export function renderWorkerScript(registryModule: string, exportName: string): string {
+  if (exportName !== "default" && !/^[A-Za-z_$][\w$]*$/.test(exportName)) throw new Error(`--export ${exportName} isn't a JavaScript name`);
+  const binding = exportName === "default" ? "registry" : exportName;
+  const from = JSON.stringify(registryModule);
+  const imported = exportName === "default" ? `import registry from ${from};` : `import { ${exportName} } from ${from};`;
+  return `// Renders this app's Viewdat pages for a server written in another language. The server starts it
+// (for example \`node render-worker.js\`) and sends one JSON request per line on stdin; each answer is one line on
+// stdout. Give it the setup the client hydrates with (wrap, breakpoints, theme, allowUrls), or the markup won't match.
+// Docs: https://jayson-clark.github.io/viewdat/guide/client#servers-in-other-languages
+import { serveRenderWorker } from "@viewdat/react-dom/server";
+${imported}
+
+await serveRenderWorker({ registry: ${binding} });
+`;
 }

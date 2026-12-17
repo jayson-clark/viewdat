@@ -271,3 +271,18 @@ describe("viewdat snapshot", () => {
     expect((await run("snapshot", "--base-url", "https://x", "--catalog", "c.json", "--locale", "en")).code).toBe(2);
   });
 });
+
+describe("viewdat render-worker init", () => {
+  it("writes a worker script that imports the registry, and never overwrites", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "viewdat-worker-"));
+    const out = join(dir, "worker.tsx");
+    expect((await run("render-worker", "init", "--out", out, "--registry", "./app/registry", "--export", "appRegistry")).code).toBe(0);
+    const text = readFileSync(out, "utf8");
+    expect(text).toContain('import { appRegistry } from "./app/registry";');
+    expect(text).toContain("await serveRenderWorker({ registry: appRegistry });");
+    const again = await run("render-worker", "init", "--out", out);
+    expect(again.code).toBe(1);
+    expect(again.err).toContain("exists");
+    rmSync(dir, { recursive: true });
+  });
+});

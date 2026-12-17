@@ -486,6 +486,43 @@ const saved = readDocumentScript()!;
 
 **When the markup doesn't match**, React warns about a DOM node. Passing the render options to `documentScript` as `render` makes a development build say which setting differs instead: the server records its setup next to the document, and the client reports a `hydration_mismatch` diagnostic naming each setting it has differently (`as`, `initialEnv`, `breakpoints`, the themes, `allowUrls`, or the registry). Production builds record nothing. `wrap` can't be compared, so check it when nothing else differs.
 
+### Servers in other languages
+
+The markup comes from your registry, which is React code, so only TypeScript can render it. A Python or Rust server gets its HTML from a **render worker**: a small script of your app's that runs as its own process and answers on stdin and stdout.
+
+```sh
+npx viewdat render-worker init --registry ./src/registry   # writes render-worker.tsx; bundle it with your app
+```
+
+The server starts the worker once and asks it for pages. Each answer has the page's `body` (for the element you hydrate), `head` (the title and head tags), and `script` (the document script). The server gives it a [snapshot](#offline) of the view: the document, its ETag, and the theme the document names.
+
+::: code-group
+
+```python [Python]
+from viewdat.render_worker import RenderWorker
+
+worker = RenderWorker(["node", "dist/render-worker.js"])
+
+page = await worker.render({"path": path, "document": document, "etag": etag}, initial_env={"colorScheme": "light"})
+html = f"<head>{page.head}</head><body><div id=\"root\">{page.body}</div>{page.script}</body>"
+```
+
+```rust [Rust]
+// viewdat = { features = ["render-worker"] }
+use viewdat::render_worker::{RenderOptions, RenderWorker};
+
+let worker = RenderWorker::new(tokio::process::Command::new("node").arg("dist/render-worker.js"));
+
+let page = worker.render(&json!({ "path": path, "document": document, "etag": etag }), RenderOptions::default()).await?;
+let html = format!("<head>{}</head><body><div id=\"root\">{}</div>{}</body>", page.head, page.body, page.script);
+```
+
+:::
+
+One worker process serves concurrent renders, and one that exits is started again on the next render. Give the worker the setup the client hydrates with (`wrap`, `breakpoints`, `theme`, `allowUrls` in `serveRenderWorker`'s options), as for any server rendering. A TypeScript server doesn't need a worker: it calls `renderDocumentToString`, or `createRenderWorker({ registry }).render(...)` for the same three parts.
+
+**The worker protocol**, for a client in another language: each request is one line of JSON, `{ "id", "snapshot", "initialEnv"?, "as"? }`, and each answer one line, `{ "id", "body", "head", "script" }` or `{ "id", "error": { "message" } }`. Answers may come in any order; match them by `id`.
+
 ### Head metadata
 
 A document's `meta.head` can hold a `title`, `description`, `canonical`, `robots`, `openGraph`, `twitter`, `jsonLd`, and `alternates`. On the web, `ViewdatRouteScreen` keeps the page's head in step with it. On React Native it sets the screen title. Without `head.title`, `meta.title` is used.

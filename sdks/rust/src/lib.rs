@@ -80,6 +80,8 @@ mod parse;
 mod progressive;
 #[cfg(feature = "redis")]
 mod redis_backend;
+#[cfg(feature = "render-worker")]
+pub mod render_worker;
 mod schema;
 #[cfg(feature = "sealing")]
 mod seal;

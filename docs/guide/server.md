@@ -263,6 +263,29 @@ In Python these are arguments of `@route.view(...)`, and in Rust methods of `Rou
 - A view that varies on `user` is always `private`, whatever `cache` says.
 - In development, a view or section that reads something its `varies` leaves out (`ctx.user`, `ctx.client.locale`) fails with `500 undeclared_varies`. Production doesn't check, and could serve one user's output to another.
 
+### Pre-rendered pages
+
+Pages that change only when someone publishes them (articles, landing pages, a CMS) can be rendered once, at publish time, instead of on every request:
+
+1. **Store the document** when the page is published, and return it from the view. A `version` answers `304` before anything runs, and `varies` without `user` makes it public, so a CDN can hold it:
+
+   ```ts
+   app.view("/p/:slug", {
+     version: (ctx, { slug }) => pages.publishedAt(slug),
+     varies: ["catalog"],
+     cache: "public, max-age=60",
+     render: async (ctx, { slug }) => (await pages.get(slug)).document,
+   });
+   ```
+
+   The SDK still encodes the stored document for each client's catalog version, so an older app gets a document it can render.
+
+2. **Store the HTML too**, rendered from the same document: with `renderDocumentToString` in TypeScript, or the [render worker](client.md#servers-in-other-languages) from Python and Rust. Your website serves it at the page's URL.
+
+3. **After hydration, revalidate.** HTML served from a cache can be older than the page. Calling `client.refreshAll("cached")` once the page has hydrated sends the snapshot's ETag, so an unchanged page costs a `304`.
+
+Sealed args in stored pages are signed with the key that was current at publish time. Keep old keys in `sealKeys` for as long as pages built with them are served, or render those pages again when you rotate.
+
 ## Empty views
 
 A view can have nothing to show, such as a banner behind a feature flag. The handler says so, and the answer is `204 No Content` ([HTTP §3.2](../../spec/http.md#32-empty-views)):

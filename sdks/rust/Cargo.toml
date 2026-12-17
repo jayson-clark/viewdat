@@ -32,6 +32,8 @@ axum = ["dep:axum", "dep:tower", "tokio/net", "tokio/signal", "tokio/macros"]
 sealing = ["dep:hmac", "dep:sha2"]
 ## `RedisBackend`, the Redis channel backend of streaming Appendix A, through the `redis` crate (tokio, connection manager).
 redis = ["dep:redis", "dep:sha2", "tokio/macros"]
+## `RenderWorker`: HTML pages from the app's render worker process (`viewdat render-worker init`), over stdin and stdout.
+render-worker = ["tokio/process", "tokio/io-util"]
 ## `RedisBackend::reconnect_subscriber`, which drops the subscriber connection as if Redis had gone away (for tests).
 test-util = []
 

@@ -23,7 +23,7 @@ Every package and entry point, what it's for, and where it runs. Each one has an
 | `@viewdat/react` | browser, React Native | React bindings: provider, `ViewdatView`, registries, app actions. Re-exported by both platform packages. |
 | `@viewdat/react/editor` | browser | Rendering and editing documents in a visual editor ([editors](editors.md)). |
 | `@viewdat/react-dom` | browser | The web platform: `createClient` (web), `ViewdatProvider`, `readDocumentScript`, head tags, dialogs. |
-| `@viewdat/react-dom/server` | Node (server rendering) | `renderDocumentToString`, `renderDocumentToStream`, `documentScript`, `headTags` ([server rendering](client.md#server-rendering)). |
+| `@viewdat/react-dom/server` | Node (server rendering) | `renderDocumentToString`, `renderDocumentToStream`, `documentScript`, `headTags` ([server rendering](client.md#server-rendering)), and the render worker for servers in other languages (`createRenderWorker`, `serveRenderWorker`). |
 | `@viewdat/react-dom/react-router` | browser | The React Router adapter and `ViewdatRouteScreen`. |
 | `@viewdat/react-dom/next` | browser, Next.js server | The Next.js App Router adapter and `ViewdatRouteScreen`. |
 | `@viewdat/react-dom/animate` | browser | View Transitions for `animate` hints. |
@@ -45,13 +45,13 @@ Every package and entry point, what it's for, and where it runs. Each one has an
 | `@viewdat/server/channels` | servers | For writing a channel backend (Postgres, NATS, ...): the `ChannelBackend` contract and the in-memory backend. |
 | `@viewdat/server/redis` | servers | The Redis channel backend ([deployment](deployment.md#redis)). |
 | `@viewdat/server/testing` | tests | Loading views, sending events, and opening streams in-process. |
-| `viewdat` (PyPI) | Python | The Python server SDK, with `viewdat.ops`, `viewdat.channels`, `viewdat.testing`, `viewdat.redis`. |
-| `viewdat` (crates.io) | Rust | The Rust server SDK ([docs.rs](https://docs.rs/viewdat)). |
+| `viewdat` (PyPI) | Python | The Python server SDK, with `viewdat.ops`, `viewdat.channels`, `viewdat.testing`, `viewdat.redis`, and `viewdat.render_worker` (HTML pages from the render worker). |
+| `viewdat` (crates.io) | Rust | The Rust server SDK ([docs.rs](https://docs.rs/viewdat)). Feature `render-worker` adds `viewdat::render_worker`. |
 
 ## Tools
 
 | Import | Runs in | For |
 |---|---|---|
-| `@viewdat/cli` | your machine, CI | The `viewdat` command (and `main`, `loadCatalog` to run it from code): `export`, `check`, `compat`, `gen` for Python and Rust, `sections export`, `devtools`. |
+| `@viewdat/cli` | your machine, CI | The `viewdat` command (and `main`, `loadCatalog` to run it from code): `export`, `check`, `compat`, `gen` for Python and Rust, `sections export`, `devtools`, `snapshot` (documents to bundle with an app), `render-worker init`. |
 | `@viewdat/devtools/bridge` | browser, React Native (development) | `connectDevtools(client)`, a no-op in production builds ([devtools](devtools.md)). |
 | `@viewdat/devtools/server` | your machine | `startDevtoolsServer`, which `viewdat devtools` runs. |
