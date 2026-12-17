@@ -13,7 +13,7 @@ from viewdat.render_worker import RenderedPage, RenderWorker, RenderWorkerError
 
 FAKE = textwrap.dedent(
     """
-    import json, sys
+    import json, os, sys, time
     for line in sys.stdin:
         req = json.loads(line)
         doc = req["snapshot"].get("document")
@@ -21,6 +21,10 @@ FAKE = textwrap.dedent(
             out = {"id": req["id"], "error": {"message": "no document"}}
         elif doc["path"] == "/exit":
             sys.exit(3)
+        elif doc["path"] == "/hang":
+            time.sleep(60)
+        elif doc["path"] == "/pid":
+            out = {"id": req["id"], "body": "", "head": str(os.getpid()), "script": ""}
         else:
             env = json.dumps(req.get("initialEnv"))
             big = "x" * 200_000 if doc["path"] == "/big" else ""
@@ -37,10 +41,15 @@ def snap(path: str) -> dict[str, object]:
 
 
 @pytest.fixture
-def worker(tmp_path: Path) -> RenderWorker:
-    script = tmp_path / "fake_worker.py"
-    script.write_text(FAKE)
-    return RenderWorker([sys.executable, str(script)])
+def script(tmp_path: Path) -> str:
+    path = tmp_path / "fake_worker.py"
+    path.write_text(FAKE)
+    return str(path)
+
+
+@pytest.fixture
+def worker(script: str) -> RenderWorker:
+    return RenderWorker([sys.executable, script])
 
 
 @pytest.mark.anyio
@@ -74,3 +83,20 @@ async def test_a_page_larger_than_a_pipe_buffer(worker: RenderWorker) -> None:
     async with worker:
         page = await worker.render(snap("/big"))
         assert page.body == "<p>/big</p>" + "x" * 200_000
+
+
+@pytest.mark.anyio
+async def test_a_render_that_takes_too_long_fails_and_restarts_its_process(script: str) -> None:
+    async with RenderWorker([sys.executable, script], timeout=0.5) as worker:
+        with pytest.raises(RenderWorkerError, match="longer than 0.5 s"):
+            await worker.render(snap("/hang"))
+        assert (await worker.render(snap("/d"))).body == "<p>/d</p>"
+
+
+@pytest.mark.anyio
+async def test_a_pool_spreads_concurrent_renders_over_its_processes(script: str) -> None:
+    async with RenderWorker([sys.executable, script], processes=3) as worker:
+        pages = await asyncio.gather(*(worker.render(snap("/pid")) for _ in range(9)))
+        assert len({p.head for p in pages}) == 3
+    with pytest.raises(ValueError, match="at least 1"):
+        RenderWorker([sys.executable, script], processes=0)

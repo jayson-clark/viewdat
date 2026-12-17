@@ -41,9 +41,12 @@ class RenderedPage:
 
 
 class RenderWorker:
-    """Starts a render worker (for example ``RenderWorker(["node", "render-worker.js"])``) on the
-    first render and keeps it running; one process serves concurrent renders. A worker that exits
-    is started again by the next render. Close it with ``aclose()`` or ``async with``.
+    """Starts render workers (for example ``RenderWorker(["node", "render-worker.js"])``) on the
+    first render and keeps them running. Each process serves concurrent renders; ``processes``
+    starts more of them, for servers whose page rendering is CPU-bound, and each render goes to the
+    one with the fewest renders in flight. A render that takes longer than ``timeout`` seconds fails
+    and stops its process (a stuck render blocks every render on it, which fail too); a process that
+    exits is started again by the next render. Close the worker with ``aclose()`` or ``async with``.
     """
 
     def __init__(
@@ -52,15 +55,14 @@ class RenderWorker:
         *,
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
+        processes: int = 1,
+        timeout: float | None = 10,
     ) -> None:
-        self._command = list(command)
-        self._cwd = cwd
-        self._env = dict(env) if env is not None else None
-        self._proc: asyncio.subprocess.Process | None = None
-        self._reader: asyncio.Task[None] | None = None
-        self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
-        self._ids = itertools.count(1)
-        self._lock = asyncio.Lock()
+        if processes < 1:
+            raise ValueError("processes must be at least 1")
+        options = (list(command), cwd, dict(env) if env is not None else None)
+        self._processes = [_Process(*options) for _ in range(processes)]
+        self._timeout = timeout
 
     async def __aenter__(self) -> Self:
         return self
@@ -78,22 +80,13 @@ class RenderWorker:
         """Renders a snapshot of a view (protocol §10.1: ``path``, ``document``, and optionally
         ``etag`` and the ``theme`` the document names). ``initial_env`` is what ``$env`` reads until
         the page hydrates; ``as_`` is ``"route"`` (default) or ``"region"``."""
-        proc = await self._start()
-        assert proc.stdin is not None
-        request_id = next(self._ids)
-        request: dict[str, Any] = {"id": request_id, "snapshot": snapshot}
+        request: dict[str, Any] = {"snapshot": snapshot}
         if initial_env is not None:
             request["initialEnv"] = initial_env
         if as_ is not None:
             request["as"] = as_
-        future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
-        self._pending[request_id] = future
-        try:
-            proc.stdin.write(json.dumps(request, separators=(",", ":")).encode() + b"\n")
-            await proc.stdin.drain()
-            answer = await future
-        finally:
-            self._pending.pop(request_id, None)
+        process = min(self._processes, key=lambda p: p.load)
+        answer = await process.ask(request, self._timeout)
         if "error" in answer:
             raise RenderWorkerError(str(answer["error"].get("message", "render failed")))
         return RenderedPage(
@@ -101,7 +94,54 @@ class RenderWorker:
         )
 
     async def aclose(self) -> None:
-        """Stops the worker: closes its stdin and waits for it to exit."""
+        """Stops the workers: closes their stdin and waits for them to exit."""
+        await asyncio.gather(*(p.aclose() for p in self._processes))
+
+
+class _Process:
+    """One worker process, started on its first request and again after it exits."""
+
+    def __init__(self, command: list[str], cwd: str | None, env: dict[str, str] | None) -> None:
+        self._command = command
+        self._cwd = cwd
+        self._env = env
+        self._proc: asyncio.subprocess.Process | None = None
+        self._reader: asyncio.Task[None] | None = None
+        self.pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self._starting = 0
+        self._ids = itertools.count(1)
+        self._lock = asyncio.Lock()
+
+    async def ask(self, request: dict[str, Any], timeout: float | None) -> dict[str, Any]:
+        request_id = next(self._ids)
+        future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        self._starting += 1
+        try:
+            proc = await self._start()
+        finally:
+            self._starting -= 1
+        # Each process has its own table, so one that dies fails only its own renders.
+        pending = self.pending
+        pending[request_id] = future
+        try:
+            assert proc.stdin is not None
+            line = json.dumps({"id": request_id, **request}, separators=(",", ":")).encode()
+            proc.stdin.write(line + b"\n")
+            await proc.stdin.drain()
+            try:
+                return await asyncio.wait_for(asyncio.shield(future), timeout)
+            except TimeoutError:
+                # A render that doesn't finish holds the process's only thread: stop it, and let the
+                # next render start another.
+                if self._proc is proc:
+                    self._proc = None
+                if proc.returncode is None:
+                    proc.kill()
+                raise RenderWorkerError(f"the render took longer than {timeout} s") from None
+        finally:
+            pending.pop(request_id, None)
+
+    async def aclose(self) -> None:
         proc, self._proc = self._proc, None
         if proc is None:
             return
@@ -127,18 +167,26 @@ class RenderWorker:
                 env=self._env,
                 limit=_LINE_LIMIT,
             )
-            self._reader = asyncio.create_task(self._read(self._proc))
+            self.pending = {}
+            self._reader = asyncio.create_task(self._read(self._proc, self.pending))
             return self._proc
 
-    async def _read(self, proc: asyncio.subprocess.Process) -> None:
+    @property
+    def load(self) -> int:
+        """Renders in flight or waiting for the process to start."""
+        return len(self.pending) + self._starting
+
+    async def _read(
+        self, proc: asyncio.subprocess.Process, pending: dict[int, asyncio.Future[dict[str, Any]]]
+    ) -> None:
         assert proc.stdout is not None
         while line := await proc.stdout.readline():
             with contextlib.suppress(ValueError):
                 answer = json.loads(line)
-                future = self._pending.get(answer.get("id"))
+                future = pending.get(answer.get("id"))
                 if future is not None and not future.done():
                     future.set_result(answer)
         code = await proc.wait()
-        for future in self._pending.values():
+        for future in pending.values():
             if not future.done():
                 future.set_exception(RenderWorkerError(f"the render worker exited ({code})"))

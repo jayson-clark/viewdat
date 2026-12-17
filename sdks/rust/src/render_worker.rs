@@ -7,7 +7,8 @@
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, oneshot};
@@ -52,24 +53,52 @@ struct Running {
     child: Child,
     stdin: ChildStdin,
     pending: Pending,
+    /// Which start of the slot this is, so a timed-out render stops only the process it was sent to.
+    generation: u64,
 }
 
-/// Starts a render worker on the first render (for example `Command::new("node").arg("render-worker.js")`) and keeps
-/// it running; one process serves concurrent renders. A worker that exits is started again by the next render.
+#[derive(Default)]
+struct Slot {
+    running: Mutex<Option<Running>>,
+    /// Renders sent to this slot and not yet answered.
+    load: AtomicUsize,
+    starts: AtomicU64,
+}
+
+/// Starts render workers on the first render (for example `Command::new("node").arg("render-worker.js")`) and keeps
+/// them running. Each process serves concurrent renders; [`processes`](RenderWorker::processes) starts more of them,
+/// for servers whose page rendering is CPU-bound, and each render goes to the one with the fewest renders in flight.
+/// A render that takes longer than the [`timeout`](RenderWorker::timeout) (10 s by default) fails and stops its
+/// process (a stuck render blocks every render on it, which fail too). A process that exits is started again by the
+/// next render.
 pub struct RenderWorker {
     command: std::sync::Mutex<Command>,
-    running: Mutex<Option<Running>>,
+    slots: Vec<Slot>,
+    timeout: Option<Duration>,
     ids: AtomicU64,
 }
 
 impl RenderWorker {
-    /// A worker run by `command`. Nothing starts until the first render.
+    /// A worker run by `command`: one process, 10 s timeout. Nothing starts until the first render.
     pub fn new(command: Command) -> RenderWorker {
         RenderWorker {
             command: std::sync::Mutex::new(command),
-            running: Mutex::new(None),
+            slots: vec![Slot::default()],
+            timeout: Some(Duration::from_secs(10)),
             ids: AtomicU64::new(1),
         }
+    }
+
+    /// Runs `n` processes (at least 1).
+    pub fn processes(mut self, n: usize) -> RenderWorker {
+        self.slots = (0..n.max(1)).map(|_| Slot::default()).collect();
+        self
+    }
+
+    /// How long one render may take; `None` waits forever.
+    pub fn timeout(mut self, timeout: Option<Duration>) -> RenderWorker {
+        self.timeout = timeout;
+        self
     }
 
     /// Renders a snapshot of a view (protocol §10.1: `path`, `document`, and optionally `etag` and the `theme` the
@@ -92,20 +121,17 @@ impl RenderWorker {
         let mut line = serde_json::to_vec(&Value::Object(request))
             .map_err(|e| RenderWorkerError(e.to_string()))?;
         line.push(b'\n');
-        let (tx, rx) = oneshot::channel();
-        {
-            let mut running = self.running.lock().await;
-            let worker = self.ensure_started(&mut running)?;
-            worker.pending.lock().unwrap().insert(id, tx);
-            if let Err(e) = worker.stdin.write_all(&line).await {
-                worker.pending.lock().unwrap().remove(&id);
-                *running = None;
-                return Err(RenderWorkerError(format!("write failed: {e}")));
-            }
-        }
-        let answer = rx
-            .await
-            .map_err(|_| RenderWorkerError("the render worker exited".into()))?;
+
+        let slot = self
+            .slots
+            .iter()
+            .min_by_key(|s| s.load.load(Ordering::Relaxed))
+            .expect("at least one slot");
+        slot.load.fetch_add(1, Ordering::Relaxed);
+        let answer = self.ask(slot, id, &line).await;
+        slot.load.fetch_sub(1, Ordering::Relaxed);
+        let answer = answer?;
+
         if let Some(e) = answer.get("error") {
             let message = e["message"].as_str().unwrap_or("render failed");
             return Err(RenderWorkerError(message.to_owned()));
@@ -119,19 +145,56 @@ impl RenderWorker {
         })
     }
 
-    /// Stops the worker: closes its stdin and waits for it to exit.
+    /// Stops the workers: closes their stdin and waits for them to exit.
     pub async fn close(&self) {
-        if let Some(Running {
-            mut child, stdin, ..
-        }) = self.running.lock().await.take()
-        {
-            drop(stdin);
-            let _ = child.wait().await;
+        for slot in &self.slots {
+            if let Some(Running {
+                mut child, stdin, ..
+            }) = slot.running.lock().await.take()
+            {
+                drop(stdin);
+                let _ = child.wait().await;
+            }
+        }
+    }
+
+    async fn ask(&self, slot: &Slot, id: u64, line: &[u8]) -> Result<Value, RenderWorkerError> {
+        let (tx, rx) = oneshot::channel();
+        let (generation, pending) = {
+            let mut running = slot.running.lock().await;
+            let worker = self.ensure_started(slot, &mut running)?;
+            worker.pending.lock().unwrap().insert(id, tx);
+            if let Err(e) = worker.stdin.write_all(line).await {
+                worker.pending.lock().unwrap().remove(&id);
+                *running = None;
+                return Err(RenderWorkerError(format!("write failed: {e}")));
+            }
+            (worker.generation, worker.pending.clone())
+        };
+        let exited = |_| RenderWorkerError("the render worker exited".into());
+        let Some(limit) = self.timeout else {
+            return rx.await.map_err(exited);
+        };
+        match tokio::time::timeout(limit, rx).await {
+            Ok(answer) => answer.map_err(exited),
+            Err(_) => {
+                pending.lock().unwrap().remove(&id);
+                // A render that doesn't finish holds the process's only thread: stop it (dropping the child kills
+                // it), and let the next render start another.
+                let mut running = slot.running.lock().await;
+                if running.as_ref().is_some_and(|r| r.generation == generation) {
+                    *running = None;
+                }
+                Err(RenderWorkerError(format!(
+                    "the render took longer than {limit:?}"
+                )))
+            }
         }
     }
 
     fn ensure_started<'a>(
         &self,
+        slot: &Slot,
         running: &'a mut Option<Running>,
     ) -> Result<&'a mut Running, RenderWorkerError> {
         let alive = match running {
@@ -172,6 +235,7 @@ impl RenderWorker {
                 child,
                 stdin,
                 pending,
+                generation: slot.starts.fetch_add(1, Ordering::Relaxed),
             });
         }
         Ok(running.as_mut().expect("started"))

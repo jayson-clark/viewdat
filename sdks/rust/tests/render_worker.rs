@@ -6,7 +6,7 @@ use tokio::process::Command;
 use viewdat::render_worker::{RenderOptions, RenderWorker};
 
 const FAKE: &str = r#"
-import json, sys
+import json, os, sys, time
 for line in sys.stdin:
     req = json.loads(line)
     doc = req["snapshot"].get("document")
@@ -14,6 +14,10 @@ for line in sys.stdin:
         out = {"id": req["id"], "error": {"message": "no document"}}
     elif doc["path"] == "/exit":
         sys.exit(3)
+    elif doc["path"] == "/hang":
+        time.sleep(60)
+    elif doc["path"] == "/pid":
+        out = {"id": req["id"], "body": "", "head": str(os.getpid()), "script": ""}
     else:
         big = "x" * 200000 if doc["path"] == "/big" else ""
         out = {"id": req["id"], "body": "<p>" + doc["path"] + "</p>" + big, "head": req.get("as", "route"),
@@ -102,4 +106,38 @@ async fn renders_concurrently_reports_errors_and_restarts() {
         .unwrap();
     assert_eq!(again.body, "<p>/c</p>");
     worker.close().await;
+}
+
+#[tokio::test]
+async fn a_slow_render_times_out_and_a_pool_spreads_renders() {
+    let Some(py) = python() else {
+        eprintln!("skipped: no python on PATH");
+        return;
+    };
+    let command = || {
+        let mut cmd = Command::new(py);
+        cmd.arg("-c").arg(FAKE);
+        cmd
+    };
+
+    let worker = RenderWorker::new(command()).timeout(Some(std::time::Duration::from_millis(500)));
+    let err = worker
+        .render(&snap("/hang"), RenderOptions::default())
+        .await
+        .unwrap_err();
+    assert!(err.0.contains("took longer"), "{err}");
+    let again = worker
+        .render(&snap("/d"), RenderOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(again.body, "<p>/d</p>");
+    worker.close().await;
+
+    let pool = RenderWorker::new(command()).processes(3);
+    let s = snap("/pid");
+    let pages =
+        futures::future::join_all((0..9).map(|_| pool.render(&s, RenderOptions::default()))).await;
+    let pids: std::collections::HashSet<_> = pages.into_iter().map(|p| p.unwrap().head).collect();
+    assert_eq!(pids.len(), 3);
+    pool.close().await;
 }
