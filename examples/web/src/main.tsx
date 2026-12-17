@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
-import { catalog } from "@example/catalog";
+import { catalog } from "@example/catalog/client";
 import { shopBreakpoints } from "@example/catalog/theme";
 import { ViewdatProvider, ViewdatView, createClient, type ViewDefaults } from "@viewdat/react-dom";
 import { viewTransitions } from "@viewdat/react-dom/animate";

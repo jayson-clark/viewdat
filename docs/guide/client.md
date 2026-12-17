@@ -9,10 +9,21 @@ npm install @viewdat/react @viewdat/react-dom           # web
 npx expo install @viewdat/react @viewdat/react-native   # React Native
 ```
 
+Client code takes the catalog as `catalog.json`, typed by the TypeScript catalog. The TypeScript catalog itself brings zod into the bundle, which roughly triples what a web page downloads ([bundle size](#bundle-size)):
+
+```ts
+// viewdat/catalog.ts
+import type { catalog as shop } from "@shop/ui-catalog"; // types only
+import { catalogFromJson } from "@viewdat/catalog/runtime";
+import json from "@shop/ui-catalog/catalog.json";
+
+export const catalog = catalogFromJson<typeof shop>(json); // for createClient, createRegistry, defineActions, defineTheme
+```
+
 ```tsx
 import { createClient, ViewdatProvider } from "@viewdat/react-native"; // or "@viewdat/react-dom"
 import { useExpoRouterAdapter } from "@viewdat/react-native/expo-router";
-import { catalog } from "@shop/ui-catalog";
+import { catalog } from "./viewdat/catalog";
 import { registry } from "./viewdat/registry";
 import { appActions } from "./viewdat/actions";
 
@@ -71,15 +82,17 @@ The registry implements the catalog's components ([catalogs](catalogs.md#impleme
 
 ### Bundle size
 
-The TypeScript catalog brings zod into the bundle. To leave it out, use `catalog.json` with the catalog's types, and pass the result wherever the client needs a catalog:
+What a web page downloads to run Viewdat, minified and gzipped, without React and React DOM (about 68 KB more):
 
-```ts
-import type { catalog as shop } from "@shop/ui-catalog"; // types only
-import { catalogFromJson } from "@viewdat/catalog/runtime";
-import json from "@shop/ui-catalog/catalog.json";
+| Setup | gzip |
+| --- | --- |
+| `@viewdat/client` alone, with `catalog.json` | 18 KB |
+| A page that hydrates: `@viewdat/react-dom`, std's components and theme, `catalog.json` | 42 KB |
+| The same page with the TypeScript catalog | 136 KB, almost all of it zod |
 
-export const catalog = catalogFromJson<typeof shop>(json); // for createClient, createRegistry, defineActions, defineTheme
-```
+Live channels, offline persistence, server themes, and `observe()` are separate chunks that load only when used (about 10 KB more in all). The first two rows are budgets that CI enforces ([performance](performance.md#budgets)).
+
+So import the TypeScript catalog in client code only for its types, and pass `catalog.json` through `catalogFromJson` ([setup](#setup)). In a development build, `createClient` from `@viewdat/react-dom` warns in the browser console when it gets the TypeScript catalog. The client then also skips the zod check of app action params, which only development builds make.
 
 ## Views
 
@@ -185,7 +198,7 @@ export default async function Page({ params }: { params: Promise<{ viewdat?: str
 import { ViewdatProvider, ViewdatView, createClient } from "@viewdat/react-dom";
 import { useNextAdapter } from "@viewdat/react-dom/next";
 import type { Document } from "@viewdat/protocol";
-import { catalog } from "@/viewdat/catalog";
+import { catalog } from "@/viewdat/catalog";   // catalog.json, as in Setup
 import { registry } from "@/viewdat/registry";   // importable on the server: no browser-only code at module level
 
 const client = createClient({ baseUrl: process.env.NEXT_PUBLIC_VIEWDAT_URL!, catalog });

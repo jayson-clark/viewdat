@@ -1,5 +1,5 @@
 import { createClient } from "@viewdat/react-native";
-import { catalog } from "@example/catalog";
+import { catalog } from "@example/catalog/client";
 import { shopBreakpoints } from "@example/catalog/theme";
 import { VIEWDAT_URL } from "./config";
 

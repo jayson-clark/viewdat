@@ -36,6 +36,8 @@ The reference client is a mid-range Android phone running Hermes. Server figures
 | Client | Apply a 1,000-op batch (the per-batch limit) | < 16 ms (one frame) |
 | Client | Keystroke in a bound `TextField` to its re-render | < 4 ms, re-rendering only nodes that read the key |
 | Client | Retained memory for a 10,000-node live tree | < 20 MB |
+| Web client | Main chunk of `@viewdat/client` with `catalog.json`, gzipped | < 19.5 KiB, no zod |
+| Web client | Hydration script of a server-rendered page: `@viewdat/react-dom`, std's components and theme, `catalog.json`, gzipped, without React | < 45 KiB, no zod |
 | Server SDK | Encode and version-check a 2,000-node document | < 2 ms (TS, Rust), < 5 ms (Python) |
 | Server SDK | Per-event overhead: routing, args validation, encoding | < 0.25 ms |
 | Stream tier | Idle connection memory | < 50 KB |

@@ -83,6 +83,27 @@ it("std's components and theme bring no zod, and a registry from catalog.json ne
   expect(gz).toBeLessThan(STD_BUDGET_GZIP_BYTES);
 });
 
+// The script a server-rendered page loads to hydrate (performance.md, Budgets): the web client, std's registry and
+// theme, and catalog.json; React itself is the app's and not counted. Measured 43,185 B on 2026-12-17 (the same page
+// with the TypeScript catalog: 139,210 B, almost all zod). ~6% headroom.
+const HYDRATION_BUDGET_GZIP_BYTES = 45 * 1024;
+
+it("a server-rendered page's hydration script, with std and catalog.json, has no zod and fits the budget", async () => {
+  const { main, inputs } = await bundle(`
+    import { createClient, ViewdatProvider, ViewdatView, createRegistry, readDocumentScript } from "@viewdat/react-dom";
+    import { catalogFromJson } from "@viewdat/catalog/runtime";
+    import { stdComponents } from "@viewdat/std/web";
+    import { stdTheme } from "@viewdat/std/client";
+    import json from "./examples/catalog/catalog.json";
+    const catalog = catalogFromJson(json);
+    export const page = [createClient({ baseUrl: "https://api.example.com/ui", catalog }), ViewdatProvider, ViewdatView, readDocumentScript, createRegistry(catalog, stdComponents()), stdTheme];
+  `);
+  const gz = gzipSync(main).byteLength;
+  console.log(`hydration script (web client, std, catalog.json): ${gz} B gzip`);
+  expect(inputs.filter((p) => p.includes("zod"))).toEqual([]);
+  expect(gz).toBeLessThan(HYDRATION_BUDGET_GZIP_BYTES);
+});
+
 it("the zod check can fail: the catalog package root does pull in zod", async () => {
   const { inputs } = await bundle(`import { defineCatalog } from "@viewdat/catalog"; console.log(defineCatalog);`);
   expect(inputs.some((p) => p.includes("zod"))).toBe(true);

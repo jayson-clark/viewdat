@@ -1,6 +1,6 @@
-import { darkThemeOf, defineTheme } from "@viewdat/catalog";
+import { darkThemeOf, defineTheme } from "@viewdat/catalog/runtime";
 import { stdBreakpoints, stdTheme } from "@viewdat/std/client";
-import { catalog } from "./catalog";
+import { catalog } from "./client";
 
 const stdDark = darkThemeOf(stdTheme);
 

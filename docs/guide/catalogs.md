@@ -124,7 +124,7 @@ export const catalog = defineCatalog({
 ```tsx
 // apps/web/viewdat/registry.tsx
 import { createRegistry } from "@viewdat/react";
-import { catalog } from "@shop/ui-catalog";
+import { catalog } from "./catalog"; // catalog.json through catalogFromJson, so the bundle has no zod (client guide: Setup)
 
 export const registry = createRegistry(catalog, {
   Stack: ({ props, children }) => <div className={stack(props)}>{children}</div>,

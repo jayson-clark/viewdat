@@ -6,10 +6,13 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **react-dom:** in a development build, `createClient` warns in the browser console when it gets the TypeScript catalog, which brings zod into the bundle, and names `catalogFromJson`.
+- **Budgets:** the hydration script of a server-rendered page (`@viewdat/react-dom`, std's components and theme, `catalog.json`, without React) stays under 45 KiB gzipped, enforced by `pnpm bench:budgets`. The client guide lists what each web setup weighs.
 - **std:** `Text` takes inline runs as its `text`, as well as a string: rich text's runs (`text`, `marks`, `link`), styled by the `Text` as a whole, with its `align`, `heading`, `lines`, and font props, for a line with some words bold, italic, or linked. Links that go to a URL or path are real links on the web, in server output too. `inlineText()` is the schema, for custom components.
 
 ### Changed
 
+- **Docs and examples:** the client setup, the Next.js recipe, the registry example, and the example web and native apps take `catalog.json` through `catalogFromJson` in client code, so their bundles have no zod. The example catalog package exports it as `@example/catalog/client`.
 - **react-native:** `renderMatrixNative` needs a `render` function; it no longer falls back to `react-test-renderer`, which React deprecated. Render with the test library you already use.
 - **std:** bold text on React Native is CSS's `bolder` over the weight around it (400 becomes 700, 600 becomes 900), as on the web, instead of always 700, which made bold in a heavy heading lighter.
 
