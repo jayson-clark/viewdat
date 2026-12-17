@@ -10,6 +10,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Changed
 
+- **react-native:** `renderMatrixNative` needs a `render` function; it no longer falls back to `react-test-renderer`, which React deprecated. Render with the test library you already use.
 - **std:** bold text on React Native is CSS's `bolder` over the weight around it (400 becomes 700, 600 becomes 900), as on the web, instead of always 700, which made bold in a heavy heading lighter.
 
 ### Fixed

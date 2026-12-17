@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // biome-ignore-all lint/correctness/noComponentHookFactories: the registry's components close over the test's fixtures.
 // biome-ignore-all lint/correctness/noReactNativeRawText: react-native is mocked here; these elements render to the DOM.
-// `react-native` can't load under Node and `react-test-renderer` is deprecated, so (as the other native tests do)
+// `react-native` can't load under Node, so (as the other native tests do)
 // react-native is mocked with DOM elements; `render` turns what they render into the host tree.
 import { cleanup, render as mount } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

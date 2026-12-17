@@ -498,7 +498,7 @@ const entries = renderMatrix(fixture, {
 for (const e of entries) expect(e.html).toMatchSnapshot(e.name);
 ```
 
-On React Native, use `await renderMatrixNative(...)` from `@viewdat/react-native/testing`, and snapshot `e.tree`. It renders with `react-test-renderer`, which you install, or with your own `render(element)`.
+On React Native, use `await renderMatrixNative(...)` from `@viewdat/react-native/testing`, and snapshot `e.tree`. Pass `render(element)`, which renders with the test library you already use and returns the `{ type, props, children }` tree.
 
 ## Development checks
 
