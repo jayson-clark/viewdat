@@ -1,6 +1,6 @@
 {
   "name": "@viewdat/react",
-  "version": "0.1.0-rc.3",
+  "version": "0.1.0-rc.4",
   "description": "React bindings for Viewdat: provider, views, the fine-grained renderer, typed registries, and app actions (platform-neutral).",
   "keywords": [
     "viewdat",

@@ -4,6 +4,8 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-rc.4] - 2026-12-17
+
 ### Added
 
 - **Refreshes keep scroll positions:** after a refresh or a revalidated saved copy, the React renderer keeps the components of nodes the new tree still has (same id and type, or same position among id-less siblings), so scroll positions and local state survive (protocol §6.10).
@@ -98,7 +100,8 @@ Included: protocol 1.0, clients for web and React Native, and server SDKs for Ty
 
 - The default channel backend is in memory, so more than one stream instance needs Redis (a single primary; Redis Cluster is not supported).
 
-[Unreleased]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.3...HEAD
+[Unreleased]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.4...HEAD
+[0.1.0-rc.4]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.3...v0.1.0-rc.4
 [0.1.0-rc.3]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.2...v0.1.0-rc.3
 [0.1.0-rc.2]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.1...v0.1.0-rc.2
 [0.1.0-rc.1]: https://github.com/jayson-clark/viewdat/releases/tag/v0.1.0-rc.1
