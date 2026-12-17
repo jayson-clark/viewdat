@@ -7176,11 +7176,55 @@
     },
     "Text": {
       "since": 1,
+      "description": "A line or paragraph of text, styled as a unit. `text` is a string, or inline runs (`{ text, marks?, link? }`, as in RichText) to make some words bold, italic, or a link. `heading` (1 to 6) makes it a heading; `lines` truncates it.",
       "props": {
         "type": "object",
         "properties": {
           "text": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "marks": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "bold",
+                          "italic",
+                          "underline",
+                          "strike",
+                          "code"
+                        ]
+                      }
+                    },
+                    "link": {
+                      "type": "object",
+                      "properties": {
+                        "do": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "do"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ]
+                }
+              }
+            ]
           },
           "textStyle": {
             "x-viewdat-breakpoints": true,

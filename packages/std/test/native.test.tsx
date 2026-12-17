@@ -12,6 +12,7 @@ const rn = vi.hoisted(() => {
   const dimensions = new Set<Listener>();
   return {
     os: "ios",
+    reduceMotion: false,
     measured: 832,
     window: { width: 400, height: 800 },
     dimensions,
@@ -82,7 +83,7 @@ vi.mock("react-native", async () => {
     PixelRatio: { get: () => 2 },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     Appearance: { getColorScheme: () => "light", addChangeListener: () => ({ remove: () => {} }) },
-    AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove: () => {} }) },
+    AccessibilityInfo: { isReduceMotionEnabled: async () => rn.reduceMotion, addEventListener: () => ({ remove: () => {} }) },
     Dimensions: {
       get: () => rn.window,
       addEventListener: (_t: string, fn: () => void) => {
@@ -94,7 +95,7 @@ vi.mock("react-native", async () => {
     Modal: (p: any) =>
       p.visible ? createElement("div", { "data-modal": "y", onKeyDown: (e: any) => e.key === "Escape" && p.onRequestClose() }, p.children) : null,
     View: host("div", (p) => ({ onLoad: undefined, "data-layout": p.onLayout ? "y" : undefined })),
-    Text: host("span"),
+    Text: host("span", (p) => ({ "data-lines": p.numberOfLines })),
     Pressable: host("button", (p) => ({ type: "button", disabled: p.disabled, onClick: p.disabled ? undefined : p.onPress })),
     ScrollView: host("div", (p) => ({ "data-horizontal": String(!!p.horizontal), "data-content": JSON.stringify(flat(p.contentContainerStyle)) })),
     ActivityIndicator: host("i", () => ({ "data-testid": "spinner" })),
@@ -473,6 +474,34 @@ describe("text", () => {
     expect(t.getAttribute("data-role")).toBe("header");
   });
 
+  it("Text takes inline runs: nested text with marks, a link that dispatches, under the Text's style, heading, and lines", async () => {
+    const navigate = vi.fn();
+    const { createClient } = await import("@viewdat/react-native");
+    const text = [{ text: "Read the " }, { text: "docs", link: { do: "navigate", to: "/docs" } }, { text: " now", marks: ["bold", "italic"] }];
+    const page = doc({ type: "Text", id: "t", props: { text: json(text), textStyle: "heading", heading: 2, lines: 1, align: "center" } });
+    const client = createClient({
+      baseUrl: "https://x",
+      catalog: (await import("@viewdat/std")).std,
+      transport: { loadDocument: async () => ({ kind: "document", document: page, url: "/p" }), sendEvent: async () => ({ ok: true, ops: [] }) },
+    });
+    render(
+      <ViewdatProvider client={client} registry={registry} theme={stdTheme} navigation={{ navigate, back: vi.fn(), openUrl: vi.fn() }}>
+        <ViewdatView path="/p" initialDocument={page} />
+      </ViewdatProvider>,
+    );
+    const link = await screen.findByText("docs");
+    const outer = link.parentElement!;
+    expect(outer.textContent).toBe("Read the docs now");
+    expect([outer.getAttribute("data-role"), outer.getAttribute("data-lines")]).toEqual(["header", "1"]);
+    expect(styleOf(outer)).toMatchObject({ fontSize: 24, fontWeight: "600", textAlign: "center" });
+    expect(link.getAttribute("data-role")).toBe("link");
+    expect(styleOf(link)).toMatchObject({ color: "#2563eb", textDecorationLine: "underline" });
+    // Bold over a 600 heading is heavier (CSS's `bolder`), not a fixed 700.
+    expect(styleOf(screen.getByText("now"))).toMatchObject({ fontWeight: "900", fontStyle: "italic" });
+    fireEvent.click(link);
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/docs" })));
+  });
+
   it("code uses Menlo on iOS and the generic monospace family elsewhere", () => {
     const { unmount } = render(view({ type: "Text", id: "a", props: { text: "x", textStyle: "code" } }));
     expect(styleOf(screen.getByText("x")).fontFamily).toBe("Menlo");
@@ -670,9 +699,14 @@ describe("inputs", () => {
         loop: false,
         muted: false,
         played: 0,
+        paused: 0,
+        currentTime: 0,
         source: null as unknown,
         play() {
           this.played++;
+        },
+        pause() {
+          this.paused++;
         },
         addListener(event: string, l: Listener) {
           listeners[event] = l;
@@ -734,6 +768,37 @@ describe("inputs", () => {
       optional.video.mockReturnValue({ useVideoPlayer: (_s: unknown, setup: (p: unknown) => void) => (setup(calm), calm), VideoView: Nothing } as never);
       play({ autoplay: true }, { initialEnv: { reducedMotion: true } });
       expect([calm.muted, calm.played]).toEqual([false, 0]);
+    });
+
+    it("stops an autoplayed video, before unmuting it, when the device says motion is reduced after it started", async () => {
+      const player = fakePlayer();
+      const order: string[] = [];
+      let muted = false;
+      Object.defineProperty(player, "muted", { get: () => muted, set: (v: boolean) => void ((muted = v), order.push(`muted=${v}`)) });
+      player.pause = function () {
+        this.paused++;
+        order.push("pause");
+      };
+      optional.video.mockReturnValue({
+        useVideoPlayer: (_s: unknown, setup: (p: unknown) => void) => (player.played || setup(player), player),
+        VideoView: FakeVideoView,
+      } as never);
+      rn.reduceMotion = true;
+      try {
+        const { container } = play({ autoplay: true, controls: false });
+        layout(container);
+        expect(player.played).toBe(1);
+        order.length = 0;
+        player.currentTime = 4;
+        await act(async () => {});
+        expect([player.paused, player.currentTime, player.muted]).toEqual([1, 0, false]);
+        expect(order.indexOf("pause")).toBeLessThan(order.indexOf("muted=false"));
+        // Back to the poster, with the play button its controls are for users who reduce motion.
+        expect(container.querySelector("img")!.getAttribute("src")).toBe("https://cdn.example.com/p.jpg");
+        expect(document.querySelector("[data-label='A tour'][data-role='button']")).toBeTruthy();
+      } finally {
+        rn.reduceMotion = false;
+      }
     });
 
     it("without expo-video, the poster opens the video through openUrl", async () => {

@@ -3,6 +3,7 @@
 export { defineStd, std, type DefineStdOptions, type RawColor, type RawGroup, type Std } from "./catalog.js";
 export {
   MARKS,
+  inlineText,
   media,
   richText,
   sizeProps,

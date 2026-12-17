@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewdat/catalog";
-import { defineStd, media, richText, std, type Media } from "@viewdat/std";
+import { defineStd, inlineText, media, richText, std, type Media } from "@viewdat/std";
 import { focalCrop, pickSource, placeholderColor, placeholderImage, stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { decodeBlurhash } from "../src/blurhash.js";
 import { embedAllowed } from "../src/embed.js";
+import { bolder } from "../src/rich.js";
 import { stdJson } from "../src/catalog.generated.ts";
 import {
   BASE,
@@ -173,6 +174,31 @@ describe("schemas", () => {
       expect(image.safeParse({ media: m, width }).success).toBe(true);
     expect(image.safeParse({ media: m, width: "hug" }).success).toBe(false);
     expect(image.safeParse({ media: m, width: { base: "fill", md: "hug" } }).success).toBe(false);
+  });
+
+  it("Text's text is a string or inline runs, with rich text's marks and links", () => {
+    const text = std.components.Text.props as z.ZodObject;
+    expect(text.safeParse({ text: "plain" }).success).toBe(true);
+    expect(text.safeParse({ text: [{ text: "see " }, { text: "docs", marks: ["bold"], link: { do: "navigate", to: "/docs" } }] }).success).toBe(true);
+    expect(text.safeParse({ text: [{ text: "x", marks: ["shout"] }] }).success).toBe(false);
+    expect(text.safeParse({ text: [{ marks: ["bold"] }] }).success).toBe(false);
+    expect(text.safeParse({ text: { base: "a", md: "b" } }).success).toBe(false);
+    expect(inlineText().safeParse([{ text: "a", link: { do: "openUrl", url: "https://x.test" } }]).success).toBe(true);
+  });
+
+  it("bold is CSS's bolder over the text's weight", () => {
+    expect(["100", "300", "400", "500", 600, "700", "900", undefined, "normal", "bold"].map(bolder)).toEqual([
+      "400",
+      "400",
+      "700",
+      "700",
+      "900",
+      "900",
+      "900",
+      "700",
+      "700",
+      "900",
+    ]);
   });
 
   it("rich text accepts the format, with nested lists and link actions", () => {

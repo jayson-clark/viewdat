@@ -62,7 +62,7 @@ import { embedAllowed, useEmbedAllowed } from "./embed.js";
 import { datePickerModule, videoModule, webViewModule, type VideoModule } from "./optional.js";
 import { focalCrop, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { useLinkDispatch } from "./link.js";
-import { HEADING_STYLES, hasMark } from "./rich.js";
+import { HEADING_STYLES, bolder, hasMark } from "./rich.js";
 import { levelOf } from "@viewdat/catalog/runtime";
 import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
@@ -380,14 +380,15 @@ function Text({ props }: { props: Props }) {
   const level = useLevel(props, parent);
   useOrder(props, parent, level);
   const align = at<keyof typeof ALIGN>(props.align, level);
+  const type = typography(theme, at(props.textStyle, level), at(props.tone, level), { props, level });
   const style = {
-    ...(typography(theme, at(props.textStyle, level), at(props.tone, level), { props, level }) as Style),
+    ...(type as Style),
     ...(align && { textAlign: ALIGN[align] }),
     ...sizeStyle(props, parent, theme, level),
   };
   return (
     <RNText numberOfLines={props.lines} style={style} {...(props.heading && { accessibilityRole: "header" as const })} {...a11yProps(props)}>
-      {props.text}
+      {typeof props.text === "string" ? props.text : <Runs runs={props.text as Inline[]} theme={theme} base={type} />}
     </RNText>
   );
 }
@@ -397,7 +398,7 @@ function Runs({ runs, theme, base }: { runs: Inline[] | undefined; theme: ThemeV
   return runs?.map((run, i) => {
     const decoration = [hasMark(run, "underline") || run.link ? "underline" : "", hasMark(run, "strike") ? "line-through" : ""].filter(Boolean).join(" ");
     const style: TextStyle = {
-      ...(hasMark(run, "bold") && { fontWeight: "700" }),
+      ...(hasMark(run, "bold") && { fontWeight: bolder(base.fontWeight) }),
       ...(hasMark(run, "italic") && { fontStyle: "italic" }),
       ...(decoration && { textDecorationLine: decoration as TextStyle["textDecorationLine"] }),
       ...(hasMark(run, "code") && { ...typography(theme, "code"), fontSize: base.fontSize ?? 14, backgroundColor: surfaceOf(theme, "sunken") }),
@@ -674,11 +675,20 @@ function ExpoVideo({
     p.muted = muted;
     if (autoplay) p.play();
   });
+  const [started, setStarted] = useState(autoplay);
+  const wasAutoplay = useRef(autoplay);
   useLayoutEffect(() => {
+    // The device says motion is reduced after the first render: an autoplayed video stops (before it is unmuted) and
+    // goes back to its poster.
+    if (wasAutoplay.current && !autoplay) {
+      player.pause();
+      player.currentTime = 0;
+      setStarted(false);
+    }
+    wasAutoplay.current = autoplay;
     player.loop = loop;
     player.muted = muted;
-  }, [player, loop, muted]);
-  const [started, setStarted] = useState(autoplay);
+  }, [player, loop, muted, autoplay]);
   const latest = useRef(events);
   useLayoutEffect(() => {
     latest.current = events;

@@ -63,6 +63,13 @@ const inline: z.ZodType<Inline> = z.object({
 }) as z.ZodType<Inline>;
 const content = z.array(inline).optional();
 
+const inlineTextSchema: z.ZodType<string | Inline[]> = z.union([z.string(), z.array(inline)]) as z.ZodType<string | Inline[]>;
+/**
+ * The schema of `Text`'s `text`: plain text, or inline runs (with `marks` and `link`s, as in rich text). Use it for a
+ * prop of a custom component that shows a line or paragraph with some of its words bold or linked.
+ */
+export const inlineText = (): z.ZodType<string | Inline[]> => inlineTextSchema;
+
 /** Block schemas nest lists `depth` levels deep (the schema must be finite to export as JSON Schema). */
 function block(depth: number): z.ZodType<Block> {
   const options: z.ZodType[] = [

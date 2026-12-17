@@ -8,7 +8,7 @@ The standard [Viewdat](https://github.com/jayson-clark/viewdat) catalog: what ne
 | Content | `Text`, `RichText`, `Image`, `Video`, `Embed`, `Icon` |
 | Input | `Button`, `TextField`, `Select`, `DateField`, `Checkbox`, `Switch` |
 
-- `@viewdat/std`: the catalog (`std`, `defineStd()`) and the schemas custom components can reuse (`richText()`, `media()`, `video()`, `sizeProps`), for defining catalogs. Brings zod.
+- `@viewdat/std`: the catalog (`std`, `defineStd()`) and the schemas custom components can reuse (`inlineText()`, `richText()`, `media()`, `video()`, `sizeProps`), for defining catalogs. Brings zod.
 - `@viewdat/std/client`: the default theme (`stdTheme`, `stdBreakpoints`) and helpers for components that show media (`pickSource`, `focalCrop`, `focalPosition`, `placeholderColor`, `placeholderImage`). Without zod, like the registries.
 - `@viewdat/std/web`: `createStdRegistry({ icons, embeds })` for `@viewdat/react-dom`.
 - `@viewdat/std/native`: `createStdRegistry({ icons, embeds })` for `@viewdat/react-native`.
@@ -129,6 +129,25 @@ Custom components can take the same props: spread `sizeProps` into a `z.object`,
 
 `Text` takes `textStyle` and `tone` tokens, `align`, `lines` (truncation), and `heading` (1 to 6: a real heading element on the web, the header role on native). `textStyle`, `tone`, and `align` take breakpoint maps, so a heading can be smaller on a phone: `{ "base": "title", "md": "display" }`.
 
+A `Text`'s `text` is a string, or inline runs, the same as rich text's (below), for a line with some words bold, italic, or linked. The runs are styled by the `Text` as a whole, with its `align`, `heading`, `lines`, and font props (where the catalog takes [raw](#raw-values) `font` values, as below):
+
+```jsonc
+{ "type": "Text", "props": { "textStyle": "display", "align": "center", "heading": 1, "fontFamily": "Brand", "text": [
+  { "text": "Make it " },
+  { "text": "yours", "marks": ["bold"] },
+  { "text": ". " },
+  { "text": "See how", "link": { "do": "navigate", "to": "/how" } }
+] } }
+```
+
+- `Text` is a line or paragraph styled as a unit; `RichText` is flowing content (paragraphs, lists, quotes, headings of their own). Both render runs the same way.
+- Bold is heavier than the text around it, whatever its weight (CSS's `bolder`: 400 becomes 700, 600 becomes 900), on both platforms.
+- Links work as in rich text: inside a pressable `Stack` too, where they stay links of their own. A screen reader reaches each one on its own, except inside a pressable `Stack` on React Native, which it reads as one element unless the `Stack` has an `a11yLabel` (as with buttons in a card), and in a `Text` with an `a11yLabel`, which replaces its words, links included. On React Native, links aren't focusable from a keyboard.
+- Screen readers don't announce bold, italic, or strikethrough. If a mark means something (an old price, struck through), say it in the words too.
+- With `lines`, a link cut off by the truncation can still be reached with the Tab key on the web. Keep links where they won't be cut off.
+- Runs don't take breakpoint maps: they are content. For different words per breakpoint, render a variant per breakpoint.
+- `inlineText()` from `@viewdat/std` is the schema of `text`, for a custom component's prop.
+
 `RichText` renders its `content`, `{ blocks }`, on both platforms:
 
 ```jsonc
@@ -174,7 +193,8 @@ Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` 
 ```
 
 - The box keeps the video's aspect ratio (or `aspect`), like an `Image`, and takes `fit` (`contain` by default, `cover` to fill the box), `radius`, `opacity`, `width`, `maxWidth`, and `order`. The poster shows until it plays.
-- `controls` (default `true`), `loop`, `muted`. `autoplay` plays it muted, which is what browsers and phones allow. Users who reduce motion don't get a video that plays by itself: for them `autoplay` is ignored and the controls show, so a background loop (`{ "autoplay": true, "loop": true, "controls": false }`) is still one they can start.
+- `controls` (default `true`), `loop`, `muted`. `autoplay` plays it muted, which is what browsers and phones allow. Users who reduce motion don't get a video that plays by itself: for them `autoplay` is ignored and the controls show, so a background loop (`{ "autoplay": true, "loop": true, "controls": false }`) is still one they can start. If the device only says so once the video has started (when an app opens, or a server-rendered page hydrates), it stops and goes back to its poster.
+- On the web, an autoplaying video plays before the page hydrates, and on a page that never does: server output has `muted`. Until then, CSS shows users who reduce motion its poster instead (a still they can't start on a page that never hydrates).
 - `alt` is what the video shows, for screen readers; `""` marks it decorative.
 - Events: `play` each time it starts playing, `end` when it ends, and `appear`.
 - On the web it is `<video>` with every source (the browser takes the first it can play) and the `captions` as WebVTT tracks. Captions from another origin need CORS headers on the video and the captions, because the element then asks for them with `crossorigin`.
@@ -204,3 +224,15 @@ An entry works like an entry of the client's `allowUrls`: a URL allows pages und
 `DateField` is a calendar date, bound by `value` as `YYYY-MM-DD` (`""` for none), between `min` and `max`. A date has no time or time zone, so it never shifts a day: read it as one. On the web it is `<input type="date">`. On React Native it uses `@react-native-community/datetimepicker` when the app has it (an optional peer, in Expo Go too): Android's date dialog, and on iOS a calendar in a dialog, where choosing a day is the answer. Without it, the date is typed as `YYYY-MM-DD`.
 
 `Button` takes `label`, `tone`, `variant` (`solid`, `outline`, `text`), `icon`, `busy` (shows a spinner and ignores presses), and `disabled`; its `press` event fires on click, tap, or keyboard. On the web, a button that goes to a URL or path is a real link. Every component takes the standard `a11yLabel`, `a11yHint`, `a11yRole`, and `a11yHidden` props.
+
+## Server output
+
+On the web, std renders on the server (`renderDocumentToString`) to markup that is right before the page hydrates. Where CSS can decide, it does, so a page that never hydrates (HTML a server returns as it is) shows the same:
+
+- Layout, sizes, breakpoint maps, `order`, and `layers` are CSS, with media queries at the breakpoint widths.
+- `Image` and `backgroundImage` give the browser a `srcset` to choose from (with `sizes="100vw"`, so a small image may load a larger source than it needs until the page hydrates).
+- Links that go to a URL or path are real links: in `RichText` and `Text`, a `Button`, a pressable `Stack`.
+- `Embed` frames its page, and `Video` autoplays muted, with a still for users who reduce motion.
+- Theme fonts are `@font-face` rules in the markup.
+
+What needs JavaScript: actions that don't go to a URL (a server action, `setState`), inputs and their state, events (`appear`, `play`, `change`), the decoded blurhash (server output has its average color), and `$env` values other than the breakpoint, including the color scheme: a page gets the theme's values for the `initialEnv` it was rendered with (`colorScheme` is `light` unless the server says otherwise), and they follow the device only once it hydrates.
