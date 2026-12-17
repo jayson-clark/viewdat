@@ -272,9 +272,8 @@ export class View {
       const p = copy && this.client.persister ? await this.client.persister : null;
       if (this.disposed || ctl.signal.aborted) return;
       if (!copy) return this.fail(r.error);
-      // A persisted empty view keeps its ETag, so the next load can be answered `304`.
-      if (copy.document) this.install(copy.document, undefined);
-      else this.install(emptyDocument(this.path), copy.etag);
+      // A copy saved unchanged keeps its ETag, so the next load can be answered `304`.
+      this.install(copy.document ?? emptyDocument(this.path), copy.etag);
       if (this.snapshot.store) {
         this.set({ stale: true });
         if (p) this.offOnline = p.online(() => void this.performRefresh({ keep: null, recovery: "online" }));
@@ -456,10 +455,16 @@ export class View {
     void this.client.persister?.then((p) => {
       if (!p || this.snapshot.store !== store) return;
       if (bare) return p.saveEmpty(this.path, etag);
-      const off = p.watch(store, this.path);
+      // The served ETag goes with the copy only while the store holds exactly what was served (HTTP §3.1).
+      const off = p.watch(store, this.path, () => (this.snapshot.store === store && this.pristine(store) ? this.etag : undefined));
       if (!this.disposed) this.persistOff = off;
       else off(); // closed before the chunk loaded: writes what it had
     });
+  }
+
+  /** The store holds exactly the served document: no change since it was installed, nothing streaming or deferred. */
+  private pristine(store: ViewStore): boolean {
+    return store.getVersion() === this.loadedVersion && this.stream === null && !this.snapshot.deferred.length;
   }
 
   // ── progressive documents (streaming §1) ──
@@ -747,7 +752,7 @@ export class View {
     this.op = ctl;
     this.set({ refreshing: true });
     // Conditional reload only for an untouched, complete view (HTTP §3.1).
-    const pristine = store.getVersion() === this.loadedVersion && !wasStreaming && !this.snapshot.deferred.length;
+    const pristine = !wasStreaming && this.pristine(store);
     const during: (readonly Op[])[] = [];
     this.during = during;
     const result = await this.fetchDocument(pristine ? this.etag : undefined, ctl);

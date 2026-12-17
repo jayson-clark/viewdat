@@ -25,7 +25,10 @@ const PREFIX = "viewdat:";
 /** Themes are public and shared by every user: their keys can't collide with a document's (`%` is always escaped in an identity). */
 const THEME_PREFIX = `${PREFIX}%theme:`;
 
-/** What the persister writes for a view: its document (`null` for an empty view, protocol §2.1) and, for an empty view, its ETag. */
+/**
+ * What the persister writes for a view: its document (`null` for an empty view, protocol §2.1) and the ETag it was
+ * served with, while the document is still exactly what was served (so a revalidation can be answered `304`).
+ */
 type Entry = Pick<Snapshot, "document" | "etag">;
 const DEBOUNCE_MS = 500;
 
@@ -82,9 +85,10 @@ export class Persister {
    * (debounced), and drops the entry when the document isn't (or stops being) offline: a stale entry
    * from an earlier version of the view is deleted once, when watching starts. The identity and locale are
    * captured now: once either changes, this view no longer writes (its entry belongs to the old
-   * one). The returned function stops watching and writes what is pending.
+   * one). `etag` is read at each write: the served ETag while the store is unchanged since it was served, else
+   * undefined. The returned function stops watching and writes what is pending.
    */
-  watch(store: ViewStore, path: string): () => void {
+  watch(store: ViewStore, path: string, etag: () => string | undefined = () => undefined): () => void {
     const scope = this.scope();
     const key = scope + path;
     // An entry may exist from before: the first check that finds the document not offline deletes it.
@@ -95,7 +99,10 @@ export class Persister {
         // A copy holds only what the server confirmed: wait for pending previews to end (protocol §7.3.2).
         if (store.hasPreviews()) return;
         saved = true;
-        this.schedule(key, path, () => ({ document: store.toDocument() }));
+        this.schedule(key, path, () => {
+          const tag = etag();
+          return tag ? { document: store.toDocument(), etag: tag } : { document: store.toDocument() };
+        });
       } else if (saved) {
         saved = false;
         this.remove(key);

@@ -256,6 +256,34 @@ describe("offline persistence", () => {
     s.dispose();
   });
 
+  it("keeps the served ETag with a copy until its document changes, so revalidating can be answered 304", async () => {
+    const persistence = memoryPersistence();
+    const first = doc("/f", "served", { options: { offline: "first" }, state: { n: 0 } });
+    const saved = async () => JSON.parse((await persistence.get("viewdat:default:en:/f"))!) as { etag?: string };
+    const one = env(() => json(first, { headers: { ETag: '"v1"' } }), { persistence });
+    const s = one.client.openView("/f", host());
+    await s.load();
+    await one.client.persister;
+    await one.client.persister!.then((p) => p!.flushAll());
+    expect((await saved()).etag).toBe('"v1"');
+
+    // Opened from the copy: revalidation sends the ETag and a 304 keeps it.
+    s.dispose();
+    const two = env((c) => (c.headers["If-None-Match"] === '"v1"' ? new Response(null, { status: 304 }) : json(first)), { persistence });
+    const t = two.client.openView("/f", host());
+    await t.load();
+    await vi.waitFor(() => expect(two.calls).toHaveLength(1));
+    expect(two.calls[0]!.headers["If-None-Match"]).toBe('"v1"');
+    await flush();
+    expect(t.getSnapshot()).toMatchObject({ status: "ready", refreshing: false, refreshError: null });
+
+    // Local state changes the document: the copy no longer matches what was served, so it loses the ETag.
+    t.getSnapshot().store!.writeState("n", 1);
+    await two.client.persister!.then((p) => p!.flushAll());
+    expect((await saved()).etag).toBeUndefined();
+    t.dispose();
+  });
+
   it("waits for the server online when the copy is plain offline: true", async () => {
     const persistence = memoryPersistence();
     await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc("/o", "saved"), catalog: "shop@14", locale: "en" }));
