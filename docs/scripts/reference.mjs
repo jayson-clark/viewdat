@@ -97,15 +97,26 @@ const app = await Application.bootstrapWithPlugins({
   disableSources: true,
   hideGenerator: true,
   sort: ["kind", "alphabetical"],
+  // What an app calls first (createClient, createApp, components) before the types they take.
+  groupOrder: ["Functions", "Classes", "Variables", "Interfaces", "Type Aliases", "Enumerations", "*"],
   // Markdown output for VitePress.
-  outputFileStrategy: "modules",
+  // An index page per entry point (each export, with its summary), and a page per function, class, and interface.
+  outputFileStrategy: "members",
+  membersWithOwnFile: ["Class", "Interface", "Function", "Enum"],
+  indexFormat: "table",
   flattenOutputFiles: false,
   entryFileName: "index",
   hidePageHeader: true,
   hideBreadcrumbs: true,
   useCodeBlocks: true,
   parametersFormat: "table",
-  interfacePropertiesFormat: "table",
+  // Signatures spell out each parameter's type, so they read on their own.
+  expandParameters: true,
+  tableColumnSettings: { hideModifiers: true, hideSources: true, leftAlignHeaders: true },
+  // Options and other interfaces read as a list: each property a heading (in the page outline), its type, then its text.
+  interfacePropertiesFormat: "list",
+  classPropertiesFormat: "list",
+  pageTitleTemplates: { member: "{name}", module: "{name}" },
   typeDeclarationFormat: "table",
   sidebar: { autoConfiguration: true, format: "vitepress", pretty: true, collapsed: true },
   validation: { notExported: false, invalidLink: true, notDocumented: check },
@@ -138,7 +149,38 @@ if (check && app.logger.hasErrors()) process.exit(1);
 await app.generateOutputs(project);
 if (app.logger.hasErrors()) process.exit(1);
 
+groupSidebar();
+shortenIndexSummaries();
+dropRepeatedTypes();
 console.log(`reference: ${entries.length} TypeScript entry points → ${relative(repo, out)}`);
+
+/**
+ * TypeDoc's sidebar lists every entry point at the top level. Group them by package instead: a package's other entry
+ * points (`@viewdat/client/persistence`) go inside it, named by subpath, after its own exports. Functions, what an app
+ * calls first, start open.
+ */
+function groupSidebar() {
+  const file = join(out, "typedoc-sidebar.json");
+  const items = JSON.parse(readFileSync(file, "utf8"));
+  const open = (item) => ({ ...item, items: item.items?.map((g) => (g.text === "Functions" ? { ...g, collapsed: false } : g)) });
+  const packages = new Map();
+  for (const item of items) {
+    const [scope, pkg, ...sub] = item.text.split("/");
+    const name = `${scope}/${pkg}`;
+    if (!packages.has(name)) packages.set(name, { text: name, collapsed: true, items: [] });
+    const group = packages.get(name);
+    if (sub.length === 0) Object.assign(group, { link: item.link, items: [...(open(item).items ?? []), ...group.items] });
+    else group.items.push({ ...open(item), text: `/${sub.join("/")}` });
+  }
+  // In the order the guides introduce them: the server, then the client stack, then tools.
+  const ORDER = ["server", "catalog", "protocol", "client", "react", "react-dom", "react-native", "std", "cli", "devtools"];
+  const rank = (name) => {
+    const i = ORDER.indexOf(name.slice("@viewdat/".length));
+    return i < 0 ? ORDER.length : i;
+  };
+  const sorted = [...packages.values()].sort((a, b) => rank(a.text) - rank(b.text) || a.text.localeCompare(b.text));
+  writeFileSync(file, `${JSON.stringify(sorted, null, 2)}\n`);
+}
 
 // The Python reference (docs/scripts/reference_python.py) needs uv. Without it, outside CI, a stub page
 // stands in so `docs:dev` works with Node alone.
@@ -154,4 +196,59 @@ if (py.error && !process.env.CI) {
   console.warn("reference: uv not found, so the Python reference is a stub (install uv to generate it)");
 } else if (py.status !== 0) {
   process.exit(py.status ?? 1);
+}
+
+/**
+ * The index tables of each entry point quote a member's whole first paragraph. Keep its first sentence, so the table
+ * scans as a list: the member's page has the rest. A summary that leads into an example (ends with ":") ends with "."
+ * instead.
+ */
+function shortenIndexSummaries() {
+  const files = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(join(dir, e.name));
+      else if (e.name === "index.md") files.push(join(dir, e.name));
+    }
+  };
+  walk(out);
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    const next = text.replace(/^(\| \[[^\]]+\]\([^)]+\) \| )(.*) \|$/gm, (_, head, summary) => `${head}${firstSentence(summary)} |`);
+    if (next !== text) writeFileSync(file, next);
+  }
+}
+
+/** The first sentence of a summary: up to a ". " outside code spans that a capital letter or a code span follows. */
+function firstSentence(summary) {
+  let code = false;
+  for (let i = 0; i < summary.length; i++) {
+    const c = summary[i];
+    if (c === "`") code = !code;
+    else if (!code && c === "." && summary[i + 1] === " " && /[A-Z`(]/.test(summary[i + 2] ?? "")) return summary.slice(0, i + 1);
+  }
+  return summary.replace(/:$/, ".");
+}
+
+/** Every generated page. */
+function pages(dir = out) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? pages(join(dir, e.name)) : e.name.endsWith(".md") ? [join(dir, e.name)] : [],
+  );
+}
+
+/**
+ * Drops the sections that only repeat a signature's types: a "Parameters" or "Type Parameters" table without a
+ * description column, and a "Returns" that is only the type, when they link to no other type. The signature right
+ * above says the same; sections that describe something, or link to a type's page, are kept.
+ */
+function dropRepeatedTypes() {
+  for (const file of pages()) {
+    const text = readFileSync(file, "utf8");
+    const unlinked = (section) => (section.includes("](") ? section : "");
+    const next = text
+      .replace(/^#{2,6} (?:Type )?Parameters\n\n\| (?:Type )?Parameter \| (?:Type|Default value) \|\n(?:\|.*\|\n)+\n?/gm, unlinked)
+      .replace(/^#{2,6} Returns\n\n[^\n]+\n(?:\n(?=#|\*\*\*|$)|$)/gm, unlinked);
+    if (next !== text) writeFileSync(file, next);
+  }
 }

@@ -31,7 +31,8 @@ function referenceSidebar() {
   const python = existsSync(pyDir)
     ? readdirSync(pyDir)
         .filter((f) => f.endsWith(".md") && f !== "index.md")
-        .sort()
+        // The package itself first, then its submodules.
+        .sort((a, b) => Number(b === "viewdat.md") - Number(a === "viewdat.md") || a.localeCompare(b))
         .map((f) => ({ text: f === "viewdat.md" ? "viewdat" : `viewdat.${f.slice(0, -3)}`, link: `/reference/python/${f.slice(0, -3)}` }))
     : [];
   return [
@@ -73,6 +74,14 @@ function resolveRepoLink(href: string, from: string): string {
 }
 
 export default defineConfig({
+  // The generated reference gets its own page class (wider pages: theme/reference.css).
+  transformPageData(page) {
+    // The path before or after `rewrites` (docs/reference/... is served at /reference/...).
+    const path = page.relativePath.replace(/^docs\//, "");
+    if (path.startsWith("reference/") && path !== "reference/index.md") {
+      page.frontmatter.pageClass = "reference";
+    }
+  },
   title: "Viewdat",
   description: "Server-driven native UI with a dumb, fast, safe client.",
   base: "/viewdat/",
