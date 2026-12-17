@@ -72,9 +72,9 @@ export const ops = {
     return { op: "setState", values };
   },
   /**
-   * The answer to a form's send (interactivity guide: Forms): one `setState` that sets the error key
-   * `<form>.error.<field>` of every field in `errors` and clears (`null`) the error key of every other field in
-   * `fields`, so errors from an earlier attempt never linger. A field in `errors` but not in `fields` is set too.
+   * A `setState` op answering a form's send (interactivity guide: Forms): it sets the error key `<form>.error.<field>`
+   * of every field in `errors` and clears (`null`) the error key of every other field in `fields`, so errors from an
+   * earlier attempt never linger. A field in `errors` but not in `fields` is set too.
    */
   formErrors(form: string, fields: readonly string[], errors: Readonly<Record<string, string | null | undefined>> = {}): SourceSetStateOp {
     const values: Record<string, Value> = {};

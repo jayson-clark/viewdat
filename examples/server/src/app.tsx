@@ -574,7 +574,7 @@ const TOUR = {
 /** The map std's Embed shows; the registries allow `https://www.openstreetmap.org/export/embed.html`. */
 const MAP = "https://www.openstreetmap.org/export/embed.html?bbox=-0.1300%2C51.5040%2C-0.1180%2C51.5100&layer=mapnik";
 
-/** What /std's Region shows: a view of its own, with its own event. */
+/** What /std's Region shows: a view of its own, with its own event. The count lives in this process, for the demo only. */
 let presses = 0;
 const Presses = () => (
   <Stack id="root" direction="row" gap="md" align="center">

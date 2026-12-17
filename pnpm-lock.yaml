@@ -462,6 +462,9 @@ importers:
       '@viewdat/catalog':
         specifier: workspace:*
         version: link:../catalog
+      '@viewdat/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       tsx:
         specifier: ^4.23.15
         version: 4.23.15

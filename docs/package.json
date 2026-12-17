@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node scripts/reference.mjs && vitepress dev",
+    "dev": "node scripts/reference.mjs --if-missing && vitepress dev",
     "build": "node scripts/reference.mjs --check && vitepress build",
     "reference": "node scripts/reference.mjs",
     "preview": "vitepress preview"

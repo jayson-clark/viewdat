@@ -9,7 +9,9 @@
 // pins TypeScript 6 for TypeDoc alone. It reads the sources (with errors not checked: the repository is
 // type-checked by TypeScript 7 in CI), so the reference needs no build first.
 //
-// `--check` fails when an exported name has no doc comment (CI runs it through `pnpm docs:build`).
+// `--check` fails when an exported name has no doc comment (CI runs it through `pnpm docs:build`). `--if-missing`
+// (`pnpm docs:dev`) does nothing when a reference was generated before: regenerate it with `pnpm --filter
+// @viewdat/docs reference`.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -22,6 +24,10 @@ const docs = dirname(dirname(fileURLToPath(import.meta.url)));
 const repo = dirname(docs);
 const out = join(docs, "reference/typescript");
 const check = process.argv.includes("--check");
+if (process.argv.includes("--if-missing") && existsSync(join(out, "index.md")) && existsSync(join(docs, "reference/python/index.md"))) {
+  console.log("reference: already generated (pnpm --filter @viewdat/docs reference regenerates it)");
+  process.exit(0);
+}
 
 const SKIP = new Set(["./package.json", "./internal", "./jsx-runtime", "./jsx-dev-runtime"]);
 
@@ -52,7 +58,9 @@ const entries = entryPoints();
 rmSync(out, { recursive: true, force: true });
 
 // Every @viewdat import resolves to its source, so no build is needed and cross-package links work.
-const tsconfig = join(mkdtempSync(join(tmpdir(), "viewdat-reference-")), "tsconfig.json");
+const temp = mkdtempSync(join(tmpdir(), "viewdat-reference-"));
+process.on("exit", () => rmSync(temp, { recursive: true, force: true }));
+const tsconfig = join(temp, "tsconfig.json");
 writeFileSync(
   tsconfig,
   JSON.stringify({

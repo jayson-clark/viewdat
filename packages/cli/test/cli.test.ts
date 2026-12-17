@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -208,6 +208,11 @@ describe("viewdat devtools", () => {
 });
 
 describe("viewdat snapshot", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true });
+  });
   const setup = async () => {
     const { createApp } = await import("@viewdat/server");
     const { catalog } = await import("./fixtures/shop.catalog.ts");
@@ -222,6 +227,7 @@ describe("viewdat snapshot", () => {
     const fetch = vi.fn((url: string | URL | Request, init?: RequestInit) => app.fetch(new Request(url, init)));
     vi.stubGlobal("fetch", fetch);
     const dir = mkdtempSync(join(tmpdir(), "viewdat-snap-"));
+    dirs.push(dir);
     return { dir, fetch, catalogFile: join(import.meta.dirname, "fixtures/shop.catalog.ts") };
   };
 
@@ -251,8 +257,31 @@ describe("viewdat snapshot", () => {
     expect(snaps[0].etag).toMatch(/^"/);
     expect(snaps[1]).toMatchObject({ path: "/promo", document: null, locale: "en" });
     expect(snaps[2]).toMatchObject({ path: "/home", locale: "fr", document: { root: { props: { text: "home fr" } } } });
-    vi.unstubAllGlobals();
-    rmSync(dir, { recursive: true });
+  });
+
+  it("loads several paths at once, and keeps their order", async () => {
+    const { takeSnapshots } = await import("@viewdat/cli");
+    const { catalogJson } = await import("./fixtures/shop.catalog.ts").then((m) => ({ catalogJson: { name: m.catalog.name, version: m.catalog.version } }));
+    let inFlight = 0;
+    let most = 0;
+    const paths = Array.from({ length: 12 }, (_, i) => `/p${i}`);
+    const fetch = async (url: string | URL | Request) => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      const path = new URL(String(url)).pathname;
+      await new Promise((r) => setTimeout(r, (12 - Number(path.slice(2))) * 2)); // later paths answer first
+      inFlight--;
+      return Response.json({ viewdat: "1.0", path, root: null }, { headers: { "Content-Type": "application/vnd.viewdat+json" } });
+    };
+    const snaps = await takeSnapshots({
+      baseUrl: "https://api.test",
+      catalog: catalogJson as never,
+      paths,
+      locales: ["en"],
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    expect(snaps.map((s) => s.path)).toEqual(paths);
+    expect(most).toBe(8);
   });
 
   it("refuses a private document unless --allow-private", async () => {
@@ -263,7 +292,11 @@ describe("viewdat snapshot", () => {
     const allowed = await run("snapshot", "--base-url", "https://api.test", "--catalog", catalogFile, "--locale", "en", "--allow-private", "/me");
     expect(allowed.code).toBe(0);
     expect(JSON.parse(allowed.out)[0].document.root.props.text).toBe("personal");
-    vi.unstubAllGlobals();
+  });
+
+  it("refuses a value on a switch", async () => {
+    const r = await run("snapshot", "--allow-private=false", "/me");
+    expect(r).toMatchObject({ code: 2, err: "--allow-private takes no value\n" });
   });
 
   it("needs a base URL, a catalog, a locale, and paths", async () => {

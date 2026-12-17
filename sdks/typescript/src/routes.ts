@@ -8,6 +8,8 @@ export interface Route<T> {
   rest: boolean;
   /** Per segment, 0 for a literal, 1 for a parameter, 2 for a rest segment: the most specific pattern sorts first. */
   rank: number[];
+  /** The pattern with its parameter names erased: two patterns of one shape match the same paths. */
+  shape: string;
   value: T;
 }
 
@@ -42,16 +44,9 @@ export function compile<T>(pattern: string, value: T): Route<T> {
       src += seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     }
   });
-  return { pattern, re: new RegExp(`^${src}/?$`), keys, rest, rank, value };
+  const shape = segs.map((s) => (REST.test(s) ? ":*" : s.startsWith(":") ? ":" : s)).join("/");
+  return { pattern, re: new RegExp(`^${src}/?$`), keys, rest, rank, shape, value };
 }
-
-/** A pattern with its parameter names erased: two patterns of one shape match the same paths. */
-const shape = (route: Route<unknown>): string =>
-  route.pattern
-    .replace(/(.)\/$/, "$1")
-    .split("/")
-    .map((s) => (REST.test(s) ? ":*" : s.startsWith(":") ? ":" : s))
-    .join("/");
 
 /** Negative when `a` is more specific: segment by segment, a literal beats a parameter, which beats a rest segment. */
 function specificity(a: number[], b: number[]): number {
@@ -62,8 +57,7 @@ function specificity(a: number[], b: number[]): number {
 /** Adds a route, keeping the list most-specific-first (http.md §1). Two patterns of the same shape are a startup error. */
 export function add<T>(routes: Route<T>[], pattern: string, value: T): void {
   const route = compile(pattern, value);
-  const mine = shape(route);
-  const twin = routes.find((r) => shape(r) === mine);
+  const twin = routes.find((r) => r.shape === route.shape);
   if (twin) throw new Error(`route "${pattern}" is registered twice (as "${twin.pattern}")`);
   let at = routes.length;
   while (at > 0 && specificity(route.rank, routes[at - 1]!.rank) < 0) at--;

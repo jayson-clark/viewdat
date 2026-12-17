@@ -1,8 +1,8 @@
-import { NDJSON_MEDIA_TYPE, PROTOCOL_VERSION, type Document, type EventRequest, type Op } from "@viewdat/protocol";
+import { MEDIA_TYPE, NDJSON_MEDIA_TYPE, PROTOCOL_VERSION, type Document, type EventRequest, type Op } from "@viewdat/protocol";
 import type { EventResult, EventSender } from "./dispatcher.js";
 import type { ThemeLoadResult, ThemeLoader } from "./themes.js";
 
-export const MEDIA_TYPE = "application/vnd.viewdat+json";
+export { MEDIA_TYPE };
 /** `Accept` for progressive loads (streaming §1.1). */
 export const PROGRESSIVE_ACCEPT = `${NDJSON_MEDIA_TYPE}, ${MEDIA_TYPE};q=0.9`;
 

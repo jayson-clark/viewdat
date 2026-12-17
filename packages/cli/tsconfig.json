@@ -1,6 +1,6 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "rootDir": "src", "outDir": "dist", "inlineSources": true, "types": ["node"] },
-  "references": [{ "path": "../catalog" }, { "path": "../devtools" }],
+  "references": [{ "path": "../catalog" }, { "path": "../protocol" }, { "path": "../devtools" }],
   "include": ["src"]
 }

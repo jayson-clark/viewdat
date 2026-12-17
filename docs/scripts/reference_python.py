@@ -12,6 +12,7 @@ Run from the repository root:
 
 from __future__ import annotations
 
+import functools
 import shutil
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ import griffe
 
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "docs/reference/python"
+# Listed rather than discovered: `viewdat.nodes` (re-exported by `viewdat`) and the pytest plugin are left out.
 MODULES = [
     "viewdat",
     "viewdat.ops",
@@ -78,12 +80,17 @@ def signature(fn: griffe.Function, name: str | None = None, *, skip_self: bool =
     return f"{prefix} {name or fn.name}({', '.join(parts)}){ret}"
 
 
+@functools.cache
+def source_lines(path: Path) -> list[str]:
+    return path.read_text().splitlines()
+
+
 def doc(obj: griffe.Object) -> str:
     """The docstring, or for an alias or attribute the ``#:`` comment lines just above it."""
     if obj.docstring:
         return obj.docstring.value.strip()
     if obj.lineno and isinstance(obj.filepath, Path):
-        above = obj.filepath.read_text().splitlines()[: obj.lineno - 1]
+        above = source_lines(obj.filepath)[: obj.lineno - 1]
         comment: list[str] = []
         while above and above[-1].lstrip().startswith("#:"):
             comment.insert(0, above.pop().lstrip()[2:].strip())
@@ -169,9 +176,9 @@ def main() -> None:
     OUT.mkdir(parents=True)
     index = ["# Python API", "", "The `viewdat` package (PyPI `viewdat`).", ""]
     for name in MODULES:
-        file = "index" if name == "viewdat" else name.removeprefix("viewdat.")
-        (OUT / f"{'viewdat' if file == 'index' else file}.md").write_text(page(name, pkg) + "\n")
-        index.append(f"- [{name}]({'viewdat' if file == 'index' else file}.md)")
+        file = f"{name.removeprefix('viewdat.')}.md"
+        (OUT / file).write_text(page(name, pkg) + "\n")
+        index.append(f"- [{name}]({file})")
     (OUT / "index.md").write_text("\n".join(index) + "\n")
     print(f"reference: {len(MODULES)} Python modules -> {OUT.relative_to(REPO)}")
     if check and missing:
