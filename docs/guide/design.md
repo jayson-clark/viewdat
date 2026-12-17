@@ -291,3 +291,13 @@ A page can show a view of another Viewdat server, a platform, as one of its sect
 **Alternatives considered:** one client talking to several servers (several base URLs, stream connections, trust rules, and themes in one client), and the host relaying the platform's stream (a connection per channel, held by a server that is otherwise stateless).
 
 A widget the app places itself, rather than content in its pages, can still talk to its own server: it gets a second client in a nested provider ([client guide](client.md#views-from-another-server)). Each client keeps one server, and the app decides, through that provider, what the widget may do.
+
+## Shared sections are sent again with each view
+
+Most pages of a site share sections: a header, a footer, a menu. Each document carries them in full, and Viewdat has no way for a server to send a reference to a subtree the client already holds.
+
+- **Every request carries what it needs.** A document that pointed at content from an earlier response would depend on what that client holds: one it evicted, one from another tab, a revalidated copy, a server-rendered page, a saved copy, a snapshot bundled with the app. Each would need a way to recover a missing part, and the server a way to know what each client has.
+- **Compression takes most of the saving.** A repeated header is a small part of a compressed response, and an unchanged view is a `304`. A view that is mostly shared is better split: the shared part as a region the app places itself, with its own path and cache.
+- **Caching stays per URL.** A document is cacheable by HTTP caches and CDNs as it is. Content-addressed parts would need a cache of their own on every platform.
+
+**Alternatives considered:** sections with their own ETag or content hash, sent as references the client resolves from what it holds.
