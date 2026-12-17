@@ -1,0 +1,66 @@
+{
+  "kind": "expand",
+  "description": "a section with nothing to show (output null) is left out of its list, like a removed failure, and its fallback isn't used (sections \u00a72)",
+  "mode": "production",
+  "sections": {
+    "none": {
+      "output": null
+    },
+    "alias": {
+      "output": {
+        "section": "none"
+      }
+    },
+    "ok": {
+      "output": {
+        "type": "Text",
+        "props": {
+          "text": "ok"
+        }
+      }
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "section": "none",
+          "fallback": {
+            "type": "Text",
+            "props": {
+              "text": "fallback"
+            }
+          }
+        },
+        {
+          "section": "ok"
+        },
+        {
+          "section": "alias"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": {
+        "type": "Stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "Text",
+            "props": {
+              "text": "ok"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

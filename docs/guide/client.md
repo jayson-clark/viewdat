@@ -160,7 +160,7 @@ const vendor = createClient({ baseUrl: "https://loyalty.vendor.com/ui", catalog,
 
 ### Refreshes
 
-The client refreshes a view by itself when it may be out of sync with the server, for example after an update it couldn't apply. It keeps what the user typed into bound inputs and resets server-written state. Every refresh keeps scroll positions and other component state where the new tree has the same nodes (by id, or by position among siblings without one, and type), so a reload that changes a few rows doesn't jump to the top. A refresh that the server or an action asks for keeps only the state keys it lists in `keep` ([protocol §6.10](../../spec/protocol.md#610-refresh)).
+The client refreshes a view by itself when it may be out of sync with the server, for example after an update it couldn't apply. It keeps what the user typed into bound inputs and resets server-written state. Every refresh keeps scroll positions and other component state where the new tree has the same nodes (the same id and type or, for nodes without an id, the same type at the same position among such siblings), so a reload that changes a few rows doesn't jump to the top. A refresh that the server or an action asks for keeps only the state keys it lists in `keep` ([protocol §6.10](../../spec/protocol.md#610-refresh)).
 
 **A failed refresh never replaces a working view.** The view stays `ready`, with its input, and gets `stale: true` and a `refreshError`. It tries again when it next becomes visible. Only a view whose first load failed shows the error UI.
 
@@ -454,6 +454,8 @@ An app can ship with snapshots of some views, so they open with no network on fi
 viewdat snapshot --base-url https://api.example.com --catalog catalog.json \
   --locale en --locale fr --platform ios --out src/snapshots.json /home /menu
 ```
+
+The paths can also come from a file, one per line (`--paths paths.txt`; `#` starts a comment).
 
 ```ts
 import snapshots from "./snapshots.json";

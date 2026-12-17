@@ -565,7 +565,10 @@
             ],
             "properties": {
               "output": {
-                "type": "object"
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "varies": {
                 "type": "array",

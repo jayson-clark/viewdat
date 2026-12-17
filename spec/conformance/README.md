@@ -119,13 +119,13 @@ Rules every shape follows:
 {
   "kind": "expand",
   "mode": "production",                                    // or "development"; default "production"
-  "sections": { "greeting": { "output": { /* Node or SectionRef */ } }, "broken": { "error": "render_failed" } },
+  "sections": { "greeting": { "output": { /* Node or SectionRef, or null for nothing to show */ } }, "broken": { "error": "render_failed" } },
   "source": { /* Document containing section references */ },
   "expect": { "document": { /* wire Document */ } }        // or { "error": "<code>" } in development
 }
 ```
 
-Each SDK registers stub sections that return the given `output` (or throw), expands `source` in the given mode, and compares the result with `expect.document`. Development mode adds `$src` to the root of each expansion ([sections §3.1](../sections.md#31-source-mapping)), so expected documents of development fixtures contain it and production ones don't. The stubs' outputs and the source may carry stale `$src` members, which the SDK drops. A section name not in `sections` is unregistered. The comparison includes the `sectionId` field stamped on `server` actions ([sections §5](../sections.md#5-global-events)). In development mode a failing reference without a fallback fails the whole expansion, and `expect.error` is its code: `unknown_section`, `invalid_params`, `render_failed`, or `section_depth_exceeded` ([sections §3](../sections.md#3-expansion-rules)).
+Each SDK registers stub sections that return the given `output` (`null` being nothing to show, [sections §2](../sections.md#2-sections)) or throw, expands `source` in the given mode, and compares the result with `expect.document`. Development mode adds `$src` to the root of each expansion ([sections §3.1](../sections.md#31-source-mapping)), so expected documents of development fixtures contain it and production ones don't. The stubs' outputs and the source may carry stale `$src` members, which the SDK drops. A section name not in `sections` is unregistered. The comparison includes the `sectionId` field stamped on `server` actions ([sections §5](../sections.md#5-global-events)). In development mode a failing reference without a fallback fails the whole expansion, and `expect.error` is its code: `unknown_section`, `invalid_params`, `render_failed`, or `section_depth_exceeded` ([sections §3](../sections.md#3-expansion-rules)).
 
 ### `progressive`: server SDK progressive documents
 
@@ -352,6 +352,8 @@ Checks the rewriting of remote sections ([sections §8.2](../sections.md#82-rewr
 ```
 
 Each SDK rewrites the input with `namespace` and `path` and compares the result with `expect` as JSON (key order ignored). A document's `expect` holds its `root` (`null` for an empty view), `state`, and `channels`. For `envelopes`, each `sectionId` must split as `expect` says, or be refused with `invalid_request`. `pnpm spec:check` validates each rewritten node, op, and action against the protocol schema.
+
+The rest of §8 is covered by each SDK's own tests, since it needs a second server: loading and the caching merge (§8.1), the forwarded event's body and the answer's mapping (§8.3), and a forwarded batch's signature, limits, and publishing (§8.4).
 
 ### `catalog-compat`: catalog evolution checker
 

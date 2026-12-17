@@ -75,7 +75,8 @@ Abuse protection is the app's job, and a stateless server can still make a bot's
       onPress={server("contact.send", { args: { issuedAt: Date.now() }, seal: true, send: ["contact.email", "contact.message"] })} />),
 ],
 
-// "contact.send": registered sealed; reject what comes too fast (a script) or too late (a copied action)
+// "contact.send": registered sealed, on the same view as "contact.arm" (the seal binds the view's path);
+// reject what comes too fast (a script) or too late (a copied action)
 "contact.send": event({
   sealed: true,
   args: z.object({ issuedAt: z.number() }),

@@ -43,10 +43,10 @@ A **document** describes one view. A **view** is the unit a server serves: a pat
 | `state` | object | no | Initial state map (§5). Defaults to `{}`. Values are plain JSON: they MUST NOT contain state references, because there is no state to resolve them against yet. `$literal` is allowed and unwrapped. |
 | `channels` | string[] | no | Channels the client should subscribe to while the view is mounted. |
 | `deferred` | string[] | no | Only on the first line of a progressive (NDJSON) response: ids of placeholders still to come ([streaming §1.2](streaming.md#12-deferred-ids-and-completion)). Servers MUST NOT send it in a plain JSON document. |
-| `meta` | object | no | Free-form, app-defined (title, analytics view name, ...). Changed with the `meta` op. The official clients read a few keys by convention: `title`, `head` (web), and `prefetch`, paths to prefetch in the background. |
+| `meta` | object | no | Free-form, app-defined (title, analytics view name, ...). Changed with the `meta` op. The official clients reserve a few keys, which apps shouldn't use for anything else: `title`, `head` (web), and `prefetch`, paths to prefetch in the background. |
 | `theme` | string | no | The id of the server theme this view uses ([§15](#15-themes)): 1 to 128 characters from `A-Za-z0-9._@-`. Absent: the client's default theme. Changed with the `theme` op (§6.12). |
 | `options.refreshOnFocus` | boolean | no | If true, the client refreshes (§6.10) when the view becomes visible again after being hidden. |
-| `options.offline` | boolean or `"first"` | no | If true, the client MAY persist this document and its latest state, and show it when the view is opened without connectivity ([offline](#10-offline)). `"first"` is `true`, and the client SHOULD also open the saved copy at once when online, then revalidate it (§10). Default `false`: personalized or sensitive views are never persisted unless the server opts in. |
+| `options.offline` | boolean or `"first"` | no | If true, the client MAY persist this document and its latest state, and show it when the view is opened without connectivity ([offline](#10-offline)). `"first"` is `true`, and the client SHOULD also open the saved copy at once when online, then revalidate it (§10); a client that predates `"first"` treats any value but `false` as `true`. Default `false`: personalized or sensitive views are never persisted unless the server opts in. |
 
 ### 2.1 Empty views
 
@@ -370,7 +370,7 @@ Dispatches an action (§7) on the client. This is how a server navigates, refres
 - **Explicit refresh** (the `refresh` action): the keys listed in `keep`. With no `keep`, nothing carries over.
 - **Recovery refresh** (started by the client itself, for example after an invalid batch, a channel `seq` gap, a `409`, or `refreshOnFocus`): every **bound key**, meaning a key that a bindable prop (§5.1) binds to in both the old tree and the new document. Those keys hold what the user typed, so a recovery the user didn't ask for never discards their input. Keys written only by the server (counts, labels, flags) are never carried over, so they can't go stale.
 
-A carried-over key that is absent from the new document's `state` is still carried over. State is the only thing a refresh guarantees to carry. A client SHOULD keep what it rendered for a node the new tree still has, so scroll positions and component-local UI state survive: a node with the same `id` and `type`, or an id-less node at the same position among the id-less children of such a node, with the same `type`. It doesn't compare more than that; a changed node is rendered as changed.
+A carried-over key that is absent from the new document's `state` is still carried over. State is the only thing a refresh guarantees to carry. A client SHOULD keep what it rendered for a node the new tree still has, so scroll positions and component-local UI state survive: a node with the same `id` and `type`, or an id-less node with the same `type` at the same position among the id-less children of a kept node (the root is kept when its `type` is unchanged). It doesn't compare more than that; a changed node is rendered as changed.
 
 **Spreading refreshes.** `within` (ms, at most 300,000) asks the client to perform the refresh at a uniformly random time between 0 and `within`, and to perform it right away if the view becomes visible first. Servers SHOULD set it when broadcasting a refresh to many clients ([streaming §2.5](streaming.md#25-reconnects-and-recovery-storms)). Without `within`, the refresh is immediate.
 
@@ -592,7 +592,7 @@ A **snapshot** is a view's document as it travels or is stored outside a load: e
 |---|---|---|
 | `path` | yes | The view path the document was loaded at. |
 | `document` | yes | The document, or `null` for an empty view (§2.1). |
-| `etag` | no | The `ETag` it was served with. Present only while no op has changed the document since, so a client MAY revalidate it with `If-None-Match` ([http §3.1](http.md#31-conditional-loads)). |
+| `etag` | no | The `ETag` it was served with. Present only while neither ops nor state writes (bound input included) have changed the document since, so a client MAY revalidate it with `If-None-Match` ([http §3.1](http.md#31-conditional-loads)). |
 | `catalog` | no | `name@version` of the catalog it was rendered for. |
 | `locale` | no | The locale it was rendered for. |
 | `theme` | no | The theme resource `document.theme` names (§15), so the view opens with its theme without a fetch. A store that keeps themes separately (§10) MAY leave it out. |
@@ -641,7 +641,7 @@ Clients report problems to developers through **diagnostics**: a `code`, a messa
 | `unknown_type` | A node's `type` is not in the client's registry (§3.1). |
 | `invalid_props` | A node's props failed the component's schema and were rendered best-effort or dropped. |
 | `no_event_handler` | A `server` action ran in an embedded document with no `onEvent` handler to receive it. |
-| `no_navigation` | A `navigate` or `back` action ran in a host with no navigation. |
+| `no_navigation` | A `navigate`, `back`, or `openUrl` action ran in a host with no navigation. |
 | `refresh_unsupported` | A `refresh` ran in an embedded document, which has no server to reload from. |
 | `tree_large` | The live tree passed the soft limit (§11); reported once per view. |
 | `appear_unsupported` | A node uses `appear`/`disappear` events but the platform provides no visibility implementation. |
@@ -660,7 +660,8 @@ Clients report problems to developers through **diagnostics**: a `code`, a messa
 | `theme_override_ignored` | A server theme set values the app doesn't allow it to override; they were ignored (§15.3). Reported once per theme id. |
 | `font_unsupported` | A theme names fonts, and the platform has no way to load them (§15.3). |
 | `font_failed` | A font file of a theme failed to load; the platform's font is used for it (§15.3). |
-| `hydration_mismatch` | Web, development builds only: a server-rendered document hydrates under a setup (`initialEnv`, breakpoints, themes, registry, route or region) other than the one the server recorded, so its markup may not match. |
+| `nested_view_refused` | A nested view (std's `Region`) wasn't loaded: its path isn't a view path, it is inside itself, or it is more than four views deep. |
+| `hydration_mismatch` | Web, development builds only: a server-rendered document hydrates under a setup (`initialEnv`, breakpoints, themes, `allowUrls`, registry, route or region) other than the one the server recorded, so its markup may not match. |
 
 ## 13. Development and production modes
 

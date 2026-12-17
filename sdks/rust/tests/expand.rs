@@ -25,7 +25,10 @@ async fn every_expand_fixture_matches() {
         };
         let mut app = App::new(shop_catalog()).mode(mode).logger(Lines::default());
         for (sname, s) in fx["sections"].as_object().unwrap() {
-            let output = s.get("output").map(|o| Node::from_json(o).unwrap());
+            // `"output": null` is a section with nothing to show.
+            let output = s
+                .get("output")
+                .map(|o| (!o.is_null()).then(|| Node::from_json(o).unwrap()));
             let error = s.get("error").and_then(|e| e.as_str()).map(str::to_owned);
             app = app.section(
                 sname,

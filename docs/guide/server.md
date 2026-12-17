@@ -226,10 +226,10 @@ async def page(ctx, path: str):
 ```
 
 ```rust [Rust]
-app.view("/:path*", |ctx: Ctx| async move {
+let app = app.view("/:path*", |ctx: Ctx| async move {
     let page = cms::page(ctx.param("path").unwrap_or("")).await?;
     page.map(|p| p.document).ok_or_else(|| Error::new("not_found").with_status(404))
-})
+});
 ```
 
 :::
@@ -506,7 +506,7 @@ let app = App::new(catalog).remote(acme).section(
 What your server does with it ([sections §8](../../spec/sections.md#8-remote-sections)):
 
 - **Its catalog is a part of yours.** Include the platform's catalog package in your catalog ([composing catalogs](catalogs.md#composing-catalogs)), so your app can draw its components. Your server tells the platform the version of that part the visitor's app has, and shows nothing to an app version without it.
-- **Its names go under the namespace.** The platform's node ids, state keys, events, and channels become `acme/...`, so they can't collide with yours. Target them that way from your own code (`ops.update("acme/list", ...)`). The platform's own ops are rewritten for you.
+- **Its names go under the namespace.** The platform's node ids, state keys, events, and channels become `acme/...`, so they can't collide with yours. Target them that way from your own code (`ops.update("acme/list", ...)`). The platform's own ops are rewritten for you. Since ids are namespaced per platform, not per placement, showing the same platform view twice in one page gives duplicate ids: register the platform a second time, under another namespace, for the second one.
 - **Its events go back to it.** Events named `acme/...` are forwarded to the platform, after your `auth` runs, with the visitor's idempotency key. Sealed args pass through unopened, because the seal is the platform's. The answer comes back rewritten, errors included.
 - **Its state and channels join yours.** The view's initial state and channels are merged into your document, or added as `setState` and `subscribe` ops when the section is rendered by an event.
 - **Caching is no more shareable than the platform's.** A platform answer that is `private` makes your response vary on the user, `no-store` makes it `no-store`, and your `max-age` is capped at the platform's. A view with a `version` function must include the platform's content in it.
