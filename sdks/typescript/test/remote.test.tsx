@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { component, defineCatalog } from "@viewdat/catalog";
 import { createApp, event, ops, server, ViewdatError, type Logger } from "@viewdat/server";
-import { Rewriter, parseEnvelope, signBatch, verifySignature } from "../src/remote.js";
+import { Rewriter, splitSectionId, signBatch, verifySignature } from "../src/remote.js";
 import { jcs } from "../src/jcs.js";
 
 const quiet: Logger = { warn: () => {}, error: () => {} };
@@ -190,14 +190,23 @@ describe("remote sections (sections §8)", () => {
       catalog: menuCatalog,
       mode: "production",
       logger: quiet,
-      forwardPublishes: [{ url: "https://shop.test/_viewdat/remote/acme/publish", key: KEY, channels: ["menu:*"], path: (c) => `/menu/${c.slice(5)}` }],
+      forwardPublishes: [
+        {
+          url: "https://shop.test/_viewdat/remote/acme/publish",
+          key: KEY,
+          channels: ["menu:*"],
+          path: (c) => `/menu/${c.slice(5)}`,
+          fetch: (input, init) => h.fetch(new Request(input, init)),
+        },
+      ],
     });
-    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => h.fetch(new Request(input, init)));
     await plat.publish("menu:5", [
       ops.update("i1", { props: { label: "Sold out" } }),
       ops.replace("i2", { type: "MenuItem", on: { press: server("menu.add", { args: { sku: "x" } }) } }),
     ]);
     await plat.publish("other", [ops.remove("i1")]); // not a channel the host takes
+    // Forwarding doesn't hold up publish(): the host gets the batch shortly after.
+    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
     expect(publish).toHaveBeenCalledTimes(1);
     expect(publish.mock.calls[0]).toEqual([
       "acme/menu:5",
@@ -290,9 +299,10 @@ describe("rewriting (sections §8.2)", () => {
       optimistic: [{ op: "remove", id: "acme/i1" }],
       onError: { do: "setState", values: { "acme/err": true } },
     });
-    expect(parseEnvelope("/menu/5#recs")).toEqual({ path: "/menu/5", sectionId: "recs" });
-    expect(parseEnvelope("/menu/5")).toEqual({ path: "/menu/5" });
-    for (const bad of ["menu", "//evil.test/x", "/a\\b", "/a\u0000"]) expect(() => parseEnvelope(bad)).toThrow(/single/);
+    expect(splitSectionId("/menu/5#recs")).toEqual({ path: "/menu/5", sectionId: "recs" });
+    expect(splitSectionId("/menu/5")).toEqual({ path: "/menu/5" });
+    for (const bad of ["menu", "//evil.test/x", "/a\\b", "/a\u0000", "/../admin", "/a/%2e%2E/x", "/a/./b", "/a/%2F..%2Fb", "/%zz"])
+      expect(() => splitSectionId(bad)).toThrow(/platform path/);
   });
 
   it("signs and verifies batches", async () => {
@@ -310,8 +320,8 @@ describe("remote conformance fixtures (spec/conformance/fixtures/remote)", () =>
     it(`${file}: ${fx.description}`, () => {
       if (fx.envelopes) {
         for (const e of fx.envelopes) {
-          if (e.error) expect(() => parseEnvelope(e.sectionId)).toThrow(expect.objectContaining({ code: e.error }));
-          else expect(parseEnvelope(e.sectionId)).toEqual(e.expect);
+          if (e.error) expect(() => splitSectionId(e.sectionId)).toThrow(expect.objectContaining({ code: e.error }));
+          else expect(splitSectionId(e.sectionId)).toEqual(e.expect);
         }
         return;
       }
@@ -365,5 +375,86 @@ describe("remote sections: nothing to show, failures, and varies", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("max-age=300");
     expect((await res.json()).root.children[0]).toEqual({ type: "Page", id: "menu" });
+  });
+});
+
+describe("a section with nothing to show", () => {
+  it("is decided per expansion: a shared reference that showed nothing once still fails as a failure", async () => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    let fail = false;
+    app.section("banner", {
+      render: () => {
+        if (fail) throw new Error("down");
+        return null;
+      },
+    });
+    const BANNER = { section: "banner" };
+    app.view("/b", { varies: [], cache: "public, max-age=60", render: () => ({ root: BANNER }) });
+    const get = () => app.fetch(new Request("https://shop.test/b", { headers: H }));
+    expect((await get()).status).toBe(204);
+    fail = true;
+    expect((await get()).status).toBe(500);
+  });
+});
+
+describe("remote sections: what a platform can't make the host do", () => {
+  const hostWith = (answer: (req: Request) => Response | Promise<Response>) => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    const calls: string[] = [];
+    const acme = app.remote("acme", {
+      baseUrl: "https://menu.acme.test/ui",
+      part: "acme-menu",
+      publishKeys: [KEY],
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        const req = new Request(input, init);
+        calls.push(req.url);
+        return answer(req);
+      }) as typeof fetch,
+    });
+    app.section("secret", { render: () => ({ type: "Page", id: "secret" }) });
+    app.section("menu", { params: z.object({ path: z.string() }), render: (ctx, { path }) => acme.view(ctx, path) });
+    app.view("/v", { varies: ["catalog"], render: (ctx) => ({ root: { section: "menu", params: { path: ctx.query.get("p") ?? "/" } } }) });
+    return { app, calls };
+  };
+  const doc = (root: unknown, extra: object = {}) => Response.json({ root, ...extra });
+
+  it("never sends a request outside the platform's base path", async () => {
+    const { app, calls } = hostWith(() => doc({ type: "MenuList" }));
+    for (const p of ["/../admin", "/a/%2e%2e/%2e%2e/admin"]) {
+      const res = await app.fetch(new Request(`https://shop.test/v?p=${encodeURIComponent(p)}`, { headers: H }));
+      expect(res.status).toBe(500);
+    }
+    const ev = await app.fetch(post({ event: "acme/x", sectionId: "/../admin#s" }));
+    expect(ev.status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses a document whose path leaves the base path", async () => {
+    const { app } = hostWith(() => doc({ type: "MenuList" }, { path: "/../admin" }));
+    expect((await app.fetch(new Request("https://shop.test/v?p=/menu", { headers: H }))).status).toBe(500);
+  });
+
+  it("drops section references and defers in the platform's output", async () => {
+    const { app } = hostWith(() =>
+      doc({ type: "MenuList", children: [{ section: "secret" }, { defer: "d", fallback: { type: "MenuItem" } }, { type: "MenuItem" }] }),
+    );
+    const res = await app.fetch(new Request("https://shop.test/v?p=/menu", { headers: H }));
+    expect((await res.json()).root).toEqual({ type: "MenuList", children: [{ type: "MenuItem" }] });
+  });
+
+  it("answers a platform's 401 as the host's failure, not the visitor's", async () => {
+    const { app } = hostWith(() => Response.json({ error: { code: "unauthorized", message: "bad token" } }, { status: 401 }));
+    const res = await app.fetch(post({ event: "acme/x", sectionId: "/menu" }));
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.code).toBe("remote_failed");
+  });
+
+  it("limits the size of a forwarded batch", async () => {
+    const { app } = hostWith(() => doc(null));
+    const body = JSON.stringify({ channel: "c", ops: [], pad: "x".repeat(2_000_000) });
+    const res = await app.fetch(
+      new Request("https://shop.test/_viewdat/remote/acme/publish", { method: "POST", headers: { "Viewdat-Signature": await signBatch(body, KEY) }, body }),
+    );
+    expect(res.status).toBe(413);
   });
 });

@@ -484,6 +484,19 @@
             }
           }
         }
+      },
+      {
+        "description": "nor an empty last segment before the trailing slash",
+        "method": "GET",
+        "path": "/docs//",
+        "expect": {
+          "status": 404,
+          "bodyContains": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
       }
     ]
   },

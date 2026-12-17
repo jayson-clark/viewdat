@@ -1,6 +1,6 @@
 {
   "kind": "remote",
-  "description": "a platform document: root, state, and channels in the namespace; meta, theme, and options left out",
+  "description": "a platform document: root, state, and channels in the namespace; meta, theme, and options left out; anything in its tree that isn't a node (a section reference, a defer) dropped",
   "namespace": "acme",
   "path": "/menu/5",
   "document": {
@@ -89,6 +89,21 @@
           }
         },
         {
+          "section": "host.secret"
+        },
+        {
+          "defer": "d1",
+          "fallback": {
+            "type": "Text"
+          }
+        },
+        {
+          "type": "MenuItem",
+          "fallback": {
+            "section": "host.secret"
+          }
+        },
+        {
           "type": "MenuItem",
           "fallback": {
             "type": "Text",
@@ -167,6 +182,9 @@
               "sectionId": "/menu/5"
             }
           }
+        },
+        {
+          "type": "MenuItem"
         },
         {
           "type": "MenuItem",

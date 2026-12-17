@@ -29,7 +29,7 @@ export function compile<T>(pattern: string, value: T): Route<T> {
       rank.push(2);
       rest = true;
       // Zero or more segments: `/docs/:path*` matches `/docs` too.
-      src += "(?:/(.*?))?";
+      src += "(?:/(.+?))?";
       return;
     }
     if (i > 0) src += "/";

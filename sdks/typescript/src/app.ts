@@ -1,5 +1,5 @@
 import type { Json } from "@viewdat/protocol";
-import { Remote, forwards, type ForwardTarget, type RemoteOptions } from "./remote.js";
+import { Remote, takesChannel, type ForwardTarget, type RemoteOptions } from "./remote.js";
 import { infoOf, type Catalog } from "@viewdat/catalog";
 import type { z } from "zod";
 import type { ChannelBackend } from "./memory-backend.js";
@@ -428,8 +428,9 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
     if (!validChannel(channel)) throw new TypeError(`publish: the channel must be a string of 1 to 256 characters`);
     const ops = await prepareBatch(this.publishHost, channel, list);
     const seq = await this.backend.publish(channel, JSON.stringify(ops));
-    const targets = (this.registry.opts.forwardPublishes ?? []).filter((t) => forwards(t, channel));
-    if (targets.length) await this.pipeline.forwardBatch(channel, ops, targets);
+    const targets = this.registry.opts.forwardPublishes?.filter((t) => takesChannel(t, channel));
+    // Not awaited: hosts that are slow to answer mustn't hold up publish() (sections §8.4); it never rejects.
+    if (targets?.length) void this.pipeline.forwardBatch(channel, ops, targets);
     return seq;
   }
 

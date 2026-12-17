@@ -26,7 +26,7 @@ import { type Sealer, routedPath } from "./seal.js";
 import { StreamHub, parseChannels, parseLastEventId, type Connection } from "./stream.js";
 import type { OpList, SectionRef, SourceDocument, SourceOp } from "./types.js";
 import { guardContext } from "./varies.js";
-import { REMOTE_SINK, mergedCache, newSink, signBatch, sinkOps, sinkUsed, withSink, type ForwardTarget, type Remote, type RemoteSink } from "./remote.js";
+import { REMOTE_SINK, mergedCache, newSink, signBatch, sinkUsed, withSink, withSinkOps, type ForwardTarget, type Remote, type RemoteSink } from "./remote.js";
 
 /** What a view request produced. */
 export type ViewRun =
@@ -81,7 +81,7 @@ export interface Registry {
   /** Platforms whose views this app shows as remote sections (sections §8), by namespace. */
   readonly remotes: Map<string, Remote>;
   /** Publishes a source batch (`app.publish`), for batches a platform forwards (sections §8.4). */
-  publish?: (channel: string, ops: SourceOp[]) => Promise<number>;
+  publish: (channel: string, ops: SourceOp[]) => Promise<number>;
 }
 
 /** Serves an app's requests. Shared by `app.fetch` and the test client. */
@@ -179,8 +179,15 @@ export class Pipeline {
       track: (v) => v.forEach((d) => varies.add(d)),
       ctx: (sid, depth) => ({ ...base, sectionId: sid, section: sectionMethod(() => renv, depth) }),
     };
-    const base: Context<any, any> = { ...ctx, section: sectionMethod(() => renv), [REMOTE_SINK]: newSink() } as Context<any, any>;
-    const expanded = [...(await expandOps(ops, renv)), ...sinkOps((base as { [REMOTE_SINK]?: RemoteSink })[REMOTE_SINK])];
+    // A fresh sink per render: what this render's remote sections add goes to its own subscribers.
+    const sink = this.app.remotes.size ? newSink() : undefined;
+    const base = { ...ctx, section: sectionMethod(() => renv), ...(sink && { [REMOTE_SINK]: sink }) } as Context<any, any>;
+    const expanded = withSinkOps(await expandOps(ops, renv), sink);
+    if (sink) {
+      // The platform's answers say what they vary on; one it forbids storing is rendered per subscriber.
+      for (const d of sink.varies) varies.add(d);
+      if (sink.noStore) varies.add("user");
+    }
     return {
       ops: new Encoder({
         catalog: this.app.catalog,
@@ -196,10 +203,18 @@ export class Pipeline {
 
   /**
    * Posts a published batch, signed, to each host that shows this app's views as remote sections (sections §8.4):
-   * expanded once with a context that has no user, encoded for this app's own catalog version. A host that fails is
-   * logged; the publish itself has already happened.
+   * expanded once with a context that has no user, encoded for this app's own catalog version. It never fails: the
+   * publish itself has already happened, so a failure (here or at a host) is logged.
    */
   async forwardBatch(channel: string, ops: SourceOp[], targets: readonly ForwardTarget[]): Promise<void> {
+    try {
+      await this.postBatch(channel, ops, targets);
+    } catch (e) {
+      this.app.logger.error(`forwarding a batch of "${channel}" failed`, e);
+    }
+  }
+
+  private async postBatch(channel: string, ops: SourceOp[], targets: readonly ForwardTarget[]): Promise<void> {
     const url = new URL(`http://internal${this.app.basePath}/`);
     const { ctx, env, client } = await this.context(new Request(url), url, "/", {}, undefined, true);
     const renv: ExpandEnv = {
@@ -219,13 +234,14 @@ export class Pipeline {
       targets.map(async (t) => {
         const body = JSON.stringify({ channel, ops: encoded, path: t.path?.(channel) ?? "/" });
         try {
-          const res = await fetch(t.url, {
+          const res = await (t.fetch ?? fetch)(t.url, {
             method: "POST",
             headers: { "Content-Type": "application/json", "Viewdat-Signature": await signBatch(body, t.key) },
             body,
-            // A host that doesn't answer mustn't hold up publish() (sections §8.4).
+            redirect: "manual",
             signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
           });
+          await res.body?.cancel();
           if (!res.ok) this.app.logger.error(`forwarding a batch of "${channel}" to ${t.url}: ${res.status}`);
         } catch (e) {
           this.app.logger.error(`forwarding a batch of "${channel}" to ${t.url} failed`, e);
@@ -251,11 +267,13 @@ export class Pipeline {
         if (pathname === `${this.app.basePath}/_viewdat/themes` || pathname.startsWith(`${this.app.basePath}/_viewdat/themes/`)) {
           return await handleTheme(this.themeHost, request, method, themesRoute(pathname, this.app.basePath));
         }
-        const remote = /^\/_viewdat\/remote\/([^/]+)\/publish$/.exec(pathname.slice(this.app.basePath.length));
-        if (remote && this.app.remotes.has(remote[1]!)) {
+        const publishTo = this.app.remotes.size ? remotePublishRoute(pathname, this.app.basePath) : undefined;
+        const remote = publishTo === undefined ? undefined : this.app.remotes.get(publishTo);
+        if (remote) {
           if (method !== "POST") throw new ViewdatError("method_not_allowed", { status: 405, headers: { Allow: "POST" } });
-          const batch = await this.app.remotes.get(remote[1]!)!.received(request);
-          await this.app.publish!(batch.channel, batch.ops);
+          const body = await readBody(request, this.app.maxBodyBytes);
+          const batch = await remote.receiveBatch(request.headers.get("viewdat-signature"), body);
+          await this.app.publish(batch.channel, batch.ops);
           return new Response(null, { status: 204, headers: { "Viewdat-Protocol": PROTOCOL_VERSION } });
         }
         if (this.app.channelRoutes.length && pathname === `${this.app.basePath}/_viewdat/stream`) {
@@ -424,7 +442,7 @@ export class Pipeline {
       section: sectionMethod(() => env),
     };
     // What remote sections add to the response (sections §8.1): shared by every section context made from this one.
-    (ctx as { [REMOTE_SINK]?: RemoteSink })[REMOTE_SINK] = newSink();
+    if (this.app.remotes.size) (ctx as { [REMOTE_SINK]?: RemoteSink })[REMOTE_SINK] = newSink();
     return { ctx, env, client, identity };
   }
 
@@ -524,13 +542,13 @@ export class Pipeline {
     const remote = slash > 0 ? this.app.remotes.get(req.event.slice(0, slash)) : undefined;
     if (remote) {
       const { ctx, client } = await this.context(request, url, rel, {}, o.user);
-      const encode = (ops: Op[]) => this.encoder(client, o.validate).ops(ops as SourceOp[]);
+      const encode = (ops: SourceOp[]) => this.encoder(client, o.validate).ops(ops);
       try {
         const ops = encode(await remote.forward(ctx, req, o.idempotencyKey));
         return { body: JSON.stringify({ ops }), ops };
       } catch (e) {
         if (e instanceof ViewdatError && e.ops)
-          throw new ViewdatError(e.code, { status: e.status, message: e.message, ops: encode(e.ops as Op[]) as SourceOp[] });
+          throw new ViewdatError(e.code, { status: e.status, message: e.message, ops: encode(e.ops as SourceOp[]) as SourceOp[] });
         throw e;
       }
     }
@@ -556,7 +574,7 @@ export class Pipeline {
 
     const run = async () => {
       const sink = (base as { [REMOTE_SINK]?: RemoteSink })[REMOTE_SINK];
-      const finish = async (list: OpList) => this.encoder(client, o.validate, sealPath).ops([...(await expandOps(list, env)), ...sinkOps(sink)]);
+      const finish = async (list: OpList) => this.encoder(client, o.validate, sealPath).ops(withSinkOps(await expandOps(list, env), sink));
       let list: OpList;
       try {
         list = await def.handler(ctx, args);
@@ -684,4 +702,10 @@ function rawQueryParam(search: string, name: string): string | null {
     if (key === name) return eq < 0 ? "" : pair.slice(eq + 1);
   }
   return null;
+}
+
+/** The remote namespace of `{basePath}/_viewdat/remote/{ns}/publish` (sections §8.4), or undefined for another path. */
+function remotePublishRoute(pathname: string, basePath: string): string | undefined {
+  if (!pathname.startsWith(`${basePath}/_viewdat/remote/`)) return undefined;
+  return /^\/_viewdat\/remote\/([^/]+)\/publish$/.exec(pathname.slice(basePath.length))?.[1];
 }

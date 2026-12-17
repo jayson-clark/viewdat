@@ -1,6 +1,6 @@
 {
   "kind": "remote",
-  "description": "every op: targets, nodes, values, and channels in the namespace; meta, theme, and root ops dropped",
+  "description": "every op: targets, nodes, values, and channels in the namespace; meta, theme, and root ops dropped, and so are nodes that aren't nodes (with the replace that held one)",
   "namespace": "acme",
   "path": "/menu/5",
   "ops": [
@@ -56,8 +56,18 @@
         {
           "type": "MenuItem",
           "id": "i4"
+        },
+        {
+          "section": "host.secret"
         }
       ]
+    },
+    {
+      "op": "replace",
+      "id": "i2",
+      "node": {
+        "section": "host.secret"
+      }
     },
     {
       "op": "remove",

@@ -390,12 +390,14 @@ function applyToTree(root, ops) {
 
 const kinds = {
   remote(f, file) {
-    // The rewritten output is ordinary protocol: the nodes, ops, and actions a host sends its client.
+    // The rewritten output is ordinary protocol: the nodes, ops, and actions a host sends its client. The platform's
+    // may hold what isn't a node (a section reference, a defer), which rewriting drops (sections §8.2).
+    const nodesOnly = (o) => ({ ...o, ...(o.node && { node: stripRefs(o.node) }), ...(o.nodes && { nodes: o.nodes.map(stripRefs) }) });
     if (f.document) {
       if (f.expect.root !== null) check(file, "expect.root", def("Node"), f.expect.root);
-      check(file, "document.root", def("Node"), f.document.root);
+      check(file, "document.root", def("Node"), stripRefs(f.document.root));
     }
-    (f.ops ?? []).forEach((o, i) => check(file, `ops[${i}]`, def("Op"), o));
+    (f.ops ?? []).forEach((o, i) => check(file, `ops[${i}]`, def("Op"), nodesOnly(o)));
     if (f.ops) f.expect.forEach((o, i) => check(file, `expect[${i}]`, def("Op"), o));
     (f.actions ?? []).forEach((a, i) => check(file, `actions[${i}]`, def("Action"), a));
     if (f.actions) f.expect.forEach((a, i) => check(file, `expect[${i}]`, def("Action"), a));
@@ -712,7 +714,7 @@ function stripDefers(n, found) {
 /** Section outputs may nest references; validate the Node shape with references replaced by a stub. */
 function stripRefs(n) {
   if (n === null) return null;
-  if (n.section !== undefined) return { type: "SectionRefStub" };
+  if (n.section !== undefined || n.defer !== undefined) return { type: "SectionRefStub" };
   const out = { ...n };
   if (n.children) out.children = n.children.map(stripRefs);
   if (n.slots) out.slots = Object.fromEntries(Object.entries(n.slots).map(([k, v]) => [k, v.map(stripRefs)]));
