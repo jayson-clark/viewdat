@@ -135,7 +135,6 @@ async fn render_part(
         if let Some(sid) = &sid {
             stamp_element(&mut node, sid);
         }
-        #[cfg_attr(not(feature = "remote"), allow(unused_mut))]
         let mut ops = vec![Op::Replace {
             id: d.id.clone(),
             node: Node::Element(node),
@@ -143,8 +142,7 @@ async fn render_part(
             if_exists: false,
         }];
         // A remote section rendered in this part adds its state and channels after it (sections §8.1).
-        #[cfg(feature = "remote")]
-        ops.extend(ctx.remote.ops());
+        ctx.push_remote_ops(&mut ops);
         let mut enc = app.encoder(ctx.client_info(), validate);
         #[cfg(feature = "sealing")]
         {
@@ -255,13 +253,10 @@ pub(crate) async fn render(
         ..Env::default()
     })));
     let doc = match expand_document(doc, &pctx, app.inner.mode == crate::Mode::Development).await {
-        #[cfg(feature = "remote")]
         Ok(mut d) => {
-            ctx.remote.merge_into(&mut d);
+            ctx.merge_remote(&mut d);
             d
         }
-        #[cfg(not(feature = "remote"))]
-        Ok(d) => d,
         Err(e) => {
             parts.abort_all();
             return Err(e);

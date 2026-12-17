@@ -144,8 +144,11 @@ impl AppHandle {
             depth: 0,
             env: None,
             reads: None,
+            // Only apps with remotes collect what remote sections add (sections §8.1).
             #[cfg(feature = "remote")]
-            remote: Default::default(),
+            remote: (!self.inner.remotes.is_empty()).then(crate::remote::SinkRef::default),
+            #[cfg(not(feature = "remote"))]
+            remote: crate::ctx::NoSink,
         }
     }
 
@@ -203,8 +206,13 @@ impl AppHandle {
                 if parts.method != Method::POST {
                     return Err(method_not_allowed(&parts.method, "POST"));
                 }
+                // Read within the body limit before the signature is checked.
                 check_body_size(&parts.headers, &body, self.inner.max_body)?;
-                let (channel, ops) = remote.received(&parts.headers, &body)?;
+                let signature = parts
+                    .headers
+                    .get("viewdat-signature")
+                    .and_then(|v| v.to_str().ok());
+                let (channel, ops) = remote.receive_batch(signature, &body)?;
                 self.publish(channel, ops).await?;
                 let mut h = respond::headers();
                 h.insert(

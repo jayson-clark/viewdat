@@ -3,7 +3,7 @@
 
 use serde_json::json;
 use tokio::process::Command;
-use viewdat::render_worker::{RenderOptions, RenderWorker};
+use viewdat::render_worker::{RenderAs, RenderOptions, RenderWorker};
 
 const FAKE: &str = r#"
 import json, os, sys, time
@@ -64,7 +64,7 @@ async fn renders_concurrently_reports_errors_and_restarts() {
             &snap("/a"),
             RenderOptions {
                 initial_env: Some(json!({ "breakpoint": "md" })),
-                as_: Some("region"),
+                as_: Some(RenderAs::Region),
             },
         )
         .await

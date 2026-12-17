@@ -316,6 +316,41 @@ async fn ctx_section_yields_none_when_the_output_root_was_removed_in_production(
 }
 
 #[tokio::test]
+async fn ctx_section_fails_for_a_section_whose_output_shows_nothing() {
+    let app = App::new(shop_catalog())
+        .mode(Mode::Production)
+        .logger(Lines::default())
+        .section(
+            "empty",
+            SectionDef::new(|_ctx: Ctx| async { Ok::<Option<Text>, Error>(None) }),
+        )
+        // Its output is a reference to a section with nothing to show.
+        .section(
+            "outer",
+            SectionDef::new(|_ctx: Ctx| async { Ok::<_, Error>(section("empty", ())) }),
+        )
+        .section(
+            "page",
+            SectionDef::new(|ctx: Ctx| async move {
+                let text = match ctx.section("outer", ()).await {
+                    Ok(_) => "shown".to_owned(),
+                    Err(e) => e.message().to_owned(),
+                };
+                Ok::<_, Error>(Text::new(text))
+            }),
+        )
+        .build();
+    let doc = app
+        .expand(Document::new(
+            Stack::new().id("r").child(section("page", ()).with_id("p")),
+        ))
+        .await
+        .unwrap();
+    let text = serde_json::to_value(&doc).unwrap()["root"]["children"][0]["props"]["text"].clone();
+    assert!(text.as_str().unwrap().contains("nothing to show"), "{text}");
+}
+
+#[tokio::test]
 async fn stamps_and_seals_server_actions_inside_optimistic_ops() {
     let (app, _) = dev_app();
     let app = app

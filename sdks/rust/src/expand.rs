@@ -639,6 +639,14 @@ pub(crate) fn expand_ref_shown(
             if let Node::Section(inner) = out {
                 return Ok(
                     match expand_ref_shown(inner, depth + 1, sid.clone(), ctx.clone(), false, at).await? {
+                        // A `ctx.section()` call needs a node.
+                        Shown::Nothing if strict => {
+                            return Err(section_error(
+                                "render_failed",
+                                &r,
+                                "rendered a section with nothing to show".into(),
+                            ));
+                        }
                         Shown::Nothing => None,
                         Shown::Node(e) => Some(Some(e)),
                         Shown::Removed => Some(None),

@@ -4,7 +4,9 @@
 //! (`viewdat render-worker init` writes one). [`RenderWorker`] starts that process and asks it for pages over stdin
 //! and stdout, one JSON line per request.
 
-use serde_json::{Map, Value, json};
+use crate::util::lock;
+use serde::Serialize;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -38,13 +40,52 @@ impl std::fmt::Display for RenderWorkerError {
 
 impl std::error::Error for RenderWorkerError {}
 
-/// Per-render options: what `$env` reads until the page hydrates, and `"route"` (default) or `"region"`.
+/// Per-render options: what `$env` reads until the page hydrates, and whether the page is a route (default) or a
+/// region.
 #[derive(Debug, Clone, Default)]
 pub struct RenderOptions {
     /// `initialEnv`, e.g. `{"breakpoint": "md"}`.
     pub initial_env: Option<Value>,
-    /// `"route"` or `"region"`.
-    pub as_: Option<&'static str>,
+    /// What the page renders as; the worker's default (a route) when `None`.
+    pub as_: Option<RenderAs>,
+}
+
+/// What a page renders as (`"route"` or `"region"` on the wire).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RenderAs {
+    /// A whole route's page.
+    Route,
+    /// A region of a page.
+    Region,
+}
+
+/// One request line to the worker.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerRequest<'a> {
+    id: u64,
+    snapshot: &'a Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initial_env: Option<&'a Value>,
+    #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
+    as_: Option<RenderAs>,
+}
+
+/// A render counted in its slot's load until it is dropped, answered or not (a cancelled render too).
+struct InFlight<'a>(&'a AtomicUsize);
+
+impl<'a> InFlight<'a> {
+    fn new(load: &'a AtomicUsize) -> Self {
+        load.fetch_add(1, Ordering::Relaxed);
+        InFlight(load)
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 type Pending = Arc<std::sync::Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
@@ -109,17 +150,14 @@ impl RenderWorker {
         options: RenderOptions,
     ) -> Result<RenderedPage, RenderWorkerError> {
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
-        let mut request = Map::new();
-        request.insert("id".into(), json!(id));
-        request.insert("snapshot".into(), snapshot.clone());
-        if let Some(env) = options.initial_env {
-            request.insert("initialEnv".into(), env);
-        }
-        if let Some(as_) = options.as_ {
-            request.insert("as".into(), json!(as_));
-        }
-        let mut line = serde_json::to_vec(&Value::Object(request))
-            .map_err(|e| RenderWorkerError(e.to_string()))?;
+        let request = WorkerRequest {
+            id,
+            snapshot,
+            initial_env: options.initial_env.as_ref(),
+            as_: options.as_,
+        };
+        let mut line =
+            serde_json::to_vec(&request).map_err(|e| RenderWorkerError(e.to_string()))?;
         line.push(b'\n');
 
         let slot = self
@@ -127,10 +165,10 @@ impl RenderWorker {
             .iter()
             .min_by_key(|s| s.load.load(Ordering::Relaxed))
             .expect("at least one slot");
-        slot.load.fetch_add(1, Ordering::Relaxed);
-        let answer = self.ask(slot, id, &line).await;
-        slot.load.fetch_sub(1, Ordering::Relaxed);
-        let answer = answer?;
+        let answer = {
+            let _in_flight = InFlight::new(&slot.load);
+            self.ask(slot, id, &line).await?
+        };
 
         if let Some(e) = answer.get("error") {
             let message = e["message"].as_str().unwrap_or("render failed");
@@ -163,9 +201,9 @@ impl RenderWorker {
         let (generation, pending) = {
             let mut running = slot.running.lock().await;
             let worker = self.ensure_started(slot, &mut running)?;
-            worker.pending.lock().unwrap().insert(id, tx);
+            lock(&worker.pending).insert(id, tx);
             if let Err(e) = worker.stdin.write_all(line).await {
-                worker.pending.lock().unwrap().remove(&id);
+                lock(&worker.pending).remove(&id);
                 *running = None;
                 return Err(RenderWorkerError(format!("write failed: {e}")));
             }
@@ -178,7 +216,7 @@ impl RenderWorker {
         match tokio::time::timeout(limit, rx).await {
             Ok(answer) => answer.map_err(exited),
             Err(_) => {
-                pending.lock().unwrap().remove(&id);
+                lock(&pending).remove(&id);
                 // A render that doesn't finish holds the process's only thread: stop it (dropping the child kills
                 // it), and let the next render start another.
                 let mut running = slot.running.lock().await;
@@ -203,7 +241,7 @@ impl RenderWorker {
         };
         if !alive {
             let mut child = {
-                let mut command = self.command.lock().unwrap();
+                let mut command = lock(&self.command);
                 command
                     .stdin(std::process::Stdio::piped())
                     .stdout(std::process::Stdio::piped())
@@ -224,12 +262,12 @@ impl RenderWorker {
                     let Some(id) = answer["id"].as_u64() else {
                         continue;
                     };
-                    if let Some(tx) = answers.lock().unwrap().remove(&id) {
+                    if let Some(tx) = lock(&answers).remove(&id) {
                         let _ = tx.send(answer);
                     }
                 }
                 // Exited: dropping the senders fails every render still waiting.
-                answers.lock().unwrap().clear();
+                lock(&answers).clear();
             });
             *running = Some(Running {
                 child,

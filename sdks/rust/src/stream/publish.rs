@@ -31,10 +31,7 @@ impl crate::AppHandle {
             let json = crate::Encoder::new().source().ops(&ops)?;
             // Hosts that show this app's views as remote sections get the batch too (sections §8.4).
             #[cfg(feature = "remote")]
-            let forward = {
-                let targets = app.forward_targets(&channel);
-                (!targets.is_empty()).then(|| (targets, ops.clone()))
-            };
+            let targets = app.forward_targets(&channel);
             let backend = app.inner.backend.clone();
             let seq = if in_delivery() {
                 // Re-entered from a channel render: publishing inline could wait on the
@@ -53,8 +50,8 @@ impl crate::AppHandle {
                 seq
             };
             #[cfg(feature = "remote")]
-            if let Some((targets, ops)) = forward {
-                app.forward_batch(&channel, ops, targets).await;
+            if !targets.is_empty() {
+                app.forward_batch(channel, ops, targets);
             }
             Ok(seq)
         }

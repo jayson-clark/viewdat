@@ -572,9 +572,9 @@ impl App {
 
     /// On a platform whose views other servers show as remote sections (sections §8.4): every batch
     /// published on a channel the target takes is also posted, signed, to that host, after it is published
-    /// here. Call it once per host.
+    /// here (in a task of its own: `publish` doesn't wait for hosts). Call it once per host.
     #[cfg(feature = "remote")]
-    pub fn forward_publishes(mut self, target: crate::remote::ForwardTarget) -> Self {
+    pub fn forward_publishes_to(mut self, target: crate::remote::ForwardTarget) -> Self {
         self.cfg.forward_publishes.push(target);
         self
     }

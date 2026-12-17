@@ -16,7 +16,7 @@
 //! server actions, `App::seal_keys` and `sealed(handler)`, protocol §7.3.1),
 //! `axum` (`AppHandle::serve`, `into_service`, `into_router`), `redis`
 //! (`RedisBackend`, the multi-instance channel backend), and `remote` (remote
-//! sections, sections §8: `App::remote`, `Remote`, `App::forward_publishes`).
+//! sections, sections §8: `App::remote`, `Remote`, `App::forward_publishes_to`).
 //!
 //! The mode is production unless `VIEWDAT_MODE=development` (or
 //! [`App::mode`]); production sends no message with a 5xx and strips what
@@ -163,7 +163,9 @@ pub mod __private {
     };
     pub use crate::json::{es_number, jcs};
     #[cfg(feature = "remote")]
-    pub use crate::remote::{Envelope, Rewriter, RewrittenDocument, parse_envelope};
+    pub use crate::remote::{
+        Envelope, Rewriter, RewrittenDocument, is_platform_path, split_section_id,
+    };
     pub use crate::stream::{parse_channels, parse_last_event_id};
     pub use crate::util::encode_uri_component;
 

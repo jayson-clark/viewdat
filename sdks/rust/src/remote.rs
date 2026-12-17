@@ -1,6 +1,10 @@
 //! Remote sections (sections §8): a view of another Viewdat server (the platform), loaded server to server and
 //! shown as a section of this one (the host). The platform's ids, state keys, events, and channels are put in the
 //! remote's namespace on the way out, and its events and channel batches are forwarded back.
+//!
+//! Requests go through a [`RemoteTransport`]. The default one is a `reqwest` client with the bundled webpki
+//! roots, which don't include private CAs: to reach a server whose certificate a private CA issued, set
+//! [`Remote::transport`] / [`ForwardTarget::transport`] to a client that trusts it.
 
 use crate::app::{AppHandle, Dimension, ViewHeaders};
 use crate::ctx::Ctx;
@@ -16,7 +20,6 @@ use futures::future::BoxFuture;
 use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, VARY};
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use serde_json::{Map, Value};
-use std::collections::HashSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -24,7 +27,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// A request to a platform or host takes at most this long by default.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A forwarded batch's signature is accepted within this many seconds of the host's clock (sections §8.4).
-const SIGNATURE_WINDOW_S: i64 = 300;
+const SIGNATURE_WINDOW_S: u64 = 300;
 
 /// Whether `ns` is a remote's namespace: `^[a-z][a-z0-9-]*$`.
 fn valid_namespace(ns: &str) -> bool {
@@ -36,7 +39,7 @@ fn valid_namespace(ns: &str) -> bool {
 // ── Rewriting (sections §8.2) ───────────────────────────────────────────────
 
 /// Rewrites platform output (JSON) into namespace `ns`, for actions that post to platform path `path`
-/// (sections §8.2).
+/// (sections §8.2). It rewrites the values it is given in place: the platform's answer is read once.
 #[derive(Debug, Clone)]
 pub struct Rewriter {
     ns: String,
@@ -46,7 +49,7 @@ pub struct Rewriter {
 /// The parts of a platform document the host keeps (sections §8.1): its root, state, and channels, rewritten.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RewrittenDocument {
-    /// The root, `None` for an empty view.
+    /// The root: `None` for an empty view, or a root that isn't a node.
     pub root: Option<Value>,
     /// The state, its keys in the namespace.
     pub state: Object,
@@ -67,277 +70,227 @@ impl Rewriter {
         format!("{}/{k}", self.ns)
     }
 
+    /// A string in the namespace; anything else kept.
+    fn key_in_place(&self, v: &mut Value) {
+        if let Value::String(s) = v {
+            *s = self.key(s);
+        }
+    }
+
     /// A list of keys: each string in the namespace, anything else kept.
-    fn keys(&self, v: &Value) -> Value {
-        match v {
-            Value::Array(a) => Value::Array(
-                a.iter()
-                    .map(|k| match k {
-                        Value::String(s) => Value::String(self.key(s)),
-                        other => other.clone(),
-                    })
-                    .collect(),
-            ),
-            other => other.clone(),
+    fn keys(&self, v: &mut Value) {
+        if let Value::Array(a) = v {
+            a.iter_mut().for_each(|k| self.key_in_place(k));
         }
     }
 
     /// A Value: `$state` keys, recursively; `$literal` and `$env` untouched.
-    pub fn value(&self, v: &Value) -> Value {
+    pub fn value(&self, v: &mut Value) {
         match v {
-            Value::Array(a) => Value::Array(a.iter().map(|x| self.value(x)).collect()),
+            Value::Array(a) => a.iter_mut().for_each(|x| self.value(x)),
             Value::Object(m) => {
                 if m.contains_key("$literal") || m.contains_key("$env") {
-                    return v.clone();
+                    return;
                 }
-                if let Some(Value::String(k)) = m.get("$state") {
-                    let mut out = m.clone();
-                    out.insert("$state".into(), Value::String(self.key(k)));
-                    return Value::Object(out);
+                if let Some(k @ Value::String(_)) = m.get_mut("$state") {
+                    self.key_in_place(k);
+                    return;
                 }
-                Value::Object(m.iter().map(|(k, x)| (k.clone(), self.value(x))).collect())
+                m.values_mut().for_each(|x| self.value(x));
             }
-            other => other.clone(),
+            _ => {}
         }
     }
 
     /// A state map: each key in the namespace, each value rewritten as a Value.
-    fn values(&self, v: &Value) -> Value {
-        match v {
-            Value::Object(m) => Value::Object(
-                m.iter()
-                    .map(|(k, x)| (self.key(k), self.value(x)))
-                    .collect(),
-            ),
-            other => other.clone(),
+    fn values(&self, v: &mut Value) {
+        if let Value::Object(m) = v {
+            *m = std::mem::take(m)
+                .into_iter()
+                .map(|(k, mut x)| {
+                    self.value(&mut x);
+                    (self.key(&k), x)
+                })
+                .collect();
         }
     }
 
-    fn list(&self, v: &Value) -> Value {
-        match v {
-            Value::Array(a) => Value::Array(a.iter().map(|n| self.node(n)).collect()),
-            other => other.clone(),
-        }
-    }
-
-    /// A node: its id, props, `visible`, handlers, children, slots, and fallback; `$src` removed.
-    pub fn node(&self, n: &Value) -> Value {
-        let Value::Object(m) = n else {
-            return n.clone();
+    /// A list of nodes, without what isn't one; anything but a list is an empty one.
+    fn nodes(&self, v: &mut Value) {
+        let list = match v.take() {
+            Value::Array(a) => a.into_iter().filter_map(|n| self.node(n)).collect(),
+            _ => Vec::new(),
         };
-        let mut out = Map::new();
-        for (k, v) in m {
-            let x = match (k.as_str(), v) {
-                ("$src", _) => continue,
-                ("id", Value::String(id)) => Value::String(self.key(id)),
-                ("props" | "visible", _) => self.value(v),
-                ("on", _) => self.handlers(v),
-                ("children", _) => self.list(v),
-                ("slots", Value::Object(slots)) => Value::Object(
-                    slots
-                        .iter()
-                        .map(|(name, l)| (name.clone(), self.list(l)))
-                        .collect(),
-                ),
-                ("fallback", _) => self.node(v),
-                _ => v.clone(),
-            };
-            out.insert(k.clone(), x);
-        }
-        Value::Object(out)
+        *v = Value::Array(list);
     }
 
-    fn handlers(&self, on: &Value) -> Value {
-        match on {
-            Value::Object(m) => Value::Object(
-                m.iter()
-                    .map(|(e, a)| {
-                        let a = if a.is_null() {
-                            Value::Null
-                        } else {
-                            self.action(a)
-                        };
-                        (e.clone(), a)
-                    })
-                    .collect(),
-            ),
-            other => other.clone(),
+    /// A node: its id, props, `visible`, handlers, children, slots, and fallback; `$src` removed. `None` for
+    /// anything that isn't a node (no string `type`): the platform's output is wire output, so a section
+    /// reference (or a defer) in it would have the host render its own sections with the visitor's context.
+    pub fn node(&self, mut n: Value) -> Option<Value> {
+        let Value::Object(m) = &mut n else {
+            return None;
+        };
+        if !m.get("type").is_some_and(Value::is_string) {
+            return None;
+        }
+        m.remove("$src");
+        let mut drop_fallback = false;
+        for (k, v) in m.iter_mut() {
+            match k.as_str() {
+                "id" => self.key_in_place(v),
+                "props" | "visible" => self.value(v),
+                "on" => self.handlers(v),
+                "children" => self.nodes(v),
+                "slots" => {
+                    if let Value::Object(slots) = v {
+                        slots.values_mut().for_each(|l| self.nodes(l));
+                    }
+                }
+                "fallback" => match self.node(v.take()) {
+                    Some(f) => *v = f,
+                    None => drop_fallback = true,
+                },
+                _ => {}
+            }
+        }
+        if drop_fallback {
+            m.remove("fallback");
+        }
+        Some(n)
+    }
+
+    fn handlers(&self, on: &mut Value) {
+        if let Value::Object(m) = on {
+            m.values_mut()
+                .filter(|a| !a.is_null())
+                .for_each(|a| self.action(a));
         }
     }
 
     /// An action: a `server` action's event, keys, and `sectionId` (the platform path, then `#` and its own
     /// `sectionId`), state keys, nested ops and actions, and Values.
-    pub fn action(&self, a: &Value) -> Value {
+    pub fn action(&self, a: &mut Value) {
         let Value::Object(m) = a else {
-            return a.clone();
+            return;
         };
-        let mut out: Map<String, Value> = m
-            .iter()
-            .map(|(k, v)| {
-                let v = if k == "do" { v.clone() } else { self.value(v) };
-                (k.clone(), v)
-            })
-            .collect();
-        let raw = |out: &mut Map<String, Value>, k: &str| {
-            if let Some(v) = m.get(k) {
-                out.insert(k.to_owned(), v.clone());
-            }
-        };
-        match m.get("do").and_then(Value::as_str) {
-            Some("server") => {
-                if let Some(Value::String(e)) = m.get("event") {
-                    out.insert("event".into(), Value::String(self.key(e)));
-                }
-                if let Some(send) = m.get("send") {
-                    out.insert("send".into(), self.keys(send));
-                }
-                if let Some(Value::String(p)) = m.get("pending") {
-                    out.insert("pending".into(), Value::String(self.key(p)));
-                }
-                let sid = match m.get("sectionId") {
-                    Some(Value::String(s)) => format!("{}#{s}", self.path),
-                    _ => self.path.clone(),
-                };
-                out.insert("sectionId".into(), Value::String(sid));
-                if let Some(Value::Array(o)) = m.get("optimistic") {
-                    out.insert("optimistic".into(), Value::Array(self.ops(o)));
-                }
-                if let Some(e) = m.get("onError") {
-                    out.insert("onError".into(), self.action(e));
-                }
-                for k in [
-                    "sealed",
-                    "concurrency",
-                    "concurrencyKey",
-                    "debounce",
-                    "once",
-                ] {
-                    raw(&mut out, k);
-                }
-            }
-            Some("setState") => {
-                if let Some(v) = m.get("values") {
-                    out.insert("values".into(), self.values(v));
-                }
-            }
-            Some("toggleState") => {
-                if let Some(Value::String(k)) = m.get("key") {
-                    out.insert("key".into(), Value::String(self.key(k)));
-                }
-            }
-            Some("refresh") => {
-                if let Some(keep @ Value::Array(_)) = m.get("keep") {
-                    out.insert("keep".into(), self.keys(keep));
-                }
-                raw(&mut out, "within");
-            }
-            Some("apply") => {
-                if let Some(Value::Array(o)) = m.get("ops") {
-                    out.insert("ops".into(), Value::Array(self.ops(o)));
-                }
-            }
-            Some("sequence") => {
-                if let Some(Value::Array(list)) = m.get("actions") {
-                    out.insert(
-                        "actions".into(),
-                        Value::Array(list.iter().map(|x| self.action(x)).collect()),
-                    );
-                }
-            }
-            _ => {}
+        let kind = m.get("do").and_then(Value::as_str).map(str::to_owned);
+        for (k, v) in m.iter_mut() {
+            self.action_field(kind.as_deref(), k, v);
         }
-        raw(&mut out, "once");
-        Value::Object(out)
+        if kind.as_deref() == Some("server") {
+            let sid = match m.get("sectionId") {
+                Some(Value::String(s)) => format!("{}#{s}", self.path),
+                _ => self.path.clone(),
+            };
+            m.insert("sectionId".into(), Value::String(sid));
+        }
     }
 
-    fn at(&self, at: &Value) -> Value {
+    /// One field of an action of kind `kind`: names it holds are namespaced, ops and actions rewritten, the
+    /// rest are Values.
+    fn action_field(&self, kind: Option<&str>, k: &str, v: &mut Value) {
+        match (kind, k) {
+            (_, "do" | "once")
+            | (
+                Some("server"),
+                "sealed" | "concurrency" | "concurrencyKey" | "debounce" | "sectionId",
+            )
+            | (Some("refresh"), "within") => {}
+            (Some("server"), "event" | "pending") | (Some("toggleState"), "key") => {
+                self.key_in_place(v)
+            }
+            (Some("server"), "send") | (Some("refresh"), "keep") => self.keys(v),
+            (Some("server"), "optimistic") | (Some("apply"), "ops") => self.ops_in_place(v),
+            (Some("server"), "onError") => self.action(v),
+            (Some("setState"), "values") => self.values(v),
+            (Some("sequence"), "actions") => {
+                if let Value::Array(list) = v {
+                    list.iter_mut().for_each(|x| self.action(x));
+                }
+            }
+            _ => self.value(v),
+        }
+    }
+
+    fn at(&self, at: &mut Value) {
         let Value::Object(m) = at else {
-            return at.clone();
+            return;
         };
         for side in ["before", "after"] {
             if let Some(Value::String(id)) = m.get(side) {
                 let mut out = Map::new();
                 out.insert(side.into(), Value::String(self.key(id)));
-                return Value::Object(out);
+                *m = out;
+                return;
             }
         }
-        at.clone()
     }
 
-    /// One op; `None` for the ops the host owns (`meta`, `theme`, `root`).
-    pub fn op(&self, o: &Value) -> Option<Value> {
-        let Value::Object(m) = o else {
-            return Some(o.clone());
+    /// One op; `None` for the ops the host owns (`meta`, `theme`, `root`) and for a `replace` whose node isn't
+    /// one.
+    pub fn op(&self, mut o: Value) -> Option<Value> {
+        let Value::Object(m) = &mut o else {
+            return Some(o);
         };
-        let mut out = m.clone();
-        let id = |out: &mut Map<String, Value>, k: &str| {
-            if let Some(Value::String(s)) = m.get(k) {
-                out.insert(k.to_owned(), Value::String(self.key(s)));
+        let field = |m: &mut Map<String, Value>, k: &str, f: &dyn Fn(&mut Value)| {
+            if let Some(v) = m.get_mut(k) {
+                f(v);
             }
         };
-        match m.get("op").and_then(Value::as_str) {
+        let key = |v: &mut Value| self.key_in_place(v);
+        let kind = m.get("op").and_then(Value::as_str).map(str::to_owned);
+        match kind.as_deref() {
             Some("meta" | "theme" | "root") => return None,
             Some("replace") => {
-                id(&mut out, "id");
-                if let Some(n) = m.get("node") {
-                    out.insert("node".into(), self.node(n));
-                }
+                field(m, "id", &key);
+                let node = self.node(m.get_mut("node").map(Value::take)?)?;
+                m.insert("node".into(), node);
             }
             Some("update") => {
-                id(&mut out, "id");
-                for k in ["props", "visible"] {
-                    if let Some(v) = m.get(k) {
-                        out.insert(k.into(), self.value(v));
-                    }
-                }
-                if let Some(on) = m.get("on") {
-                    out.insert("on".into(), self.handlers(on));
-                }
+                field(m, "id", &key);
+                field(m, "props", &|v| self.value(v));
+                field(m, "visible", &|v| self.value(v));
+                field(m, "on", &|v| self.handlers(v));
             }
             Some("insert") => {
-                id(&mut out, "parent");
-                if let Some(at) = m.get("at") {
-                    out.insert("at".into(), self.at(at));
-                }
-                if let Some(Value::Array(nodes)) = m.get("nodes") {
-                    out.insert(
-                        "nodes".into(),
-                        Value::Array(nodes.iter().map(|n| self.node(n)).collect()),
-                    );
+                field(m, "parent", &key);
+                field(m, "at", &|v| self.at(v));
+                if let Some(nodes @ Value::Array(_)) = m.get_mut("nodes") {
+                    self.nodes(nodes);
                 }
             }
-            Some("remove") => id(&mut out, "id"),
+            Some("remove") => field(m, "id", &key),
             Some("move") => {
-                id(&mut out, "id");
-                id(&mut out, "parent");
-                if let Some(at) = m.get("at") {
-                    out.insert("at".into(), self.at(at));
-                }
+                field(m, "id", &key);
+                field(m, "parent", &key);
+                field(m, "at", &|v| self.at(v));
             }
-            Some("setState") => {
-                if let Some(v) = m.get("values") {
-                    out.insert("values".into(), self.values(v));
-                }
-            }
-            Some("run") => {
-                if let Some(a) = m.get("action") {
-                    out.insert("action".into(), self.action(a));
-                }
-            }
-            Some("subscribe" | "unsubscribe") => id(&mut out, "channel"),
+            Some("setState") => field(m, "values", &|v| self.values(v)),
+            Some("run") => field(m, "action", &|v| self.action(v)),
+            Some("subscribe" | "unsubscribe") => field(m, "channel", &key),
             _ => {}
         }
-        Some(Value::Object(out))
+        Some(o)
     }
 
     /// A list of ops, without the ones the host owns.
-    pub fn ops(&self, list: &[Value]) -> Vec<Value> {
-        list.iter().filter_map(|o| self.op(o)).collect()
+    pub fn ops(&self, list: Vec<Value>) -> Vec<Value> {
+        list.into_iter().filter_map(|o| self.op(o)).collect()
+    }
+
+    /// `ops` in a list, rewritten (anything but a list kept).
+    fn ops_in_place(&self, v: &mut Value) {
+        if let Value::Array(list) = v {
+            *list = self.ops(std::mem::take(list));
+        }
     }
 
     /// A document's parts the host keeps: its root, and its state and channels.
-    pub fn document(&self, doc: &Value) -> RewrittenDocument {
-        let state = match self.values(&doc["state"]) {
+    pub fn document(&self, mut doc: Value) -> RewrittenDocument {
+        let mut state = doc["state"].take();
+        self.values(&mut state);
+        let state = match state {
             Value::Object(m) => m,
             _ => Object::new(),
         };
@@ -349,16 +302,33 @@ impl Rewriter {
                 .collect(),
             _ => Vec::new(),
         };
-        let root = match &doc["root"] {
-            Value::Null => None,
-            r => Some(self.node(r)),
-        };
         RewrittenDocument {
-            root,
+            root: self.node(doc["root"].take()),
             state,
             channels,
         }
     }
+}
+
+// ── Platform paths (sections §8) ────────────────────────────────────────────
+
+/// Whether `path` is a platform path (sections §8): it starts with a single `/`, holds no `#`, `\`, or control
+/// character, and no segment of it (before any `?`, percent-decoded) is `.` or `..`, so the host's requests
+/// never leave the platform's base URL. A path with an invalid percent escape isn't one.
+pub fn is_platform_path(path: &str) -> bool {
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || path
+            .chars()
+            .any(|c| c == '\\' || c == '#' || c <= '\u{1f}' || c == '\u{7f}')
+    {
+        return false;
+    }
+    let before = path.split_once('?').map_or(path, |(p, _)| p);
+    let Some(decoded) = crate::util::percent_decode_strict(before) else {
+        return false;
+    };
+    !decoded.split(['/', '\\']).any(|s| s == "." || s == "..")
 }
 
 /// A forwarded event's `sectionId`, split (sections §8.3): the platform path, and the platform's own sectionId.
@@ -371,9 +341,8 @@ pub struct Envelope {
 }
 
 /// Splits the `sectionId` of a forwarded event into the platform path and the platform's own sectionId
-/// (sections §8.3); `400 invalid_request` without one, or when the path doesn't start with a single `/` or holds
-/// `\` or a control character.
-pub fn parse_envelope(section_id: Option<&str>) -> Result<Envelope> {
+/// (sections §8.3); `400 invalid_request` without one, or when the path isn't a platform path.
+pub fn split_section_id(section_id: Option<&str>) -> Result<Envelope> {
     let Some(sid) = section_id else {
         return Err(invalid(
             "a remote event carries its platform path in sectionId, and this one has none",
@@ -383,20 +352,17 @@ pub fn parse_envelope(section_id: Option<&str>) -> Result<Envelope> {
         Some((p, s)) => (p, Some(s.to_owned())),
         None => (sid, None),
     };
-    if !path.starts_with('/')
-        || path.starts_with("//")
-        || path
-            .chars()
-            .any(|c| c == '\\' || c == '#' || c <= '\u{1f}' || c == '\u{7f}')
-    {
-        return Err(invalid(
-            "a remote event's platform path must start with a single \"/\" and hold no \"#\", \"\\\", or control characters",
-        ));
+    if !is_platform_path(path) {
+        return Err(not_a_platform_path(path));
     }
     Ok(Envelope {
         path: path.to_owned(),
         section_id: own,
     })
+}
+
+fn not_a_platform_path(path: &str) -> Error {
+    invalid(&format!("{path:?} isn't a platform path (sections §8)"))
 }
 
 fn invalid(message: &str) -> Error {
@@ -407,10 +373,6 @@ fn failed(message: impl Into<String>) -> Error {
     Error::new("remote_failed")
         .with_status(502)
         .with_message(message)
-}
-
-fn parse_ops(list: Vec<Value>) -> std::result::Result<Vec<Op>, crate::ParseError> {
-    list.iter().map(Op::from_json).collect()
 }
 
 // ── What a request's remote sections add (sections §8.1) ────────────────────
@@ -424,11 +386,10 @@ pub(crate) struct Sink {
     /// The smallest `max-age` of the platform answers; 0 for `no-cache` or none. `None` until one was loaded.
     max_age: Option<u64>,
     varies: Vec<Dimension>,
-    /// The state keys and channels already in the response (`s:key`, `c:channel`), so each is sent once.
-    sent: HashSet<String>,
 }
 
-/// A request's sink, shared by every context made from the request's (cheap to clone).
+/// A request's sink, shared by every context made from the request's (cheap to clone). Only apps with remotes
+/// make one.
 #[derive(Clone, Default)]
 pub(crate) struct SinkRef(Arc<Mutex<Sink>>);
 
@@ -437,46 +398,47 @@ impl SinkRef {
         crate::util::lock(&self.0)
     }
 
-    /// The state and channels not yet in the response, marked as sent.
-    fn drain(&self) -> (Object, Vec<String>) {
+    /// Takes the state and channels the sink holds, so each goes into the response once.
+    fn take(&self) -> (Object, Vec<String>) {
         let mut s = self.lock();
-        let s = &mut *s;
-        let mut state = Object::new();
-        for (k, v) in &s.state {
-            if s.sent.insert(format!("s:{k}")) {
-                state.insert(k.clone(), v.clone());
-            }
-        }
-        let channels: Vec<String> = s
-            .channels
-            .iter()
-            .filter(|c| !s.sent.contains(&format!("c:{c}")))
-            .cloned()
-            .collect();
-        for c in &channels {
-            s.sent.insert(format!("c:{c}"));
-        }
-        (state, channels)
+        (
+            std::mem::take(&mut s.state),
+            std::mem::take(&mut s.channels),
+        )
     }
 
-    /// The ops the sink adds after an event answer, a channel render, or a deferred part: state, then channels.
-    pub(crate) fn ops(&self) -> Vec<Op> {
-        let (state, channels) = self.drain();
-        let mut out = Vec::with_capacity(channels.len() + 1);
+    /// Appends what the sink holds to the ops of an event answer, a channel render, or a deferred part: its
+    /// state, then its channels.
+    pub(crate) fn push_ops(&self, ops: &mut Vec<Op>) {
+        let (state, channels) = self.take();
         if !state.is_empty() {
-            out.push(Op::SetState { values: state });
+            ops.push(Op::SetState { values: state });
         }
-        out.extend(
+        ops.extend(
             channels
                 .into_iter()
                 .map(|channel| Op::Subscribe { channel }),
         );
-        out
+    }
+
+    /// What the platform answers loaded so far vary on, as dimension bits: their `Vary` and `private`, and
+    /// `user` for a `no-store` answer, which is rendered per subscriber (sections §8.1).
+    pub(crate) fn varies_bits(&self) -> u8 {
+        let s = self.lock();
+        let bits = s
+            .varies
+            .iter()
+            .fold(0, |b, d| b | crate::expand::dimension_bit(*d));
+        if s.no_store {
+            bits | crate::expand::dimension_bit(Dimension::User)
+        } else {
+            bits
+        }
     }
 
     /// Merges the sink's state and channels into a document (the document's own keys win).
     pub(crate) fn merge_into(&self, doc: &mut Document) {
-        let (mut state, channels) = self.drain();
+        let (mut state, channels) = self.take();
         if !state.is_empty() {
             state.extend(std::mem::take(&mut doc.state));
             doc.state = state;
@@ -535,12 +497,18 @@ impl SinkRef {
             .unwrap_or_default()
             .to_ascii_lowercase();
         let directives: Vec<&str> = cc.split(',').map(str::trim).collect();
+        // A directive's name, before any `=` (`private="set-cookie"` is `private`).
+        let has = |name: &str| {
+            directives
+                .iter()
+                .any(|d| d.split('=').next().is_some_and(|n| n.trim() == name))
+        };
         let mut s = self.lock();
-        if directives.contains(&"no-store") {
+        if has("no-store") {
             s.no_store = true;
         }
         let mut dims = Vec::new();
-        if directives.contains(&"private") {
+        if has("private") {
             dims.push(Dimension::User);
         }
         let max_age = directives.iter().find_map(|d| {
@@ -549,7 +517,7 @@ impl SinkRef {
             (!digits.is_empty()).then(|| digits.parse::<u64>().unwrap_or(u64::MAX))
         });
         let age = match max_age {
-            Some(n) if !directives.contains(&"no-cache") => n,
+            Some(n) if !has("no-cache") => n,
             _ => 0,
         };
         s.max_age = Some(s.max_age.map_or(age, |m| m.min(age)));
@@ -602,7 +570,10 @@ fn merged_cache(cache: Option<&str>, no_store: bool, limit: u64) -> Option<Strin
 /// How a [`Remote`] or a [`ForwardTarget`] sends its requests: an `http::Request<Bytes>` with an absolute URI,
 /// answered with the complete response. Any `Fn(http::Request<Bytes>) -> impl Future<Output =
 /// Result<http::Response<Bytes>, E>>` with `E: Display` is one, so tests can route requests to another app in
-/// the same process. The default is a shared `reqwest` client (rustls).
+/// the same process. The default is a shared `reqwest` client (rustls) that follows no redirects and reads at
+/// most 16 MiB of an answer. Its trust roots are the bundled webpki roots (the public CAs): a platform or host
+/// whose certificate is issued by a private CA needs a transport of your own (a `reqwest::Client` with that root
+/// added, for example).
 pub trait RemoteTransport: Send + Sync + 'static {
     /// Sends the request; an `Err` is a failed request (no answer).
     fn send(
@@ -625,7 +596,12 @@ where
     }
 }
 
-/// The default transport: one `reqwest` client for the process.
+/// The most a platform's (or host's) answer may hold: a longer one is `502 remote_failed`.
+const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
+
+/// The default transport: one `reqwest` client for the process. It follows no redirects (a `3xx` is answered
+/// as it is, and is `502 remote_failed`: the visitor's token stays with the platform), and reads at most
+/// 16 MiB of an answer.
 struct Reqwest(reqwest::Client);
 
 impl RemoteTransport for Reqwest {
@@ -636,10 +612,23 @@ impl RemoteTransport for Reqwest {
         let client = self.0.clone();
         async move {
             let request = reqwest::Request::try_from(request).map_err(|e| e.to_string())?;
-            let res = client.execute(request).await.map_err(|e| e.to_string())?;
-            let (status, headers) = (res.status(), res.headers().clone());
-            let body = res.bytes().await.map_err(|e| e.to_string())?;
-            let mut out = http::Response::new(body);
+            let mut res = client.execute(request).await.map_err(|e| e.to_string())?;
+            let too_long = || format!("the answer is longer than {MAX_ANSWER_BYTES} bytes");
+            if res
+                .content_length()
+                .is_some_and(|n| n > MAX_ANSWER_BYTES as u64)
+            {
+                return Err(too_long());
+            }
+            let (status, headers) = (res.status(), std::mem::take(res.headers_mut()));
+            let mut body = bytes::BytesMut::new();
+            while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+                if body.len() + chunk.len() > MAX_ANSWER_BYTES {
+                    return Err(too_long());
+                }
+                body.extend_from_slice(&chunk);
+            }
+            let mut out = http::Response::new(body.freeze());
             *out.status_mut() = status;
             *out.headers_mut() = headers;
             Ok(out)
@@ -651,7 +640,13 @@ impl RemoteTransport for Reqwest {
 fn default_transport() -> Arc<dyn RemoteTransport> {
     static CLIENT: std::sync::OnceLock<Arc<dyn RemoteTransport>> = std::sync::OnceLock::new();
     CLIENT
-        .get_or_init(|| Arc::new(Reqwest(reqwest::Client::new())))
+        .get_or_init(|| {
+            let client = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("viewdat: the default remote transport's client");
+            Arc::new(Reqwest(client))
+        })
         .clone()
 }
 
@@ -802,22 +797,36 @@ impl Remote {
         self
     }
 
-    /// Loads the platform view at `path` and returns it as the section's output (sections §8.1), or `None` when
-    /// there is nothing to show: the platform view is empty, or the visitor's app doesn't have the platform's
-    /// catalog part. Its state and channels join the response, and its caching limits the response's. Fails
-    /// with `502 remote_failed` when the platform doesn't answer with a document (the reference's `fallback`
-    /// then applies).
+    /// Loads the platform view at `path` (a platform path: a single leading `/`, no `.` or `..` segment) and
+    /// returns it as the section's output (sections §8.1), or `None` when there is nothing to show: the
+    /// platform view is empty, or the visitor's app doesn't have the platform's catalog part. Its state and
+    /// channels join the response, and its caching limits the response's. Fails with `502 remote_failed` when
+    /// the platform doesn't answer with a document (the reference's `fallback` then applies), and with
+    /// `500 internal` when the remote isn't registered with the context's app ([`App::remote`](crate::App::remote))
+    /// or `path` isn't a platform path.
     pub async fn view(&self, ctx: &Ctx, path: &str) -> Result<Option<Node>> {
-        if !path.starts_with('/') || path.starts_with("//") {
+        let registered = ctx
+            .inner
+            .app
+            .remotes
+            .get(&*self.ns)
+            .is_some_and(|r| Arc::ptr_eq(&r.ns, &self.ns));
+        let (true, Some(sink)) = (registered, &ctx.remote) else {
             return Err(Error::internal(format!(
-                "remote \"{}\": a path starts with a single \"/\"",
+                "remote \"{}\" isn't registered with this app: pass it to App::remote",
+                self.ns
+            )));
+        };
+        if !is_platform_path(path) {
+            return Err(Error::internal(format!(
+                "remote \"{}\": {path:?} isn't a platform path (sections §8)",
                 self.ns
             )));
         }
         let Some(mut headers) = self.request_headers(ctx).await? else {
             return Ok(None);
         };
-        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+        headers.insert(ACCEPT, HeaderValue::from_static(crate::http::CONTENT_TYPE));
         let res = self
             .request(Method::GET, path, headers, Bytes::new())
             .await?;
@@ -826,29 +835,44 @@ impl Remote {
         if status != 200 && status != 204 {
             return Err(failed(format!("GET {path} answered {status}")));
         }
-        ctx.remote.note_caching(res.headers());
+        sink.note_caching(res.headers());
         if status == 204 {
             return Ok(None);
         }
-        let doc: Value = serde_json::from_slice(res.body())
+        let mut doc: Value = serde_json::from_slice(res.body())
             .map_err(|_| failed(format!("GET {path} answered something that isn't JSON")))?;
-        if !doc.as_object().is_some_and(|m| m.contains_key("root")) {
+        let Some(fields) = doc.as_object_mut().filter(|m| m.contains_key("root")) else {
             return Err(failed(format!(
                 "GET {path} answered something that isn't a document"
             )));
+        };
+        // Events post to the path the platform says the view is at, which must be a platform path too.
+        let at = match fields.remove("path") {
+            Some(Value::String(p)) => p,
+            _ => path.to_owned(),
+        };
+        if !is_platform_path(&at) {
+            return Err(failed(format!(
+                "GET {path} answered a document whose path {at:?} isn't a platform path"
+            )));
         }
-        let rw = Rewriter::new(&*self.ns, doc["path"].as_str().unwrap_or(path));
-        let d = rw.document(&doc);
-        ctx.remote.add(d.state, d.channels);
-        d.root
-            .map(|r| {
-                Node::from_json(&r).map_err(|e| {
-                    failed(format!(
-                        "GET {path} answered a document whose root doesn't parse: {e}"
-                    ))
-                })
-            })
-            .transpose()
+        let empty = doc["root"].is_null();
+        let d = Rewriter::new(&*self.ns, at).document(doc);
+        let root = match d.root {
+            Some(r) => Some(Node::from_json(&r).map_err(|e| {
+                failed(format!(
+                    "GET {path} answered a document whose root doesn't parse: {e}"
+                ))
+            })?),
+            None if empty => None,
+            None => {
+                return Err(failed(format!(
+                    "GET {path} answered a document whose root isn't a node"
+                )));
+            }
+        };
+        sink.add(d.state, d.channels);
+        Ok(root)
     }
 
     /// The headers of every request to the platform, or `None` when the visitor's app doesn't have its part.
@@ -904,18 +928,23 @@ impl Remote {
     }
 
     /// Forwards an event of this remote (`ns/event`) to the platform and answers with its ops, rewritten
-    /// (sections §8.3). Errors are returned as the platform answered them, their ops rewritten.
+    /// (sections §8.3). Errors are returned as the platform answered them, their ops rewritten, except a `401`:
+    /// the platform refused the host's credentials, which is the host's failure (`502 remote_failed`), not the
+    /// visitor's session.
     pub(crate) async fn forward(
         &self,
         ctx: &Ctx,
         req: &EventRequest,
         idempotency_key: Option<&str>,
     ) -> Result<Vec<Op>> {
-        let at = parse_envelope(req.section_id.as_deref())?;
+        let at = split_section_id(req.section_id.as_deref())?;
         let Some(mut headers) = self.request_headers(ctx).await? else {
             return Err(Error::bad_request(
                 "unknown_event",
-                format!("this app version doesn't have {}", self.part),
+                format!(
+                    "event \"{}\": this app version doesn't have the catalog part \"{}\"",
+                    req.event, self.part
+                ),
             ));
         };
         let prefix = format!("{}/", self.ns);
@@ -945,6 +974,7 @@ impl Remote {
         if let Some(sid) = &at.section_id {
             body.insert("sectionId".into(), Value::from(sid.as_str()));
         }
+        headers.insert(ACCEPT, HeaderValue::from_static(crate::http::CONTENT_TYPE));
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         if let Some(k) = idempotency_key {
             headers.insert("viewdat-idempotency-key", header_value(k)?);
@@ -952,26 +982,43 @@ impl Remote {
         let body = Bytes::from(Value::Object(body).to_string());
         let res = self.request(Method::POST, &at.path, headers, body).await?;
         let status = res.status();
-        let answer: Value = serde_json::from_slice(res.body()).map_err(|_| {
+        let path = &at.path;
+        if status.is_redirection() {
+            return Err(failed(format!(
+                "POST {path} answered a redirect ({}), which isn't followed",
+                status.as_u16()
+            )));
+        }
+        if status == http::StatusCode::UNAUTHORIZED {
+            return Err(failed(format!(
+                "POST {path}: the platform refused the host's credentials (401)"
+            )));
+        }
+        let mut answer: Value = serde_json::from_slice(res.body()).map_err(|_| {
             failed(format!(
-                "POST {} answered {} with something that isn't JSON",
-                at.path,
+                "POST {path} ({}) answered something that isn't JSON",
                 status.as_u16()
             ))
         })?;
-        let rw = Rewriter::new(&*self.ns, &at.path);
-        let ops = match &answer["ops"] {
-            Value::Array(list) => Some(parse_ops(rw.ops(list)).map_err(|e| {
-                failed(format!(
-                    "POST {} answered ops that don't parse: {e}",
-                    at.path
-                ))
-            })?),
+        let rw = Rewriter::new(&*self.ns, path.as_str());
+        let ops = match answer["ops"].take() {
+            Value::Array(list) => Some(rw.ops(list)),
             _ => None,
         };
         if status.is_success() {
-            return ops.ok_or_else(|| failed(format!("POST {} answered without ops", at.path)));
+            let ops = ops.ok_or_else(|| failed(format!("POST {path} answered without ops")))?;
+            return ops
+                .iter()
+                .map(Op::from_json)
+                .collect::<std::result::Result<_, _>>()
+                .map_err(|e| failed(format!("POST {path} answered ops that don't parse: {e}")));
         }
+        // The platform's error is answered as it is: ops of it that don't parse are left out.
+        let ops: Vec<Op> = ops
+            .iter()
+            .flatten()
+            .filter_map(|o| Op::from_json(o).ok())
+            .collect();
         let error = &answer["error"];
         let code = match &error["code"] {
             Value::String(c) => c.clone(),
@@ -984,14 +1031,16 @@ impl Remote {
         Err(Error::new(code)
             .with_status(status.as_u16())
             .with_message(message)
-            .with_ops(ops.unwrap_or_default()))
+            .with_ops(ops))
     }
 
-    /// Checks a forwarded batch's signature and rewrites it (sections §8.4): the host's channel and ops to publish.
-    pub(crate) fn received(&self, headers: &HeaderMap, body: &[u8]) -> Result<(String, Vec<Op>)> {
-        let signature = headers
-            .get("viewdat-signature")
-            .and_then(|v| v.to_str().ok());
+    /// Checks a forwarded batch's signature and rewrites it (sections §8.4): the host's channel and ops to
+    /// publish. `body` was read within the app's body limit.
+    pub(crate) fn receive_batch(
+        &self,
+        signature: Option<&str>,
+        body: &[u8],
+    ) -> Result<(String, Vec<Op>)> {
         if !verify_signature(signature, body, &self.publish_keys, SystemTime::now()) {
             return Err(Error::new("invalid_signature")
                 .with_status(401)
@@ -999,18 +1048,30 @@ impl Remote {
                     "the batch isn't signed with a key of this remote, or the signature is too old",
                 ));
         }
-        let batch: Value =
+        let mut batch: Value =
             serde_json::from_slice(body).map_err(|_| invalid("the batch isn't JSON"))?;
-        let (Some(channel), Some(ops)) = (batch["channel"].as_str(), batch["ops"].as_array())
+        let (Value::String(channel), Value::Array(ops)) =
+            (batch["channel"].take(), batch["ops"].take())
         else {
             return Err(invalid("a batch is { channel, ops, path? }"));
         };
+        let channel = format!("{}/{channel}", self.ns);
+        if !crate::stream::valid_channel(&channel) {
+            return Err(invalid(&format!(
+                "the channel {channel:?} is longer than 256 characters"
+            )));
+        }
         let path = batch["path"].as_str().unwrap_or("/");
-        // The same rules as an event's platform path.
-        parse_envelope(Some(path))?;
-        let ops = parse_ops(Rewriter::new(&*self.ns, path).ops(ops))
-            .map_err(|e| Error::bad_request("invalid_request", format!("the batch's ops: {e}")))?;
-        Ok((format!("{}/{channel}", self.ns), ops))
+        if !is_platform_path(path) {
+            return Err(not_a_platform_path(path));
+        }
+        let ops = Rewriter::new(&*self.ns, path)
+            .ops(ops)
+            .iter()
+            .map(Op::from_json)
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|e| invalid(&format!("the batch's ops: {e}")))?;
+        Ok((channel, ops))
     }
 }
 
@@ -1069,7 +1130,7 @@ pub fn verify_signature<K: AsRef<str>, S: AsRef<str>>(
     let Some((_, secret)) = keys.iter().find(|(k, _)| k.as_ref() == kid) else {
         return false;
     };
-    if (unix_seconds(now) - t).abs() > SIGNATURE_WINDOW_S {
+    if unix_seconds(now).abs_diff(t) > SIGNATURE_WINDOW_S {
         return false;
     }
     let want = hmac_b64(secret.as_ref(), t, body);
@@ -1081,7 +1142,7 @@ pub fn verify_signature<K: AsRef<str>, S: AsRef<str>>(
 /// A forward target's platform path for a channel.
 type PathFn = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
-/// A host that shows this app's views as remote sections: [`App::forward_publishes`](crate::App::forward_publishes)
+/// A host that shows this app's views as remote sections: [`App::forward_publishes_to`](crate::App::forward_publishes_to)
 /// posts each batch published on a channel it takes there, signed (sections §8.4).
 ///
 /// ```
@@ -1167,6 +1228,9 @@ impl ForwardTarget {
 impl AppHandle {
     /// The registered remote an event belongs to (`ns/event`).
     pub(crate) fn remote_of(&self, event: &str) -> Option<&Remote> {
+        if self.inner.remotes.is_empty() {
+            return None;
+        }
         let (ns, _) = event.split_once('/')?;
         self.inner.remotes.get(ns)
     }
@@ -1194,14 +1258,15 @@ impl AppHandle {
     }
 
     /// Posts a published batch, signed, to each host that shows this app's views as remote sections (sections
-    /// §8.4): expanded once with a context that has no user, encoded for this app's own catalog version. A host
-    /// that fails is logged; the publish itself has already happened.
-    pub(crate) async fn forward_batch(
-        &self,
-        channel: &str,
-        ops: Vec<Op>,
-        targets: Vec<ForwardTarget>,
-    ) {
+    /// §8.4), in a task of its own: hosts that are slow to answer mustn't hold up `publish`. The batch is
+    /// expanded once with a context that has no user, encoded for this app's own catalog version. Failures
+    /// (here or at a host) are logged; the publish itself has already happened.
+    pub(crate) fn forward_batch(&self, channel: String, ops: Vec<Op>, targets: Vec<ForwardTarget>) {
+        let app = self.clone();
+        tokio::spawn(async move { app.post_batch(&channel, ops, targets).await });
+    }
+
+    async fn post_batch(&self, channel: &str, ops: Vec<Op>, targets: Vec<ForwardTarget>) {
         let logger = self.inner.logger.clone();
         let encoded = async {
             let base = &self.inner.base_path;
@@ -1279,6 +1344,7 @@ impl AppHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn signs_and_verifies_batches() {
@@ -1302,6 +1368,11 @@ mod tests {
             at + Duration::from_secs(301)
         ));
         assert!(!verify_signature(None, b"{}", &key, later));
+        // A time as far from now as an i64 goes is refused, not an overflow.
+        for t in [i64::MIN, i64::MAX] {
+            let header = format!("t={t},k=k1,v1=AAAA");
+            assert!(!verify_signature(Some(&header), b"{}", &key, later));
+        }
     }
 
     #[test]
@@ -1332,8 +1403,71 @@ mod tests {
             HeaderValue::from_static("Viewdat-Locale, Authorization, Accept"),
         );
         sink.note_caching(&h);
-        let s = sink.lock();
-        assert_eq!(s.max_age, Some(60));
-        assert_eq!(s.varies, vec![Dimension::User, Dimension::Locale]);
+        {
+            let s = sink.lock();
+            assert_eq!(s.max_age, Some(60));
+            assert_eq!(s.varies, vec![Dimension::User, Dimension::Locale]);
+        }
+        // A directive with a value is still that directive; a no-store answer makes a channel render per user.
+        let sink = SinkRef::default();
+        let mut h = HeaderMap::new();
+        h.insert(
+            CACHE_CONTROL,
+            HeaderValue::from_static("private=\"set-cookie\", max-age=60"),
+        );
+        sink.note_caching(&h);
+        assert_eq!(sink.lock().varies, vec![Dimension::User]);
+        let sink = SinkRef::default();
+        h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        sink.note_caching(&h);
+        assert_eq!(
+            sink.varies_bits(),
+            crate::expand::dimension_bit(Dimension::User)
+        );
+    }
+
+    #[test]
+    fn tells_platform_paths() {
+        for ok in ["/", "/menu/5", "/a?b=../c", "/a/...", "/a/.b", "/a%20b"] {
+            assert!(is_platform_path(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "menu",
+            "//x",
+            "/a\\b",
+            "/a#b",
+            "/a\u{7f}",
+            "/..",
+            "/a/./b",
+            "/a/%2e%2E/b",
+            "/a/%2F..%2Fb",
+            "/a/.%2e",
+            "/%zz",
+            "/%ff",
+            "/a/..?x",
+        ] {
+            assert!(!is_platform_path(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn drops_what_isnt_a_node() {
+        let rw = Rewriter::new("acme", "/m");
+        assert_eq!(rw.node(json!({ "section": "host.secret" })), None);
+        assert_eq!(
+            rw.node(json!({
+                "type": "A", "$src": {}, "fallback": { "defer": "d" },
+                "children": [{ "section": "s" }, { "type": "B", "id": "b" }],
+                "slots": { "x": "not a list" }
+            })),
+            Some(json!({
+                "type": "A", "children": [{ "type": "B", "id": "acme/b" }], "slots": { "x": [] }
+            }))
+        );
+        assert_eq!(
+            rw.op(json!({ "op": "replace", "id": "x", "node": { "section": "s" } })),
+            None
+        );
     }
 }

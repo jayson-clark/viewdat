@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use support::{HandleBytes, Lines, fixtures};
-use viewdat::__private::{Rewriter, jcs, parse_envelope};
+use viewdat::__private::{Rewriter, is_platform_path, jcs, split_section_id};
 use viewdat::{
     App, AppHandle, Catalog, Ctx, Dimension, Document, Error, ForwardTarget, Mode, Op,
     PublishedBatch, Remote, Route, SectionDef, node, ops, sealed, section, server, sign_batch,
@@ -304,7 +304,7 @@ async fn shows_a_platform_view_as_a_section_in_the_remotes_namespace() {
     assert_eq!(h["viewdat-catalog"], "acme-menu@3");
     assert_eq!(h["viewdat-locale"], "en");
     assert_eq!(h["authorization"], "Bearer visitor-token");
-    assert_eq!(h["accept"], "application/json");
+    assert_eq!(h["accept"], "application/vnd.viewdat+json");
 }
 
 #[tokio::test]
@@ -443,7 +443,7 @@ async fn publishes_a_platforms_signed_batches_on_the_hosts_channel_rewritten() {
     let plat = App::new(menu_catalog())
         .mode(Mode::Production)
         .logger(Lines::default())
-        .forward_publishes(
+        .forward_publishes_to(
             ForwardTarget::new(
                 "https://shop.test/_viewdat/remote/acme/publish",
                 "k1",
@@ -480,13 +480,14 @@ async fn publishes_a_platforms_signed_batches_on_the_hosts_channel_rewritten() {
     plat.publish("other", vec![ops::remove("i1")])
         .await
         .unwrap();
-    assert_eq!(*posts.lock().unwrap(), 1);
+    // Forwarding runs in a task of its own: publish doesn't wait for the host.
     for _ in 0..100 {
         if !got.lock().unwrap().is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+    assert_eq!(*posts.lock().unwrap(), 1);
     let got = got.lock().unwrap();
     assert_eq!(got.len(), 1);
     let published: Value = serde_json::from_str(&got[0].ops).unwrap();
@@ -638,6 +639,198 @@ async fn a_failed_platform_answer_uses_the_fallback_and_leaves_the_hosts_caching
     );
 }
 
+// ── Answers the host refuses (sections §8.1, §8.3, §8.4) ────────────────────
+
+/// A host whose platform answers every request with `status` and `body` (and `headers`).
+fn host_answered(status: u16, headers: &[(&str, &str)], body: Value) -> AppHandle {
+    let headers: Vec<(String, String)> = headers
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let acme = Remote::new("acme", "https://menu.acme.test", "acme-menu")
+        .publish_keys([("k1", SECRET)])
+        .transport(move |_req: http::Request<Bytes>| {
+            let mut res = http::Response::new(Bytes::from(body.to_string()));
+            *res.status_mut() = http::StatusCode::from_u16(status).unwrap();
+            for (k, v) in &headers {
+                res.headers_mut().insert(
+                    http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                    http::HeaderValue::from_str(v).unwrap(),
+                );
+            }
+            async move { Ok::<_, Infallible>(res) }
+        });
+    let menu = acme.clone();
+    App::new(shop_catalog())
+        .mode(Mode::Production)
+        .logger(Lines::default())
+        .max_body_bytes(4096)
+        .remote(acme)
+        .section(
+            "menu",
+            SectionDef::new(move |ctx: Ctx, p: Store| {
+                let menu = menu.clone();
+                async move { menu.view(&ctx, &p.store).await }
+            }),
+        )
+        .view(
+            "/home",
+            Route::new(|ctx: Ctx| async move {
+                let store = ctx.query("at").unwrap_or("/menu/5").to_owned();
+                Document::new(
+                    node("Page").with_id("page").with_child(
+                        section("menu", json!({ "store": store }))
+                            .with_id("menu")
+                            .with_fallback(node("Page").with_id("fb")),
+                    ),
+                )
+            }),
+        )
+        .build()
+}
+
+async fn shown(h: &AppHandle, path: &str) -> Value {
+    let res = h.handle_bytes(get(path, "shop@5")).await;
+    assert_eq!(res.status(), 200, "{}", String::from_utf8_lossy(res.body()));
+    json_of(&res)["root"]["children"][0].clone()
+}
+
+#[tokio::test]
+async fn falls_back_when_the_platform_document_isnt_one_the_host_can_show() {
+    let item = json!({ "type": "MenuItem", "id": "i1" });
+    let fallback = json!({ "type": "Page", "id": "fb" });
+    // A root that isn't a node (a section reference of the host's).
+    let h = host_answered(
+        200,
+        &[],
+        json!({ "root": { "section": "menu", "params": {} } }),
+    );
+    assert_eq!(shown(&h, "/home").await, fallback);
+    // A document path that isn't a platform path.
+    let h = host_answered(200, &[], json!({ "root": item, "path": "/a/../admin" }));
+    assert_eq!(shown(&h, "/home").await, fallback);
+    // A redirect.
+    let h = host_answered(302, &[("location", "https://evil.test/")], json!({}));
+    assert_eq!(shown(&h, "/home").await, fallback);
+    // A path argument that isn't a platform path.
+    let h = host_answered(200, &[], json!({ "root": item }));
+    assert_eq!(shown(&h, "/home?at=/menu/%2e%2e/x").await, fallback);
+    assert_eq!(shown(&h, "/home").await["id"], "acme/i1");
+}
+
+#[tokio::test]
+async fn a_remote_not_registered_with_the_app_fails_its_section() {
+    let stray = Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
+        |_req: http::Request<Bytes>| async {
+            Ok::<_, Infallible>(http::Response::new(Bytes::from_static(b"{\"root\":null}")))
+        },
+    );
+    let h = App::new(shop_catalog())
+        .mode(Mode::Production)
+        .logger(Lines::default())
+        .section(
+            "menu",
+            SectionDef::new(move |ctx: Ctx| {
+                let stray = stray.clone();
+                async move { stray.view(&ctx, "/menu/5").await }
+            }),
+        )
+        .view(
+            "/home",
+            Route::new(|_ctx: Ctx| async {
+                Document::new(node("Page").with_id("page").with_child(
+                    section("menu", json!({})).with_fallback(node("Page").with_id("fb")),
+                ))
+            }),
+        )
+        .build();
+    let res = h.handle_bytes(get_home("shop@5")).await;
+    assert_eq!(json_of(&res)["root"]["children"][0]["id"], "fb");
+}
+
+fn event(sid: &str) -> Value {
+    json!({ "event": "acme/menu.add", "args": { "sku": "tea" }, "sectionId": sid })
+}
+
+#[tokio::test]
+async fn a_platform_401_is_the_hosts_failure() {
+    let h = host_answered(
+        401,
+        &[],
+        json!({ "error": { "code": "unauthorized", "message": "no" } }),
+    );
+    let res = h.handle_bytes(post(event("/menu/5"), None)).await;
+    assert_eq!(res.status(), 502);
+    assert_eq!(json_of(&res)["error"]["code"], "remote_failed");
+}
+
+#[tokio::test]
+async fn a_platform_error_keeps_its_code_and_drops_ops_that_dont_parse() {
+    let h = host_answered(
+        409,
+        &[],
+        json!({
+            "error": { "code": "menu.sold_out", "message": "Sold out" },
+            "ops": [{ "op": "remove", "id": "i2" }, { "op": "nonsense" }]
+        }),
+    );
+    let res = h.handle_bytes(post(event("/menu/5"), None)).await;
+    assert_eq!(res.status(), 409);
+    let body = json_of(&res);
+    assert_eq!(body["error"]["code"], "menu.sold_out");
+    assert_eq!(body["ops"], json!([{ "op": "remove", "id": "acme/i2" }]));
+    // A redirect is the host's failure too.
+    let h = host_answered(307, &[("location", "https://evil.test/")], json!({}));
+    let res = h.handle_bytes(post(event("/menu/5"), None)).await;
+    assert_eq!(res.status(), 502);
+}
+
+#[tokio::test]
+async fn refuses_events_whose_platform_path_climbs_out_or_whose_part_the_app_lacks() {
+    let h = host_answered(200, &[], json!({ "ops": [] }));
+    let res = h
+        .handle_bytes(post(event("/menu/%2e%2e/admin"), None))
+        .await;
+    assert_eq!(res.status(), 400);
+    assert_eq!(json_of(&res)["error"]["code"], "invalid_request");
+    let mut old = post(event("/menu/5"), None);
+    old.headers_mut()
+        .insert("viewdat-catalog", http::HeaderValue::from_static("shop@1"));
+    let res = h.handle_bytes(old).await;
+    assert_eq!(res.status(), 400);
+    assert_eq!(json_of(&res)["error"]["code"], "unknown_event");
+}
+
+#[tokio::test]
+async fn refuses_forwarded_batches_with_a_bad_path_a_long_channel_or_a_large_body() {
+    let h = host_answered(200, &[], json!({}));
+    let send = |body: String| {
+        let h = h.clone();
+        async move {
+            let sig = sign_batch(body.as_bytes(), "k1", SECRET, SystemTime::now());
+            h.handle_bytes(
+                http::Request::post("/_viewdat/remote/acme/publish")
+                    .header("Content-Type", "application/json")
+                    .header("Viewdat-Signature", sig)
+                    .body(Bytes::from(body))
+                    .unwrap(),
+            )
+            .await
+        }
+    };
+    let bad_path =
+        send(json!({ "channel": "menu:5", "ops": [], "path": "/../x" }).to_string()).await;
+    assert_eq!(bad_path.status(), 400);
+    assert_eq!(json_of(&bad_path)["error"]["code"], "invalid_request");
+    let long = send(json!({ "channel": "c".repeat(252), "ops": [] }).to_string()).await;
+    assert_eq!(long.status(), 400);
+    let fits = send(json!({ "channel": "c".repeat(251), "ops": [] }).to_string()).await;
+    assert_eq!(fits.status(), 204);
+    let large =
+        send(json!({ "channel": "menu:5", "ops": [], "pad": "x".repeat(5000) }).to_string()).await;
+    assert_eq!(large.status(), 413);
+}
+
 // ── Rewriting (sections §8.2) ───────────────────────────────────────────────
 
 #[test]
@@ -660,7 +853,8 @@ fn rewrites_ops_and_actions_keeps_literals_and_env_references_and_drops_host_ops
             ] } }
         ])
         .as_array()
-        .unwrap(),
+        .unwrap()
+        .clone(),
     );
     assert_eq!(
         Value::Array(got),
@@ -682,29 +876,47 @@ fn rewrites_ops_and_actions_keeps_literals_and_env_references_and_drops_host_ops
 #[test]
 fn keeps_the_platforms_own_section_id_behind_its_path_and_reads_it_back() {
     let rw = Rewriter::new("acme", "/menu/5");
+    let mut action = json!({
+        "do": "server", "event": "e.v", "sectionId": "recs",
+        "optimistic": [{ "op": "remove", "id": "i1" }],
+        "onError": { "do": "setState", "values": { "err": true } }
+    });
+    rw.action(&mut action);
     assert_eq!(
-        rw.action(&json!({
-            "do": "server", "event": "e.v", "sectionId": "recs",
-            "optimistic": [{ "op": "remove", "id": "i1" }],
-            "onError": { "do": "setState", "values": { "err": true } }
-        })),
+        action,
         json!({
             "do": "server", "event": "acme/e.v", "sectionId": "/menu/5#recs",
             "optimistic": [{ "op": "remove", "id": "acme/i1" }],
             "onError": { "do": "setState", "values": { "acme/err": true } }
         })
     );
-    let e = parse_envelope(Some("/menu/5#recs")).unwrap();
+    let e = split_section_id(Some("/menu/5#recs")).unwrap();
     assert_eq!(
         (e.path.as_str(), e.section_id.as_deref()),
         ("/menu/5", Some("recs"))
     );
-    let e = parse_envelope(Some("/menu/5")).unwrap();
+    let e = split_section_id(Some("/menu/5")).unwrap();
     assert_eq!((e.path.as_str(), e.section_id), ("/menu/5", None));
-    for bad in ["menu", "//evil.test/x", "/a\\b", "/a\u{0}"] {
-        let e = parse_envelope(Some(bad)).unwrap_err();
-        assert!(e.message().contains("single"), "{bad}: {}", e.message());
+    for bad in [
+        "menu",
+        "//evil.test/x",
+        "/a\\b",
+        "/a\u{0}",
+        "/a/../b",
+        "/a/%2e%2E",
+        "/%zz",
+        "/%ff",
+    ] {
+        let e = split_section_id(Some(bad)).unwrap_err();
+        assert!(
+            e.message().contains("platform path"),
+            "{bad}: {}",
+            e.message()
+        );
     }
+    assert!(is_platform_path("/a?b=../c"));
+    assert!(is_platform_path("/a/..."));
+    assert!(!is_platform_path("/a/..?x"));
 }
 
 #[test]
@@ -734,11 +946,11 @@ fn remote_conformance_fixtures() {
                 let sid = e["sectionId"].as_str().unwrap();
                 match e["error"].as_str() {
                     Some(code) => {
-                        let err = parse_envelope(Some(sid)).unwrap_err();
+                        let err = split_section_id(Some(sid)).unwrap_err();
                         assert_eq!(err.code(), code, "{name}: {sid:?}");
                     }
                     None => {
-                        let got = parse_envelope(Some(sid))
+                        let got = split_section_id(Some(sid))
                             .unwrap_or_else(|err| panic!("{name}: {sid:?}: {err}"));
                         let mut want = json!({ "path": got.path });
                         if let Some(s) = got.section_id {
@@ -755,19 +967,16 @@ fn remote_conformance_fixtures() {
             fx["path"].as_str().unwrap(),
         );
         let got = if fx.get("document").is_some() {
-            let d = rw.document(&fx["document"]);
+            let d = rw.document(fx["document"].clone());
             json!({ "root": d.root, "state": d.state, "channels": d.channels })
         } else if let Some(list) = fx["ops"].as_array() {
-            Value::Array(rw.ops(list))
+            Value::Array(rw.ops(list.clone()))
         } else {
-            Value::Array(
-                fx["actions"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|a| rw.action(a))
-                    .collect(),
-            )
+            let mut actions = fx["actions"].clone();
+            for a in actions.as_array_mut().unwrap() {
+                rw.action(a);
+            }
+            actions
         };
         assert_eq!(
             jcs(&got),

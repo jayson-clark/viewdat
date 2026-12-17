@@ -155,14 +155,10 @@ impl AppHandle {
         // The headers once the remote sections have rendered: no more shareable than what they
         // loaded (sections §8.1).
         let after = || -> (HeaderValue, HeaderValue) {
-            #[cfg(feature = "remote")]
-            if let Some(h) = ctx
-                .remote
-                .headers(def.varies.as_deref(), def.cache.as_deref())
-            {
-                return (h.vary, h.cache_control);
+            match ctx.remote_headers(def.varies.as_deref(), def.cache.as_deref()) {
+                Some(h) => (h.vary, h.cache_control),
+                None => base.clone(),
             }
-            base.clone()
         };
         let Some(mut doc) = rendered else {
             return Err(Error::not_found(format!("no view at {}", ctx.path())));
@@ -187,11 +183,9 @@ impl AppHandle {
                 (body, None) => body,
             }
         } else {
-            #[cfg_attr(not(feature = "remote"), allow(unused_mut))]
             let mut doc: Document =
                 expand_document(doc, &ctx, self.inner.mode == crate::Mode::Development).await?;
-            #[cfg(feature = "remote")]
-            ctx.remote.merge_into(&mut doc);
+            ctx.merge_remote(&mut doc);
             self.encoder_for(&ctx, force_validate).document(&doc)?
         };
         let h = after();
