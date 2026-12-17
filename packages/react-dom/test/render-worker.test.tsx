@@ -22,6 +22,9 @@ it("renders a snapshot into body, head, and script that hydrate without a reques
   expect(out.body).toBe(renderDocumentToString(page(), { registry, as: "region" }));
   expect(out.head).toBe("<title>A page</title>");
   expect(out.script).toContain('id="viewdat-doc"');
+  expect(out.live).toBe(false);
+  const live = worker.render({ snapshot: { path: "/a", document: { ...page(), channels: ["news"] } } });
+  expect(live.live).toBe(true);
 
   const { transport } = fakeTransport({});
   const load = vi.spyOn(transport, "loadDocument");

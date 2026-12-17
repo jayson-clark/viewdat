@@ -8,6 +8,7 @@ import { RouteFrame } from "./route-frame.js";
 
 export { documentScript, escapeJsonForScript, DOCUMENT_SCRIPT_ID } from "./document-script.js";
 export { headTags } from "./head.js";
+export { needsClient, type ClientNeed } from "@viewdat/react/internal";
 export { createRenderWorker, serveRenderWorker, type RenderWorker, type RenderWorkerOptions, type RenderRequest, type RenderedPage } from "./render-worker.js";
 
 /** Options for `renderDocumentToString`: what the client tree it hydrates under is given. */

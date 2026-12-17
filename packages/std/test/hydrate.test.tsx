@@ -226,3 +226,46 @@ describe("an autoplaying Video in server output", () => {
     expect(el.querySelector("img")).toBeNull();
   });
 });
+
+it("what the user typed or checked before hydration goes into state", async () => {
+  const doc: Document = {
+    ...page(
+      { type: "TextField", id: "f", props: { label: "Name", value: { $state: "name" } } },
+      { type: "Checkbox", id: "c", props: { label: "Agree", checked: { $state: "agree" } } },
+      {
+        type: "Select",
+        id: "s",
+        props: {
+          label: "Size",
+          value: { $state: "size" },
+          options: [
+            { value: "s", label: "S" },
+            { value: "m", label: "M" },
+          ],
+        },
+      },
+      { type: "Text", id: "echo", props: { text: { $state: "name" } } },
+      { type: "Text", id: "echo2", props: { text: { $state: "size" } } },
+    ),
+  };
+  const el = parse(serverRender(doc));
+  (el.querySelector("input:not([type=checkbox])") as HTMLInputElement).value = "Ada";
+  (el.querySelector("input[type=checkbox]") as HTMLInputElement).checked = true;
+  (el.querySelector("select") as HTMLSelectElement).value = "m";
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const transport = { loadDocument: vi.fn(), sendEvent: vi.fn(), loadTheme: vi.fn() } as never;
+  const client = createClient({ baseUrl: "https://x.test", catalog: std, breakpoints: stdBreakpoints, transport });
+  await act(async () => {
+    root = hydrateRoot(
+      el,
+      <ViewdatProvider client={client} registry={registry} theme={builtIn}>
+        <ViewdatView path="/a" initialDocument={doc} />
+      </ViewdatProvider>,
+      { onRecoverableError: () => {} },
+    );
+  });
+  expect((el.querySelector("input:not([type=checkbox])") as HTMLInputElement).value).toBe("Ada");
+  expect((el.querySelector("input[type=checkbox]") as HTMLInputElement).checked).toBe(true);
+  expect(el.textContent).toContain("Ada");
+  expect(el.textContent).toMatch(/m$/);
+});

@@ -13,6 +13,7 @@ export { ThemeContext, RouteScreenContext, type RouteScreen } from "./context.js
 export { isInViewport, appearTransition, type Rect } from "./appear.js";
 export { createAnimator, animationHint, type AnimationHint } from "./animation.js";
 export { PresentationStack } from "./runtime.js";
+export { needsClient, type ClientNeed } from "./needs-client.js";
 export { hydrationDifferences, renderedWith, setRenderedWith, type RenderedWith, type RenderSetup } from "./hydration.js";
 
 /** What a route component passes to `<ViewdatView>`: everything but `path`, which the route supplies. */

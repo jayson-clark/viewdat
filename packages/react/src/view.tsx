@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { isThemeId, type Action, type Document, type EventRequest, type Op } from "@viewdat/protocol";
+import { isThemeId, type Action, type Document, type EventRequest, type Json, type Op } from "@viewdat/protocol";
 import type { ChannelStatus, Diagnostic, EventResult, Origin, View, ViewError, ViewSnapshot } from "@viewdat/client";
 import { Dispatcher, ViewStore, type ClientRuntime, type DispatchHost, type StoreOptions } from "@viewdat/client/internal";
 import type { Env } from "@viewdat/client";
@@ -221,6 +221,7 @@ function RemoteView({
       if (fromPre && pre && installed) {
         storeKeys.set(installed, storeKey(pre));
         adoptInstances(pre, installed);
+        carryState(pre, installed);
       }
     } else void s.load();
     setView(s);
@@ -598,4 +599,17 @@ function checkHydration(
     },
     doc.path,
   );
+}
+
+/**
+ * State written to the pre-hydration store before the view opened (input typed before hydration, which
+ * `useHydratedInput` writes on the first commit) carries over to the view's own store.
+ */
+function carryState(from: ViewStore, to: ViewStore): void {
+  const before = from.getStateObject();
+  const after = to.getStateObject();
+  let changed: Record<string, Json> | null = null;
+  for (const k in before) if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) (changed ??= {})[k] = before[k]!;
+  for (const k in after) if (!(k in before)) (changed ??= {})[k] = null;
+  if (changed) to.writeStateValues(changed);
 }

@@ -17,7 +17,7 @@ for line in sys.stdin:
     else:
         big = "x" * 200000 if doc["path"] == "/big" else ""
         out = {"id": req["id"], "body": "<p>" + doc["path"] + "</p>" + big, "head": req.get("as", "route"),
-               "script": json.dumps(req.get("initialEnv"))}
+               "script": json.dumps(req.get("initialEnv")), "live": doc["path"] != "/static"}
     sys.stdout.write(json.dumps(out) + "\n")
     sys.stdout.flush()
 "#;
@@ -69,6 +69,13 @@ async fn renders_concurrently_reports_errors_and_restarts() {
         (page.head.as_str(), page.script.as_str()),
         ("region", r#"{"breakpoint": "md"}"#)
     );
+
+    assert!(page.live);
+    let quiet = worker
+        .render(&snap("/static"), RenderOptions::default())
+        .await
+        .unwrap();
+    assert!(!quiet.live);
 
     let err = worker
         .render(

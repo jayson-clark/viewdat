@@ -73,6 +73,22 @@ export interface TypeEntry {
   readonly bindable: readonly string[];
   /** Dev-mode prop validation. */
   readonly validate: ((props: unknown) => { success: true } | { success: false; error: { message: string; issues?: unknown } }) | null;
+  /** What the component does without a script (`staticBehavior`), for `needsClient`. */
+  readonly static: StaticBehavior;
+}
+
+/**
+ * What a component's server-rendered markup does before (or without) the client, for `needsClient`. By default a
+ * component is plain markup: anything its node does (events, state) needs the client.
+ */
+export interface StaticBehavior {
+  /**
+   * Events, and props holding actions (inline links in text runs), whose `navigate` and `openUrl` actions the
+   * component renders as real links (`<a href>`, from `links` or `useActionHref`), so they work with no script.
+   */
+  readonly links?: readonly string[];
+  /** The markup needs a script to work at all (a widget that is built in an effect, for example). */
+  readonly needsScript?: boolean;
 }
 
 /** A catalog and the app's component for each of its types (`createRegistry`). */

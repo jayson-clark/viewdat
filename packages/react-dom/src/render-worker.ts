@@ -3,6 +3,7 @@ import type { Document } from "@viewdat/protocol";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import { documentScript } from "./document-script.js";
 import { headTags } from "./head.js";
+import { needsClient } from "@viewdat/react/internal";
 import { renderDocumentToString, type RenderDocumentOptions } from "./server.js";
 
 /** The app's fixed render setup: `RenderDocumentOptions` without what changes per page. */
@@ -26,6 +27,11 @@ export interface RenderedPage {
   head: string;
   /** The `documentScript`, for after `body`: the client hydrates from it with `readDocumentScript()`. */
   script: string;
+  /**
+   * Whether the page needs the client (`needsClient`). When it doesn't, the page is complete as HTML: serve it
+   * without the client's script, or load the script late (`hydrateOn`).
+   */
+  live: boolean;
 }
 
 /** Renders pages for servers in any language (`createRenderWorker`). */
@@ -61,6 +67,7 @@ export function createRenderWorker(options: RenderWorkerOptions): RenderWorker {
         ...(theme && { theme }),
         render: opts,
       }),
+      live: needsClient(snapshot.document, options.registry, options.allowUrls ? { allowUrls: options.allowUrls } : {}).needed,
     };
   };
   return {

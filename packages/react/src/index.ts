@@ -11,7 +11,7 @@ export {
   type ViewEventHandler,
   type ViewStatus,
 } from "./view.js";
-export { createRegistry, defineActions } from "./registry.js";
+export { createRegistry, defineActions, staticBehavior } from "./registry.js";
 export { useViewdatClient } from "./context.js";
 export {
   parseAppMenu,

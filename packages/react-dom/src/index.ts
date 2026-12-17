@@ -10,6 +10,7 @@ export { DialogPresenter } from "./dialog.js";
 export { usePresentationHistory } from "./history.js";
 // The React Router adapter is at "@viewdat/react-dom/react-router" (react-router is an optional peer).
 export { readDocumentScript, type PageSnapshot } from "./document-script.js";
+export { useHydratedInput } from "./hydrated-input.js";
 export { headTags } from "./head.js";
 export { RouteFrame, type RouteFrameProps } from "./route-frame.js";
 // SSR helpers are at "@viewdat/react-dom/server", the Next.js adapter at "@viewdat/react-dom/next", animations at "@viewdat/react-dom/animate".

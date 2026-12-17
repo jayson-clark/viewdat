@@ -27,6 +27,7 @@ Every package and entry point, what it's for, and where it runs. Each one has an
 | `@viewdat/react-dom/react-router` | browser | The React Router adapter and `ViewdatRouteScreen`. |
 | `@viewdat/react-dom/next` | browser, Next.js server | The Next.js App Router adapter and `ViewdatRouteScreen`. |
 | `@viewdat/react-dom/animate` | browser | View Transitions for `animate` hints. |
+| `@viewdat/react-dom/loader` | browser | `hydrateOn`: load the client on the first interaction, when idle, or when the page scrolls into view ([pages that need no client](client.md#pages-that-need-no-client)). |
 | `@viewdat/react-dom/testing` | tests | `renderMatrix`: a document's server HTML at every width, environment, and theme, for snapshot tests. |
 | `@viewdat/react-native` | React Native | The native platform: `createClient` (native), provider, `asyncStoragePersistence`. |
 | `@viewdat/react-native/expo-router` | React Native | The Expo Router adapter. |

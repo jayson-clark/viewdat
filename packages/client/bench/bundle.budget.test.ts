@@ -104,6 +104,22 @@ it("a server-rendered page's hydration script, with std and catalog.json, has no
   expect(gz).toBeLessThan(HYDRATION_BUDGET_GZIP_BYTES);
 });
 
+// The loader a page that loads its client late runs first (hydrateOn): it must stay a few hundred bytes, and must not
+// pull in the client or React. Measured 408 B on 2026-12-17; ~10% headroom.
+const LOADER_BUDGET_GZIP_BYTES = 450;
+
+it("the late-hydration loader is tiny and standalone", async () => {
+  const { main, inputs } = await bundle(`
+    import { hydrateOn } from "@viewdat/react-dom/loader";
+    const client = "/assets/client.js";
+    hydrateOn("interaction", () => import(client));
+  `);
+  const gz = gzipSync(main).byteLength;
+  console.log(`late-hydration loader: ${gz} B gzip`);
+  expect(inputs.filter((p) => p.includes("packages/") && !p.includes("react-dom/src/loader"))).toEqual([]);
+  expect(gz).toBeLessThan(LOADER_BUDGET_GZIP_BYTES);
+});
+
 it("the zod check can fail: the catalog package root does pull in zod", async () => {
   const { inputs } = await bundle(`import { defineCatalog } from "@viewdat/catalog"; console.log(defineCatalog);`);
   expect(inputs.some((p) => p.includes("zod"))).toBe(true);

@@ -35,6 +35,9 @@ class RenderedPage:
     head: str
     #: The document script, after ``body``: the client hydrates from it.
     script: str
+    #: Whether the page needs the client at all (``needsClient``); when not, serve it without the
+    #: client's script.
+    live: bool = True
 
 
 class RenderWorker:
@@ -93,7 +96,9 @@ class RenderWorker:
             self._pending.pop(request_id, None)
         if "error" in answer:
             raise RenderWorkerError(str(answer["error"].get("message", "render failed")))
-        return RenderedPage(answer["body"], answer["head"], answer["script"])
+        return RenderedPage(
+            answer["body"], answer["head"], answer["script"], answer.get("live", True)
+        )
 
     async def aclose(self) -> None:
         """Stops the worker: closes its stdin and waits for it to exit."""

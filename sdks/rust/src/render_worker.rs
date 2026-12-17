@@ -21,6 +21,8 @@ pub struct RenderedPage {
     pub head: String,
     /// The document script, after `body`: the client hydrates from it.
     pub script: String,
+    /// Whether the page needs the client at all (`needsClient`); when not, serve it without the client's script.
+    pub live: bool,
 }
 
 /// The worker couldn't render a page: it answered with an error, exited, or couldn't be started.
@@ -113,6 +115,7 @@ impl RenderWorker {
             body: part("body"),
             head: part("head"),
             script: part("script"),
+            live: answer["live"].as_bool().unwrap_or(true),
         })
     }
 

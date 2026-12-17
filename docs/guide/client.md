@@ -486,6 +486,36 @@ const saved = readDocumentScript()!;
 
 **When the markup doesn't match**, React warns about a DOM node. Passing the render options to `documentScript` as `render` makes a development build say which setting differs instead: the server records its setup next to the document, and the client reports a `hydration_mismatch` diagnostic naming each setting it has differently (`as`, `initialEnv`, `breakpoints`, the themes, `allowUrls`, or the registry). Production builds record nothing. `wrap` can't be compared, so check it when nothing else differs.
 
+### Pages that need no client
+
+Many pages work as plain HTML: text, images, and links. `needsClient(document, registry)` says whether a page needs the client, and why:
+
+```ts
+import { needsClient } from "@viewdat/react-dom/server";
+
+const { needed, reasons } = needsClient(doc, registry);   // reasons: ["/root/children/2 (Button): on.press is a server action"]
+```
+
+A page needs the client for live updates (`channels`, `refreshOnFocus`), state (`$state` references and bindings), `$env` references other than `breakpoint` (CSS handles that one), `appear` and `disappear`, a component whose markup needs a script, and every action that isn't a `navigate` or `openUrl` the component renders as a real link. std's pressable `Stack` and `Button`, and inline links in `Text` and `RichText`, are real links. Your own components say so with `staticBehavior`:
+
+```ts
+const registry = createRegistry(catalog, {
+  Card: staticBehavior(Card, { links: ["press"] }),     // renders press navigations as <a href>
+  Map: staticBehavior(Map, { needsScript: true }),     // draws in an effect
+  ...
+});
+```
+
+When `needed` is false, serve the page without the client's script. When it's true and the page is mostly read, load the client late with `hydrateOn` from `@viewdat/react-dom/loader`, a few hundred bytes:
+
+```ts
+import { hydrateOn } from "@viewdat/react-dom/loader";
+
+hydrateOn("interaction", () => import("./hydrate.js"));   // or "idle", or "visible"
+```
+
+The tap that starts loading isn't replayed, so the first tap on a button can be lost on a slow connection, which `"idle"` mostly avoids. Links work before hydration. Text typed or boxes checked before hydration go into state: std's inputs do it, and your own bound inputs can with `useHydratedInput(id, value, write, read)`. The render worker reports `needsClient` as `live`.
+
 ### Servers in other languages
 
 The markup comes from your registry, which is React code, so only TypeScript can render it. A Python or Rust server gets its HTML from a **render worker**: a small script of your app's that runs as its own process and answers on stdin and stdout.
@@ -519,9 +549,9 @@ let html = format!("<head>{}</head><body><div id=\"root\">{}</div>{}</body>", pa
 
 :::
 
-One worker process serves concurrent renders, and one that exits is started again on the next render. Give the worker the setup the client hydrates with (`wrap`, `breakpoints`, `theme`, `allowUrls` in `serveRenderWorker`'s options), as for any server rendering. A TypeScript server doesn't need a worker: it calls `renderDocumentToString`, or `createRenderWorker({ registry }).render(...)` for the same three parts.
+Each answer also has `live`: whether the page needs the client at all ([above](#pages-that-need-no-client)). One worker process serves concurrent renders, and one that exits is started again on the next render. Give the worker the setup the client hydrates with (`wrap`, `breakpoints`, `theme`, `allowUrls` in `serveRenderWorker`'s options), as for any server rendering. A TypeScript server doesn't need a worker: it calls `renderDocumentToString`, or `createRenderWorker({ registry }).render(...)` for the same three parts.
 
-**The worker protocol**, for a client in another language: each request is one line of JSON, `{ "id", "snapshot", "initialEnv"?, "as"? }`, and each answer one line, `{ "id", "body", "head", "script" }` or `{ "id", "error": { "message" } }`. Answers may come in any order; match them by `id`.
+**The worker protocol**, for a client in another language: each request is one line of JSON, `{ "id", "snapshot", "initialEnv"?, "as"? }`, and each answer one line, `{ "id", "body", "head", "script", "live" }` or `{ "id", "error": { "message" } }`. Answers may come in any order; match them by `id`.
 
 ### Head metadata
 

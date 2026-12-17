@@ -25,7 +25,7 @@ FAKE = textwrap.dedent(
             env = json.dumps(req.get("initialEnv"))
             big = "x" * 200_000 if doc["path"] == "/big" else ""
             out = {"id": req["id"], "body": "<p>" + doc["path"] + "</p>" + big,
-                   "head": req.get("as", "route"), "script": env}
+                   "head": req.get("as", "route"), "script": env, "live": doc["path"] != "/static"}
         sys.stdout.write(json.dumps(out) + "\\n")
         sys.stdout.flush()
     """
@@ -49,7 +49,8 @@ async def test_renders_pages_concurrently_on_one_process(worker: RenderWorker) -
         pages = await asyncio.gather(*(worker.render(snap(f"/p{i}")) for i in range(20)))
         assert [p.body for p in pages] == [f"<p>/p{i}</p>" for i in range(20)]
         page = await worker.render(snap("/a"), initial_env={"breakpoint": "md"}, as_="region")
-        assert page == RenderedPage("<p>/a</p>", "region", '{"breakpoint": "md"}')
+        assert page == RenderedPage("<p>/a</p>", "region", '{"breakpoint": "md"}', True)
+        assert not (await worker.render(snap("/static"))).live
 
 
 @pytest.mark.anyio
