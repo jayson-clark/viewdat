@@ -106,6 +106,7 @@ export function CoreProvider(props: CoreProviderProps): ReactNode {
     rt.platform = props.platform;
     rt.initialEnv = props.initialEnv;
     rt.allowUrls = props.allowUrls;
+    rt.setup = { theme: props.theme, breakpoints: props.breakpoints };
     rt.ownEnv = new EnvStore(props.breakpoints);
     if (props.initialEnv) rt.ownEnv.set(props.initialEnv);
     rtRef.current = rt;

@@ -442,8 +442,9 @@ Setting `allowUrls` replaces the default list. Relative URLs resolve against `ba
 // server
 import { documentScript, headTags, renderDocumentToString } from "@viewdat/react-dom/server";
 
-const html = renderDocumentToString(doc, { registry });   // or renderDocumentToStream
-const page = `<head>${headTags(doc)}</head><body><div id="root">${html}</div>${documentScript(doc, { etag })}</body>`;
+const render = { registry };                              // the same options for both
+const html = renderDocumentToString(doc, render);          // or renderDocumentToStream
+const page = `<head>${headTags(doc)}</head><body><div id="root">${html}</div>${documentScript(doc, { etag, render })}</body>`;
 ```
 
 ```tsx
@@ -461,6 +462,8 @@ The first render uses the saved document and makes no request. Give the server a
 - `breakpoints`, `theme`, and `allowUrls` are the same as on the client.
 - `initialEnv` (`{ breakpoint: "md", colorScheme: "light" }`) is what `$env` reads until the page has hydrated. Pass the same value to `<ViewdatProvider>`. A `visible` on `breakpoint` doesn't need it: CSS picks the right variant.
 - `initialTheme` is the [server theme](#server-themes) the document names. Pass it to `documentScript` too, as `theme`.
+
+**When the markup doesn't match**, React warns about a DOM node. Passing the render options to `documentScript` as `render` makes a development build say which setting differs instead: the server records its setup next to the document, and the client reports a `hydration_mismatch` diagnostic naming each setting it has differently (`as`, `initialEnv`, `breakpoints`, the themes, `allowUrls`, or the registry). Production builds record nothing. `wrap` can't be compared, so check it when nothing else differs.
 
 ### Head metadata
 

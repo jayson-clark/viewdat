@@ -17,7 +17,9 @@ import {
 import { actionHref } from "./href.js";
 import { ViewdatRoot, adoptInstances } from "./renderer.js";
 import type { ViewdatPlatform } from "./platform.js";
-import type { Runtime } from "./runtime.js";
+import { devBuild, type Runtime } from "./runtime.js";
+import { hydrationDifferences, renderedWith, renderedWithOf } from "./hydration.js";
+import type { ViewdatRegistry } from "./types.js";
 import { useColorScheme, type MergedTheme } from "./theme.js";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 
@@ -175,6 +177,7 @@ function RemoteView({
 }: RemoteViewProps): ReactNode {
   const { rt, registry } = useViewdatContext();
   const { navigation, viewDefaults } = useContext(ViewSettingsContext);
+  const routeScreen = useContext(RouteScreenContext);
   const loading = ownLoading !== undefined ? ownLoading : (viewDefaults?.loading ?? null);
   const error = ownError ?? viewDefaults?.error;
   const client = useClientFor("ViewdatView");
@@ -213,6 +216,7 @@ function RemoteView({
         void client.persister?.then((p) => p?.saveTheme(id, initialTheme));
       }
       s.setDocument(doc, initialEtag);
+      if (devBuild && fromPre) checkHydration(rt, client, registry, doc, routeScreen !== null, initialTheme);
       const installed = s.getSnapshot().store;
       if (fromPre && pre && installed) {
         storeKeys.set(installed, storeKey(pre));
@@ -559,4 +563,39 @@ function createViewDispatcher(store: ViewStore, rt: Runtime, onEvent: () => View
       },
     },
   });
+}
+
+/**
+ * Development builds: when a server-rendered document hydrates, compares the setup the server rendered it with (if the
+ * page said, through `documentScript(doc, { render })`) with this client's, and reports each setting that differs.
+ */
+function checkHydration(
+  rt: Runtime,
+  client: ClientRuntime,
+  registry: ViewdatRegistry<any>,
+  doc: Document,
+  route: boolean,
+  initialTheme: ThemeResource | undefined,
+): void {
+  const server = renderedWithOf(doc);
+  if (!server) return;
+  const here = renderedWith({
+    as: route ? "route" : "region",
+    registry,
+    initialEnv: rt.initialEnv,
+    breakpoints: client.options.breakpoints ?? rt.setup.breakpoints,
+    theme: rt.setup.theme,
+    initialTheme,
+    allowUrls: client.options.allowUrls,
+  });
+  const differences = hydrationDifferences(server, here);
+  if (differences.length === 0) return;
+  rt.diagnostic(
+    {
+      code: "hydration_mismatch",
+      message: `${doc.path} was server-rendered with another setup, so its markup may not match: ${differences.join("; ")}`,
+      detail: { server, client: here },
+    },
+    doc.path,
+  );
 }

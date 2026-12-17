@@ -6,6 +6,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **react-dom:** `documentScript(doc, { render })` records the render options in development builds, and a development client that hydrates the page reports a `hydration_mismatch` diagnostic naming each setting it has differently (`as`, `initialEnv`, `breakpoints`, themes, `allowUrls`, the registry), instead of leaving only React's warning about a DOM node.
 - **Docs:** an API reference: every TypeScript entry point (one page each, named as it is imported) and the Python SDK, generated from the code when the site is built, and docs.rs for Rust. Every public name has a doc comment, and the docs build fails on one without. A Packages page says what each package and entry point is for and where it runs.
 - **Server SDKs:** `ops.formErrors(form, fields, errors)` (Python `ops.form_errors`, Rust `ops::form_errors(form, fields).error(field, message)`): the one `setState` that answers a form's send, setting each field's error key `<form>.error.<field>` and clearing the others.
 - **Spec:** protocol §5.1 says what a binding to a key that isn't set shows: the component's empty value, so servers don't need to put bound keys in `document.state`. std's inputs already did.

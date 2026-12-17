@@ -644,6 +644,7 @@ Clients report problems to developers through **diagnostics**: a `code`, a messa
 | `theme_override_ignored` | A server theme set values the app doesn't allow it to override; they were ignored (§15.3). Reported once per theme id. |
 | `font_unsupported` | A theme names fonts, and the platform has no way to load them (§15.3). |
 | `font_failed` | A font file of a theme failed to load; the platform's font is used for it (§15.3). |
+| `hydration_mismatch` | Web, development builds only: a server-rendered document hydrates under a setup (`initialEnv`, breakpoints, themes, registry, route or region) other than the one the server recorded, so its markup may not match. |
 
 ## 13. Development and production modes
 
