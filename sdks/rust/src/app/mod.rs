@@ -119,6 +119,12 @@ pub(crate) struct Config {
     pub(crate) sections_api: Option<AuthorizeSectionsFn>,
     /// The theme resolver; `None`: there is no theme endpoint.
     pub(crate) themes: Option<ThemeFn>,
+    /// Platforms whose views this app shows as remote sections (sections §8), by namespace.
+    #[cfg(feature = "remote")]
+    pub(crate) remotes: HashMap<String, crate::remote::Remote>,
+    /// Hosts this app's published batches are forwarded to (sections §8.4).
+    #[cfg(feature = "remote")]
+    pub(crate) forward_publishes: Vec<crate::remote::ForwardTarget>,
 }
 
 /// A running app's state: the configuration, the stream tier, and the in-flight events.
@@ -218,6 +224,10 @@ impl App {
                 cors: None,
                 sections_api: None,
                 themes: None,
+                #[cfg(feature = "remote")]
+                remotes: HashMap::new(),
+                #[cfg(feature = "remote")]
+                forward_publishes: Vec::new(),
             },
         }
     }
@@ -537,6 +547,35 @@ impl App {
             "viewdat: section \"{name}\" is registered twice"
         );
         self.cfg.sections.insert(name.to_owned(), def);
+        self
+    }
+
+    /// Registers another Viewdat server, the platform, whose views this app shows as remote sections
+    /// (sections §8). Its ids, state keys, events, and channels go under its namespace (`acme/`); events
+    /// named `acme/...` are forwarded to it, and batches it signs are accepted at
+    /// `POST {base}/_viewdat/remote/acme/publish` and published on `acme/{channel}` (subscribing to them
+    /// needs a [`channel`](App::channel) pattern, like any channel). Show one of its views from a section's
+    /// render with [`Remote::view`](crate::Remote::view).
+    ///
+    /// # Panics
+    /// If a remote with the same namespace is already registered.
+    #[cfg(feature = "remote")]
+    pub fn remote(mut self, remote: crate::remote::Remote) -> Self {
+        let ns = remote.ns.to_string();
+        assert!(
+            !self.cfg.remotes.contains_key(&ns),
+            "viewdat: remote \"{ns}\" is registered twice"
+        );
+        self.cfg.remotes.insert(ns, remote);
+        self
+    }
+
+    /// On a platform whose views other servers show as remote sections (sections §8.4): every batch
+    /// published on a channel the target takes is also posted, signed, to that host, after it is published
+    /// here (in a task of its own: `publish` doesn't wait for hosts). Call it once per host.
+    #[cfg(feature = "remote")]
+    pub fn forward_publishes_to(mut self, target: crate::remote::ForwardTarget) -> Self {
+        self.cfg.forward_publishes.push(target);
         self
     }
 

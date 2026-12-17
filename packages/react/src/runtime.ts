@@ -1,21 +1,13 @@
+import type { ComponentType } from "react";
 import type { Json } from "@viewdat/protocol";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import type { AppActionContext, Diagnostic, Env, NavigateRequest, UrlAllowList, ViewHost } from "@viewdat/client";
-import { urlAllowed, type ClientRuntime, type EnvStore } from "@viewdat/client/internal";
+import { devBuild, urlAllowed, type ClientRuntime, type EnvStore } from "@viewdat/client/internal";
 import type { Animator } from "./animation.js";
 import type { ViewdatPlatform } from "./platform.js";
 import type { AppActions, DiagnosticHandler, NavigationAdapter, PresentedKind, ViewdatRegistry } from "./types.js";
 
-declare const process: { env: { NODE_ENV?: string } };
-
-/** True in development builds: the literal `process.env.NODE_ENV` that bundlers replace (false when unreplaced and `process` is missing). */
-export const devBuild = (() => {
-  try {
-    return process.env.NODE_ENV !== "production";
-  } catch {
-    return false;
-  }
-})();
+export { devBuild };
 
 export interface PresentedEntry {
   key: number;
@@ -70,6 +62,8 @@ export class PresentationStack {
  */
 export class Runtime {
   client: ClientRuntime | null = null;
+  /** `ViewdatView`, set by the provider, for nested views (`NestedView`) to render without importing it. */
+  View: ComponentType<{ path: string }> | null = null;
   registry!: ViewdatRegistry<any>;
   actions: AppActions | undefined;
   navigation: NavigationAdapter | undefined;
@@ -81,6 +75,8 @@ export class Runtime {
   initialEnv: Env | undefined;
   /** The URL allowlist where there is no client (fixed at creation). */
   allowUrls: UrlAllowList | undefined;
+  /** The provider's `theme` and `breakpoints` (fixed at creation), for the development hydration check. */
+  hydrationSetup: { theme?: unknown; breakpoints?: Readonly<Record<string, number>> | undefined } = {};
   /** The environment without a client. */
   ownEnv!: EnvStore;
   /** Theme ids whose ignored overrides were reported, and resources whose fonts were checked. */

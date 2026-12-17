@@ -10,6 +10,7 @@ export type IconGlyph = (props: { size: number; color: string }) => ReactNode;
  */
 export type EmbedAllowList = readonly string[] | ((url: URL) => boolean);
 
+/** Options for the std component implementations (`createStdRegistry`, `stdComponents`). */
 export interface StdOptions {
   /** The icons `Icon` and `Button.icon` can show, by name. An unknown name renders nothing. */
   icons?: Readonly<Record<string, IconGlyph>>;

@@ -10,6 +10,8 @@ A client is configured with a `baseUrl` (e.g. `https://api.example.com/ui`). The
 
 View paths may contain `:param` segments (`/items/:id`). A request matches the most specific pattern: compared segment by segment, a literal segment beats a `:param` segment, so `/items/new` wins over `/items/:id` whatever the registration order. A pattern is written decoded (`/café`), and the request path is split at `/` first, then each segment is percent-decoded **once**: `/caf%C3%A9` matches `/café`, `%2F` never separates segments, and `/%2561dmin` is not `/admin`. Two patterns that differ only in parameter names are the same pattern, and registering one twice is a startup error.
 
+The last segment of a pattern may be a **rest segment**, `:name*`, which matches zero or more remaining segments (`/docs/:path*` matches `/docs`, `/docs/a`, and `/docs/a/b`). Its value is those segments, each percent-decoded once, joined with `/`: `""` for `/docs`, `"a/b"` for `/docs/a/b` (a trailing slash is ignored, as everywhere). A rest segment is the least specific kind, after a literal and a `:param`, so `/docs/:path*` is tried after `/docs/intro` and `/docs/:slug`; it never matches a path with an empty segment (`/docs/a//b`) or a segment that decodes to `/` (`/docs/a%2Fb`), so two request paths never give one value. A rest segment anywhere but last is a startup error. `/:path*` matches every path and suits a catch-all view: its render throws `not_found` (status `404`) for paths it doesn't know.
+
 ## 2. Headers
 
 Request headers sent by clients. **Required** says what a client sends: MUST, SHOULD, or MAY, per RFC 2119.
@@ -33,6 +35,7 @@ Request headers sent by clients. **Required** says what a client sends: MUST, SH
 - `Viewdat-Protocol` that isn't `MAJOR.MINOR` is `400 invalid_request`. A different major version is `426 protocol_unsupported`. Any minor version of the server's major is served, with output limited to what that minor version allows ([protocol §8](protocol.md#8-versioning)). A handler that needs a newer minor than the client's says so with `426 upgrade_required`.
 - `Viewdat-Catalog` absent means the client has the server's own catalog version. A value that isn't `name@version` (a catalog name as in [catalog-format §2](catalog-format.md#catalog) and a version of 1 to 9 digits) is `400 invalid_request`. A different catalog name is `400 catalog_mismatch`. A version newer than the server's catalog is treated as the server's version.
 - Unknown `Viewdat-*` headers are ignored.
+- Server-to-server requests between a remote section's host and platform also carry `Viewdat-Signature`, on batches the platform forwards ([sections §8.4](sections.md#84-channels)).
 
 Authentication uses whatever the app uses (cookies, `Authorization` bearer tokens). Clients expose a hook for adding headers to every request.
 
@@ -143,16 +146,18 @@ Standard error codes. Apps add their own namespaced codes (`cart.not_found`).
 | `missing_protocol` | 400 | An event request without `Viewdat-Protocol` (a CSRF defense, [security](../docs/guide/security.md)). |
 | `catalog_mismatch` | 400 | `Viewdat-Catalog` names a different catalog than the server's. |
 | `unauthorized`, `forbidden` | 401, 403 | Authentication or authorization failed. |
+| `invalid_signature` | 401 | A batch a platform forwards has a `Viewdat-Signature` that is missing, from an unknown key, wrong, or older than 300 s ([sections §8.4](sections.md#84-channels)). |
 | `not_found` | 404 | No view at this path. |
 | `unknown_theme` | 404 | No theme with this id ([§10](#10-theme-endpoint)). |
 | `method_not_allowed` | 405 | Not `GET`/`HEAD` (views) or `POST` (events), or the wrong method for a stream, section, theme, or preview endpoint. |
-| `payload_too_large` | 413 | An event request body over the server's limit (default 1 MiB). |
+| `payload_too_large` | 413 | An event request body, or a batch a platform forwards, over the server's limit (default 1 MiB). |
 | `unsupported_media_type` | 415 | An event request that isn't `application/json`. |
 | `protocol_unsupported` | 426 | The client's protocol major version isn't supported. |
 | `upgrade_required` | 426 | The client is too old for what it asked: the document's root is newer than the client's catalog and has no fallback ([catalog-format §3](catalog-format.md#3-compatibility-rules)), or a handler needs a newer protocol minor than the client's ([protocol §8](protocol.md#8-versioning)). |
 | `too_many_connections` | 429 | A stream connect past the per-user connection limit ([streaming §2.8](streaming.md#28-limits)). The client backs off as for any overload. |
 | `render_failed`, `section_depth_exceeded` | 500 | The section of a preview failed ([sections §6.2](sections.md#62-endpoints)). |
 | `internal` | 500 | An unhandled server error, including a configuration error such as a user without an identity, raised where an identity is needed ([protocol §14](protocol.md#14-user-identity)). |
+| `remote_failed` | 502 | A remote section's platform didn't answer, or answered something other than a document or batch, or refused the host's credentials ([sections §8](sections.md#8-remote-sections)). |
 | `overloaded` | 503 | The server is at capacity (for example the per-process stream connection limit). Sent with `Retry-After`. |
 | `shutting_down` | 503 | The server is draining and accepts no new stream connections. Sent with `Retry-After: 1`. |
 

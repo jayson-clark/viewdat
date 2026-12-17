@@ -14,8 +14,9 @@
 //! `Ctx::state_validated` check event args and state against the JSON
 //! Schema `schemars` derives), `sealing` (default: sealed
 //! server actions, `App::seal_keys` and `sealed(handler)`, protocol §7.3.1),
-//! `axum` (`AppHandle::serve`, `into_service`, `into_router`), and `redis`
-//! (`RedisBackend`, the multi-instance channel backend).
+//! `axum` (`AppHandle::serve`, `into_service`, `into_router`), `redis`
+//! (`RedisBackend`, the multi-instance channel backend), and `remote` (remote
+//! sections, sections §8: `App::remote`, `Remote`, `App::forward_publishes_to`).
 //!
 //! The mode is production unless `VIEWDAT_MODE=development` (or
 //! [`App::mode`]); production sends no message with a 5xx and strips what
@@ -80,6 +81,10 @@ mod parse;
 mod progressive;
 #[cfg(feature = "redis")]
 mod redis_backend;
+#[cfg(feature = "remote")]
+mod remote;
+#[cfg(feature = "render-worker")]
+pub mod render_worker;
 mod schema;
 #[cfg(feature = "sealing")]
 mod seal;
@@ -124,10 +129,14 @@ pub use document::Document;
 pub use encode::{Encoder, Mode};
 pub use error::{Error, Logger, Result, StderrLogger};
 pub use node::{Defer, Element, Node, SectionRef, Str, defer, node, section};
-pub use ops::{Animate, InsertOp, MoveOp, Op, Position, RemoveOp, ReplaceOp, RootOp, UpdateOp};
+pub use ops::{
+    Animate, FormErrors, InsertOp, MoveOp, Op, Position, RemoveOp, ReplaceOp, RootOp, UpdateOp,
+};
 pub use parse::ParseError;
 #[cfg(feature = "redis")]
 pub use redis_backend::{RedisBackend, RedisBuilder};
+#[cfg(feature = "remote")]
+pub use remote::{ForwardTarget, Remote, RemoteTransport, sign_batch, verify_signature};
 pub use schema::validate_schema;
 #[cfg(feature = "schema")]
 pub use schemars::{self, JsonSchema};
@@ -153,6 +162,10 @@ pub mod __private {
         BROTLI_MIN_BYTES, COMPRESS_THRESHOLD, etag_of, pick_encoding_for,
     };
     pub use crate::json::{es_number, jcs};
+    #[cfg(feature = "remote")]
+    pub use crate::remote::{
+        Envelope, Rewriter, RewrittenDocument, is_platform_path, split_section_id,
+    };
     pub use crate::stream::{parse_channels, parse_last_event_id};
     pub use crate::util::encode_uri_component;
 

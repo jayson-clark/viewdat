@@ -1,8 +1,8 @@
-import type { Document } from "@viewdat/protocol";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import type { Scheduler } from "./dispatcher.js";
 import type { ClientRuntime } from "./client.js";
 import type { ViewStore } from "./store.js";
+import { isSnapshot, type Snapshot } from "./snapshot.js";
 
 /**
  * Where offline documents are kept (protocol §10). Values are opaque strings: the client does the
@@ -11,8 +11,11 @@ import type { ViewStore } from "./store.js";
  * large); the client reports a `persist_failed` diagnostic and carries on.
  */
 export interface Persistence {
+  /** The stored value, or `null` when there is none. */
   get(key: string): Promise<string | null>;
+  /** Stores `value` under `key`. May reject (storage full, entry too large). */
   set(key: string, value: string): Promise<void>;
+  /** Removes `key`; a missing key is not an error. */
   delete(key: string): Promise<void>;
   /** Every key in the store (the client filters to its own `viewdat:` prefix). */
   keys(): Promise<readonly string[]>;
@@ -22,11 +25,11 @@ const PREFIX = "viewdat:";
 /** Themes are public and shared by every user: their keys can't collide with a document's (`%` is always escaped in an identity). */
 const THEME_PREFIX = `${PREFIX}%theme:`;
 
-/** What a persisted view holds: its document, or `null` for an empty view (protocol §2.1) with the ETag it was served with. */
-export interface Persisted {
-  doc: Document | null;
-  etag?: string;
-}
+/**
+ * What the persister writes for a view: its document (`null` for an empty view, protocol §2.1) and the ETag it was
+ * served with, while the document is still exactly what was served (so a revalidation can be answered `304`).
+ */
+type Entry = Pick<Snapshot, "document" | "etag">;
 const DEBOUNCE_MS = 500;
 
 type Browser = {
@@ -39,7 +42,7 @@ type Browser = {
  * user id) and the locale, the way the in-memory document cache is.
  */
 export class Persister {
-  private pending = new Map<string, { timer: unknown; doc: () => Persisted }>();
+  private pending = new Map<string, { timer: unknown; path: string; locale: string; doc: () => Entry }>();
   private waiters = new Set<() => void>();
   private inflight = new Set<Promise<void>>();
   /** Keys whose last write failed and was reported: no repeat report until one succeeds. */
@@ -53,23 +56,24 @@ export class Persister {
     private readonly store: Persistence,
     private readonly identity: () => string,
     private readonly locale: () => string,
-    private readonly version: string,
+    private readonly catalogId: string,
     private readonly sched: Scheduler,
     private readonly report: (message: string) => void,
+    private readonly onPersist?: (snapshot: Snapshot) => void | Promise<void>,
   ) {}
 
   private scope(): string {
     return `${PREFIX}${encodeURIComponent(this.identity())}:${encodeURIComponent(this.locale())}:`;
   }
 
-  async load(path: string): Promise<Persisted | null> {
+  /** The persisted snapshot of `path` (protocol §10.1): entries are snapshots without their theme, which is stored once by id. */
+  async load(path: string): Promise<Snapshot | null> {
     const key = this.scope() + path;
     try {
       const raw = await this.store.get(key);
-      const e = raw ? (JSON.parse(raw) as { v?: string; doc?: Document | null; etag?: string }) : null;
-      if (e && e.v === this.version && (e.doc === null || typeof e.doc?.path === "string"))
-        return { doc: e.doc, ...(typeof e.etag === "string" ? { etag: e.etag } : {}) };
-      // A copy from another catalog version is never loadable again: drop it.
+      const e: unknown = raw ? JSON.parse(raw) : null;
+      if (isSnapshot(e) && e.catalog === this.catalogId && e.path === path) return e;
+      // A copy from another catalog version (or an older format) is never loadable again: drop it.
       if (raw) this.remove(key);
     } catch (err) {
       this.report(`read failed: ${(err as Error)?.message ?? err}`);
@@ -82,9 +86,10 @@ export class Persister {
    * (debounced), and drops the entry when the document isn't (or stops being) offline: a stale entry
    * from an earlier version of the view is deleted once, when watching starts. The identity and locale are
    * captured now: once either changes, this view no longer writes (its entry belongs to the old
-   * one). The returned function stops watching and writes what is pending.
+   * one). `etag` is read at each write: the served ETag while the store is unchanged since it was served, else
+   * undefined. The returned function stops watching and writes what is pending.
    */
-  watch(store: ViewStore, path: string): () => void {
+  watch(store: ViewStore, path: string, etag: () => string | undefined = () => undefined): () => void {
     const scope = this.scope();
     const key = scope + path;
     // An entry may exist from before: the first check that finds the document not offline deletes it.
@@ -95,7 +100,10 @@ export class Persister {
         // A copy holds only what the server confirmed: wait for pending previews to end (protocol §7.3.2).
         if (store.hasPreviews()) return;
         saved = true;
-        this.schedule(key, () => ({ doc: store.toDocument() }));
+        this.schedule(key, path, () => {
+          const tag = etag();
+          return tag ? { document: store.toDocument(), etag: tag } : { document: store.toDocument() };
+        });
       } else if (saved) {
         saved = false;
         this.remove(key);
@@ -111,7 +119,7 @@ export class Persister {
 
   /** Persists an empty view with its ETag (protocol §2.1): opening it offline shows nothing, and a later load can be answered `304`. */
   saveEmpty(path: string, etag: string | undefined): void {
-    this.schedule(this.scope() + path, () => ({ doc: null, ...(etag ? { etag } : {}) }));
+    this.schedule(this.scope() + path, path, () => ({ document: null, ...(etag ? { etag } : {}) }));
   }
 
   /** A persisted theme (ids are immutable, so there is nothing to revalidate). */
@@ -169,11 +177,11 @@ export class Persister {
     }
   }
 
-  private schedule(key: string, doc: () => Persisted): void {
+  private schedule(key: string, path: string, doc: () => Entry): void {
     this.listenForUnload();
     const prev = this.pending.get(key);
     if (prev) this.sched.clearTimeout(prev.timer);
-    this.pending.set(key, { timer: this.sched.setTimeout(() => this.write(key), DEBOUNCE_MS), doc });
+    this.pending.set(key, { timer: this.sched.setTimeout(() => this.write(key), DEBOUNCE_MS), path, locale: this.locale(), doc });
   }
 
   private flush(key: string): void {
@@ -199,12 +207,23 @@ export class Persister {
     this.run(
       async () => {
         if (gen !== this.cleared) return;
-        await this.store.set(key, JSON.stringify({ v: this.version, ...p.doc() }));
+        const snapshot: Snapshot = { path: p.path, ...p.doc(), catalog: this.catalogId, locale: p.locale };
+        await this.store.set(key, JSON.stringify(snapshot));
         this.failing.delete(key);
+        // Not awaited: the app's work (downloading images, say) mustn't hold up `flushAll` on page hide, or `clear`.
+        if (this.onPersist && gen === this.cleared) void this.notify(this.onPersist, snapshot);
       },
       "write failed",
       key,
     );
+  }
+
+  private async notify(onPersist: (snapshot: Snapshot) => void | Promise<void>, snapshot: Snapshot): Promise<void> {
+    try {
+      await onPersist(snapshot);
+    } catch (err) {
+      this.report(`onPersist failed: ${(err as Error)?.message ?? err}`);
+    }
   }
 
   /** Runs `fn` now, tracking it; a failure is reported (for a write, once per key until one succeeds). */
@@ -234,8 +253,14 @@ export class Persister {
 
 /** The client's persister: namespaced by `identity()` and `locale`, versioned by the catalog. */
 export function createPersister(client: ClientRuntime, locale: () => string): Persister {
-  const { options, info } = client;
-  return new Persister(options.persistence!, options.identity ?? (() => "default"), locale, `${info.name}@${info.version}`, client.scheduler, (msg) =>
-    client.diagnostic({ code: "persist_failed", message: `persistence: ${msg}` }),
+  const { options } = client;
+  return new Persister(
+    options.persistence!,
+    options.identity ?? (() => "default"),
+    locale,
+    client.catalogId,
+    client.scheduler,
+    (msg) => client.diagnostic({ code: "persist_failed", message: `persistence: ${msg}` }),
+    options.onPersist,
   );
 }

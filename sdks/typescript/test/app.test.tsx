@@ -367,6 +367,9 @@ describe("registration", () => {
     expect(() => app.view("/x", () => ({ root: <Stack /> }))).toThrow(/registered twice/);
     app.view("/p/:id", () => ({ root: <Stack /> }));
     expect(() => app.view("/p/:slug", () => ({ root: <Stack /> }))).toThrow(/registered twice/);
+    app.view("/d/:path*", () => ({ root: <Stack /> }));
+    expect(() => app.view("/d/:rest*", () => ({ root: <Stack /> }))).toThrow(/registered twice/);
+    expect(() => app.view("/e/:path*/x", () => ({ root: <Stack /> }))).toThrow(/must be the last/);
     expect(() => app.view("/y", { render: () => ({ root: <Stack /> }), events: { "x.y": { sealed: true, handler: () => [] } } })).toThrow(/sealKeys/);
     expect(() => app.section("Bad-Name", { render: () => <Text text="" /> })).toThrow(/camelCase/);
   });

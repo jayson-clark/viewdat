@@ -188,6 +188,7 @@ impl Action {
                         .transpose()?
                         .unwrap_or_default(),
                     seal: opt_bool(m, "seal", &what)?,
+                    sealed: opt_str(m, "sealed", &what)?,
                     once: false,
                 }))
             }
@@ -413,7 +414,13 @@ impl Document {
         if let Some(o) = m.get("options") {
             let o = obj(o, "document.options")?;
             d.refresh_on_focus = opt_bool(o, "refreshOnFocus", "document.options")?;
-            d.offline = opt_bool(o, "offline", "document.options")?;
+            match o.get("offline") {
+                Some(Value::String(s)) if s == "first" => {
+                    d.offline = true;
+                    d.offline_first = true;
+                }
+                _ => d.offline = opt_bool(o, "offline", "document.options")?,
+            }
         }
         Ok(d)
     }

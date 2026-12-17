@@ -6,6 +6,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Json } from "@viewdat/protocol";
 
+/** A key for sealed args (protocol §7.3.1): its id, sent in the seal, and its HMAC secret. */
 export interface SealKey {
   /** 1 to 32 characters from `A-Za-z0-9_-`. */
   kid: string;

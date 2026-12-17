@@ -4,7 +4,7 @@ The standard [Viewdat](https://github.com/jayson-clark/viewdat) catalog: what ne
 
 | | Components |
 | --- | --- |
-| Layout | `Stack`, `Scroll`, `Spacer`, `Divider` |
+| Layout | `Stack`, `Scroll`, `Spacer`, `Divider`, `Region` |
 | Content | `Text`, `RichText`, `Image`, `Video`, `Embed`, `Icon` |
 | Input | `Button`, `TextField`, `Select`, `DateField`, `Checkbox`, `Switch` |
 
@@ -215,6 +215,21 @@ An entry works like an entry of the client's `allowUrls`: a URL allows pages und
 - On the web it is an `<iframe>`, loaded lazily and sandboxed. The page runs scripts and submits forms in its own origin and opens popups, but it can't navigate the app. Allow only sites you trust with that, and never your app's own origin: a page from your own origin with scripts and its origin can lift its sandbox.
 - On React Native it uses `react-native-webview` when the app has it (an optional peer, in Expo Go too). The page can move to other pages the list allows. A link anywhere else, or a new window, opens with `openUrl`, through the app's URL allowlist, as it would leave a frame on the web. Without `react-native-webview`, it is a link to the page.
 
+## Regions
+
+`Region` shows another view of the app's server, by `path`, inside the page. The page and the region are separate views, each loaded in its own request: the page can be cached for everyone while the region is per user or changes on its own schedule, such as stock levels on a product page or a cart badge.
+
+```json
+{ "type": "Region", "id": "stock", "props": { "path": "/products/42/stock", "minHeight": 48 } }
+```
+
+- **It is an ordinary view.** It has its own ETag and `varies`, its own `version` function, its own events (posted to its path), state, and channels. Its node ids are its own, so they can't collide with the page's.
+- **It shows nothing until it loads,** and nothing on a view that fails to load or is [empty](https://jayson-clark.github.io/viewdat/guide/server#empty-views). Give it a `minHeight` so the page doesn't move when it arrives. It starts loading once the page has rendered.
+- **It is not rendered on the server.** `renderDocumentToString` leaves it empty, and the page loads it once it hydrates, so a page that never hydrates doesn't show it. Put what a page needs before scripts run in the page itself.
+- **It can't contain itself.** A region whose path is the page's, or any view it is inside, renders nothing, as does one more than four regions deep; both report a `nested_view_refused` diagnostic.
+
+It takes the size props, and lays out its view in a column like a `Stack`'s.
+
 ## Inputs
 
 `TextField`, `Select`, and `DateField` (`value`), `Checkbox` and `Switch` (`checked`) are bindable: bind them to state with `{ "$state": "key" }` and they write back as the user edits. Their `change` event fires after each edit, and `TextField` fires `submit` on Enter. Each takes `disabled` and an `error` message, which is shown under the field and announced by screen readers. A field bound to a literal rather than a state key is read-only.
@@ -235,4 +250,4 @@ On the web, std renders on the server (`renderDocumentToString`) to markup that 
 - `Embed` frames its page, and `Video` autoplays muted, with a still for users who reduce motion.
 - Theme fonts are `@font-face` rules in the markup.
 
-What needs JavaScript: actions that don't go to a URL (a server action, `setState`), inputs and their state, events (`appear`, `play`, `change`), the decoded blurhash (server output has its average color), and `$env` values other than the breakpoint, including the color scheme: a page gets the theme's values for the `initialEnv` it was rendered with (`colorScheme` is `light` unless the server says otherwise), and they follow the device only once it hydrates.
+What needs JavaScript: `Region`, actions that don't go to a URL (a server action, `setState`), inputs and their state, events (`appear`, `play`, `change`), the decoded blurhash (server output has its average color), and `$env` values other than the breakpoint, including the color scheme: a page gets the theme's values for the `initialEnv` it was rendered with (`colorScheme` is `light` unless the server says otherwise), and they follow the device only once it hydrates.

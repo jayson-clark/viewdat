@@ -13,7 +13,17 @@ import {
   type RefObject,
 } from "react";
 import type { ThemeValues } from "@viewdat/catalog";
-import { a11yProps, createRegistry, useAppear, useBreakpoints, useEnv, type RegistryImpls, type ViewdatRegistry } from "@viewdat/react-dom";
+import {
+  a11yProps,
+  createRegistry,
+  staticBehavior,
+  useAppear,
+  useBreakpoints,
+  useEnv,
+  useHydratedInput,
+  type RegistryImpls,
+  type ViewdatRegistry,
+} from "@viewdat/react-dom";
 import type { Std } from "./catalog.js";
 import { stdRuntime } from "./runtime.js";
 import {
@@ -46,7 +56,7 @@ import {
 import { parseDate } from "./date.js";
 import { useEmbedAllowed } from "./embed.js";
 import { focalPosition, pickSource, placeholderColor, placeholderImage } from "./media.js";
-import { ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
+import { NestedView, ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, hasMark } from "./rich.js";
@@ -721,6 +731,24 @@ const embedBox = (props: Props, parent: FlexParent | null, theme: ThemeValues, l
   };
 };
 
+/** Another view, loaded in its own request, in a column box like a Stack's. */
+function Region({ props }: { props: Props }) {
+  const theme = useLook();
+  const parent = useContext(ParentContext);
+  const self = useFlexParent("column", {});
+  const box = useBox(props, parent, (l) => ({ ...flexBox, display: "flex", flexDirection: "column", ...sizeStyle(props, parent, theme, l) }));
+  return (
+    <>
+      {box.sheet}
+      <div className={box.className} style={box.style}>
+        <ParentContext value={self}>
+          <NestedView path={props.path as string} />
+        </ParentContext>
+      </div>
+    </>
+  );
+}
+
 function Embed({ props, events, embeds }: { props: Props; events: { appear?: (() => void) | undefined }; embeds: StdOptions["embeds"] }) {
   const theme = useLook();
   const parent = useContext(ParentContext);
@@ -903,6 +931,7 @@ function Select({ props, bind, events }: { props: Props; bind: { value?: ((v: st
   const value: string = props.value ?? "";
   // Nothing chosen (or a value that isn't an option): the placeholder, which can't be chosen back.
   const none = !options.some((o) => o.value === value);
+  useHydratedInput(id, none ? "" : value, bind.value, (el) => (el as HTMLSelectElement).value);
   return (
     <Field props={props} id={id}>
       <select
@@ -946,6 +975,7 @@ function DateField({
   const theme = useLook();
   const id = useId();
   const value = parseDate(props.value) ? (props.value as string) : "";
+  useHydratedInput(id, value, bind.value, (el) => (el as HTMLInputElement).value);
   return (
     <Field props={props} id={id}>
       <input
@@ -991,6 +1021,7 @@ function TextField({
     gap: spacing(theme, "xs") ?? 0,
     ...sizeStyle(props, parent, theme, l),
   }));
+  useHydratedInput(id, props.value ?? "", bind.value, (el) => (el as HTMLInputElement).value);
   const common = {
     id,
     value: props.value ?? "", // cleared: an absent value would leave the old text
@@ -1047,6 +1078,7 @@ function Checkbox({
   const theme = useLook();
   const id = useId();
   const errorId = `${id}-error`;
+  useHydratedInput(id, !!props.checked, bind.checked, (el) => (el as HTMLInputElement).checked);
   return (
     <div>
       <label
@@ -1155,21 +1187,23 @@ function Switch({
  */
 export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
   const icons = options.icons ?? {};
+  // Pressable parts and inline links render navigate and openUrl as <a href>, which work before hydration.
+  const press = { links: ["press"] };
   return {
-    Stack,
+    Stack: staticBehavior(Stack, press),
     Scroll,
     Spacer,
     Divider,
-    Text,
-    RichText,
+    Text: staticBehavior(Text, { links: ["text"] }),
+    RichText: staticBehavior(RichText, { links: ["content"] }),
     Image,
     Video,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Icon: (p: any) => <Icon {...p} icons={icons} />,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Embed: (p: any) => <Embed {...p} embeds={options.embeds} />,
-    // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
-    Button: (p: any) => <Button {...p} icons={icons} />,
+    Region: staticBehavior(Region, { needsScript: true }), // its view loads in the browser
+    Button: staticBehavior((p: any) => <Button {...p} icons={icons} />, press),
     TextField,
     Select,
     DateField,

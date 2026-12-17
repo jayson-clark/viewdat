@@ -27,18 +27,21 @@ type SlotProps<Cat, N extends ComponentName<Cat>> = [SlotName<Cat, N>] extends [
 // Lenient when the catalog's types don't say (AcceptsChildren is boolean): only a definite `false` forbids children.
 type ChildrenProps<Cat, N extends ComponentName<Cat>> = [AcceptsChildren<Cat, N>] extends [false] ? { children?: never } : { children?: Child };
 
-/** Props of component `N` in JSX or function form, typed from the catalog. */
+/** A catalog component's own props, each of which may also be a reference. */
 // Zod types an empty object's input as `Record<string, never>`; that means "no props" here.
 type CatalogProps<P> = string extends keyof P ? {} : { [K in keyof P]: WithRefs<P[K]> };
 
+/** Props of component `N` in JSX or function form, typed from the catalog: its props (references allowed), `on*` actions, slots, children, and node fields. */
 export type ComponentProps<Cat, N extends ComponentName<Cat>> = CatalogProps<PropsOf<Cat, N>> &
   EventProps<Cat, N> &
   SlotProps<Cat, N> &
   ChildrenProps<Cat, N> &
   NodeFields;
 
+/** A component builder: takes props, returns a source node. */
 export type Component<P> = (props: P) => SourceNode;
 
+/** The typed builders of every component in a catalog, by name; what `components(catalog)` returns besides `action`. */
 export type Components<Cat> = { readonly [N in ComponentName<Cat>]: Component<ComponentProps<Cat, N>> };
 
 // ── Runtime ─────────────────────────────────────────────────────────────────

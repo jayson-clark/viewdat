@@ -99,12 +99,12 @@ impl AppHandle {
             .headers
             .as_ref()
             .expect("views are registered with their headers");
-        let (vary, cache_control) = (headers.vary.clone(), headers.cache_control.clone());
-        let not_modified = |etag: HeaderValue| ViewResponse {
+        let base = (headers.vary.clone(), headers.cache_control.clone());
+        let not_modified = |etag: HeaderValue, h: &(HeaderValue, HeaderValue)| ViewResponse {
             status: 304,
             etag: Some(etag),
-            vary: vary.clone(),
-            cache_control: cache_control.clone(),
+            vary: h.0.clone(),
+            cache_control: h.1.clone(),
             body: None,
             parts: None,
         };
@@ -115,7 +115,7 @@ impl AppHandle {
         {
             let tag = self.version_tag(def, &ctx, &v)?;
             if matches_etag(inm, tag.to_str().unwrap_or_default()) {
-                return Ok(not_modified(tag));
+                return Ok(not_modified(tag, &base));
             }
             version_tag = Some(tag);
         }
@@ -130,13 +130,15 @@ impl AppHandle {
         )?;
         // Nothing to show (http.md §3.2): the ETag is that of the empty output, and a progressive
         // request has nothing to stream.
-        let empty = |version_tag: Option<HeaderValue>| -> Result<ViewResponse> {
+        let empty = |version_tag: Option<HeaderValue>,
+                     h: &(HeaderValue, HeaderValue)|
+         -> Result<ViewResponse> {
             let etag = match version_tag {
                 Some(t) => t,
                 None => {
                     let t = etag_header(b"");
                     if matches_etag(inm, t.to_str().unwrap_or_default()) {
-                        return Ok(not_modified(t));
+                        return Ok(not_modified(t, h));
                     }
                     t
                 }
@@ -144,11 +146,19 @@ impl AppHandle {
             Ok(ViewResponse {
                 status: 204,
                 etag: Some(etag),
-                vary: vary.clone(),
-                cache_control: cache_control.clone(),
+                vary: h.0.clone(),
+                cache_control: h.1.clone(),
                 body: None,
                 parts: None,
             })
+        };
+        // The headers once the remote sections have rendered: no more shareable than what they
+        // loaded (sections §8.1).
+        let after = || -> (HeaderValue, HeaderValue) {
+            match ctx.remote_headers(def.varies.as_deref(), def.cache.as_deref()) {
+                Some(h) => (h.vary, h.cache_control),
+                None => base.clone(),
+            }
         };
         let Some(mut doc) = rendered else {
             return Err(Error::not_found(format!("no view at {}", ctx.path())));
@@ -159,6 +169,7 @@ impl AppHandle {
         let body = if progressive {
             match crate::progressive::render(self, doc, &ctx, force_validate).await? {
                 (first, Some(parts)) => {
+                    let (vary, cache_control) = after();
                     return Ok(ViewResponse {
                         status: 200,
                         etag: version_tag,
@@ -172,24 +183,27 @@ impl AppHandle {
                 (body, None) => body,
             }
         } else {
-            let doc: Document =
+            let mut doc: Document =
                 expand_document(doc, &ctx, self.inner.mode == crate::Mode::Development).await?;
+            ctx.merge_remote(&mut doc);
             self.encoder_for(&ctx, force_validate).document(&doc)?
         };
+        let h = after();
         // An empty document with nothing else, at the request's path, is the same 204 (http.md §3.2).
         if body == empty_document(ctx.path()) {
-            return empty(version_tag);
+            return empty(version_tag, &h);
         }
         let etag = match version_tag {
             Some(t) => t,
             None => {
                 let t = etag_header(body.as_bytes());
                 if matches_etag(inm, t.to_str().unwrap_or_default()) {
-                    return Ok(not_modified(t));
+                    return Ok(not_modified(t, &h));
                 }
                 t
             }
         };
+        let (vary, cache_control) = h;
         Ok(ViewResponse {
             status: 200,
             etag: Some(etag),

@@ -46,6 +46,7 @@ from ._plan import (
 from ._probe import check, probe
 from ._progressive import ViewOut, accepts_ndjson, render_progressive
 from ._progressive import respond as respond_progressive
+from ._remote import RemoteSink, merged_cache, send_request, with_sink, with_sink_ops
 from ._request import Context, Request, Response, too_large
 from ._seal import Sealing, open_request
 from ._sse import (
@@ -56,6 +57,7 @@ from ._sse import (
 )
 from ._tasks import in_thread
 from ._types import DIMENSIONS, Dimension, Op, as_source_document
+from .remote import ForwardTarget, Remote, shared_transport, sign_batch
 
 if TYPE_CHECKING:
     from ._app import App
@@ -68,6 +70,7 @@ _THEME_ID = re.compile(r"[A-Za-z0-9._@-]{1,128}")
 _THEME_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable", "Vary": "Accept-Encoding"}
 #: The fields of an encoded empty document with nothing else: answered 204 (http.md §3.2).
 _EMPTY_KEYS = {"viewdat", "path", "root"}
+_REMOTE_PUBLISH = re.compile(r"/_viewdat/remote/([^/]+)/publish")
 
 
 def _empty_view(version_tag: str | None, inm: str | None, headers: dict[str, str]) -> ViewOut:
@@ -123,6 +126,11 @@ class Pipeline:
                 return await self._handle_theme(request, p[len(tb) :])
             if p == self.app._preview_path:
                 return await self._handle_preview(request)
+            if self.app._remotes and p.startswith(self.app.base_path + "/_viewdat/remote/"):
+                rm = _REMOTE_PUBLISH.fullmatch(p[len(self.app.base_path) :])
+                remote = self.app._remotes.get(rm.group(1)) if rm else None
+                if remote is not None:
+                    return await self._remote_publish(request, remote)
             if p == self.app._stream_path and self.app._channel_routes:
                 if method != "GET":
                     raise ViewdatError(
@@ -167,6 +175,22 @@ class Pipeline:
             )
         except Exception as e:  # noqa: BLE001 - every failure becomes an error envelope
             return await self._error_response(request, e, method == "HEAD", label)
+
+    async def _remote_publish(self, request: Request, remote: Remote) -> Response:
+        """``POST /_viewdat/remote/{ns}/publish``: a platform's signed channel batch, published
+        on ``ns/{channel}`` (sections §8.4)."""
+        if request.method != "POST":
+            raise ViewdatError(
+                "method_not_allowed",
+                f"{request.method} is not allowed",
+                status=405,
+                headers={"Allow": "POST"},
+            )
+        # Read within the body limit (413) before the signature is checked.
+        body = await request.body(self.app.max_body_bytes)
+        channel, ops = remote._receive_batch(request.headers.get("viewdat-signature"), body)
+        await self.app.publish(channel, ops)
+        return Response(204, [("Viewdat-Protocol", PROTOCOL_VERSION)])
 
     async def _read_json(self, request: Request, what: str) -> Any:
         """The JSON body of an event request or a preview: ``Viewdat-Protocol`` present (CSRF
@@ -555,6 +579,9 @@ class Pipeline:
             src=self.app.dev if src is None else src,
         )
         ctx._env = env
+        if self.app._remotes:
+            # What remote sections add to the response (sections §8.1).
+            ctx._remote_sink = RemoteSink()
         return ctx, env
 
     def _encoder(
@@ -632,6 +659,19 @@ class Pipeline:
             check(rctx, d.varies, f'view "{rel}"')  # type: ignore[arg-type]
         if result is None:
             return _empty_view(version_tag, inm, headers)
+        sink = ctx._remote_sink
+
+        def final() -> dict[str, str]:
+            """The headers once the remote sections have rendered: no more shareable than what
+            they loaded (sections §8.1)."""
+            if sink is None or not sink.used:
+                return headers
+            v: list[Dimension] | None = (
+                list(dict.fromkeys([*d.varies, *sink.varies])) if d.varies is not None else None
+            )
+            fv, fc = cache_headers(v, merged_cache(d.cache, sink))
+            return {"Vary": fv, "Cache-Control": fc}
+
         source = as_source_document(result)
         if not source.get("path"):
             source["path"] = ctx.path
@@ -643,15 +683,17 @@ class Pipeline:
                 logger=self.app.logger,
                 defer_timeout=self.app.defer_timeout,
                 version_tag=version_tag,
+                sink=sink,
             )
             if out.parts is not None:
-                out.headers = headers
+                out.headers = final()
                 return out
             document = out.document  # nothing deferred: plain JSON, with its content-hash ETag
             assert document is not None
         else:
             expanded = await expand_document(source, env)
-            document = self._encoder(client, validate).document(expanded)
+            document = self._encoder(client, validate).document(with_sink(expanded, sink))
+        headers = final()
         if (
             document["root"] is None
             and document.keys() == _EMPTY_KEYS
@@ -677,6 +719,27 @@ class Pipeline:
         ``viewdat.testing``. Returns the encoded ops and the response body."""
         rel = self.rel_path(request.path)
         name = req["event"]
+        if self.app._remotes:
+            # A remote's event (``ns/event``) goes to its platform, after the visitor is
+            # authenticated (sections §8.3).
+            slash = name.find("/")
+            remote = self.app._remotes.get(name[:slash]) if slash > 0 else None
+            if remote is not None:
+                rctx, _ = await self.context(request, rel, {}, user)
+                encoder = self._encoder(rctx.client, validate)
+                try:
+                    forwarded = encoder.ops(await remote._forward(rctx, req, idempotency_key))
+                except ViewdatError as e:
+                    if not e.ops:
+                        raise
+                    raise ViewdatError(
+                        e.code,
+                        e.message,
+                        status=e.status,
+                        ops=encoder.ops(e.ops),
+                        headers=e.headers,
+                    ) from e
+                return forwarded, dumps({"ops": forwarded})
         route: tuple[EventDef, dict[str, str]] | None = None
         scoped = self.app._path_events.get(name)
         if scoped is not None:
@@ -715,7 +778,8 @@ class Pipeline:
             ctx.idempotency_key = idempotency_key
 
         async def finish(lst: Sequence[Any]) -> list[Op]:
-            return self._encoder(ctx.client, validate, rel).ops(await expand_ops(lst, env))
+            expanded = with_sink_ops(await expand_ops(lst, env), ctx._remote_sink)
+            return self._encoder(ctx.client, validate, rel).ops(expanded)
 
         async def execute() -> tuple[list[Op], bytes]:
             dedupe = self.app.dedupe
@@ -810,8 +874,17 @@ class Pipeline:
         )
         base = ctx._copy(ctx.section_id)
         base._env = renv
+        # A fresh sink per render: what this render's remote sections add goes to its own
+        # subscribers.
+        sink = base._remote_sink = RemoteSink() if self.app._remotes else None
         renv.ctx = base._copy
-        expanded = await expand_ops(ops, renv)
+        expanded = with_sink_ops(await expand_ops(ops, renv), sink)
+        if sink is not None:
+            # The platform's answers say what they vary on; one it forbids storing is rendered
+            # per subscriber (sections §8.1).
+            varies.update(sink.varies)
+            if sink.no_store:
+                varies.add("user")
         enc = Encoder(
             self.app.info,
             version=client.catalog.version,
@@ -820,6 +893,54 @@ class Pipeline:
             logger=logger,
         )
         return enc.ops(expanded), varies
+
+    async def forward_batch(
+        self, channel: str, ops: Sequence[Any], targets: Sequence[ForwardTarget]
+    ) -> None:
+        """Posts a published batch, signed, to each host that shows this app's views as remote
+        sections (sections §8.4): expanded once with a context that has no user, encoded for this
+        app's own catalog version. It never raises: the publish itself has already happened, so a
+        failure (here or at a host) is logged."""
+        try:
+            await self._post_batch(channel, ops, targets)
+        except Exception as e:  # noqa: BLE001 - logged: publish() has already returned
+            self.app.logger.error(f'forwarding a batch of "{channel}" failed', exc_info=e)
+
+    async def _post_batch(
+        self, channel: str, ops: Sequence[Any], targets: Sequence[ForwardTarget]
+    ) -> None:
+        ctx, env = await self.context(Request("GET", self.app.base_path + "/"), "/", {}, None)
+        renv = dataclasses.replace(env, lenient=True, no_seal=True)
+        base = ctx._copy(None)
+        base._env = renv
+        renv.ctx = base._copy
+        encoded = Encoder(
+            self.app.info,
+            version=ctx.client.catalog.version,
+            mode="production",
+            logger=self.app.logger,
+        ).ops(await expand_ops(ops, renv))
+
+        async def send(t: ForwardTarget) -> None:
+            try:
+                path = t.path(channel) if t.path is not None else "/"
+                body = dumps({"channel": channel, "ops": encoded, "path": path})
+                headers = {
+                    "Content-Type": "application/json",
+                    "Viewdat-Signature": sign_batch(body, t.key),
+                }
+                transport = t.transport or shared_transport()
+                res = await send_request(transport, t.timeout, "POST", t.url, headers, body)
+                if not 200 <= res.status < 300:
+                    self.app.logger.error(
+                        f'forwarding a batch of "{channel}" to {t.url}: {res.status}'
+                    )
+            except Exception as e:  # noqa: BLE001 - one host failing doesn't fail the others
+                self.app.logger.error(
+                    f'forwarding a batch of "{channel}" to {t.url} failed', exc_info=e
+                )
+
+        await asyncio.gather(*(send(t) for t in targets))
 
 
 def _check_theme(info: CatalogInfo, theme: Mapping[str, Any]) -> None:

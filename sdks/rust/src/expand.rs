@@ -15,7 +15,7 @@ use crate::document::Document;
 use crate::encode::Mode;
 use crate::error::{Error, Result};
 use crate::node::{Defer, Element, Node, SectionRef, Src, has_refs};
-use crate::ops::Op;
+use crate::ops::{Animate, Op};
 use futures::FutureExt;
 use futures::future::{BoxFuture, join_all, join3};
 use serde_json::Value;
@@ -164,12 +164,19 @@ pub(crate) async fn expand_document(mut doc: Document, ctx: &Ctx, stamp: bool) -
     let Some(root) = doc.root.take_if(|r| node_has_refs(r)) else {
         return Ok(doc);
     };
-    match expand_source(root, 0, None, ctx.clone(), stamp.then(|| "root".to_owned())).await? {
-        Some(e) => {
+    let path = stamp.then(|| "root".to_owned());
+    let shown = match root {
+        Node::Section(r) => expand_ref_shown(r, 1, None, ctx.clone(), false, path).await?,
+        other => Shown::of(expand_source(other, 0, None, ctx.clone(), path).await?),
+    };
+    match shown {
+        Shown::Node(e) => {
             doc.root = Some(Node::Element(e));
             Ok(doc)
         }
-        None => Err(Error::new("render_failed")
+        // A root section with nothing to show makes the view empty (sections §2).
+        Shown::Nothing => Ok(doc),
+        Shown::Removed => Err(Error::new("render_failed")
             .with_message("the document root section failed and has no fallback")),
     }
 }
@@ -199,14 +206,23 @@ pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
                     animate,
                     if_exists,
                 } if node_has_refs(&node) => {
-                    let f = expand_source(node, 0, sid.clone(), ctx.clone(), None);
+                    let f = expand_shown(node, sid.clone(), ctx.clone());
                     async move {
-                        Ok(f.await?.map(|e| Op::Replace {
-                            id,
-                            node: Node::Element(e),
-                            animate,
-                            if_exists,
-                        }))
+                        Ok(match f.await? {
+                            Shown::Node(e) => Some(Op::Replace {
+                                id,
+                                node: Node::Element(e),
+                                animate,
+                                if_exists,
+                            }),
+                            // A section with nothing to show now takes away what it showed (sections §2).
+                            Shown::Nothing => Some(Op::Remove {
+                                id,
+                                animate: Animate::Off,
+                                if_exists: true,
+                            }),
+                            Shown::Removed => None,
+                        })
                     }
                     .boxed()
                 }
@@ -214,12 +230,19 @@ pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
                     node: Some(node),
                     animate,
                 } if node_has_refs(&node) => {
-                    let f = expand_source(node, 0, sid.clone(), ctx.clone(), None);
+                    let f = expand_shown(node, sid.clone(), ctx.clone());
                     async move {
-                        Ok(f.await?.map(|e| Op::Root {
-                            node: Some(Node::Element(e)),
-                            animate,
-                        }))
+                        Ok(match f.await? {
+                            Shown::Node(e) => Some(Op::Root {
+                                node: Some(Node::Element(e)),
+                                animate,
+                            }),
+                            Shown::Nothing => Some(Op::Root {
+                                node: None,
+                                animate: Animate::Off,
+                            }),
+                            Shown::Removed => None,
+                        })
                     }
                     .boxed()
                 }
@@ -253,6 +276,16 @@ pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
         }
     }
     Ok(out)
+}
+
+/// An op's node, expanded: a reference with nothing to show is told from a removed failure.
+fn expand_shown(src: Node, sid: Option<Arc<str>>, ctx: Ctx) -> BoxFuture<'static, Result<Shown>> {
+    match src {
+        Node::Section(r) => expand_ref_shown(r, 1, sid, ctx, false, None),
+        other => expand_source(other, 0, sid, ctx, None)
+            .map(|r| r.map(Shown::of))
+            .boxed(),
+    }
 }
 
 /// `path` is where the node is in the source (sections §3.1): `None` when `$src` isn't being stamped.
@@ -520,6 +553,45 @@ pub(crate) fn expand_ref(
     strict: bool,
     path: Option<String>,
 ) -> BoxFuture<'static, Result<Option<Element>>> {
+    expand_ref_shown(r, depth, outer_sid, ctx, strict, path)
+        .map(|r| r.map(Shown::into_node))
+        .boxed()
+}
+
+/// What a reference expanded to.
+// Short-lived, like the `Option<Element>` it replaces: boxing the node would only add an allocation.
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum Shown {
+    /// Its output (or its fallback).
+    Node(Element),
+    /// Its section had nothing to show (sections §2): not a failure. A root reference makes the view
+    /// empty, a replaced one is removed.
+    Nothing,
+    /// It failed without a fallback and was removed (production).
+    Removed,
+}
+
+impl Shown {
+    fn into_node(self) -> Option<Element> {
+        match self {
+            Shown::Node(e) => Some(e),
+            Shown::Nothing | Shown::Removed => None,
+        }
+    }
+    fn of(e: Option<Element>) -> Shown {
+        e.map_or(Shown::Removed, Shown::Node)
+    }
+}
+
+/// [`expand_ref`], telling a section with nothing to show from a removed failure.
+pub(crate) fn expand_ref_shown(
+    r: SectionRef,
+    depth: u32,
+    outer_sid: Option<Arc<str>>,
+    ctx: Ctx,
+    strict: bool,
+    path: Option<String>,
+) -> BoxFuture<'static, Result<Shown>> {
     async move {
         let sid: Option<Arc<str>> = r.id.as_deref().map(Arc::from).or(outer_sid);
         let attempt = async {
@@ -547,6 +619,14 @@ pub(crate) fn expand_ref(
                 section_error("render_failed", &r, msg).with_source(ErrorSource(e.to_string()))
             })?;
             check_varies(&format!("section \"{}\"", r.section), def.varies.as_deref(), reads.as_deref())?;
+            // Nothing to show is not a failure (sections §2): no fallback, nothing in its place. A
+            // `ctx.section()` call needs a node.
+            let Some(out) = out else {
+                if strict {
+                    return Err(section_error("render_failed", &r, "returned no node".into()));
+                }
+                return Ok(None);
+            };
             if env(&ctx).is_some_and(|e| e.no_sealing) && node_seals(&out) {
                 return Err(section_error(
                     "render_failed",
@@ -554,18 +634,38 @@ pub(crate) fn expand_ref(
                     "renders a sealed action, which a published batch can't carry (it has no view path to bind the seal to)".into(),
                 ));
             }
-            expand_source(out, depth, sid.clone(), ctx.clone(), path.as_ref().map(|_| String::new())).await
+            let at = path.as_ref().map(|_| String::new());
+            // Its output is a reference to a section with nothing to show: so has this one.
+            if let Node::Section(inner) = out {
+                return Ok(
+                    match expand_ref_shown(inner, depth + 1, sid.clone(), ctx.clone(), false, at).await? {
+                        // A `ctx.section()` call needs a node.
+                        Shown::Nothing if strict => {
+                            return Err(section_error(
+                                "render_failed",
+                                &r,
+                                "rendered a section with nothing to show".into(),
+                            ));
+                        }
+                        Shown::Nothing => None,
+                        Shown::Node(e) => Some(Some(e)),
+                        Shown::Removed => Some(None),
+                    },
+                );
+            }
+            expand_source(out, depth, sid.clone(), ctx.clone(), at).await.map(Some)
         };
         let node = match attempt.await {
-            Ok(n) => n,
+            Ok(None) => return Ok(Shown::Nothing),
+            Ok(Some(n)) => n,
             Err(e) => {
                 track(&ctx, ALL_BITS);
-                return failed(&r, e, &ctx, strict);
+                return failed(&r, e, &ctx, strict).map(Shown::of);
             }
         };
         let Some(mut node) = node else {
             // Its output root failed (production) and was removed.
-            return Ok(r.fallback.map(|fb| with_id(*fb, &r.id)));
+            return Ok(Shown::of(r.fallback.map(|fb| with_id(*fb, &r.id))));
         };
         if let Some(id) = &r.id {
             match &node.id {
@@ -586,7 +686,7 @@ pub(crate) fn expand_ref(
                 path,
             });
         }
-        Ok(Some(node))
+        Ok(Shown::Node(node))
     }
     .boxed()
 }

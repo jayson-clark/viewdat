@@ -9,12 +9,16 @@ import { webAdapter, type ViewdatRouteScreenProps, type WebAdapterOptions } from
 
 export type { ViewdatRouteScreenProps };
 
+/** Options for `nextAdapter`: the options every web adapter shares. */
 export type NextAdapterOptions = WebAdapterOptions;
 
 /** The part of the App Router's `useRouter()` result this uses. */
 export interface NextRouterLike {
+  /** Navigates to `href`, adding a history entry. */
   push(href: string): void;
+  /** Navigates to `href`, replacing the current entry. */
   replace(href: string): void;
+  /** Goes back one history entry. */
   back(): void;
 }
 

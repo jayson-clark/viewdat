@@ -11,8 +11,10 @@ import { useClientFor, useViewdatContext } from "./context.js";
  * with its own components: only the configuration is data.
  */
 
+/** How the shell shows the menu: a tab bar or a drawer. */
 export type AppMenuKind = "tabs" | "drawer";
 
+/** One menu entry. */
 export interface AppMenuItem {
   /** Stable id: what `meta.badges` keys on. */
   readonly id: string;
@@ -26,6 +28,7 @@ export interface AppMenuItem {
   readonly badge?: number | string;
 }
 
+/** An app menu: its kind, its items, and the path to open first. */
 export interface AppMenu {
   readonly kind: AppMenuKind;
   /** The path to open first. */
@@ -33,6 +36,7 @@ export interface AppMenu {
   readonly items: readonly AppMenuItem[];
 }
 
+/** What the app accepts from the server's menu, and its built-in fallback. */
 export interface AppMenuRules {
   /** The app's built-in menu: used until the view loads, and when the server's isn't usable. */
   fallback: AppMenu;
@@ -44,6 +48,7 @@ export interface AppMenuRules {
   icons?: readonly string[];
 }
 
+/** What `parseAppMenu` returns. */
 export interface ParsedAppMenu {
   /** The server's menu as the rules allow it, or null when it isn't usable (then the app uses its fallback). */
   readonly menu: AppMenu | null;
@@ -97,6 +102,7 @@ export function parseAppMenu(meta: Readonly<Record<string, Json>> | undefined, r
   return { menu, ignored };
 }
 
+/** What `useAppMenu` returns: the menu to render and where it came from. */
 export interface AppMenuState {
   /** The server's menu when it is usable, else the app's fallback. */
   readonly menu: AppMenu;

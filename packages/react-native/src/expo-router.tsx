@@ -9,6 +9,7 @@ import { DEFAULT_PRESENTATION_ROUTES, expoNavigation, viewdatPathFromParams, typ
 import { NativeModalPresenter } from "./modal.js";
 import { RouteFrame, titledRoute } from "./route-frame.js";
 
+/** Options for `expoRouterAdapter`. */
 export interface ExpoRouterAdapterOptions {
   /**
    * Maps a Viewdat path to an Expo Router href for push/replace. Default: the

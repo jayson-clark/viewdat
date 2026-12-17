@@ -118,13 +118,19 @@ export const catalog = defineCatalog({
 - **Versions.** `adopted` maps versions of the included catalog to the app version that first had them. When shop 5 takes up design system 2, it becomes `{ 1: 1, 2: 5 }`. Items newer than every adopted version are left out. Clients and servers only ever see the app's own version.
 - **Tokens.** Groups merge by name. The app's groups are authoritative: a value the included catalog needs that the app's group lacks is an error, and a group only the included catalog has is added.
 - **Checking.** `viewdat check ./src/catalog.ts` checks one catalog, includes and all, and exits 1 on a violation.
+- **Parts.** Each included catalog is a *part* of the app's, and `catalog.json` keeps its history: `"parts": { "acme-menu": { "5": 12, "7": 14 } }` says shop 12 took in acme-menu 5, and shop 14 took in acme-menu 7. Parts of parts are listed too. The history only grows: `viewdat compat` reports a changed entry.
+- **A part included twice.** A vendor's catalog usually includes std as well. Include std yourself, and the app's std supplies those components; at each of your versions it must be no older than the std any vendor part carries, so their server never sends a std component your app lacks. A part that reaches you through two others, and not directly, is an error.
+
+### Parts and other servers
+
+Most apps talk to one server, whatever they include. Parts matter when a server whose catalog is one of your parts answers too, such as a vendor's: it knows its own catalog, not yours, so it is told the part version your app contains. `partVersion(catalog, "acme-menu", 13)` gives it (`5` above; `undefined` when shop 13 doesn't have the part), and so do Python `catalog.part_version("acme-menu", 13)` and Rust `catalog.part_version("acme-menu", Some(13))`. A server composing the vendor's views into its own sends `Viewdat-Catalog: acme-menu@5` on the client's behalf, and `createClient({ catalog, part: "acme-menu" })` makes a client that talks to the vendor's server directly announce the same.
 
 ## Implementing a registry per platform
 
 ```tsx
 // apps/web/viewdat/registry.tsx
 import { createRegistry } from "@viewdat/react";
-import { catalog } from "@shop/ui-catalog";
+import { catalog } from "./catalog"; // catalog.json through catalogFromJson, so the bundle has no zod (client guide: Setup)
 
 export const registry = createRegistry(catalog, {
   Stack: ({ props, children }) => <div className={stack(props)}>{children}</div>,

@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { isThemeId, type Action, type Document, type EventRequest, type Op } from "@viewdat/protocol";
+import { isThemeId, type Action, type Document, type EventRequest, type Json, type Op } from "@viewdat/protocol";
 import type { ChannelStatus, Diagnostic, EventResult, Origin, View, ViewError, ViewSnapshot } from "@viewdat/client";
-import { Dispatcher, ViewStore, type ClientRuntime, type DispatchHost, type StoreOptions } from "@viewdat/client/internal";
+import { Dispatcher, ViewStore, devBuild, type ClientRuntime, type DispatchHost, type StoreOptions } from "@viewdat/client/internal";
 import type { Env } from "@viewdat/client";
 import {
   PresentedContext,
@@ -15,7 +15,7 @@ import {
   type ViewContextValue,
 } from "./context.js";
 import { actionHref } from "./href.js";
-import { ViewdatRoot, adoptInstances } from "./renderer.js";
+import { ViewdatRoot } from "./renderer.js";
 import type { ViewdatPlatform } from "./platform.js";
 import type { Runtime } from "./runtime.js";
 import { useColorScheme, type MergedTheme } from "./theme.js";
@@ -175,6 +175,7 @@ function RemoteView({
 }: RemoteViewProps): ReactNode {
   const { rt, registry } = useViewdatContext();
   const { navigation, viewDefaults } = useContext(ViewSettingsContext);
+  const routeScreen = useContext(RouteScreenContext);
   const loading = ownLoading !== undefined ? ownLoading : (viewDefaults?.loading ?? null);
   const error = ownError ?? viewDefaults?.error;
   const client = useClientFor("ViewdatView");
@@ -213,10 +214,15 @@ function RemoteView({
         void client.persister?.then((p) => p?.saveTheme(id, initialTheme));
       }
       s.setDocument(doc, initialEtag);
+      // Loaded only in development builds, so production bundles don't carry the check.
+      if (devBuild && fromPre) {
+        const [d, route] = [doc, routeScreen !== null];
+        void import("./hydration-check.js").then((m) => m.checkHydration(rt, client, registry, d, route, initialTheme));
+      }
       const installed = s.getSnapshot().store;
       if (fromPre && pre && installed) {
-        storeKeys.set(installed, storeKey(pre));
-        adoptInstances(pre, installed);
+        installed.inherit(pre); // the tree hydration rendered stays mounted
+        carryState(pre, installed);
       }
     } else void s.load();
     setView(s);
@@ -278,7 +284,8 @@ function ViewBody({ ctx }: { ctx: ViewContextValue }): ReactNode {
     <ViewContext value={ctx}>
       {fonts && rt.platform?.serverFonts?.(fonts)}
       {Inside && <Inside />}
-      <ViewdatRoot key={storeKey(ctx.store)} />
+      {/* Keyed by lineage: a store that replaces another in this view (ViewStore.inherit) keeps the tree mounted. */}
+      <ViewdatRoot key={ctx.store.lineage} />
     </ViewContext>
   );
 }
@@ -339,14 +346,6 @@ function detached(
   }
 }
 
-const storeKeys = new WeakMap<ViewStore, number>();
-let nextStoreKey = 1;
-function storeKey(store: ViewStore): number {
-  let k = storeKeys.get(store);
-  if (k === undefined) storeKeys.set(store, (k = nextStoreKey++));
-  return k;
-}
-
 /** The `View` of the nearest `<ViewdatView>` (null for a view rendered from a `document`). */
 function useView(): View | null {
   return useContext(ViewContext)?.view ?? null;
@@ -382,6 +381,7 @@ export function useViewSelector<T>(select: (store: ViewStore) => T): T {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** What `useViewStatus` returns: the nearest view's load and refresh status. */
 export interface ViewStatus {
   status: ViewSnapshot["status"];
   error: ViewError | null;
@@ -430,6 +430,7 @@ export function useViewStatus(): ViewStatus {
   );
 }
 
+/** What `useDeferred` returns for one node. */
 export interface DeferredStatus {
   /** This node is a placeholder of a progressive load whose content hasn't arrived (streaming §1.2). */
   deferred: boolean;
@@ -557,4 +558,17 @@ function createViewDispatcher(store: ViewStore, rt: Runtime, onEvent: () => View
       },
     },
   });
+}
+
+/**
+ * State written to the pre-hydration store before the view opened (input typed before hydration, which
+ * `useHydratedInput` writes on the first commit) carries over to the view's own store.
+ */
+function carryState(from: ViewStore, to: ViewStore): void {
+  const before = from.getStateObject();
+  const after = to.getStateObject();
+  let changed: Record<string, Json> | null = null;
+  for (const k in before) if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) (changed ??= {})[k] = before[k]!;
+  for (const k in after) if (!(k in before)) (changed ??= {})[k] = null;
+  if (changed) to.writeStateValues(changed);
 }

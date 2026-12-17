@@ -119,13 +119,13 @@ Rules every shape follows:
 {
   "kind": "expand",
   "mode": "production",                                    // or "development"; default "production"
-  "sections": { "greeting": { "output": { /* Node or SectionRef */ } }, "broken": { "error": "render_failed" } },
+  "sections": { "greeting": { "output": { /* Node or SectionRef, or null for nothing to show */ } }, "broken": { "error": "render_failed" } },
   "source": { /* Document containing section references */ },
   "expect": { "document": { /* wire Document */ } }        // or { "error": "<code>" } in development
 }
 ```
 
-Each SDK registers stub sections that return the given `output` (or throw), expands `source` in the given mode, and compares the result with `expect.document`. Development mode adds `$src` to the root of each expansion ([sections §3.1](../sections.md#31-source-mapping)), so expected documents of development fixtures contain it and production ones don't. The stubs' outputs and the source may carry stale `$src` members, which the SDK drops. A section name not in `sections` is unregistered. The comparison includes the `sectionId` field stamped on `server` actions ([sections §5](../sections.md#5-global-events)). In development mode a failing reference without a fallback fails the whole expansion, and `expect.error` is its code: `unknown_section`, `invalid_params`, `render_failed`, or `section_depth_exceeded` ([sections §3](../sections.md#3-expansion-rules)).
+Each SDK registers stub sections that return the given `output` (`null` being nothing to show, [sections §2](../sections.md#2-sections)) or throw, expands `source` in the given mode, and compares the result with `expect.document`. Development mode adds `$src` to the root of each expansion ([sections §3.1](../sections.md#31-source-mapping)), so expected documents of development fixtures contain it and production ones don't. The stubs' outputs and the source may carry stale `$src` members, which the SDK drops. A section name not in `sections` is unregistered. The comparison includes the `sectionId` field stamped on `server` actions ([sections §5](../sections.md#5-global-events)). In development mode a failing reference without a fallback fails the whole expansion, and `expect.error` is its code: `unknown_section`, `invalid_params`, `render_failed`, or `section_depth_exceeded` ([sections §3](../sections.md#3-expansion-rules)).
 
 ### `progressive`: server SDK progressive documents
 
@@ -289,7 +289,7 @@ Checks the server side of [HTTP](../http.md): statuses and error codes, routing,
 **Building the app.** The runner creates an app with the fixture's catalog, mode, and `maxBodyBytes`, and registers:
 
 - each **section** stub, as in `expand`. A stub with `params` registers the section with params validated strictly against that [args shape](#args-server-sdk-event-args-validation) (its manifest schema is generated from the same native type), and a stub with `meta` registers that `meta`;
-- each **view** at its path pattern, with its `varies` and `cache` when given, and a version function returning `version` when given ([HTTP §3.1](../http.md#31-conditional-loads)). Its render does what `render` says (below), and reads the context dimensions listed in `reads` (`user` via `ctx.user`, `locale` via `ctx.client.locale`, `catalog` via `supports()`, and so on) so the development `varies` check ([HTTP §7](../http.md#7-caching)) has something to see. A **section** stub takes `reads` too;
+- each **view** at its path pattern, with its `varies` and `cache` when given, and a version function returning `version` when given ([HTTP §3.1](../http.md#31-conditional-loads)). Its render does what `render` says (below), and reads the context dimensions listed in `reads` (`user` via `ctx.user`, `locale` via `ctx.client.locale`, `catalog` via `supports()`, and so on) so the development `varies` check ([HTTP §7](../http.md#7-caching)) has something to see. With `echoParams`, the render's document gets its root's `text` prop set to the path params, as `name=value` pairs sorted by name and joined with `&`, so a fixture can check what a pattern captured. A **section** stub takes `reads` too;
 - each **event**, scoped to `path` or global without one, validating its args against the named [`args` shape](#args-server-sdk-event-args-validation) when `args` is given, and registered as sealed when `sealed` is `true`;
 - with `sealKeys`, the app's seal keys, in the order given: the first seals and all open ([protocol §7.3.1](../protocol.md#731-sealed-args)). The runner builds the app's key set from the list (`{ kid: secret }` in an ordered map; a language whose maps are unordered passes the list as it is). Without `sealKeys`, no app seals, and `seal: true` or `sealed: true` is not used by the fixture;
 - with `cors`, the app's CORS helper with `origins`, `credentials` (default `false`), and `headers` (default none) as its options. Without it, the app has no CORS helper. (Fixtures can't test startup errors, so an origin with a default port, `*`, and the like are unit tests of each SDK, listed in [HTTP §9](../http.md#9-cross-origin-requests-cors).) Likewise a sealed handler or `seal: true` without keys, an `authorize`-less endpoint config, and a short secret are SDK unit tests;
@@ -340,6 +340,21 @@ Checks `diff(before, after)` ([diff](../diff.md)), the SDK helper that turns two
 
 Each SDK builds both nodes from the JSON (as `expand` does for documents), calls its `diff`, and compares the canonical JSON of the result with `expect` byte for byte. With `"error": true`, `diff` must fail instead of returning ops. `pnpm spec:check` also applies every `expect` to `before` with the reference op applier and checks that the result equals `after` (or `afterCanonical`, the canonical form a fixture gives when its `after` spells out defaults, since diff compares canonical encodings), so a fixture can't encode a wrong diff.
 
+### `remote`: rewriting a platform's output
+
+Checks the rewriting of remote sections ([sections §8.2](../sections.md#82-rewriting)) and the reading of a forwarded event's `sectionId` ([§8.3](../sections.md#83-events)).
+
+```jsonc
+{ "kind": "remote", "namespace": "acme", "path": "/menu/5", "document": { /* platform Document */ }, "expect": { "root": { /* Node */ }, "state": { }, "channels": [ ] } }
+{ "kind": "remote", "namespace": "acme", "path": "/menu/5", "ops": [ /* Op */ ], "expect": [ /* Op: the ones the host owns dropped */ ] }
+{ "kind": "remote", "namespace": "acme", "path": "/menu/5", "actions": [ /* Action */ ], "expect": [ /* Action */ ] }
+{ "kind": "remote", "envelopes": [ { "sectionId": "/menu/5#recs", "expect": { "path": "/menu/5", "sectionId": "recs" } }, { "sectionId": "//x", "error": "invalid_request" } ] }
+```
+
+Each SDK rewrites the input with `namespace` and `path` and compares the result with `expect` as JSON (key order ignored). A document's `expect` holds its `root` (`null` for an empty view), `state`, and `channels`. For `envelopes`, each `sectionId` must split as `expect` says, or be refused with `invalid_request`. `pnpm spec:check` validates each rewritten node, op, and action against the protocol schema.
+
+The rest of §8 is covered by each SDK's own tests, since it needs a second server: loading and the caching merge (§8.1), the forwarded event's body and the answer's mapping (§8.3), and a forwarded batch's signature, limits, and publishing (§8.4).
+
 ### `catalog-compat`: catalog evolution checker
 
 ```jsonc
@@ -375,6 +390,9 @@ Each SDK builds both nodes from the JSON (as `expand` does for documents), calls
 | `breakpoints_in_params` | `ns.action.param` | An app action param is marked `x-viewdat-breakpoints` (breakpoint maps are for component props). |
 | `breakpoints_reordered` | none | Two breakpoints listed in the old `breakpoints` are in the other order in the new one. |
 | `catalog_renamed` | none | The catalog's name changed. |
+| `part_changed` | `part.version` | A part version in the old `parts` was removed, or is adopted at another catalog version. |
+| `part_since_too_high` | `part.version` | A part version adopted at a catalog version above `version`. |
+| `part_not_increasing` | `part.version` | A newer part version is adopted no later than an older one. |
 | `version_not_increased` | none | Something was added, but `version` didn't increase. |
 
 ### `dispatch`: client action dispatch

@@ -103,6 +103,16 @@ async def test_the_promo_region_is_empty_once_a_promo_is_applied(viewdat) -> Non
     assert (await viewdat.view("/regions/promo", user=user)).status == 200
 
 
+async def test_the_region_page_loads_a_view_with_its_own_event(viewdat) -> None:
+    page = await viewdat.view("/region")
+    assert page.find("presses")["props"]["path"] == "/regions/presses"
+    before = (await viewdat.view("/regions/presses")).find("presses-count")["props"]["text"]
+    count = int(before.split()[1])
+    [op] = await viewdat.event("/regions/presses", "presses.add")
+    assert op["op"] == "replace"
+    assert f"Pressed {count + 1} times" in str(op["node"])
+
+
 async def test_product_view_and_unknown_product(viewdat) -> None:
     res = await viewdat.view("/product/tee", user=User("test-product"))
     assert res.document["meta"]["head"]["openGraph"]["type"] == "product"

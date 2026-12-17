@@ -129,8 +129,9 @@ An app can include a shared catalog, such as a design system or the optional sta
 - The wire stays at one catalog and one version per client (`Viewdat-Catalog: shop@14`), so compatibility, `since`, `fallback`, and `viewdat compat` work unchanged and every SDK and server language consumes the same file.
 - Collisions and missing token values are definition-time errors, found by `viewdat check`, not at runtime on someone's phone.
 - Adoption is an explicit mapping, so upgrading the shared package is a deliberate step the app's own `since` records, and clients that don't have it are never sent its new components.
+- The included catalogs stay visible as **parts**: `catalog.json` keeps each part's adoption history, so a server whose catalog is one of the parts (a vendor's, answering a composing server or a vendor widget's client) is told the part version the app contains, without knowing the app's catalog. The wire still names one catalog per request.
 
-**Alternatives considered:** several catalogs on the wire (`Viewdat-Catalog: shop@14, std@2`: every SDK would track a set of versions, and collisions would surface at runtime) and a runtime registry of plugins (it moves what a build can check into what a client discovers).
+**Alternatives considered:** several catalogs on the wire (`Viewdat-Catalog: shop@14, std@2`: every SDK would track a set of versions, and collisions would surface at runtime) and a runtime registry of plugins (it moves what a build can check into what a client discovers). For parts: listing every part in the header (`Viewdat-Catalog: shop@14, std@3, acme-menu@7`) would let any server find its part without help, but every request would carry the list and every SDK would parse it, to serve a case where the composing server or the client already knows which part it is talking to.
 
 ## One view for routes and regions
 
@@ -277,3 +278,26 @@ The real risk is a client changing args the server chose (a price, a refund amou
 ## Devtools are a local web app behind a dev-only bridge
 
 `viewdat devtools` serves a local web UI, and a development client opts in with `connectDevtools(client)` over a WebSocket. The bridge is a no-op in production builds, and the client's observation code loads only when `client.observe()` is called. One UI serves web and React Native clients with no browser extension or native tooling, and a production app pays about 100 bytes gzipped for the hook point ([devtools](devtools.md)).
+
+## Another server's views are composed by the host
+
+A page can show a view of another Viewdat server, a platform, as one of its sections ([sections §8](../../spec/sections.md#8-remote-sections)). The host loads it server to server and puts the platform's ids, state keys, events, and channels under a namespace. The client sees ordinary output.
+
+- One security boundary per client: the host authenticates the visitor before anything reaches the platform, and its URL allowlist, theme, and channel rules apply to the platform's content as to its own.
+- One catalog negotiation, one stream connection, and one ETag per view, so caching, recovery, and offline copies work unchanged.
+- The server stays stateless: a forwarded event finds its platform path in the `sectionId` the host gave the action, and live updates arrive as signed posts from the platform instead of a connection the host keeps open.
+- The namespace is per platform, not per placement, so a channel batch can be rewritten without knowing where the section sits. A page that shows the same platform view twice registers the platform twice.
+
+**Alternatives considered:** one client talking to several servers (several base URLs, stream connections, trust rules, and themes in one client), and the host relaying the platform's stream (a connection per channel, held by a server that is otherwise stateless).
+
+A widget the app places itself, rather than content in its pages, can still talk to its own server: it gets a second client in a nested provider ([client guide](client.md#views-from-another-server)). Each client keeps one server, and the app decides, through that provider, what the widget may do.
+
+## Shared sections are sent again with each view
+
+Most pages of a site share sections: a header, a footer, a menu. Each document carries them in full, and Viewdat has no way for a server to send a reference to a subtree the client already holds.
+
+- **Every request carries what it needs.** A document that pointed at content from an earlier response would depend on what that client holds: one it evicted, one from another tab, a revalidated copy, a server-rendered page, a saved copy, a snapshot bundled with the app. Each would need a way to recover a missing part, and the server a way to know what each client has.
+- **Compression takes most of the saving.** A repeated header is a small part of a compressed response, and an unchanged view is a `304`. A view that is mostly shared is better split: the shared part as a region the app places itself, with its own path and cache.
+- **Caching stays per URL.** A document is cacheable by HTTP caches and CDNs as it is. Content-addressed parts would need a cache of their own on every platform.
+
+**Alternatives considered:** sections with their own ETag or content hash, sent as references the client resolves from what it holds.

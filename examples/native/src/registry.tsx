@@ -3,7 +3,7 @@ import { Pressable, Text, View, StyleSheet } from "react-native";
 import { Stack as RouterStack } from "expo-router";
 import { a11yProps, createRegistry, useAppear, useDeferred, usePlaceholderHeight, useTheme, type ViewdatComponentProps } from "@viewdat/react-native";
 import { stdComponents } from "@viewdat/std/native";
-import { catalog } from "@example/catalog";
+import { catalog } from "@example/catalog/client";
 import { ScrollHostView, useEndReached, useScrollHost } from "./scroll";
 import { radius, space, textStyle, useViewPalette, type Tone } from "./theme";
 

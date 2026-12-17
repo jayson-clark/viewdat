@@ -66,6 +66,9 @@ dev = [
     "uvicorn>=0.55",
     "redis>=8.2",
 ]
+docs = [
+    "griffe>=2.4.1",
+]
 
 [build-system]
 requires = ["hatchling>=1.33"]

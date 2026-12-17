@@ -4,8 +4,11 @@ import type { Catalog, ComponentDef, TokenSchema } from "./define.js";
 /** Type-level views of a catalog, used by typed registries (client) and builders (server). */
 
 export type ComponentsOf<Cat> = Cat extends Catalog<infer C, any, any> ? C : never;
+/** The action definitions of a catalog type. */
 export type ActionsOf<Cat> = Cat extends Catalog<any, infer A, any> ? A : never;
+/** The component names of a catalog type. */
 export type ComponentName<Cat> = keyof ComponentsOf<Cat> & string;
+/** The app action names of a catalog type. */
 export type ActionName<Cat> = keyof ActionsOf<Cat> & string;
 
 type DefOf<Cat, N extends ComponentName<Cat>> = ComponentsOf<Cat>[N];
@@ -44,14 +47,18 @@ type InputWithTokens<Cat, P extends z.ZodObject> = {
 export type PropsOf<Cat, N extends ComponentName<Cat>> =
   DefOf<Cat, N> extends ComponentDef<infer P, any, any, any, infer Y> ? InputWithTokens<Cat, P> & (Y extends true ? A11yProps : {}) : never;
 
+/** The event names of component N. */
 export type EventName<Cat, N extends ComponentName<Cat>> = DefOf<Cat, N> extends ComponentDef<any, infer E, any, any, any> ? keyof E & string : never;
 
+/** The slot names of component N. */
 export type SlotName<Cat, N extends ComponentName<Cat>> = DefOf<Cat, N> extends ComponentDef<any, any, infer S, any, any> ? keyof S & string : never;
 
+/** `true` if component N takes children (any or restricted), else `false`. */
 export type AcceptsChildren<Cat, N extends ComponentName<Cat>> =
   DefOf<Cat, N> extends ComponentDef<any, any, any, infer C, any> ? (C extends false ? false : true) : false;
 
 /** Names of the bindable props of component N. */
 export type BindableProp<Cat, N extends ComponentName<Cat>> = DefOf<Cat, N> extends ComponentDef<any, any, any, any, any, infer B> ? B : never;
 
+/** Params of app action A as the server writes them (defaults optional), with token values narrowed. */
 export type ParamsOf<Cat, A extends ActionName<Cat>> = ActionsOf<Cat>[A] extends { params: infer P extends z.ZodObject } ? InputWithTokens<Cat, P> : never;

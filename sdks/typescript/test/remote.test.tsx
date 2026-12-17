@@ -1,0 +1,460 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { component, defineCatalog } from "@viewdat/catalog";
+import { createApp, event, ops, server, ViewdatError, type Logger } from "@viewdat/server";
+import { Rewriter, splitSectionId, signBatch, verifySignature } from "../src/remote.js";
+import { jcs } from "../src/jcs.js";
+
+const quiet: Logger = { warn: () => {}, error: () => {} };
+const label = z.object({ label: z.string().optional() });
+const menuCatalog = defineCatalog({
+  name: "acme-menu",
+  version: 3,
+  components: { MenuList: component({ since: 1, children: true }), MenuItem: component({ since: 2, props: label, events: { press: 2 } }) },
+});
+const shop = defineCatalog({
+  name: "shop",
+  version: 5,
+  components: { Page: component({ since: 1, children: true }) },
+  include: [{ catalog: menuCatalog, adopted: { 3: 2 } }],
+});
+const SECRET = "remote-test-secret-0123456789abcdef0123456789";
+const KEY = { kid: "k1", secret: SECRET };
+
+function platform(opts: { cache?: string; empty?: boolean } = {}) {
+  const app = createApp({ catalog: menuCatalog, mode: "production", logger: quiet, sealKeys: [{ kid: "p1", secret: SECRET }] });
+  const seen: { headers: Record<string, string>; body?: unknown }[] = [];
+  app.view("/menu/:store", {
+    varies: ["locale", "catalog"],
+    ...(opts.cache ? { cache: opts.cache } : {}),
+    render: (ctx) =>
+      opts.empty
+        ? null
+        : {
+            root: {
+              type: "MenuList",
+              id: "list",
+              children: [
+                {
+                  type: "MenuItem",
+                  id: "i1",
+                  props: { label: { $state: "label" } },
+                  on: { press: server("menu.add", { args: { sku: "tea" }, pending: "adding", send: ["note"] }) },
+                },
+                { type: "MenuItem", id: "i2", on: { press: server("menu.buy", { args: { cents: 300 }, seal: true }) } },
+              ],
+            },
+            state: { label: `Tea (${ctx.params.store})` },
+            channels: [`menu:${ctx.params.store}`],
+          },
+    events: {
+      "menu.add": event({
+        args: z.object({ sku: z.string() }),
+        state: z.object({ note: z.string().optional() }),
+        handler: (ctx, { sku }) => [ops.update("i1", { props: { label: `${sku} added ${ctx.state.note ?? ""}` } }), ops.setState({ adding: false })],
+      }),
+      "menu.buy": event({
+        sealed: true,
+        args: z.object({ cents: z.number() }),
+        handler: (_ctx, { cents }) => {
+          if (cents > 100) throw new ViewdatError("menu.sold_out", { status: 409, message: "Sold out", ops: [ops.remove("i2")] });
+          return [];
+        },
+      }),
+    },
+  });
+  const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const req = new Request(input, init);
+    seen.push({ headers: Object.fromEntries(req.headers), ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    return app.fetch(req);
+  });
+  return { app, fetch, seen };
+}
+
+function host(p: ReturnType<typeof platform>, cache = "max-age=300") {
+  const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+  const acme = app.remote("acme", {
+    baseUrl: "https://menu.acme.test",
+    part: "acme-menu",
+    headers: () => ({ Authorization: "Bearer visitor-token" }),
+    publishKeys: [KEY],
+    fetch: p.fetch as unknown as typeof fetch,
+  });
+  app.section("menu", { params: z.object({ store: z.string() }), render: (ctx, { store }) => acme.view(ctx, `/menu/${store}`) });
+  app.view("/home", {
+    varies: ["locale", "catalog"],
+    cache,
+    render: () => ({ root: { type: "Page", id: "page", children: [{ section: "menu", params: { store: "5" }, id: "menu" }] } }),
+  });
+  return app;
+}
+
+const H = { "Viewdat-Protocol": "1.0", "Viewdat-Locale": "en", "Viewdat-Catalog": "shop@5" };
+const post = (body: object, headers: Record<string, string> = {}) =>
+  new Request("https://shop.test/home", { method: "POST", headers: { ...H, "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("remote sections (sections §8)", () => {
+  it("shows a platform view as a section, in the remote's namespace, with its state, channels, and caching", async () => {
+    const p = platform({ cache: "max-age=60" });
+    const res = await host(p).fetch(new Request("https://shop.test/home", { headers: H }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("max-age=60");
+    const doc = await res.json();
+    expect(doc.state).toEqual({ "acme/label": "Tea (5)" });
+    expect(doc.channels).toEqual(["acme/menu:5"]);
+    const list = doc.root.children[0];
+    expect(list.id).toBe("acme/list");
+    expect(list.children[0]).toEqual({
+      type: "MenuItem",
+      id: "acme/i1",
+      props: { label: { $state: "acme/label" } },
+      on: { press: { do: "server", event: "acme/menu.add", args: { sku: "tea" }, pending: "acme/adding", send: ["acme/note"], sectionId: "/menu/5" } },
+    });
+    expect(list.children[1].on.press.sealed).toMatch(/^p1\./);
+    // The platform got the visitor's context, the part version shop@5 contains, and the identity hook's header.
+    expect(p.seen[0]!.headers).toMatchObject({ "viewdat-catalog": "acme-menu@3", "viewdat-locale": "en", authorization: "Bearer visitor-token" });
+  });
+
+  it("forwards the platform's events and rewrites the answer", async () => {
+    const p = platform();
+    const h = host(p);
+    const res = await h.fetch(
+      post(
+        { event: "acme/menu.add", args: { sku: "tea" }, state: { "acme/note": "hot", mine: 1 }, sectionId: "/menu/5" },
+        { "Viewdat-Idempotency-Key": "k-1" },
+      ),
+    );
+    expect(res.status).toBe(200);
+    expect((await res.json()).ops).toEqual([
+      { op: "update", id: "acme/i1", props: { label: "tea added hot" } },
+      { op: "setState", values: { "acme/adding": false } },
+    ]);
+    expect(p.seen[0]!.body).toEqual({ event: "menu.add", args: { sku: "tea" }, state: { note: "hot" } });
+    expect(p.seen[0]!.headers["viewdat-idempotency-key"]).toBe("k-1");
+  });
+
+  it("passes sealed args through to the platform, and its errors back with their ops", async () => {
+    const p = platform();
+    const h = host(p);
+    const doc = await (await h.fetch(new Request("https://shop.test/home", { headers: H }))).json();
+    const press = doc.root.children[0].children[1].on.press;
+    const res = await h.fetch(post({ event: press.event, sealed: press.sealed, sectionId: press.sectionId }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: { code: "menu.sold_out", message: "Sold out" }, ops: [{ op: "remove", id: "acme/i2" }] });
+  });
+
+  it("adds the platform's state and channels after the ops of a host event that re-renders it", async () => {
+    const h = host(platform());
+    h.event("page.store", { handler: () => [ops.replace({ section: "menu", params: { store: "6" }, id: "acme/list" })] });
+    const res = await h.fetch(post({ event: "page.store" }));
+    const { ops: out } = await res.json();
+    expect(out.map((o: { op: string }) => o.op)).toEqual(["replace", "setState", "subscribe"]);
+    expect(out[0].id).toBe("acme/list");
+    expect(out.slice(1)).toEqual([
+      { op: "setState", values: { "acme/label": "Tea (6)" } },
+      { op: "subscribe", channel: "acme/menu:6" },
+    ]);
+  });
+
+  it("refuses a remote event without its platform path", async () => {
+    const res = await host(platform()).fetch(post({ event: "acme/menu.add", args: { sku: "tea" } }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("invalid_request");
+  });
+
+  it("shows nothing for an empty platform view, or for an app version without the part", async () => {
+    const p = platform({ empty: true });
+    const doc = await (await host(p).fetch(new Request("https://shop.test/home", { headers: H }))).json();
+    expect(doc.root.children).toBeUndefined();
+    const q = platform();
+    const old = await (await host(q).fetch(new Request("https://shop.test/home", { headers: { ...H, "Viewdat-Catalog": "shop@1" } }))).json();
+    expect(old.root.children).toBeUndefined();
+    expect(q.fetch).not.toHaveBeenCalled();
+  });
+
+  it("is no more shareable than the platform's answer", async () => {
+    const noStore = await host(platform({ cache: "no-store" })).fetch(new Request("https://shop.test/home", { headers: H }));
+    expect(noStore.headers.get("cache-control")).toBe("no-store");
+    const revalidated = await host(platform()).fetch(new Request("https://shop.test/home", { headers: H }));
+    expect(revalidated.headers.get("cache-control")).toBe("no-cache");
+  });
+
+  it("publishes a platform's signed batches on the host's channel, rewritten", async () => {
+    const h = host(platform());
+    const publish = vi.spyOn(h, "publish");
+    const plat = createApp({
+      catalog: menuCatalog,
+      mode: "production",
+      logger: quiet,
+      forwardPublishes: [
+        {
+          url: "https://shop.test/_viewdat/remote/acme/publish",
+          key: KEY,
+          channels: ["menu:*"],
+          path: (c) => `/menu/${c.slice(5)}`,
+          fetch: (input, init) => h.fetch(new Request(input, init)),
+        },
+      ],
+    });
+    await plat.publish("menu:5", [
+      ops.update("i1", { props: { label: "Sold out" } }),
+      ops.replace("i2", { type: "MenuItem", on: { press: server("menu.add", { args: { sku: "x" } }) } }),
+    ]);
+    await plat.publish("other", [ops.remove("i1")]); // not a channel the host takes
+    // Forwarding doesn't hold up publish(): the host gets the batch shortly after.
+    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish.mock.calls[0]).toEqual([
+      "acme/menu:5",
+      [
+        { op: "update", id: "acme/i1", props: { label: "Sold out" } },
+        {
+          op: "replace",
+          id: "acme/i2",
+          node: { type: "MenuItem", on: { press: { do: "server", event: "acme/menu.add", args: { sku: "x" }, sectionId: "/menu/5" } } },
+        },
+      ],
+    ]);
+  });
+
+  it("refuses a batch with a bad or old signature", async () => {
+    const h = host(platform());
+    const body = JSON.stringify({ channel: "menu:5", ops: [] });
+    const send = (sig: string) =>
+      h.fetch(
+        new Request("https://shop.test/_viewdat/remote/acme/publish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Viewdat-Signature": sig },
+          body,
+        }),
+      );
+    expect((await send(await signBatch(body, { kid: "k1", secret: "wrong" }))).status).toBe(401);
+    expect((await send(await signBatch(body, KEY, Date.now() - 10 * 60_000))).status).toBe(401);
+    expect((await send(await signBatch(body, KEY))).status).toBe(204);
+  });
+});
+
+describe("rewriting (sections §8.2)", () => {
+  const rw = new Rewriter("acme", "/menu/5");
+
+  it("rewrites ops and actions, keeps literals and environment references, and drops the ops the host owns", () => {
+    expect(
+      rw.ops([
+        { op: "insert", parent: "list", at: { after: "i1" }, nodes: [{ type: "MenuItem", id: "i3", visible: { $env: "breakpoint", eq: "lg" } }] },
+        { op: "move", id: "i3", parent: "list", at: { before: "i1" } },
+        { op: "setState", values: { a: { $state: "b" }, c: { $literal: { $state: "x" } } } },
+        { op: "subscribe", channel: "menu:5" },
+        { op: "meta", values: { title: "x" } },
+        { op: "theme", theme: null },
+        { op: "root", node: null },
+        {
+          op: "run",
+          action: {
+            do: "sequence",
+            actions: [
+              { do: "toggleState", key: "open" },
+              { do: "refresh", keep: ["q"] },
+              { do: "apply", ops: [{ op: "remove", id: "i1" }] },
+              { do: "navigate", to: "/x" },
+            ],
+          },
+        },
+      ]),
+    ).toEqual([
+      { op: "insert", parent: "acme/list", at: { after: "acme/i1" }, nodes: [{ type: "MenuItem", id: "acme/i3", visible: { $env: "breakpoint", eq: "lg" } }] },
+      { op: "move", id: "acme/i3", parent: "acme/list", at: { before: "acme/i1" } },
+      { op: "setState", values: { "acme/a": { $state: "acme/b" }, "acme/c": { $literal: { $state: "x" } } } },
+      { op: "subscribe", channel: "acme/menu:5" },
+      {
+        op: "run",
+        action: {
+          do: "sequence",
+          actions: [
+            { do: "toggleState", key: "acme/open" },
+            { do: "refresh", keep: ["acme/q"] },
+            { do: "apply", ops: [{ op: "remove", id: "acme/i1" }] },
+            { do: "navigate", to: "/x" },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("keeps the platform's own sectionId behind its path, and reads it back", () => {
+    const a = rw.action({
+      do: "server",
+      event: "e.v",
+      sectionId: "recs",
+      optimistic: [{ op: "remove", id: "i1" }],
+      onError: { do: "setState", values: { err: true } },
+    });
+    expect(a).toEqual({
+      do: "server",
+      event: "acme/e.v",
+      sectionId: "/menu/5#recs",
+      optimistic: [{ op: "remove", id: "acme/i1" }],
+      onError: { do: "setState", values: { "acme/err": true } },
+    });
+    expect(splitSectionId("/menu/5#recs")).toEqual({ path: "/menu/5", sectionId: "recs" });
+    expect(splitSectionId("/menu/5")).toEqual({ path: "/menu/5" });
+    for (const bad of ["menu", "//evil.test/x", "/a\\b", "/a\u0000", "/../admin", "/a/%2e%2E/x", "/a/./b", "/a/%2F..%2Fb", "/%zz"])
+      expect(() => splitSectionId(bad)).toThrow(/platform path/);
+  });
+
+  it("signs and verifies batches", async () => {
+    const sig = await signBatch("{}", KEY, 1_766_000_000_000);
+    expect(await verifySignature(sig, "{}", [KEY], 1_766_000_100_000)).toBe(true);
+    expect(await verifySignature(sig, "{ }", [KEY], 1_766_000_100_000)).toBe(false);
+    expect(await verifySignature(sig, "{}", [{ kid: "k2", secret: SECRET }], 1_766_000_100_000)).toBe(false);
+  });
+});
+
+describe("remote conformance fixtures (spec/conformance/fixtures/remote)", () => {
+  const dir = join(import.meta.dirname, "../../../spec/conformance/fixtures/remote");
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+    const fx = JSON.parse(readFileSync(join(dir, file), "utf8"));
+    it(`${file}: ${fx.description}`, () => {
+      if (fx.envelopes) {
+        for (const e of fx.envelopes) {
+          if (e.error) expect(() => splitSectionId(e.sectionId)).toThrow(expect.objectContaining({ code: e.error }));
+          else expect(splitSectionId(e.sectionId)).toEqual(e.expect);
+        }
+        return;
+      }
+      const rw = new Rewriter(fx.namespace, fx.path);
+      const got = fx.document ? rw.document(fx.document) : fx.ops ? rw.ops(fx.ops) : fx.actions.map((a: unknown) => rw.action(a));
+      expect(jcs(got)).toBe(jcs(fx.expect));
+    });
+  }
+});
+
+describe("remote sections: nothing to show, failures, and varies", () => {
+  function hostWith(p: ReturnType<typeof platform>, mode: "production" | "development" = "production") {
+    const app = createApp({ catalog: shop, mode, logger: quiet });
+    const acme = app.remote("acme", { baseUrl: "https://menu.acme.test", part: "acme-menu", fetch: p.fetch as unknown as typeof fetch });
+    // Declares that it varies on nothing of its own: what the platform's answer varies on is added.
+    app.section("menu", { varies: [], params: z.object({ store: z.string() }), render: (ctx, { store }) => acme.view(ctx, `/menu/${store}`) });
+    app.view("/whole", { varies: ["catalog"], render: () => ({ root: { section: "menu", params: { store: "5" } } }) });
+    app.view("/home", {
+      varies: ["catalog"],
+      cache: "max-age=300",
+      render: () => ({
+        root: { type: "Page", id: "page", children: [{ section: "menu", params: { store: "5" }, id: "menu", fallback: { type: "Page", id: "menu" } }] },
+      }),
+      events: { reload: event({ handler: () => [ops.replace({ section: "menu", params: { store: "5" }, id: "menu" })] }) },
+    });
+    return app;
+  }
+
+  it("a root section with nothing to show makes the view empty", async () => {
+    for (const mode of ["production", "development"] as const) {
+      const res = await hostWith(platform({ empty: true }), mode).fetch(new Request("https://shop.test/whole", { headers: H }));
+      expect(res.status).toBe(204);
+    }
+  });
+
+  it("re-rendering a section that now has nothing to show removes it", async () => {
+    const res = await hostWith(platform({ empty: true })).fetch(post({ event: "reload" }));
+    expect(await res.json()).toEqual({ ops: [{ op: "remove", id: "menu", ifExists: true }] });
+  });
+
+  it("reading the visitor's context for the platform isn't an undeclared read in development; the platform's Vary is added", async () => {
+    const res = await hostWith(platform(), "development").fetch(new Request("https://shop.test/home", { headers: H }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("vary")?.toLowerCase()).toContain("viewdat-locale");
+  });
+
+  it("a failed platform answer uses the fallback and leaves the host's caching alone", async () => {
+    const p = platform({ cache: "no-store" });
+    p.fetch.mockImplementationOnce(async () => new Response("down", { status: 503, headers: { "Cache-Control": "no-store" } }));
+    const res = await hostWith(p).fetch(new Request("https://shop.test/home", { headers: H }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("max-age=300");
+    expect((await res.json()).root.children[0]).toEqual({ type: "Page", id: "menu" });
+  });
+});
+
+describe("a section with nothing to show", () => {
+  it("is decided per expansion: a shared reference that showed nothing once still fails as a failure", async () => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    let fail = false;
+    app.section("banner", {
+      render: () => {
+        if (fail) throw new Error("down");
+        return null;
+      },
+    });
+    const BANNER = { section: "banner" };
+    app.view("/b", { varies: [], cache: "public, max-age=60", render: () => ({ root: BANNER }) });
+    const get = () => app.fetch(new Request("https://shop.test/b", { headers: H }));
+    expect((await get()).status).toBe(204);
+    fail = true;
+    expect((await get()).status).toBe(500);
+  });
+});
+
+describe("remote sections: what a platform can't make the host do", () => {
+  const hostWith = (answer: (req: Request) => Response | Promise<Response>) => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    const calls: string[] = [];
+    const acme = app.remote("acme", {
+      baseUrl: "https://menu.acme.test/ui",
+      part: "acme-menu",
+      publishKeys: [KEY],
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        const req = new Request(input, init);
+        calls.push(req.url);
+        return answer(req);
+      }) as typeof fetch,
+    });
+    app.section("secret", { render: () => ({ type: "Page", id: "secret" }) });
+    app.section("menu", { params: z.object({ path: z.string() }), render: (ctx, { path }) => acme.view(ctx, path) });
+    app.view("/v", { varies: ["catalog"], render: (ctx) => ({ root: { section: "menu", params: { path: ctx.query.get("p") ?? "/" } } }) });
+    return { app, calls };
+  };
+  const doc = (root: unknown, extra: object = {}) => Response.json({ root, ...extra });
+
+  it("never sends a request outside the platform's base path", async () => {
+    const { app, calls } = hostWith(() => doc({ type: "MenuList" }));
+    for (const p of ["/../admin", "/a/%2e%2e/%2e%2e/admin"]) {
+      const res = await app.fetch(new Request(`https://shop.test/v?p=${encodeURIComponent(p)}`, { headers: H }));
+      expect(res.status).toBe(500);
+    }
+    const ev = await app.fetch(post({ event: "acme/x", sectionId: "/../admin#s" }));
+    expect(ev.status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses a document whose path leaves the base path", async () => {
+    const { app } = hostWith(() => doc({ type: "MenuList" }, { path: "/../admin" }));
+    expect((await app.fetch(new Request("https://shop.test/v?p=/menu", { headers: H }))).status).toBe(500);
+  });
+
+  it("drops section references and defers in the platform's output", async () => {
+    const { app } = hostWith(() =>
+      doc({ type: "MenuList", children: [{ section: "secret" }, { defer: "d", fallback: { type: "MenuItem" } }, { type: "MenuItem" }] }),
+    );
+    const res = await app.fetch(new Request("https://shop.test/v?p=/menu", { headers: H }));
+    expect((await res.json()).root).toEqual({ type: "MenuList", children: [{ type: "MenuItem" }] });
+  });
+
+  it("answers a platform's 401 as the host's failure, not the visitor's", async () => {
+    const { app } = hostWith(() => Response.json({ error: { code: "unauthorized", message: "bad token" } }, { status: 401 }));
+    const res = await app.fetch(post({ event: "acme/x", sectionId: "/menu" }));
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.code).toBe("remote_failed");
+  });
+
+  it("limits the size of a forwarded batch", async () => {
+    const { app } = hostWith(() => doc(null));
+    const body = JSON.stringify({ channel: "c", ops: [], pad: "x".repeat(2_000_000) });
+    const res = await app.fetch(
+      new Request("https://shop.test/_viewdat/remote/acme/publish", { method: "POST", headers: { "Viewdat-Signature": await signBatch(body, KEY) }, body }),
+    );
+    expect(res.status).toBe(413);
+  });
+});

@@ -182,7 +182,7 @@ App::new(catalog())
 ## Views and events
 
 - **A view's events answer only at that view's path.** A global event (`app.event("recs.dismiss", ...)`) answers on every path, and its name must contain a dot. A view's own event wins over a global one of the same name.
-- **A view returns** its `root`, and optionally `state`, `meta`, `channels`, a `theme`, and `options`: `refreshOnFocus` reloads it when the user comes back, and `offline` keeps a copy on the device. In Python, the options are arguments of `Document`; in Rust, `.with_refresh_on_focus()` and `.with_offline()`.
+- **A view returns** its `root`, and optionally `state`, `meta`, `channels`, a `theme`, and `options`: `refreshOnFocus` reloads it when the user comes back, and `offline` keeps a copy on the device. `offline: "first"` also opens that copy at once next time, online too, and then reloads it ([client](client.md#offline)): use it for views that are the same for everyone or change slowly. In Python, the options are arguments of `Document` (`offline="first"`); in Rust, `.with_refresh_on_focus()`, `.with_offline()`, and `.with_offline_first()`.
 - **An event handler returns a list** of ops, and actions for the client to run after them. Any action works except `server`. `publish` and an error's `ops` take the same list.
 - **Input is validated first.** Args and state are checked against their schemas, with no type coercion. A mismatch is `400 invalid_args` or `400 invalid_state`.
 - **`ctx`** has the request, path params, `user` (from your `auth` hook), and `client`: protocol, catalog version, platform, app version, `locale`, `timezone`, and `supports(name)`. Event handlers also get `ctx.state`, and `ctx.sectionId` when the event came from inside a section.
@@ -199,6 +199,44 @@ To fail a request on purpose, throw a `ViewdatError` (`viewdat::Error` in Rust) 
 ```ts
 throw new ViewdatError("cart.not_found", { status: 404, ops: [refresh()] });
 ```
+
+### Paths
+
+A view path is literal segments and `:name` params: `/orders/:id`. The last segment may be a **rest segment**, `:name*`, which takes every remaining segment, or none: `/docs/:path*` matches `/docs`, `/docs/forms`, and `/docs/guide/forms`, with `path` set to `""`, `"forms"`, and `"guide/forms"`.
+
+A request goes to the most specific view, whatever the order you registered them in: segment by segment, a literal beats a param, and a param beats a rest segment. So `/docs/intro` and `/docs/:slug` are tried before `/docs/:path*`. A view at `/:path*` gets every path no other view matches, which is how a CMS serves pages it looks up by path. It throws `not_found` for paths it doesn't know:
+
+::: code-group
+
+```ts [TypeScript]
+app.view("/:path*", async (ctx, { path }) => {
+  const page = await cms.page(path);
+  if (!page) throw new ViewdatError("not_found", { status: 404 });
+  return page.document;
+});
+```
+
+```python [Python]
+@app.route("/:path*").view
+async def page(ctx, path: str):
+    found = await cms.page(path)
+    if found is None:
+        raise ViewdatError("not_found", status=404)
+    return found.document
+```
+
+```rust [Rust]
+let app = app.view("/:path*", |ctx: Ctx| async move {
+    let page = cms::page(ctx.param("path").unwrap_or("")).await?;
+    page.map(|p| p.document).ok_or_else(|| Error::new("not_found").with_status(404))
+});
+```
+
+:::
+
+Nothing changes on the client: the router's catch-all route ([Navigation](client.md#navigation)) already hands every path to the server.
+
+**Several sites from one server.** Routing ignores the `Host` header. To serve different views per host, run one app per site and choose between them in your framework, before Viewdat sees the request (Hono's `app.route` per host, a Starlette `Host` route, an axum `Router` per host). Each app has its own views, sections, and catalog.
 
 ### Retried events
 
@@ -224,6 +262,65 @@ In Python these are arguments of `@route.view(...)`, and in Rust methods of `Rou
 - `varies` takes `locale`, `timezone`, `platform`, `catalog`, and `user`. The default is all of them, with `Cache-Control: private, no-cache`.
 - A view that varies on `user` is always `private`, whatever `cache` says.
 - In development, a view or section that reads something its `varies` leaves out (`ctx.user`, `ctx.client.locale`) fails with `500 undeclared_varies`. Production doesn't check, and could serve one user's output to another.
+
+### Prefetch hints
+
+A view can name the views it most likely leads to, and the client loads them in the background a second after it shows this one, so opening one of them shows it at once ([client guide](client.md#prefetching)):
+
+```ts
+render: (ctx) => ({ root: <ProductList products={top} />, meta: { prefetch: top.slice(0, 3).map((p) => `/product/${p.id}`) } }),
+```
+
+Name only a few views, and only ones that are cheap to render and cacheable: every visitor who sees the view requests them. The client takes up to 8.
+
+### Pre-rendered pages
+
+Pages that change only when someone publishes them (articles, landing pages, a CMS) can be rendered once, at publish time, instead of on every request:
+
+1. **Store the document** when the page is published, and return it from the view. A `version` answers `304` before anything runs, and `varies` without `user` makes it public, so a CDN can hold it:
+
+   ```ts
+   app.view("/p/:slug", {
+     version: (ctx, { slug }) => pages.publishedAt(slug),
+     varies: ["catalog"],
+     cache: "public, max-age=60",
+     render: async (ctx, { slug }) => (await pages.get(slug)).document,
+   });
+   ```
+
+   The SDK still encodes the stored document for each client's catalog version, so an older app gets a document it can render.
+
+2. **Store the HTML too**, rendered from the same document: with `renderDocumentToString` in TypeScript, or the [render worker](client.md#servers-in-other-languages) from Python and Rust. Your website serves it at the page's URL.
+
+3. **After hydration, revalidate.** HTML served from a cache can be older than the page. Calling `client.refreshAll("cached")` once the page has hydrated sends the snapshot's ETag, so an unchanged page costs a `304`.
+
+Sealed args in stored pages are signed with the key that was current at publish time. Keep old keys in `sealKeys` for as long as pages built with them are served, or render those pages again when you rotate.
+
+### Sitemaps
+
+Crawlers find pages through links and `sitemap.xml`. Viewdat has no list of your paths (a view pattern like `/p/:slug` stands for any number of pages), so the sitemap comes from the same source the views read: your content store, product catalog, or CMS. Serve it from a route of your web framework, next to the Viewdat app:
+
+```ts
+// a route of your web framework (Hono here), outside the Viewdat app
+site.get("/sitemap.xml", async () => {
+  const pages = await cms.published();   // [{ path: "/p/spring-sale", updatedAt: Date }, ...]
+  const urls = pages.map((p) => `<url><loc>https://example.com${p.path}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod></url>`);
+  return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`, {
+    headers: { "Content-Type": "application/xml" },
+  });
+});
+```
+
+The same list feeds `viewdat snapshot --paths` ([bundled documents](client.md#documents-bundled-with-the-app)) and any static export you script. Each page's `meta.head` carries its `canonical` and `alternates` ([head metadata](client.md#head-metadata)).
+
+### Draft previews
+
+Editors want to see a draft at its real URL before publishing. A preview is a request with a preview cookie (or a signed `?preview=` link) from someone allowed to preview:
+
+- **The view reads the draft** when the request is a preview, and the published version otherwise.
+- **Declare `user` in `varies` for it**, or make the view vary on user whenever previews are possible, so the preview is `private` and no CDN shares it. Better still, send previews to a separate path (`/preview/p/:slug`) whose view declares `varies: ["user"]` and `cache: "no-store"`, and keep the public view's caching as it is.
+- **Never store a preview's output** with the published pages ([pre-rendered pages](#pre-rendered-pages)) or in bundled snapshots: a draft would be served to everyone.
+- Sections render drafts the same way in the editor's whole-document preview ([editors](editors.md#previewing-the-whole-document)).
 
 ## Empty views
 
@@ -356,6 +453,80 @@ app.section("recommendedProducts", SectionDef::new(recommended_products))     //
 ```
 
 In code, `section("recommendedProducts", { limit: 6 }, ...)` builds a reference, and `ctx.section(...)` renders one right away. The SDK expands references before sending, so the client never sees them. Events sent from a section's output are best registered as global events, since the section can appear on any view. See [sections](../../spec/sections.md) for the full rules.
+
+A section's `render` may return `null` (`None` in Python) to show nothing. That isn't a failure, so the reference's `fallback` isn't used. A view whose root is such a section is [empty](#empty-views), and an op that renders one again removes what it showed.
+
+### Sections from another server
+
+Your app can show views of another Viewdat server, such as a partner's menu or a booking widget, as sections of its own. Your server loads them server to server, so the visitor's app still talks to one server, with one catalog, one stream connection, and your theme and URL rules. Register the other server (the *platform*) under a namespace, and load its views from a section:
+
+```ts
+const acme = app.remote("acme", {
+  baseUrl: "https://menu.acme.com/ui",
+  part: "acme-menu",                                          // the platform's catalog, a part of yours
+  headers: (ctx) => ({ Authorization: `Bearer ${tokenFor(ctx.user, "menu.acme.com")}` }),
+  publishKeys: [{ kid: "k1", secret: process.env.ACME_PUBLISH_KEY! }],
+});
+
+app.section("menu", {
+  params: z.object({ store: z.string() }),
+  render: (ctx, { store }) => acme.view(ctx, `/menu/${store}`),
+});
+```
+
+```python
+acme = app.remote(
+    "acme",
+    base_url="https://menu.acme.com/ui",
+    part="acme-menu",
+    headers=lambda ctx: {"Authorization": f"Bearer {token_for(ctx.user, 'menu.acme.com')}"},
+    publish_keys=[RemoteKey("k1", os.environ["ACME_PUBLISH_KEY"])],     # from viewdat.remote
+)
+
+@app.section("menu")
+async def menu(ctx, params: MenuParams):
+    return await acme.view(ctx, f"/menu/{params.store}")
+```
+
+```rust
+// Cargo feature "remote"
+let acme = Remote::new("acme", "https://menu.acme.com/ui", "acme-menu")
+    .headers(|ctx: Ctx| async move { Ok(vec![("Authorization", format!("Bearer {}", token_for(&ctx)?))]) })
+    .publish_keys([("k1", std::env::var("ACME_PUBLISH_KEY")?)]);
+let menu = acme.clone();
+let app = App::new(catalog).remote(acme).section(
+    "menu",
+    SectionDef::new(move |ctx: Ctx, p: MenuParams| {
+        let menu = menu.clone();
+        async move { menu.view(&ctx, &format!("/menu/{}", p.store)).await }
+    }),
+);
+```
+
+What your server does with it ([sections §8](../../spec/sections.md#8-remote-sections)):
+
+- **Its catalog is a part of yours.** Include the platform's catalog package in your catalog ([composing catalogs](catalogs.md#composing-catalogs)), so your app can draw its components. Your server tells the platform the version of that part the visitor's app has, and shows nothing to an app version without it.
+- **Its names go under the namespace.** The platform's node ids, state keys, events, and channels become `acme/...`, so they can't collide with yours. Target them that way from your own code (`ops.update("acme/list", ...)`). The platform's own ops are rewritten for you. Since ids are namespaced per platform, not per placement, showing the same platform view twice in one page gives duplicate ids: register the platform a second time, under another namespace, for the second one.
+- **Its events go back to it.** Events named `acme/...` are forwarded to the platform, after your `auth` runs, with the visitor's idempotency key. Sealed args pass through unopened, because the seal is the platform's. The answer comes back rewritten, errors included.
+- **Its state and channels join yours.** The view's initial state and channels are merged into your document, or added as `setState` and `subscribe` ops when the section is rendered by an event.
+- **Caching is no more shareable than the platform's.** A platform answer that is `private` makes your response vary on the user, `no-store` makes it `no-store`, and your `max-age` is capped at the platform's. A view with a `version` function must include the platform's content in it.
+- **Its `meta`, `theme`, and `root` ops are dropped,** because the view is yours. Give the platform view's root an `id` and target that instead.
+- **Its links are yours too.** A `navigate` goes to a path of your app, so a platform composed this way links to paths you serve, or uses `openUrl`.
+
+**Who the visitor is.** Viewdat doesn't define how the platform learns who the visitor is. The `headers` hook adds whatever the platform's `auth` reads, typically a token your server mints for the visitor with the platform as its audience and a short expiry. The platform then authorizes forwarded requests like any other, and its `varies` tells your server what it may cache.
+
+**Live updates from the platform.** The platform posts each batch it publishes, signed, to `/_viewdat/remote/acme/publish` on your server, which rewrites it and publishes it on `acme/{channel}`. Your visitors get it over their one stream connection. On the platform:
+
+```ts
+const app = createApp({
+  catalog,
+  forwardPublishes: [{ url: "https://shop.example.com/ui/_viewdat/remote/acme/publish", key: { kid: "k1", secret: process.env.SHOP_PUBLISH_KEY! }, channels: ["menu:*"] }],
+});
+```
+
+In Python the platform passes `forward_publishes=[ForwardTarget(url=..., key=RemoteKey("k1", ...), channels=["menu:*"])]` to `App`, and in Rust it calls `.forward_publishes_to(ForwardTarget::new(url, kid, secret).channels(["menu:*"]))`. A target's `channels` are names, or prefixes ending in `*`.
+
+The platform expands a forwarded batch once, for no user, so per-user content goes in a `refresh` instead. Your channel rules decide who may subscribe: a remote's channels are refused until you register a pattern for them, such as `app.channel("acme/:channel", (ctx, { channel }) => channel.startsWith("menu:"))` for menus every visitor may see.
 
 ## Live updates
 

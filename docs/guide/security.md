@@ -58,6 +58,40 @@ Some args must not be changed by users: a computed price, a refund amount, a tar
 
 When you can, store the value on the server instead, send only its id, and check that it belongs to the user.
 
+## Bots on public forms
+
+Abuse protection is the app's job, and a stateless server can still make a bot's life harder without a token store. A form's submit button gets its timestamp from the server when it appears, sealed so it can't be changed:
+
+```tsx
+// the view: the button starts inert, and asks for its real action when it scrolls into view
+<Stack id="contact.submit" onAppear={server("contact.arm", { once: true })}>
+  <Button label="Send" disabled />
+</Stack>
+
+// "contact.arm": the button, with a sealed send that carries when it was issued
+"contact.arm": () => [
+  ops.replace("contact.submit",
+    <Button id="contact.submit" label="Send"
+      onPress={server("contact.send", { args: { issuedAt: Date.now() }, seal: true, send: ["contact.email", "contact.message"] })} />),
+],
+
+// "contact.send": registered sealed, on the same view as "contact.arm" (the seal binds the view's path);
+// reject what comes too fast (a script) or too late (a copied action)
+"contact.send": event({
+  sealed: true,
+  args: z.object({ issuedAt: z.number() }),
+  handler: async (ctx, { issuedAt }) => {
+    const age = Date.now() - issuedAt;
+    if (age < 3_000 || age > 60 * 60_000) throw new ViewdatError("contact.refused", { status: 429 });
+    ...
+  },
+}),
+```
+
+- **The time comes from `appear`**, not the page: a page rendered at publish time or served from a cache would carry the publish time.
+- **A seal can be replayed** within its window, so keep a rate limit per address (at your proxy, or in the handler).
+- Add a CAPTCHA as an app action when a form is attacked in earnest: the client runs it, and its token goes in `send` as state for the handler to verify.
+
 ## Client rules
 
 1. **`openUrl`** (the only way to leave the app: `navigate` is in-app only) goes through a URL allowlist ([protocol §7.5](../../spec/protocol.md#75-url-allowlist)). `createClient({ allowUrls })` sets it. The default allows `https:`, `mailto:`, and `tel:`, plus `http:` to `localhost` in development. A blocked URL does nothing and reports a `url_blocked` diagnostic, so a `javascript:` or `data:` URL from a compromised or buggy server can't run.

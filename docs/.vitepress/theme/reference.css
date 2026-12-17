@@ -1,0 +1,50 @@
+/* The generated API reference (pageClass "reference", set in config.ts): signatures, types, and property lists
+   are wide, so its pages use the width the guides keep narrow for reading, up to 1680px instead of the site's 1440px. */
+.Layout.reference {
+  --vp-layout-max-width: 1680px;
+}
+
+@media (min-width: 1280px) {
+  .reference .VPDoc.has-aside .container {
+    max-width: 1200px;
+  }
+  .reference .VPDoc.has-aside .content-container {
+    max-width: 960px;
+  }
+}
+
+/* A property or member heading is a name: set it in the code font, a little smaller than a section heading. */
+.reference .vp-doc h3 {
+  font-family: var(--vp-font-family-mono);
+  font-size: 17px;
+  margin-top: 40px;
+}
+
+.reference .vp-doc h3 + div[class*="language-"],
+.reference .vp-doc h4 + div[class*="language-"] {
+  margin-top: 8px;
+}
+
+/* Index tables: the name column never wraps, the summary takes the rest. */
+.reference .vp-doc table {
+  display: table;
+  width: 100%;
+}
+.reference .vp-doc td:first-child {
+  white-space: nowrap;
+}
+
+/* TypeDoc's separators between members, lighter than the page's rules. */
+.reference .vp-doc hr {
+  margin: 32px 0;
+  opacity: 0.5;
+}
+
+/* A member's signature sits under its name as a compact block: no language label, less padding. */
+.reference .vp-doc div[class*="language-"] > span.lang {
+  display: none;
+}
+.reference .vp-doc h3 + div[class*="language-"] pre,
+.reference .vp-doc h4 + div[class*="language-"] pre {
+  padding: 10px 0;
+}

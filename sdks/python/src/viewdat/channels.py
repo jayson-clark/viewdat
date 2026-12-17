@@ -226,6 +226,7 @@ class MemoryBackend:
     # ── ChannelBackend ────────────────────────────────────────────────────
 
     async def publish(self, channel: str, ops: str) -> int:
+        """See ``ChannelBackend.publish``."""
         lg = self._log(channel)
         lg.seq += 1
         batch = PublishedBatch(channel, lg.seq, ops)
@@ -262,6 +263,7 @@ class MemoryBackend:
             lg.head = 0
 
     async def seq(self, channel: str) -> int:
+        """See ``ChannelBackend.seq``."""
         seq = self._known_seq(channel)
         if seq is None:
             seq = self._start_seq()
@@ -271,6 +273,7 @@ class MemoryBackend:
         return seq
 
     async def age(self, channel: str) -> int | None:
+        """See ``ChannelBackend.age``."""
         lg = self._logs.get(channel)
         if lg is None or not lg.times:
             return None
@@ -279,6 +282,7 @@ class MemoryBackend:
     async def replay(
         self, channel: str, after: int, limit: int | None = None
     ) -> list[PublishedBatch] | None:
+        """See ``ChannelBackend.replay``."""
         current = self._known_seq(channel)
         if current is None:
             current = self._start_seq()
@@ -302,6 +306,7 @@ class MemoryBackend:
     async def listen(
         self, channel: str, deliver: Callable[[PublishedBatch], None]
     ) -> Callable[[], None]:
+        """See ``ChannelBackend.listen``."""
         lg = self._log(channel)
         lg.listeners[deliver] = None
 
@@ -313,6 +318,7 @@ class MemoryBackend:
         return unlisten
 
     async def expansion(self, key: str, compute: Callable[[], Awaitable[str]]) -> str:
+        """See ``ChannelBackend.expansion``."""
         now = self._clock()
         hit = self._cache.get(key)
         if hit is not None:

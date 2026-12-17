@@ -1,4 +1,5 @@
 import type { Json } from "@viewdat/protocol";
+import { Remote, takesChannel, type ForwardTarget, type RemoteOptions } from "./remote.js";
 import { infoOf, type Catalog } from "@viewdat/catalog";
 import type { z } from "zod";
 import type { ChannelBackend } from "./memory-backend.js";
@@ -21,8 +22,13 @@ import type { OpList, Source, SourceDocument, SourceNode } from "./types.js";
 
 // ── Public types ────────────────────────────────────────────────────────────
 
-type ParamNames<P extends string> = P extends `${string}:${infer Rest}` ? (Rest extends `${infer N}/${infer Tail}` ? N | ParamNames<`/${Tail}`> : Rest) : never;
-/** `{ slug: string }` for `"/p/:slug"`. */
+type ParamName<N extends string> = N extends `${infer R}*` ? R : N;
+type ParamNames<P extends string> = P extends `${string}:${infer Rest}`
+  ? Rest extends `${infer N}/${infer Tail}`
+    ? ParamName<N> | ParamNames<`/${Tail}`>
+    : ParamName<Rest>
+  : never;
+/** `{ slug: string }` for `"/p/:slug"`; `{ path: string }` for `"/docs/:path*"` (the rest of the path, `""` at `/docs`). */
 export type PathParams<P extends string> = { [K in ParamNames<P>]: string };
 /** `{ id: string }` for `"order/:id"`; a last `*` segment adds `"*"`. */
 export type ChannelParams<P extends string> = PathParams<P> & (P extends "*" | `${string}/*` ? { "*": string } : {});
@@ -90,6 +96,7 @@ export type ViewHandler<U, P, Cat> = (ctx: ViewContext<U, P, Cat>, params: P) =>
 /** Handles an event: `args` are validated against the event's `args` schema, the state keys are in `ctx.state`. */
 export type EventHandler<U, A, S, Cat, P = {}> = (ctx: EventContext<U, S, Cat, P>, args: A) => OpList | Promise<OpList>;
 
+/** The schemas and seal requirement of an event, without its handler. */
 export interface EventOptions<A extends Schema, S extends Schema> {
   /** Validates the action's `args`; the handler's second parameter is typed from it. */
   args?: A;
@@ -123,6 +130,7 @@ export function event<const A extends Schema = undefined, const S extends Schema
   return spec;
 }
 
+/** A view registered with `app.view(path, def)`: its render function and its caching and event options. */
 export interface ViewDef<U, P, Cat> {
   render: ViewHandler<U, P, Cat>;
   /** A cheap version of the view's data. It becomes the ETag, and a match answers 304 before rendering (http.md §3.1). */
@@ -138,13 +146,16 @@ export interface ViewDef<U, P, Cat> {
   events?: Record<string, EventEntry<U, Cat, P>>;
 }
 
+/** A section registered with `app.section(name, def)` (spec/sections.md). */
 export interface SectionOptions<U, P extends Schema, Cat> {
+  /** Validates the reference's `params`; `render`'s second parameter is typed from it. */
   params?: P;
   /** What the output depends on (sections §2). Default: everything. Checked in development like a view's `varies`. */
   varies?: Dimension[];
   /** For editors: label, category, icon (sections §6). */
   meta?: Record<string, Json>;
-  render: (ctx: Context<U, Cat>, params: Infer<P, Record<string, Json>>) => Source | Promise<Source>;
+  /** Produces the section's output for a reference, given its validated params; null shows nothing. */
+  render: (ctx: Context<U, Cat>, params: Infer<P, Record<string, Json>>) => Source | null | Promise<Source | null>;
 }
 
 /**
@@ -158,9 +169,11 @@ export interface SectionOptions<U, P extends Schema, Cat> {
 export interface DedupeStore<U = unknown> {
   /** A stored response body for this idempotency key and user, if any. Scope keys by user: idempotency keys come from clients. */
   get(idempotencyKey: string, ctx: EventContext<U>): string | undefined | Promise<string | undefined>;
+  /** Stores the response body of a handled event under this idempotency key and user. */
   set(idempotencyKey: string, ctx: EventContext<U>, body: string): void | Promise<void>;
 }
 
+/** Options for `createApp`. */
 export interface AppOptions<Cat extends Catalog<any, any, any>, U> {
   catalog: Cat;
   /**
@@ -211,6 +224,11 @@ export interface AppOptions<Cat extends Catalog<any, any, any>, U> {
    * may use them, after the app's `auth`, and a falsy result is `403 forbidden`.
    */
   authorizePreview?: (ctx: Context<U, Cat>) => boolean | Promise<boolean>;
+  /**
+   * On a platform whose views other servers show as remote sections (sections §8.4): every batch published on a
+   * channel a target takes is also posted, signed, to that host.
+   */
+  forwardPublishes?: readonly ForwardTarget[];
 }
 
 /** Authorizes a subscription to channels matching a pattern (`"order/:id"`). */
@@ -221,6 +239,7 @@ export type { ThemeResource } from "./themes.js";
 
 // ── App ─────────────────────────────────────────────────────────────────────
 
+/** A Viewdat server app: register views, events, sections, and channels on it, then serve it with `fetch` or `serve()`. Create one with `createApp`. */
 export class App<Cat extends Catalog<any, any, any>, U = undefined> {
   readonly catalog: Cat;
   readonly mode: Mode;
@@ -269,6 +288,8 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
       sections: new Map(),
       channelRoutes: [],
       themes: undefined,
+      remotes: new Map(),
+      publish: (channel, ops) => this.publish(channel, ops),
     };
     this.pipeline = new Pipeline(this.registry);
     this.publishHost = { dev, logger, info, deferTimeout };
@@ -315,6 +336,18 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
       def.sealed = true;
     }
     return def;
+  }
+
+  /**
+   * Registers another Viewdat server, the platform, whose views this app shows as remote sections (sections §8). Its
+   * ids, state keys, events, and channels go under `ns/`; events named `ns/...` are forwarded to it, and batches it
+   * signs are published on `ns/{channel}`. Show one of its views from a section's render with `remote.view(ctx, path)`.
+   */
+  remote(ns: string, options: RemoteOptions<Context<U, Cat>>): Remote<Context<U, Cat>> {
+    if (this.registry.remotes.has(ns)) throw new Error(`remote "${ns}" is registered twice`);
+    const r = new Remote<Context<U, Cat>>(ns, options, { catalog: this.catalog as never });
+    this.registry.remotes.set(ns, r);
+    return r;
   }
 
   /** Registers a section that references can name (spec/sections.md). */
@@ -394,7 +427,11 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
   async publish(channel: string, list: OpList): Promise<number> {
     if (!validChannel(channel)) throw new TypeError(`publish: the channel must be a string of 1 to 256 characters`);
     const ops = await prepareBatch(this.publishHost, channel, list);
-    return this.backend.publish(channel, JSON.stringify(ops));
+    const seq = await this.backend.publish(channel, JSON.stringify(ops));
+    const targets = this.registry.opts.forwardPublishes?.filter((t) => takesChannel(t, channel));
+    // Not awaited: hosts that are slow to answer mustn't hold up publish() (sections §8.4); it never rejects.
+    if (targets?.length) void this.pipeline.forwardBatch(channel, ops, targets);
+    return seq;
   }
 
   /** Stream tier counters for this instance (docs/guide/performance.md, Measuring). */

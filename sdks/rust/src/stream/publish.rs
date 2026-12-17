@@ -29,20 +29,30 @@ impl crate::AppHandle {
                 warn_inline(&app, &channel, &ops);
             }
             let json = crate::Encoder::new().source().ops(&ops)?;
+            // Hosts that show this app's views as remote sections get the batch too (sections §8.4).
+            #[cfg(feature = "remote")]
+            let targets = app.forward_targets(&channel);
             let backend = app.inner.backend.clone();
-            if in_delivery() {
+            let seq = if in_delivery() {
                 // Re-entered from a channel render: publishing inline could wait on the
                 // very delivery it runs in. Spawn it, and don't wait for fan-out capacity.
-                return tokio::spawn(async move { backend.publish(&channel, json).await })
+                let channel = channel.clone();
+                tokio::spawn(async move { backend.publish(&channel, json).await })
                     .await
                     .unwrap_or_else(|e| {
                         Err(crate::Error::internal(format!(
                             "publish: the task failed: {e}"
                         )))
-                    });
+                    })?
+            } else {
+                let seq = backend.publish(&channel, json).await?;
+                app.inner.hub.capacity().await;
+                seq
+            };
+            #[cfg(feature = "remote")]
+            if !targets.is_empty() {
+                app.forward_batch(channel, ops, targets);
             }
-            let seq = backend.publish(&channel, json).await?;
-            app.inner.hub.capacity().await;
             Ok(seq)
         }
     }

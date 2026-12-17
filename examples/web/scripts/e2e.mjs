@@ -279,6 +279,16 @@ try {
   check("windowing keeps ≤ 5 real pages", counts.rows <= 100 && counts.placeholders >= 1, JSON.stringify(counts));
   await screenshot("6-feed");
 
+  await send("Page.navigate", { url: APP + "/region" });
+  check("std Region: /regions/presses loads in its own request", await waitFor(`document.body.innerText.includes("Pressed ")`));
+  const pressed = await evaluate(`return Number(document.body.innerText.match(/Pressed (\\d+) times/)[1])`);
+  await clickText("button", "Press");
+  check(
+    "std Region: its event goes to its own path and updates it",
+    (await waitFor(`document.body.innerText.includes("Pressed ${pressed + 1} times")`)) && requests.some((r) => r.startsWith("POST /regions/presses ")),
+    requests.filter((r) => r.includes("presses")).join(" | "),
+  );
+
   check("no console errors or warnings", consoleErrors.length === 0, consoleErrors.slice(0, 5).join(" | "));
 } catch (e) {
   check("script error", false, e.message);

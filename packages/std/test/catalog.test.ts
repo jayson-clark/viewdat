@@ -36,6 +36,7 @@ const CORE = [
   "RichText",
   "Image",
   "Embed",
+  "Region",
   "Video",
   "Icon",
   "Button",

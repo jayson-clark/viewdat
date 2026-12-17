@@ -128,6 +128,48 @@ describe("prefetch and the document cache", () => {
     expect(textOf(again)).toBe("new");
   });
 
+  it("meta.prefetch: prefetches the hinted views a moment after the view is shown, one at a time", async () => {
+    const hints = ["/b", "/home", "//evil.test/x", "/b", 7, "/c"];
+    const { client, calls, advance } = env((c) => json(doc(new URL(c.url).pathname, "x", c.url.endsWith("/home") ? { meta: { prefetch: hints } } : {})));
+    const s = client.openView("/home", host());
+    await s.load();
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/home"]);
+    await advance(999);
+    expect(calls).toHaveLength(1);
+    await advance(1);
+    await flush();
+    // Its own path, duplicates, and anything that isn't a view path are skipped.
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/home", "/b", "/c"]);
+    expect(client.peek("/b")).toBeDefined();
+    expect(client.peek("/c")).toBeDefined();
+  });
+
+  it("meta.prefetch: a hidden view waits until it is shown, a disposed one never prefetches, and saveData turns hints off", async () => {
+    const respond = (c: Call) => json(doc(new URL(c.url).pathname, "x", c.url.endsWith("/home") ? { meta: { prefetch: ["/b"] } } : {}));
+    const hidden = env(respond);
+    const s = hidden.client.openView("/home", host());
+    s.setVisible(false);
+    await s.load();
+    await hidden.advance(5000);
+    expect(hidden.calls).toHaveLength(1);
+    s.setVisible(true);
+    await hidden.advance(1000);
+    expect(hidden.calls.map((c) => new URL(c.url).pathname)).toEqual(["/home", "/b"]);
+
+    const gone = env(respond);
+    const g = gone.client.openView("/home", host());
+    await g.load();
+    g.dispose();
+    await gone.advance(5000);
+    expect(gone.calls).toHaveLength(1);
+
+    vi.stubGlobal("navigator", { connection: { saveData: true } });
+    const saving = env(respond);
+    await saving.client.openView("/home", host()).load();
+    await saving.advance(5000);
+    expect(saving.calls).toHaveLength(1);
+  });
+
   it("prefetch skips cached documents and shares in-flight loads", async () => {
     const { client, calls } = env(() => json(doc("/a")));
     await Promise.all([client.prefetch("/a"), client.prefetch("/a")]);
@@ -204,14 +246,41 @@ describe("offline persistence", () => {
     expect(set).toHaveBeenCalledTimes(1);
     const [key, value] = set.mock.calls[0]!;
     expect(key).toBe("viewdat:default:en:/o");
-    expect(JSON.parse(value).doc.state).toEqual({ n: 2 });
+    expect(JSON.parse(value).document.state).toEqual({ n: 2 });
     plain.dispose();
+    s.dispose();
+  });
+
+  it("onPersist: called with each saved copy after it is written; a failure is a persist_failed diagnostic", async () => {
+    const persistence = memoryPersistence();
+    const seen: { path: string; text: string; stored: boolean }[] = [];
+    let fail = false;
+    const onPersist = async (snap: { path: string; document: Document | null }) => {
+      seen.push({
+        path: snap.path,
+        text: (snap.document!.root as any).children[0].props.text,
+        stored: (await persistence.get("viewdat:default:en:/o")) !== null,
+      });
+      if (fail) throw new Error("disk full");
+    };
+    const { client, advance, diagnostics } = env((c) => json(c.url.endsWith("/o") ? offlineDoc() : doc("/plain")), { persistence, onPersist });
+    await client.openView("/plain", host()).load();
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await advance(500);
+    expect(seen).toEqual([{ path: "/o", text: "saved", stored: true }]);
+    fail = true;
+    s.getSnapshot().store!.writeState("n", 2);
+    await advance(500);
+    expect(seen).toHaveLength(2);
+    expect(diagnostics.filter((d) => d.code === "persist_failed").map((d) => d.message)).toEqual(["persistence: onPersist failed: disk full"]);
     s.dispose();
   });
 
   it("deletes a stale entry when the document is no longer offline, once, when watching starts", async () => {
     const persistence = memoryPersistence();
-    await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@14", doc: offlineDoc() }));
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@14" }));
     const del = vi.spyOn(persistence, "delete");
     const { client } = env(() => json(doc("/o")), { persistence }); // the server no longer marks it offline
     const s = client.openView("/o", host());
@@ -228,7 +297,7 @@ describe("offline persistence", () => {
 
   it("deletes a loaded copy saved under another catalog version", async () => {
     const persistence = memoryPersistence();
-    await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@13", doc: offlineDoc() }));
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@13" }));
     const { client } = env(() => Promise.reject(new TypeError("offline")), { persistence });
     const s = client.openView("/o", host());
     await s.load();
@@ -236,6 +305,138 @@ describe("offline persistence", () => {
     await flush();
     expect(s.getSnapshot().status).toBe("error");
     expect(await persistence.keys()).toEqual([]);
+  });
+
+  it('opens an offline: "first" copy at once online, then revalidates it', async () => {
+    const persistence = memoryPersistence();
+    const first = (text: string) => doc("/f", text, { options: { offline: "first" } });
+    await persistence.set("viewdat:default:en:/f", JSON.stringify({ path: "/f", document: first("saved"), catalog: "shop@14", locale: "en" }));
+    let answer!: (r: Response) => void;
+    const { client, calls } = env(() => new Promise<Response>((r) => (answer = r)), { persistence });
+    const s = client.openView("/f", host());
+    await s.load();
+    const text = () => (s.getSnapshot().store!.toDocument().root as unknown as { children: { props: { text: string } }[] }).children[0]!.props.text;
+    expect(s.getSnapshot()).toMatchObject({ status: "ready", stale: false });
+    expect(text()).toBe("saved");
+    await flush();
+    expect(calls).toHaveLength(1); // revalidating
+    answer(json(first("fresh")));
+    await vi.waitFor(() => expect(text()).toBe("fresh"));
+    s.dispose();
+  });
+
+  it("announces one of its catalog's parts, at the version it contains, when created for that part", async () => {
+    const withParts = { ...catalogJson, parts: { "acme-menu": { "5": 12, "7": 15 } } };
+    const { client, calls } = env(() => json(doc("/m")), { catalog: withParts, part: "acme-menu" });
+    const v = client.openView("/m", host());
+    await v.load();
+    expect(calls[0]!.headers["Viewdat-Catalog"]).toBe("acme-menu@5");
+    v.dispose();
+    expect(() => env(() => json(doc("/m")), { catalog: withParts, part: "loyalty" })).toThrow(/has no part "loyalty"/);
+  });
+
+  it("keeps the served ETag with a copy until its document changes, so revalidating can be answered 304", async () => {
+    const persistence = memoryPersistence();
+    const first = doc("/f", "served", { options: { offline: "first" }, state: { n: 0 } });
+    const saved = async () => JSON.parse((await persistence.get("viewdat:default:en:/f"))!) as { etag?: string };
+    const one = env(() => json(first, { headers: { ETag: '"v1"' } }), { persistence });
+    const s = one.client.openView("/f", host());
+    await s.load();
+    await one.client.persister;
+    await one.client.persister!.then((p) => p!.flushAll());
+    expect((await saved()).etag).toBe('"v1"');
+
+    // Opened from the copy: revalidation sends the ETag and a 304 keeps it.
+    s.dispose();
+    const two = env((c) => (c.headers["If-None-Match"] === '"v1"' ? new Response(null, { status: 304 }) : json(first)), { persistence });
+    const t = two.client.openView("/f", host());
+    await t.load();
+    await vi.waitFor(() => expect(two.calls).toHaveLength(1));
+    expect(two.calls[0]!.headers["If-None-Match"]).toBe('"v1"');
+    await flush();
+    expect(t.getSnapshot()).toMatchObject({ status: "ready", refreshing: false, refreshError: null });
+
+    // Local state changes the document: the copy no longer matches what was served, so it loses the ETag.
+    t.getSnapshot().store!.writeState("n", 1);
+    await two.client.persister!.then((p) => p!.flushAll());
+    expect((await saved()).etag).toBeUndefined();
+    t.dispose();
+  });
+
+  it("waits for the server online when the copy is plain offline: true", async () => {
+    const persistence = memoryPersistence();
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc("/o", "saved"), catalog: "shop@14", locale: "en" }));
+    const { client } = env(() => json(offlineDoc("/o", "fresh")), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    expect((s.getSnapshot().store!.toDocument().root as unknown as { children: { props: { text: string } }[] }).children[0]!.props.text).toBe("fresh");
+    s.dispose();
+  });
+
+  it('opens a bundled snapshot (seed): at once for "first", else only offline, and never for another catalog', async () => {
+    const text = (v: { getSnapshot(): { store: { toDocument(): Document } | null } }) =>
+      (v.getSnapshot().store!.toDocument().root as unknown as { children: { props: { text: string } }[] }).children[0]!.props.text;
+    const seed = [
+      { path: "/f", document: doc("/f", "bundled", { options: { offline: "first" as const } }), catalog: "shop@14" },
+      { path: "/o", document: offlineDoc("/o", "bundled"), catalog: "shop@14", locale: "en" },
+      { path: "/old", document: doc("/old", "bundled", { options: { offline: "first" as const } }), catalog: "shop@13" },
+    ];
+    let down = false;
+    let answer!: (r: Response) => void;
+    const { client, calls } = env(
+      (c) => {
+        if (down) throw new TypeError("offline");
+        if (c.url.endsWith("/f")) return new Promise<Response>((r) => (answer = r));
+        return json(doc(new URL(c.url).pathname, "server"));
+      },
+      { seed },
+    );
+    const f = client.openView("/f", host());
+    await f.load();
+    expect(f.getSnapshot()).toMatchObject({ status: "ready", stale: false });
+    expect(text(f)).toBe("bundled");
+    await flush();
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/f"]);
+    answer(json(doc("/f", "server", { options: { offline: "first" } })));
+    await vi.waitFor(() => expect(text(f)).toBe("server"));
+
+    const o = client.openView("/o", host());
+    await o.load();
+    expect(text(o)).toBe("server");
+    const old = client.openView("/old", host());
+    await old.load();
+    expect(text(old)).toBe("server");
+
+    down = true;
+    const offline = client.openView("/o", host());
+    await offline.load();
+    expect(offline.getSnapshot()).toMatchObject({ status: "ready", stale: true });
+    expect(text(offline)).toBe("bundled");
+    for (const v of [f, o, old, offline]) v.dispose();
+  });
+
+  it("drops an entry in the format before snapshots", async () => {
+    const persistence = memoryPersistence();
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@14", doc: offlineDoc() }));
+    const { client } = env(() => Promise.reject(new TypeError("offline")), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    expect(s.getSnapshot().status).toBe("error");
+    expect(await persistence.keys()).toEqual([]);
+  });
+
+  it("opens a persisted snapshot offline, and writes one", async () => {
+    const persistence = memoryPersistence();
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@14", locale: "en" }));
+    const { client } = env(() => Promise.reject(new TypeError("offline")), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    expect(s.getSnapshot()).toMatchObject({ status: "ready", stale: true });
+    s.dispose();
   });
 
   it("flushes a pending write when the view goes away", async () => {
@@ -604,11 +805,11 @@ describe("persistence details", () => {
 
     s.getSnapshot().store!.writeState("n", 3);
     await client.flushPersisted();
-    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).doc.state).toEqual({ n: 3 });
+    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).document.state).toEqual({ n: 3 });
     s.getSnapshot().store!.writeState("n", 4);
     handlers.pagehide!();
     await flush();
-    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).doc.state).toEqual({ n: 4 });
+    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).document.state).toEqual({ n: 4 });
   });
 });
 

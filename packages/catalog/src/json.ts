@@ -14,7 +14,10 @@ export interface CatalogJson {
   $defs?: Record<string, { enum: string[] }>;
   components: Record<string, ComponentJson>;
   actions?: Record<string, ActionJson>;
+  /** The included catalogs: part name → part version → the version of this catalog that adopted it (catalog-format §4). */
+  parts?: Record<string, Record<string, number>>;
 }
+/** A component in catalog.json (catalog-format §2). */
 export interface ComponentJson {
   since: number;
   deprecated?: { since: number; use?: string };
@@ -26,6 +29,7 @@ export interface ComponentJson {
   slots?: Record<string, { since: number; types?: string[]; description?: string }>;
   meta?: Record<string, unknown>;
 }
+/** An app action in catalog.json (catalog-format §2). */
 export interface ActionJson {
   since: number;
   deprecated?: { since: number; use?: string };
@@ -33,6 +37,7 @@ export interface ActionJson {
   params?: JsonSchema;
   meta?: Record<string, unknown>;
 }
+/** A JSON Schema object (draft 2020-12), untyped. */
 export type JsonSchema = { [k: string]: unknown };
 
 const SAFE = Number.MAX_SAFE_INTEGER;
@@ -142,5 +147,7 @@ export function exportCatalog(catalog: Catalog<any, any, any>): CatalogJson {
   if (Object.keys(actions).length) {
     json.actions = sortKeys(Object.fromEntries(Object.entries(actions).map(([n, d]) => [n, actionJson(d)])));
   }
+  const parts = catalog.parts ?? {};
+  if (Object.keys(parts).length) json.parts = sortKeys(Object.fromEntries(Object.entries(parts).map(([n, t]) => [n, { ...t }])));
   return json;
 }

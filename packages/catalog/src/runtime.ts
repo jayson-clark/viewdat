@@ -35,18 +35,27 @@ export { breakpointWidthErrors, isBreakpointMap, levelOf, levelsIn, valueAtLevel
 export interface CatalogInfo {
   readonly name: string;
   readonly version: number;
+  /** Whether the catalog defines component `type`. */
   has(type: string): boolean;
   /** Whether `type` accepts `slot` ("children" included). Unknown types accept any slot. */
   hasSlot(type: string, slot: string): boolean;
+  /** The bindable props of `type` (protocol §5.1); empty for an unknown type. */
   bindable(type: string): readonly string[];
+  /** Whether the catalog defines app action `name`. */
   hasAction(name: string): boolean;
+  /** The catalog version that introduced `type`; undefined if unknown. */
   componentSince(type: string): number | undefined;
   /** `x-viewdat-since` of a prop, or the component's since. */
   propSince(type: string, prop: string): number | undefined;
+  /** The catalog version that introduced an event of `type`; undefined if unknown. */
   eventSince(type: string, event: string): number | undefined;
+  /** The catalog version that introduced a slot of `type` (for "children", the component's since); undefined if unknown. */
   slotSince(type: string, slot: string): number | undefined;
+  /** The catalog version that introduced app action `name`; undefined if unknown. */
   actionSince(name: string): number | undefined;
+  /** `x-viewdat-since` of an action param, or the action's since; undefined if unknown. */
   paramSince(action: string, param: string): number | undefined;
+  /** The catalog version that introduced a token value; undefined if unknown. */
   tokenSince(group: string, value: string): number | undefined;
   /** Token group of a top-level prop (or of its array items), if token-typed. */
   propTokenGroup(type: string, prop: string): string | undefined;
@@ -54,6 +63,7 @@ export interface CatalogInfo {
   propBreakpoints(type: string, prop: string): boolean;
   /** The `breakpoint` group's values, narrowest first (empty without the group). */
   readonly breakpoints: readonly string[];
+  /** Token group of a top-level action param (or of its array items), if token-typed. */
   paramTokenGroup(action: string, param: string): string | undefined;
   readonly json: CatalogJson;
 }
@@ -89,6 +99,7 @@ function propsOf(schema: JsonSchema | undefined, since: number): Map<string, Pro
   return props;
 }
 
+/** Builds the lookup tables for a catalog.json. `infoOf` caches them per catalog. */
 export function catalogInfo(json: CatalogJson): CatalogInfo {
   const components = new Map<string, ComponentInfo>();
   for (const [name, c] of Object.entries(json.components)) {
@@ -159,7 +170,7 @@ export function catalogJsonOf(catalog: Catalog<any, any, any> | CatalogJson): Ca
  * no props or params in development.
  */
 export function catalogFromJson<Cat extends Catalog<any, any, any>>(json: CatalogJson): Cat {
-  return { ...json, tokens: json.tokens ?? {}, breakpoints: json.breakpoints ?? [], actions: json.actions ?? {} } as unknown as Cat;
+  return { ...json, tokens: json.tokens ?? {}, breakpoints: json.breakpoints ?? [], actions: json.actions ?? {}, parts: json.parts ?? {} } as unknown as Cat;
 }
 
 const infoCache = new WeakMap<object, CatalogInfo>();
@@ -168,4 +179,19 @@ export function infoOf(catalog: Catalog<any, any, any> | CatalogJson): CatalogIn
   let info = infoCache.get(catalog);
   if (!info) infoCache.set(catalog, (info = catalogInfo(catalogJsonOf(catalog))));
   return info;
+}
+
+/** A parts table: part version → the catalog version that adopted it. */
+export type PartTable = Readonly<Record<number, number>>;
+
+/**
+ * The version of part `part` a catalog at `version` (default: its own) contains: the newest part version adopted at
+ * or before it. Undefined when the catalog doesn't include the part, or included it only later.
+ */
+export function partVersion(catalog: { readonly parts?: Readonly<Record<string, PartTable>> }, part: string, version?: number): number | undefined {
+  const table = catalog.parts?.[part];
+  const at = version ?? (catalog as { version?: number }).version ?? Number.POSITIVE_INFINITY;
+  let best: number | undefined;
+  for (const [k, v] of Object.entries(table ?? {})) if (v <= at && (best === undefined || Number(k) > best)) best = Number(k);
+  return best;
 }

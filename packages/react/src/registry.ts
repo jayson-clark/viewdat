@@ -1,7 +1,7 @@
 import type { ComponentType } from "react";
 import type { Catalog } from "@viewdat/catalog";
 import { infoOf } from "@viewdat/catalog/runtime";
-import type { AppActionHandlers, AppActions, RegistryImpls, ViewdatRegistry, TypeEntry } from "./types.js";
+import type { AppActionHandlers, AppActions, RegistryImpls, StaticBehavior, ViewdatRegistry, TypeEntry } from "./types.js";
 
 /**
  * Creates a typed registry: one implementation per catalog component.
@@ -24,10 +24,22 @@ export function createRegistry<const Cat extends Catalog<any, any, any>>(catalog
       slots: Object.keys(def.slots ?? {}),
       bindable: info.bindable(type),
       validate: schema?.safeParse ? (v) => schema.safeParse!(v) : null,
+      staticBehavior: (impl as { [STATIC]?: StaticBehavior })[STATIC] ?? {},
     });
   }
   if (missing.length) throw new Error(`createRegistry(${catalog.name}): missing implementations for ${missing.join(", ")}`);
   return { catalog, info, get: (type) => entries.get(type) };
+}
+
+const STATIC = Symbol.for("viewdat.static");
+
+/**
+ * Declares what a component does without a script (`StaticBehavior`), for `needsClient`: which events and props it
+ * renders as real links, and whether its markup needs a script at all. Returns the component.
+ */
+export function staticBehavior<C extends ComponentType<any>>(component: C, behavior: StaticBehavior): C {
+  (component as { [STATIC]?: StaticBehavior })[STATIC] = behavior;
+  return component;
 }
 
 /**

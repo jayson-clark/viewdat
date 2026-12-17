@@ -50,6 +50,10 @@
       "types": "./dist/server.d.ts",
       "default": "./dist/server.js"
     },
+    "./loader": {
+      "types": "./dist/loader.d.ts",
+      "default": "./dist/loader.js"
+    },
     "./testing": {
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"

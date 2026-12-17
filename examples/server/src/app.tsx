@@ -18,6 +18,7 @@ const {
   Image,
   Video,
   Embed,
+  Region,
   List,
   ListItem,
   Divider,
@@ -391,6 +392,42 @@ app.view("/size-guide", () => ({
   theme: THEME,
 }));
 
+// ── std Region: a page loads another view of this server in its own request ──
+
+/** What a Region shows (on /region and /std): a view of its own, with its own event. The count lives in this process, for the demo only. */
+let presses = 0;
+const Presses = () => (
+  <Stack id="root" direction="row" gap="md" align="center">
+    <Text id="presses-count" text={`Pressed ${presses} times`} />
+    <Button id="presses-add" label="Press" onPress={server("presses.add")} />
+  </Stack>
+);
+
+app.view("/regions/presses", {
+  render: () => ({ root: Presses(), meta: { head: { robots: "noindex" } } }),
+  events: {
+    "presses.add": event({
+      handler: () => {
+        presses++;
+        return [ops.replace(Presses())];
+      },
+    }),
+  },
+});
+
+app.view("/region", () => ({
+  root: (
+    <Screen id="root" title="Region">
+      <Stack gap="md" padding="lg">
+        <Text text="Region" textStyle="title" heading={1} />
+        <Text text="The counter below is another view of this server, loaded in its own request. Its button sends its event to that view." />
+        <Region id="presses" path="/regions/presses" minHeight={44} />
+      </Stack>
+    </Screen>
+  ),
+  theme: THEME,
+}));
+
 // ── Sign-up form: validation rules live only on the server ──────────────────
 
 app.view("/signup", {
@@ -646,6 +683,10 @@ app.view("/std", {
           <Text text="Embed" textStyle="heading" heading={2} />
           <Embed id="map" url={MAP} title="A map of Westminster" aspect={{ base: 4 / 3, md: 16 / 9 }} radius="md" maxWidth={720} />
           <Embed id="blocked" url="https://example.com/" title="Not allowed: renders nothing" />
+
+          {/* Region: another view, in its own request, with its own events. */}
+          <Text text="Region" textStyle="heading" heading={2} />
+          <Region id="presses" path="/regions/presses" minHeight={44} />
 
           <Text text="Inputs" textStyle="heading" heading={2} />
           <Stack id="inputs" gap="md" maxWidth={420}>

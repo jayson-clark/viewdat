@@ -69,32 +69,55 @@ return math.max(0, t[1] * 1000 + math.floor(t[2] / 1000) - tonumber(string.match
 /** The parts of a node-redis client the backend uses (so any client of that shape works, including a test double). */
 export interface RedisCommands {
   readonly isOpen: boolean;
+  /** Opens the connection. */
   connect(): Promise<unknown>;
+  /** Closes the connection gracefully. */
   quit(): Promise<unknown>;
+  /** Listens for connection events (`"error"`). */
   on(event: string, listener: (...args: any[]) => void): unknown;
+  /** A new client with the same options, which the backend uses as its subscriber connection. */
   duplicate(): RedisSubscriber;
+  /** `EVAL`: runs a Lua script. */
   eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
+  /** `EVALSHA`: runs a loaded Lua script by its SHA-1. */
   evalSha(sha: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
+  /** `SCRIPT LOAD`: loads a Lua script and returns its SHA-1. */
   scriptLoad(script: string): Promise<string>;
+  /** `PUBLISH`: returns the number of subscribers that received the message. */
   publish(channel: string, message: string): Promise<number>;
+  /** `GET`. */
   get(key: string): Promise<string | null>;
+  /** `SET`, optionally `NX` and with a `PX` expiry; `null` when `NX` didn't set it. */
   set(key: string, value: string, options?: { condition?: "NX"; expiration?: { type: "PX"; value: number } }): Promise<string | null>;
+  /** `DEL`: returns the number of keys removed. */
   del(key: string): Promise<number>;
+  /** `EXISTS`: returns 1 when the key exists, else 0. */
   exists(key: string): Promise<number>;
+  /** `SADD`: returns the number of members added. */
   sAdd(key: string, members: string[]): Promise<number>;
+  /** `SMEMBERS`. */
   sMembers(key: string): Promise<string[]>;
+  /** `PEXPIRE`: sets a key's time to live, in ms. */
   pExpire(key: string, ms: number): Promise<unknown>;
 }
 
+/** The parts of a node-redis client the backend uses as its subscriber connection (what `RedisCommands.duplicate()` returns). */
 export interface RedisSubscriber {
+  /** Opens the connection. */
   connect(): Promise<unknown>;
+  /** Closes the connection gracefully. */
   quit(): Promise<unknown>;
+  /** Listens for connection events (`"error"`, `"reconnecting"`, `"ready"`). */
   on(event: string, listener: (...args: any[]) => void): unknown;
+  /** `SUBSCRIBE`: calls `listener` with each message published to `channel`. */
   subscribe(channel: string, listener: (message: string, channel: string) => void): Promise<unknown>;
+  /** `UNSUBSCRIBE`: removes `listener` from `channel`. */
   unsubscribe(channel: string, listener: (message: string, channel: string) => void): Promise<unknown>;
+  /** `PING`: its reply comes after every earlier command's, so awaiting it waits for pending (re)subscriptions. */
   ping(): Promise<unknown>;
 }
 
+/** Options for `new RedisBackend(opts)`: exactly one of `client` and `url`, plus key prefix, replay retention, and logger. */
 export interface RedisBackendOptions {
   /** A node-redis client. It is connected when it isn't yet, and left open by `close()`. The backend subscribes on a duplicate of it. */
   client?: RedisCommands;

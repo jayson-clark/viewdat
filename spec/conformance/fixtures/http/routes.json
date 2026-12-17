@@ -248,5 +248,318 @@
         }
       }
     ]
+  },
+  {
+    "kind": "http",
+    "description": "A rest segment (`:name*`) matches the remaining segments, least specific of all (HTTP §1)",
+    "catalog": "fx",
+    "views": {
+      "/docs/:path*": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/docs/:path*",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        },
+        "echoParams": true
+      },
+      "/docs/intro": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/docs/intro",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "intro"
+              }
+            }
+          }
+        }
+      },
+      "/docs/:slug/edit": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/docs/:slug/edit",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        },
+        "echoParams": true
+      },
+      "/files/:owner/:rest*": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/files/:owner/:rest*",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "x"
+              }
+            }
+          }
+        },
+        "echoParams": true
+      }
+    },
+    "requests": [
+      {
+        "description": "a literal beats the rest segment",
+        "method": "GET",
+        "path": "/docs/intro",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/docs/intro",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "intro"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "one segment",
+        "method": "GET",
+        "path": "/docs/guide",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/docs/:path*",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "path=guide"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "several segments, joined with /",
+        "method": "GET",
+        "path": "/docs/guide/forms",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/docs/:path*",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "path=guide/forms"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "zero segments",
+        "method": "GET",
+        "path": "/docs",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/docs/:path*",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "path="
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a trailing slash is ignored",
+        "method": "GET",
+        "path": "/docs/guide/forms/",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/docs/:path*",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "path=guide/forms"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "a parameter beats the rest segment",
+        "method": "GET",
+        "path": "/docs/guide/edit",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/docs/:slug/edit",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "slug=guide"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "each segment is decoded once",
+        "method": "GET",
+        "path": "/docs/caf%C3%A9/a%2520b",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/docs/:path*",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "path=café/a%20b"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "with parameters before it",
+        "method": "GET",
+        "path": "/files/ann/a/b.txt",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/files/:owner/:rest*",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "owner=ann&rest=a/b.txt"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "an encoded / in a segment doesn't match a rest segment",
+        "method": "GET",
+        "path": "/docs/a%2Fb",
+        "expect": {
+          "status": 404,
+          "bodyContains": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      },
+      {
+        "description": "nor does an empty segment",
+        "method": "GET",
+        "path": "/docs/a//b",
+        "expect": {
+          "status": 404,
+          "bodyContains": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      },
+      {
+        "description": "nor an empty last segment before the trailing slash",
+        "method": "GET",
+        "path": "/docs//",
+        "expect": {
+          "status": 404,
+          "bodyContains": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "kind": "http",
+    "description": "A catch-all view (`/:path*`) runs for every path no other view matches, and answers 404 itself (HTTP §1)",
+    "catalog": "fx",
+    "views": {
+      "/": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      },
+      "/:path*": {
+        "render": {
+          "error": {
+            "code": "not_found",
+            "status": 404
+          }
+        }
+      }
+    },
+    "requests": [
+      {
+        "description": "a matching view runs",
+        "method": "GET",
+        "path": "/",
+        "expect": {
+          "status": 200,
+          "body": {
+            "viewdat": "1.0",
+            "path": "/",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "home"
+              }
+            }
+          }
+        }
+      },
+      {
+        "description": "anything else reaches the catch-all",
+        "method": "GET",
+        "path": "/nope/deeper",
+        "expect": {
+          "status": 404,
+          "bodyContains": {
+            "error": {
+              "code": "not_found"
+            }
+          }
+        }
+      }
+    ]
   }
 ]

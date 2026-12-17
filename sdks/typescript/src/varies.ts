@@ -10,6 +10,15 @@ import type { Dimension } from "./expand.js";
 /** The `ctx.client` members that read a dimension (`supports` reads the client's catalog version). */
 const CLIENT_DIMENSIONS: Record<string, Dimension> = { locale: "locale", timezone: "timezone", platform: "platform", catalog: "catalog", supports: "catalog" };
 
+/** Where a guarded context keeps the context it wraps. */
+const UNGUARDED: unique symbol = Symbol("viewdat.unguarded");
+
+/**
+ * The context a development guard wraps, or `ctx` itself: for SDK code that reads dimensions on the app's behalf and
+ * declares what its output varies on some other way (a remote section adds the platform's `Vary`, sections §8.1).
+ */
+export const unguarded = <C>(ctx: C): C => (ctx as { [UNGUARDED]?: C })[UNGUARDED] ?? ctx;
+
 /**
  * `ctx` with reads of `ctx.user` and of the dimension members of `ctx.client` checked against `declared`. The result
  * inherits everything else from `ctx`. Without `declared` (no `varies`: everything is declared) it is `ctx` itself.
@@ -39,5 +48,6 @@ export function guardContext<C extends { user: unknown; client: ClientInfo<any> 
       },
     },
     client: { enumerable: true, value: client },
+    [UNGUARDED]: { value: ctx },
   }) as C;
 }

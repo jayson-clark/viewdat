@@ -1,5 +1,5 @@
 import type { Document, Json, Op, SideEffectOp } from "@viewdat/protocol";
-import { breakpointWidthErrors, infoOf, isCatalog, type CatalogInfo, type CatalogJson } from "@viewdat/catalog/runtime";
+import { breakpointWidthErrors, infoOf, isCatalog, partVersion, type CatalogInfo, type CatalogJson, type PartTable } from "@viewdat/catalog/runtime";
 import type { Catalog } from "@viewdat/catalog";
 import { realScheduler, type BatchSource, type Scheduler } from "./dispatcher.js";
 import { View, type ViewHost } from "./view.js";
@@ -11,10 +11,12 @@ import { defaultAllowedUrls, urlAllowed, type UrlAllowList } from "./url.js";
 import { HttpTransport, type StreamFetch, type Transport } from "./transport.js";
 import { DocCache, type CacheEntry } from "./cache.js";
 import type { Persister, Persistence } from "./persist.js";
+import { snapshotFits, type Snapshot } from "./snapshot.js";
 import type { ObserveHooks } from "./observe.js";
 
 // ── Options ────────────────────────────────────────────────────────────────
 
+/** When the client validates app-action params against the catalog: development builds only (`dev`), `always`, or `never`. */
 export type ValidateMode = "dev" | "always" | "never";
 
 /** Streaming (spec/streaming.md). Off unless configured. */
@@ -34,22 +36,33 @@ export interface IncompleteInfo {
   retry(): void;
 }
 
+/** Options for `createClient`. Only `baseUrl` and `catalog` are required. */
 export interface ClientOptions {
   /** e.g. "https://api.example.com/ui". */
   baseUrl: string;
   /** The compiled-in catalog: a TypeScript catalog or its catalog.json. */
   catalog: Catalog<any, any, any> | CatalogJson;
+  /**
+   * Talk to the server of one of the catalog's parts (catalog-format §4): the client announces that part, at the
+   * version its catalog contains, instead of the whole catalog. For a vendor's views in another app's page.
+   */
+  part?: string;
   /** "web" (default), "ios", "android", ... (set by the platform package). */
   platform?: string;
   appVersion?: string;
+  /** Extra headers for every request (auth), read before each one. */
   headers?: () => Record<string, string> | Promise<Record<string, string>>;
   /** The resolved app locale. Default: the runtime's Intl locale. */
   locale?: () => string;
+  /** The IANA time zone sent as `Viewdat-Timezone`. Default: the runtime's Intl time zone, else `UTC`. */
   timezone?: () => string;
   /** Connectivity. Default: navigator.onLine where available, else true. */
   online?: () => boolean;
+  /** Called when a load, event or channel connection gets a 401 or 403 (e.g. to send the user to sign in). */
   onUnauthorized?: () => void;
+  /** Called when a load or event gets a 426: the server no longer supports this app version. */
   onUpgradeRequired?: () => void;
+  /** Receives every diagnostic the client reports, with the path of the view it came from when there is one. */
   onDiagnostic?: (d: Diagnostic & { path?: string }) => void;
   /** Payload and tree limits (protocol §11). */
   limits?: Partial<Limits>;
@@ -63,6 +76,7 @@ export interface ClientOptions {
   validate?: ValidateMode;
   /** Swap the transport (tests, custom protocols). */
   transport?: Transport;
+  /** The `fetch` the default HTTP transport uses. Default: the global `fetch`. */
   fetch?: typeof fetch;
   /**
    * How long a page load or event may take, in ms, before it fails like a lost connection (`network`). Default 60,000;
@@ -86,6 +100,20 @@ export interface ClientOptions {
    */
   persistence?: Persistence;
   /**
+   * Called after each copy of an offline view is saved, with what was saved (its theme isn't part of it). Copies are
+   * saved after every change (debounced), so the same view comes again: use it to keep what the copy needs to show
+   * offline, such as the images its documents name, which the app knows how to find (its own image props). An
+   * error it throws or rejects with is a `persist_failed` diagnostic.
+   */
+  onPersist?: (snapshot: Snapshot) => void | Promise<void>;
+  /**
+   * Snapshots bundled with the app (protocol §10.1), for example written by `viewdat snapshot`. A view with one (for
+   * this catalog and locale) opens from it as from a persisted copy: at once when its document says
+   * `options.offline: "first"` (then it revalidates), and otherwise only when the network fails. A persisted copy
+   * wins over a seed.
+   */
+  seed?: readonly Snapshot[];
+  /**
    * Namespaces persisted entries. Default: a constant, which is only right for an app without users.
    * An app with users must return the signed-in user's id, so that a logout never shows another
    * user's view (and should call `client.clearPersisted()` on logout).
@@ -104,6 +132,7 @@ export interface ClientOptions {
   breakpoints?: Readonly<Record<string, number>>;
 }
 
+/** Where the live-channel connection is (streaming §2). */
 export type ChannelState =
   /** `streaming.channels` is off (only reported by hooks; `client.channels` is null then). */
   | "off"
@@ -118,6 +147,7 @@ export type ChannelState =
   /** The server has no stream endpoint (404); subscriptions are ignored. */
   | "unsupported";
 
+/** A snapshot of the live-channel connection: its state and the channels it carries. */
 export interface ChannelStatus {
   readonly state: ChannelState;
   /** Channels the connection has. */
@@ -126,7 +156,9 @@ export interface ChannelStatus {
 
 /** The client's live-channel connection (streaming §2). */
 export interface Channels {
+  /** The current connection status. Stable until it changes (for `useSyncExternalStore`). */
   getSnapshot(): ChannelStatus;
+  /** Calls `fn` when the status changes. Returns the unsubscribe function. */
   subscribe(fn: () => void): () => void;
   /** Resolves once the channel code has loaded (it is loaded on demand). */
   readonly ready: Promise<void>;
@@ -159,6 +191,7 @@ export type ClientEvent =
   | { type: "channel"; channel: string; seq?: number; ops?: readonly Op[]; error?: { code: string } }
   | { type: "channelStatus"; status: ChannelStatus };
 
+/** One mounted view as `client.inspect()` reports it. `status` is the view's `ViewSnapshot` status. */
 export interface ViewInspection {
   viewId: number;
   path: string;
@@ -258,6 +291,8 @@ export interface ViewdatClient {
 /** What the sibling packages and tests reach through `@viewdat/client/internal`. */
 export interface ClientRuntime extends ViewdatClient {
   readonly options: ClientOptions;
+  /** The catalog the client announces (`name@version`): its own, or the part it was created for. */
+  readonly catalogId: string;
   readonly info: CatalogInfo;
   /** The effective limits: `options.limits` over the protocol defaults. */
   readonly limits: Readonly<Limits>;
@@ -270,10 +305,14 @@ export interface ClientRuntime extends ViewdatClient {
   readonly validate: boolean;
   /** The event builders, set only while observers are attached and their chunk is loaded. */
   obs: ObserveHooks | null;
+  /** Whether prefetched documents are kept (`cache.size` isn't 0): without it, `prefetch` does nothing. */
+  readonly caching: boolean;
   /** The cached prefetch entry for `path`, if any. */
   peek(path: string): CacheEntry | undefined;
   /** The prefetch of `path` still in flight, if any (a view opening meanwhile waits for it). */
   prefetching(path: string): Promise<void> | undefined;
+  /** The bundled snapshot of `path` (`options.seed`) for this catalog and locale, if any. */
+  seeded(path: string): Snapshot | undefined;
   /** Offline persistence (loaded on demand), or null when `persistence` is unset. */
   readonly persister: Promise<Persister | null> | null;
   /** The themes fetched so far, shared by every view (protocol §15.3). */
@@ -309,6 +348,8 @@ export function createClient(options: ClientOptions): ViewdatClient {
 export function createRuntime(options: RuntimeOptions): ClientRuntime {
   const tsCatalog = isCatalog(options.catalog) ? options.catalog : null;
   const info = infoOf(options.catalog);
+  const announced = announcedCatalog(options.catalog, info, options.part);
+  const catalogId = `${announced.name}@${announced.version}`;
   const limits: Readonly<Limits> = Object.freeze({ ...DEFAULT_LIMITS, ...options.limits });
   const allowUrls = options.allowUrls ?? defaultAllowedUrls;
   const locale = options.locale ?? defaultLocale;
@@ -333,7 +374,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       timeout: options.timeout,
       streamFetch: options.streamFetch,
       identity: {
-        catalog: { name: info.name, version: info.version },
+        catalog: announced,
         platform: options.platform ?? "web",
         appVersion: options.appVersion,
         locale,
@@ -345,7 +386,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
   const cache = cacheSize > 0 ? new DocCache(cacheSize) : null;
   const inflight = new Map<string, Promise<void>>();
   let generation = 0;
-  const cacheKey = (path: string) => `${path}\0${locale()}\0${info.name}@${info.version}`;
+  const cacheKey = (path: string) => `${path}\0${locale()}\0${catalogId}`;
   const mode = options.validate ?? "dev";
   const wantValidate = mode === "always" || (mode === "dev" && devBuild);
   const devLoad = wantValidate ? loadDevValidator() : null;
@@ -382,6 +423,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
     env,
     themes: new ThemeCache(),
     info,
+    catalogId,
     limits,
     catalog: tsCatalog,
     transport: baseTransport,
@@ -442,7 +484,9 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       }
       return p;
     },
+    caching: cache !== null,
     peek: (path) => cache?.get(cacheKey(path)),
+    seeded: (path) => options.seed?.find((s) => s.path === path && snapshotFits(s, catalogId, locale())),
     prefetching: (path) => inflight.get(cacheKey(path)),
     persister,
     clearPersisted: async () => void (await (await persister)?.clear()),
@@ -582,4 +626,12 @@ class LazyChannels implements Channels {
   close(): void {
     this.impl?.close();
   }
+}
+
+/** The catalog a client announces: its own, or one of its parts at the version it contains (catalog-format §4). */
+function announcedCatalog(catalog: Catalog<any, any, any> | CatalogJson, info: CatalogInfo, part: string | undefined): { name: string; version: number } {
+  if (part === undefined || part === info.name) return { name: info.name, version: info.version };
+  const version = partVersion(catalog as { parts?: Record<string, PartTable> }, part, info.version);
+  if (version === undefined) throw new Error(`createClient: catalog ${info.name}@${info.version} has no part "${part}"`);
+  return { name: part, version };
 }

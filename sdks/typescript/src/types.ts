@@ -43,6 +43,7 @@ export interface DeferRef {
   defer: string;
   /** Shown until the render finishes; carries the `defer` id. */
   placeholder: Source;
+  /** Produces the node that replaces the placeholder. `signal` aborts on timeout or when the response is cancelled. */
   render: (opts: { signal: AbortSignal }) => Source | Promise<Source>;
   /** Used if the render throws or times out (it resolves the id). */
   fallback?: Source;
@@ -56,6 +57,7 @@ export type Source = SourceNode | SectionRef | DeferRef;
 /** What JSX children and slot values accept: nodes, references, arrays, and falsy holes. */
 export type Child = Source | null | undefined | boolean | readonly Child[];
 
+/** A document as the server writes it (protocol §2): nodes may be section references or defers, which the SDK expands before sending. */
 export interface SourceDocument {
   path?: string;
   /** The id of the view's theme (protocol §15). */
@@ -65,7 +67,8 @@ export interface SourceDocument {
   state?: Record<string, Value>;
   channels?: string[];
   meta?: Record<string, Json>;
-  options?: { refreshOnFocus?: boolean; offline?: boolean };
+  /** `offline: "first"` also opens the saved copy at once, online too, then revalidates it (protocol §10). */
+  options?: { refreshOnFocus?: boolean; offline?: boolean | "first" };
 }
 
 // ── Source ops: protocol ops whose nodes may be section references ──────────
@@ -118,6 +121,7 @@ export interface SourceSetStateOp {
   op: "setState";
   values: Record<string, Value>;
 }
+/** An op as the server writes it (protocol §6): nodes may be section references or defers. Build them with `ops`. */
 export type SourceOp =
   | SourceReplaceOp
   | SourceInsertOp

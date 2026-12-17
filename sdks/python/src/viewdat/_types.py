@@ -70,7 +70,8 @@ class Document:
 
     ``path`` defaults to the request path (with its query string) and ``viewdat``
     to the protocol version. ``theme`` is a theme id (protocol §15). ``refresh_on_focus`` and
-    ``offline`` are the document options. A ``root`` of ``None`` makes the view empty
+    ``offline`` are the document options: ``offline="first"`` also opens the saved copy at once,
+    online too, then revalidates it (protocol §10). A ``root`` of ``None`` makes the view empty
     (protocol §2.1): it renders nothing but keeps its state, channels, and options.
     """
 
@@ -81,7 +82,7 @@ class Document:
     channels: list[str] | None = None
     theme: str | None = None
     refresh_on_focus: bool = False
-    offline: bool = False
+    offline: bool | Literal["first"] = False
     path: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -91,8 +92,8 @@ class Document:
             v = getattr(self, k)
             if v is not None:
                 out[k] = v
-        options = {
-            k: True
+        options: dict[str, Any] = {
+            k: "first" if on == "first" else True
             for k, on in (("refreshOnFocus", self.refresh_on_focus), ("offline", self.offline))
             if on
         }

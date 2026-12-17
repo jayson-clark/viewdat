@@ -365,6 +365,18 @@ impl Catalog {
         &self.json
     }
 
+    /// The version of included catalog `part` this catalog contains at `version` (default: its own): the newest
+    /// part version adopted at or before it, or `None` (catalog-format §4).
+    pub fn part_version(&self, part: &str, version: Option<u32>) -> Option<u32> {
+        let at = u64::from(version.unwrap_or_else(|| self.version()));
+        self.json()["parts"][part]
+            .as_object()?
+            .iter()
+            .filter(|(_, v)| v.as_u64().is_some_and(|v| v <= at))
+            .filter_map(|(k, _)| k.parse().ok())
+            .max()
+    }
+
     /// Whether the catalog has the component.
     pub fn has(&self, type_: &str) -> bool {
         self.components.contains_key(type_)

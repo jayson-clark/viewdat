@@ -27,7 +27,7 @@ import {
   type RegistryImpls,
   type ViewdatRegistry,
 } from "@viewdat/react-native";
-import { ThemeContext, useSchemeTheme } from "@viewdat/react/internal";
+import { NestedView, ThemeContext, useSchemeTheme } from "@viewdat/react/internal";
 import type { Std } from "./catalog.js";
 import { stdRuntime } from "./runtime.js";
 import {
@@ -727,6 +727,24 @@ function ExpoVideo({
   );
 }
 
+/** Another view, loaded in its own request, in a column box like a Stack's. */
+function Region({ props }: { props: Props }) {
+  const theme = useLook();
+  const parent = useParent(props);
+  const ref = useRef<any>(null);
+  const level = useLevel(props, parent);
+  const style = nativeStyle(sizeStyle(props, parent, theme, level));
+  const { self, onLayout } = useFlexParent({}, ref, style);
+  useOrder(props, parent, level);
+  return (
+    <View ref={ref} onLayout={onLayout} style={style as ViewStyle}>
+      <ParentContext value={self}>
+        <NestedView path={props.path as string} />
+      </ParentContext>
+    </View>
+  );
+}
+
 function Embed({ props, events, embeds }: { props: Props; events: { appear?: (() => void) | undefined }; embeds: StdOptions["embeds"] }) {
   const theme = useLook();
   const parent = useParent(props);
@@ -1282,6 +1300,7 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Icon: (p: any) => <Icon {...p} icons={icons} />,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Embed: (p: any) => <Embed {...p} embeds={options.embeds} />,
+    Region,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Button: (p: any) => <Button {...p} icons={icons} />,
     TextField,

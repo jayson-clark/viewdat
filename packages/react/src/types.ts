@@ -52,11 +52,13 @@ export interface ViewdatComponentProps<Cat, N extends ComponentName<Cat>> {
   node: NodeInfo<N>;
 }
 
+/** A registry component: renders one catalog component from its resolved props, bindings, events and children. */
 export type ViewdatComponent<Cat, N extends ComponentName<Cat>> = (p: ViewdatComponentProps<Cat, N>) => ReactNode;
 
 /** The implementations a registry needs: exactly one per catalog component. */
 export type RegistryImpls<Cat> = { [N in ComponentName<Cat>]: ViewdatComponent<Cat, N> };
 
+/** A node's id (when it has one) and type. */
 export interface NodeInfo<T extends string = string> {
   id?: string;
   type: T;
@@ -71,8 +73,25 @@ export interface TypeEntry {
   readonly bindable: readonly string[];
   /** Dev-mode prop validation. */
   readonly validate: ((props: unknown) => { success: true } | { success: false; error: { message: string; issues?: unknown } }) | null;
+  /** What the component does without a script (`staticBehavior`), for `needsClient`. */
+  readonly staticBehavior: StaticBehavior;
 }
 
+/**
+ * What a component's server-rendered markup does before (or without) the client, for `needsClient`. By default a
+ * component is plain markup: anything its node does (events, state) needs the client.
+ */
+export interface StaticBehavior {
+  /**
+   * Events, and props holding actions (inline links in text runs), whose `navigate` and `openUrl` actions the
+   * component renders as real links (`<a href>`, from `links` or `useActionHref`), so they work with no script.
+   */
+  readonly links?: readonly string[];
+  /** The markup needs a script to work at all (a widget that is built in an effect, for example). */
+  readonly needsScript?: boolean;
+}
+
+/** A catalog and the app's component for each of its types (`createRegistry`). */
 export interface ViewdatRegistry<Cat = Catalog<any, any, any>> {
   readonly catalog: Cat;
   readonly info: CatalogInfo;
@@ -82,13 +101,16 @@ export interface ViewdatRegistry<Cat = Catalog<any, any, any>> {
 
 // ── App actions ────────────────────────────────────────────────────────────
 
+/** Implements one app action. It may return a promise; a throw or rejection is the action failing (`action_failed`). */
 export type AppActionHandler<P = any> = (params: P, ctx: AppActionContext) => unknown;
+/** One handler per app action the catalog declares, with typed params (`defineActions`). */
 export type AppActionHandlers<Cat> = { [A in ActionName<Cat>]: AppActionHandler<ParamsOf<Cat, A>> };
 /** What `ViewdatProvider` accepts as `actions`. */
 export type AppActions = Readonly<Record<string, AppActionHandler>>;
 
 // ── Navigation ─────────────────────────────────────────────────────────────
 
+/** The presentations shown over the current view rather than pushed. */
 export type PresentedKind = "modal" | "sheet";
 
 /** Loading and error UI for a view (`<ViewdatView>` props, or provider-wide defaults). */
@@ -99,6 +121,7 @@ export interface ViewDefaults {
   error?: (err: ViewError, retry: () => void) => ReactNode;
 }
 
+/** What a `NavigationAdapter.Presenter` receives for one presented view. */
 export interface PresenterProps {
   presentation: PresentedKind;
   /** Position in the presentation stack (0 = lowest). */
@@ -113,8 +136,11 @@ export interface PresenterProps {
  * Platform packages provide implementations (React Router, Expo Router).
  */
 export interface NavigationAdapter {
+  /** Goes to an in-app path (a `navigate` action), pushing or replacing as asked. */
   navigate(req: NavigateRequest): void | Promise<void>;
+  /** Goes back (a `back` action). */
   back(): void | Promise<void>;
+  /** Opens an external URL. Only URLs the client's allowlist accepts reach it. */
   openUrl(url: string): void | Promise<void>;
   /** The URL of a Viewdat path in the app's router, for links (default: the path itself). Read when a node renders. */
   href?(to: string): string;
@@ -134,4 +160,5 @@ export interface NavigationAdapter {
   useScreenVisible?: () => boolean;
 }
 
+/** Receives a diagnostic, with the path of the view it came from when there is one. */
 export type DiagnosticHandler = (d: Diagnostic & { path?: string }) => void;

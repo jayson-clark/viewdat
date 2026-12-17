@@ -73,6 +73,8 @@ def navigate(
     presentation: Presentation | None = None,
     once: bool | None = None,
 ) -> Action:
+    """Opens an in-app path (protocol §7.2): ``replace`` replaces the current entry, and
+    ``presentation`` asks for a modal or sheet. Absolute URLs are invalid; use ``open_url``."""
     out: Action = {"do": "navigate", "to": to}
     if replace is not None:
         out["replace"] = replace
@@ -82,10 +84,12 @@ def navigate(
 
 
 def back(*, once: bool | None = None) -> Action:
+    """Goes back in the app's navigation, or dismisses a presented view."""
     return _with_once({"do": "back"}, once)
 
 
 def open_url(url: str | StateRef, *, once: bool | None = None) -> Action:
+    """Opens a URL outside the app, if the client's ``allowUrls`` allows it."""
     return _with_once({"do": "openUrl", "url": url}, once)
 
 
@@ -95,6 +99,7 @@ def set_state(values: Mapping[str, Any], *, once: bool | None = None) -> Action:
 
 
 def toggle_state(key: str, *, once: bool | None = None) -> Action:
+    """Flips a boolean state key (an unset key becomes ``True``)."""
     return _with_once({"do": "toggleState", "key": key}, once)
 
 

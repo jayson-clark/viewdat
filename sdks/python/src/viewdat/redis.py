@@ -239,6 +239,7 @@ class RedisBackend:
     # ── ChannelBackend ────────────────────────────────────────────────────
 
     async def publish(self, channel: str, ops: str) -> int:
+        """See ``ChannelBackend.publish``."""
         seq = await self._publish_script(
             keys=[self._seq_key(channel), self._log_key(channel)],
             args=[ops, self._ch(channel), self._window_ms, self._keep],
@@ -260,17 +261,20 @@ class RedisBackend:
             st.last = seq
 
     async def seq(self, channel: str) -> int:
+        """See ``ChannelBackend.seq``."""
         cur = int((await self._read(channel, -1))[0])
         self._seen(channel, cur)
         return cur
 
     async def age(self, channel: str) -> int | None:
+        """See ``ChannelBackend.age``."""
         age = int(await self._age_script(keys=[self._log_key(channel)]))
         return None if age < 0 else age
 
     async def replay(
         self, channel: str, after: int, limit: int | None = None
     ) -> list[PublishedBatch] | None:
+        """See ``ChannelBackend.replay``."""
         out = await self._read(channel, after, _MAX_REREAD if limit is None else limit)
         cur = int(out[0])
         self._seen(channel, cur)
@@ -284,6 +288,7 @@ class RedisBackend:
     async def listen(
         self, channel: str, deliver: Callable[[PublishedBatch], None]
     ) -> Callable[[], None]:
+        """See ``ChannelBackend.listen``."""
         await self.start()
         st = self._chans.get(channel)
         if st is None:
@@ -334,6 +339,7 @@ class RedisBackend:
                 pass
 
     async def expansion(self, key: str, compute: Callable[[], Awaitable[str]]) -> str:
+        """See ``ChannelBackend.expansion``."""
         h = _hash(key)
         f = self._flights.get(h)
         if f is None:

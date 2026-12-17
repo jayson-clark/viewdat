@@ -135,6 +135,10 @@ export function checkCatalogCompat(old: CatalogJson, next: CatalogJson): string[
   const kept = (old.breakpoints ?? []).filter((b) => nb.includes(b));
   if (kept.join() !== nb.filter((b) => kept.includes(b)).join()) out.add("breakpoints_reordered");
 
+  // A part's adoption history is fixed: installed apps report their part versions from it (catalog-format §4).
+  for (const [part, table] of Object.entries(old.parts ?? {}))
+    for (const [k, was] of Object.entries(table)) if (next.parts?.[part]?.[k] !== was) out.add(`part_changed:${part}.${k}`);
+
   for (const issue of checkCatalog(next)) out.add(issue);
   if (added && v <= old.version) out.add("version_not_increased");
   else if (v < old.version) out.add("version_not_increased");
@@ -201,6 +205,18 @@ export function checkCatalog(cat: CatalogJson): string[] {
   for (const key of Object.keys(cat.$defs ?? {})) {
     if (key.startsWith("tokens.") && !tokens[key.slice(7)]) out.push(`defs_mismatch:${key}`);
   }
+  // Parts: each adopting version is this catalog's, and a newer part version is adopted later (catalog-format §4).
+  for (const [part, table] of Object.entries(cat.parts ?? {})) {
+    let prev = 0;
+    for (const k of Object.keys(table)
+      .map(Number)
+      .sort((a, b) => a - b)) {
+      const at = table[String(k)]!;
+      if (at > v) out.push(`part_since_too_high:${part}.${k}`);
+      if (at <= prev) out.push(`part_not_increasing:${part}.${k}`);
+      prev = at;
+    }
+  }
   return out;
 }
 
@@ -224,6 +240,15 @@ export function catalogJsonErrors(v: unknown): string[] {
       }
   }
   if (v.breakpoints !== undefined && !strings(v.breakpoints)) out.push("`breakpoints` must be an array of strings");
+  if (v.parts !== undefined) {
+    if (!obj(v.parts)) out.push("`parts` must be an object");
+    else
+      for (const [p, table] of Object.entries(v.parts)) {
+        if (!/^[a-z][a-z0-9-]*$/.test(p)) out.push(`parts: "${p}" must be a catalog name`);
+        if (!obj(table) || !Object.entries(table).every(([k, x]) => /^[1-9]\d*$/.test(k) && posInt(x)))
+          out.push(`parts.${p} must map part versions to positive integer catalog versions`);
+      }
+  }
   if (v.$defs !== undefined && !obj(v.$defs)) out.push("`$defs` must be an object");
   const sinceMap = (where: string, m: unknown) => {
     if (m === undefined) return;

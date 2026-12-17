@@ -1,0 +1,27 @@
+{
+  "kind": "catalog-compat",
+  "description": "a part table adopts at the catalog's versions, newer parts later",
+  "old": {
+    "name": "shop",
+    "version": 1,
+    "minProtocol": "1.0",
+    "components": {}
+  },
+  "new": {
+    "name": "shop",
+    "version": 4,
+    "minProtocol": "1.0",
+    "components": {},
+    "parts": {
+      "acme-menu": {
+        "5": 3,
+        "6": 3,
+        "7": 5
+      }
+    }
+  },
+  "expect": [
+    "part_not_increasing:acme-menu.6",
+    "part_since_too_high:acme-menu.7"
+  ]
+}

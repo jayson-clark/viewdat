@@ -6,7 +6,7 @@ list."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, overload
 
 from ._types import Action, Animate, Op, Position, Source
@@ -20,6 +20,7 @@ __all__ = [
     "root",
     "update",
     "set_state",
+    "form_errors",
     "meta",
     "theme",
     "subscribe",
@@ -73,6 +74,8 @@ def insert(
     at: Position | None = None,
     animate: Animate | None = None,
 ) -> Op:
+    """Inserts nodes into ``parent``'s ``slot`` (default ``"children"``) at ``at`` (default
+    ``"end"``; ``ops.before(id)`` and ``ops.after(id)`` name a sibling) (protocol §6.4)."""
     out: Op = {"op": "insert", "parent": parent, "nodes": flatten(nodes)}
     if slot is not None:
         out["slot"] = slot
@@ -82,6 +85,8 @@ def insert(
 
 
 def remove(id: str, *, animate: Animate | None = None, if_exists: bool | None = None) -> Op:
+    """Removes a node and its subtree; ``if_exists=True`` skips it when the node is already gone
+    (protocol §6.5)."""
     return _target({"op": "remove", "id": id}, animate, if_exists)
 
 
@@ -94,6 +99,8 @@ def move(
     animate: Animate | None = None,
     if_exists: bool | None = None,
 ) -> Op:
+    """Moves a node to ``parent``'s ``slot`` at ``at``, keeping its component state
+    (protocol §6.6)."""
     out: Op = {"op": "move", "id": id, "parent": parent}
     if slot is not None:
         out["slot"] = slot
@@ -139,7 +146,22 @@ def set_state(values: Mapping[str, Any]) -> Op:
     return {"op": "setState", "values": dict(values)}
 
 
+def form_errors(
+    form: str, fields: Iterable[str], errors: Mapping[str, str | None] | None = None
+) -> Op:
+    """The answer to a form's send (interactivity guide: Forms): one ``setState`` that sets the
+    error key ``<form>.error.<field>`` of every field in ``errors`` and clears (``None``) the error
+    key of every other field in ``fields``, so errors from an earlier attempt never linger. A field
+    in ``errors`` but not in ``fields`` is set too."""
+    values: dict[str, Any] = {f"{form}.error.{f}": None for f in fields}
+    for f, message in (errors or {}).items():
+        if message is not None:
+            values[f"{form}.error.{f}"] = message
+    return {"op": "setState", "values": values}
+
+
 def meta(values: Mapping[str, Any]) -> Op:
+    """Shallow-merges into the document's ``meta``; ``None`` deletes a key."""
     return {"op": "meta", "values": dict(values)}
 
 
@@ -150,10 +172,12 @@ def theme(theme: str | None) -> Op:
 
 
 def subscribe(channel: str) -> Op:
+    """Subscribes the view to a channel (protocol §6.11)."""
     return {"op": "subscribe", "channel": channel}
 
 
 def unsubscribe(channel: str) -> Op:
+    """Unsubscribes the view from a channel (protocol §6.11)."""
     return {"op": "unsubscribe", "channel": channel}
 
 

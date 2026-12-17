@@ -2,6 +2,7 @@ import { AccessibilityInfo, LayoutAnimation, Platform, UIManager, type LayoutAni
 import type { Animator } from "@viewdat/react";
 import { createAnimator } from "@viewdat/react/internal";
 
+/** Options for `layoutAnimations`. */
 export interface LayoutAnimationsOptions {
   /**
    * The theme's `transition` tokens: transition name to a `LayoutAnimation` config. Merged over

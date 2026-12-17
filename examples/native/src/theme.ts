@@ -1,5 +1,5 @@
 import { useColorScheme, type TextStyle } from "react-native";
-import { darkThemeOf, type ThemeValues } from "@viewdat/catalog";
+import { darkThemeOf, type ThemeValues } from "@viewdat/catalog/runtime";
 import { useTheme } from "@viewdat/react-native";
 import { stdTheme, type TextStyleValue, type ToneValue } from "@viewdat/std/client";
 import { shopTheme } from "@example/catalog/theme";

@@ -2,6 +2,7 @@ import type { Action } from "@viewdat/protocol";
 import { ops } from "./ops.js";
 import type { Source, SourceOp } from "./types.js";
 
+/** Options for `feedWindow`: the list, the page just loaded, and how to bound and continue it. */
 export interface WindowOptions {
   /** The id of the list the pages are appended to. */
   list: string;

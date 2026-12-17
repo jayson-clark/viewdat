@@ -6,6 +6,7 @@ const MAX_REMEMBERED = 500;
 /** Last measured heights per client (or per provider without one), by node id; the oldest are dropped past `MAX_REMEMBERED`. */
 const heights = new WeakMap<object, Map<string, number>>();
 
+/** What `usePlaceholderHeight` returns. */
 export interface PlaceholderHeight {
   /** The last height recorded for this node's id, or undefined: fall back to the server's estimate. */
   height: number | undefined;

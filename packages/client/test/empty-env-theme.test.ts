@@ -115,7 +115,13 @@ describe("empty views", () => {
     await first.client.persister;
     await first.advance(600);
     await first.client.flushPersisted();
-    expect(JSON.parse((await persistence.get("viewdat:default:en:/v"))!)).toMatchObject({ doc: null, etag: '"e1"' });
+    expect(JSON.parse((await persistence.get("viewdat:default:en:/v"))!)).toEqual({
+      path: "/v",
+      document: null,
+      etag: '"e1"',
+      catalog: "shop@1",
+      locale: "en",
+    });
     const off = setup(() => Promise.reject(new TypeError("offline")), { persistence });
     const b = off.client.openView("/v", host());
     await b.load();

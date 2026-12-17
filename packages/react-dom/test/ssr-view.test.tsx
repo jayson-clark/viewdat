@@ -45,3 +45,40 @@ it("server-rendering a view opens none on the shared client, and hydration makes
   expect(load).not.toHaveBeenCalled();
   expect(client.inspect().views).toHaveLength(1);
 });
+
+it("development: a page rendered with another setup reports the setting that differs when it hydrates", async () => {
+  const { renderDocumentToString, documentScript } = await import("@viewdat/react-dom/server");
+  const { readDocumentScript } = await import("@viewdat/react-dom");
+  const render = { registry, as: "region" as const, initialEnv: { breakpoint: "md" as const } };
+  const html = renderDocumentToString(page(), render) + documentScript(page(), { etag: '"e1"', render });
+  expect(html).toContain("data-rendered=");
+
+  const hydrate = async (initialEnv?: { breakpoint: "md" | "sm" }) => {
+    const { transport } = fakeTransport({});
+    const diagnostics: { code: string; message: string }[] = [];
+    const client = createClient({ baseUrl: "https://x", catalog, platform: "web", transport, onDiagnostic: (d) => diagnostics.push(d) });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const el = document.createElement("div");
+    el.innerHTML = html;
+    document.body.append(el);
+    const saved = readDocumentScript()!;
+    await act(async () => {
+      root = hydrateRoot(
+        el,
+        <ViewdatProvider client={client} registry={registry} {...(initialEnv && { initialEnv })}>
+          <ViewdatView path="/a" initialDocument={saved.document} initialEtag={saved.etag!} />
+        </ViewdatProvider>,
+        { onRecoverableError: () => {} },
+      );
+    });
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+    return diagnostics.filter((d) => d.code === "hydration_mismatch");
+  };
+
+  expect(await hydrate({ breakpoint: "md" })).toEqual([]);
+  const [d] = await hydrate({ breakpoint: "sm" });
+  expect(d?.message).toContain("`initialEnv` differs");
+  expect(d?.message).toContain('{"breakpoint":"md"} on the server');
+});

@@ -31,6 +31,7 @@ interface Common {
   once?: boolean;
 }
 
+/** Options for `server(event, opts)`: the optional fields of a `server` action (protocol §7.3). */
 export interface ServerOptions extends Common {
   args?: Record<string, Value>;
   /** State keys to send; default `"none"`. */
@@ -60,22 +61,27 @@ export function server(event: string, opts?: ServerOptions): ServerAction {
   return assignDefined<ServerAction>({ do: "server", event }, opts);
 }
 
+/** Shows a view of this app at an in-app path (protocol §7.2); `replace` swaps the current view, `presentation` defaults to `"push"`. */
 export function navigate(to: string | StateRef, opts?: Common & { replace?: BoolOrRef; presentation?: Presentation }): NavigateAction {
   return assignDefined<NavigateAction>({ do: "navigate", to }, opts);
 }
 
+/** Pops the current view, or dismisses it if it was presented as a modal or sheet (protocol §7.2). */
 export function back(opts?: Common): BackAction {
   return assignDefined<BackAction>({ do: "back" }, opts);
 }
 
+/** Opens a URL outside the app, if the client's URL allowlist permits it (protocol §7.2, §7.5). */
 export function openUrl(url: string | StateRef, opts?: Common): OpenUrlAction {
   return assignDefined<OpenUrlAction>({ do: "openUrl", url }, opts);
 }
 
+/** Shallow-merges `values` into client state; `null` deletes a key (protocol §7.2). */
 export function setState(values: Record<string, Value>, opts?: Common): SetStateAction {
   return assignDefined<SetStateAction>({ do: "setState", values }, opts);
 }
 
+/** Sets `state[key]` to the negation of its truthiness (protocol §7.2). */
 export function toggleState(key: string, opts?: Common): ToggleStateAction {
   return assignDefined<ToggleStateAction>({ do: "toggleState", key }, opts);
 }

@@ -126,6 +126,9 @@ pub struct ServerAction {
     pub optimistic: Vec<Op>,
     /// Source-only (never on the wire): the encoder sends `args` sealed, as `sealed` (protocol §7.3.1).
     pub seal: bool,
+    /// A `sealed` made elsewhere (by a remote section's platform, sections §8.2): sent as it is, unopened,
+    /// in place of `args`.
+    pub sealed: Option<String>,
     /// Builder-only: moved into [`Action`] on conversion (always false inside one).
     pub(crate) once: bool,
 }
@@ -268,6 +271,7 @@ pub fn server(event: impl Into<String>) -> ServerAction {
         on_error: None,
         optimistic: Vec::new(),
         seal: false,
+        sealed: None,
         once: false,
     }
 }

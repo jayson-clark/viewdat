@@ -54,7 +54,7 @@ class ProbedContext(Context):
     """A ``Context`` that records the dimensions read through it (``ctx.user``, the identity,
     and ``ctx.client``)."""
 
-    __slots__ = ("reads", "_probed")
+    __slots__ = ("reads", "_probed", "_raw")
 
     reads: set[str]
 
@@ -80,8 +80,16 @@ def probe(ctx: Context) -> ProbedContext:
         slot = getattr(Context, k)
         slot.__set__(p, slot.__get__(ctx))
     p.reads = set()
+    p._raw = ctx
     p._probed = _ProbedClient(Context.client.__get__(ctx), p.reads)  # type: ignore[attr-defined]
     return p
+
+
+def unguarded(ctx: Context) -> Context:
+    """``ctx`` itself, or the context a probe wraps: for SDK code that reads dimensions on the
+    app's behalf and declares what its output varies on another way (a remote section adds the
+    platform's ``Vary``, sections §8.1)."""
+    return ctx._raw if isinstance(ctx, ProbedContext) else ctx
 
 
 def check(p: ProbedContext, varies: Sequence[Dimension], what: str) -> None:

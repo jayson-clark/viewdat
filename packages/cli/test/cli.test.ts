@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -204,5 +204,118 @@ describe("viewdat devtools", () => {
   });
   it("rejects a bad port", async () => {
     expect((await run("devtools", "--port", "99999")).code).toBe(2);
+  });
+});
+
+describe("viewdat snapshot", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true });
+  });
+  const setup = async () => {
+    const { createApp } = await import("@viewdat/server");
+    const { catalog } = await import("./fixtures/shop.catalog.ts");
+    const app = createApp({ catalog, mode: "production" });
+    app.view("/home", {
+      varies: ["locale", "catalog"],
+      cache: "public, max-age=60",
+      render: (ctx) => ({ root: { type: "Text", props: { text: `home ${ctx.client.locale}` } } }),
+    });
+    app.view("/promo", { varies: ["catalog"], cache: "public, max-age=60", render: () => null });
+    app.view("/me", () => ({ root: { type: "Text", props: { text: "personal" } } }));
+    const fetch = vi.fn((url: string | URL | Request, init?: RequestInit) => app.fetch(new Request(url, init)));
+    vi.stubGlobal("fetch", fetch);
+    const dir = mkdtempSync(join(tmpdir(), "viewdat-snap-"));
+    dirs.push(dir);
+    return { dir, fetch, catalogFile: join(import.meta.dirname, "fixtures/shop.catalog.ts") };
+  };
+
+  it("writes one snapshot per path and locale, as a signed-out client of the catalog", async () => {
+    const { dir, catalogFile } = await setup();
+    const out = join(dir, "snapshots.json");
+    const r = await run(
+      "snapshot",
+      "--base-url",
+      "https://api.test",
+      "--catalog",
+      catalogFile,
+      "--locale",
+      "en",
+      "--locale",
+      "fr",
+      "--out",
+      out,
+      "/home",
+      "/promo",
+    );
+    expect(r.err).toContain("wrote");
+    expect(r.code).toBe(0);
+    const snaps = JSON.parse(readFileSync(out, "utf8"));
+    expect(snaps).toHaveLength(4);
+    expect(snaps[0]).toMatchObject({ path: "/home", catalog: "shop@2", locale: "en", document: { path: "/home", root: { props: { text: "home en" } } } });
+    expect(snaps[0].etag).toMatch(/^"/);
+    expect(snaps[1]).toMatchObject({ path: "/promo", document: null, locale: "en" });
+    expect(snaps[2]).toMatchObject({ path: "/home", locale: "fr", document: { root: { props: { text: "home fr" } } } });
+  });
+
+  it("loads several paths at once, and keeps their order", async () => {
+    const { takeSnapshots } = await import("@viewdat/cli");
+    const { catalogJson } = await import("./fixtures/shop.catalog.ts").then((m) => ({ catalogJson: { name: m.catalog.name, version: m.catalog.version } }));
+    let inFlight = 0;
+    let most = 0;
+    const paths = Array.from({ length: 12 }, (_, i) => `/p${i}`);
+    const fetch = async (url: string | URL | Request) => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      const path = new URL(String(url)).pathname;
+      await new Promise((r) => setTimeout(r, (12 - Number(path.slice(2))) * 2)); // later paths answer first
+      inFlight--;
+      return Response.json({ viewdat: "1.0", path, root: null }, { headers: { "Content-Type": "application/vnd.viewdat+json" } });
+    };
+    const snaps = await takeSnapshots({
+      baseUrl: "https://api.test",
+      catalog: catalogJson as never,
+      paths,
+      locales: ["en"],
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    expect(snaps.map((s) => s.path)).toEqual(paths);
+    expect(most).toBe(8);
+  });
+
+  it("refuses a private document unless --allow-private", async () => {
+    const { catalogFile } = await setup();
+    const refused = await run("snapshot", "--base-url", "https://api.test", "--catalog", catalogFile, "--locale", "en", "/me");
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("can't be bundled");
+    const allowed = await run("snapshot", "--base-url", "https://api.test", "--catalog", catalogFile, "--locale", "en", "--allow-private", "/me");
+    expect(allowed.code).toBe(0);
+    expect(JSON.parse(allowed.out)[0].document.root.props.text).toBe("personal");
+  });
+
+  it("refuses a value on a switch", async () => {
+    const r = await run("snapshot", "--allow-private=false", "/me");
+    expect(r).toMatchObject({ code: 2, err: "--allow-private takes no value\n" });
+  });
+
+  it("needs a base URL, a catalog, a locale, and paths", async () => {
+    expect((await run("snapshot", "/home")).code).toBe(2);
+    expect((await run("snapshot", "--base-url", "https://x", "--catalog", "c.json", "--locale", "en")).code).toBe(2);
+  });
+});
+
+describe("viewdat render-worker init", () => {
+  it("writes a worker script that imports the registry, and never overwrites", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "viewdat-worker-"));
+    const out = join(dir, "worker.tsx");
+    expect((await run("render-worker", "init", "--out", out, "--registry", "./app/registry", "--export", "appRegistry")).code).toBe(0);
+    const text = readFileSync(out, "utf8");
+    expect(text).toContain('import { appRegistry } from "./app/registry";');
+    expect(text).toContain("await serveRenderWorker({ registry: appRegistry });");
+    const again = await run("render-worker", "init", "--out", out);
+    expect(again.code).toBe(1);
+    expect(again.err).toContain("exists");
+    rmSync(dir, { recursive: true });
   });
 });

@@ -13,6 +13,7 @@ from ._types import Mode, Node
 
 if TYPE_CHECKING:
     from ._expand import ExpandEnv
+    from ._remote import RemoteSink
 
 
 class Headers(Mapping[str, str]):
@@ -211,6 +212,7 @@ class Context:
         "_identify",
         "_identity",
         "_depth",
+        "_remote_sink",
     )
 
     request: Request
@@ -233,6 +235,9 @@ class Context:
     #: ``Viewdat-Idempotency-Key`` (http.md §5).
     idempotency_key: str | None
     _env: ExpandEnv
+    #: What remote sections add to the response (sections §8.1), shared by the copies each
+    #: section's context is made from. ``None`` in an app without remotes.
+    _remote_sink: RemoteSink | None
 
     def __init__(
         self,
@@ -259,6 +264,7 @@ class Context:
         self._identity: str | None = None
         #: How many section references enclose this render.
         self._depth = 0
+        self._remote_sink = None
 
     @property
     def query(self) -> Query:

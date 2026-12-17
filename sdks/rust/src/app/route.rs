@@ -1,5 +1,5 @@
-//! Path routing for views: `/p/:slug` patterns matched without allocating
-//! until a route matches.
+//! Path routing for views: `/p/:slug` patterns, and a last rest segment (`/docs/:path*`), matched
+//! without allocating until a route matches.
 
 use crate::util::percent_decode;
 use std::borrow::Cow;
@@ -17,6 +17,19 @@ pub(crate) struct RoutePattern<T> {
 enum Seg {
     Lit(String),
     Param(Arc<str>),
+    /// `:name*`: zero or more remaining segments (the last segment only).
+    Rest(Arc<str>),
+}
+
+impl Seg {
+    /// 0 for a literal, 1 for a param, 2 for a rest segment: the most specific sorts first.
+    fn kind(&self) -> u8 {
+        match self {
+            Seg::Lit(_) => 0,
+            Seg::Param(_) => 1,
+            Seg::Rest(_) => 2,
+        }
+    }
 }
 
 /// A request segment as the pattern compares it. Patterns are written decoded (`/café`), and a
@@ -44,13 +57,21 @@ impl<T> RoutePattern<T> {
             pattern.starts_with('/'),
             "viewdat: route \"{pattern}\" must start with \"/\""
         );
-        let segments = pattern
+        let segments: Vec<Seg> = trimmed(pattern)
             .split('/')
             .map(|s| match s.strip_prefix(':') {
-                Some(name) => Seg::Param(Arc::from(name)),
+                Some(name) => match name.strip_suffix('*') {
+                    Some(name) => Seg::Rest(Arc::from(name)),
+                    None => Seg::Param(Arc::from(name)),
+                },
                 None => Seg::Lit(s.to_owned()),
             })
             .collect();
+        let last = segments.len() - 1;
+        assert!(
+            !segments[..last].iter().any(|s| matches!(s, Seg::Rest(_))),
+            "viewdat: route \"{pattern}\": a rest segment must be the last"
+        );
         RoutePattern {
             pattern: pattern.to_owned(),
             segments,
@@ -68,24 +89,34 @@ impl<T> RoutePattern<T> {
                 .zip(&other.segments)
                 .all(|(a, b)| match (a, b) {
                     (Seg::Lit(a), Seg::Lit(b)) => a == b,
-                    (Seg::Param(_), Seg::Param(_)) => true,
+                    (Seg::Param(_), Seg::Param(_)) | (Seg::Rest(_), Seg::Rest(_)) => true,
                     _ => false,
                 })
     }
 
-    /// Orders by specificity: segment by segment, a literal comes before a param. Patterns of different lengths never
-    /// match the same path, but they have an order too, as a sorted list needs one.
+    /// Orders by specificity: segment by segment, a literal comes before a param, which comes before a rest
+    /// segment; the first differing segment decides (http.md §1), and a prefix comes first.
     fn specificity<U>(&self, other: &RoutePattern<U>) -> std::cmp::Ordering {
-        let param = |s: &Seg| matches!(s, Seg::Param(_));
-        let params = |segments: &[Seg]| segments.iter().map(param).collect::<Vec<_>>();
-        (self.segments.len().cmp(&other.segments.len()))
-            .then_with(|| params(&self.segments).cmp(&params(&other.segments)))
+        let kinds = |segments: &[Seg]| segments.iter().map(Seg::kind).collect::<Vec<_>>();
+        kinds(&self.segments).cmp(&kinds(&other.segments))
+    }
+
+    /// The segments of `path`, the first empty. The root is no segments past it for a pattern with a rest segment,
+    /// so `/:path*` matches `/` with an empty rest.
+    fn split<'p>(&self, path: &'p str) -> std::str::Split<'p, char> {
+        let path = trimmed(path);
+        let rest = matches!(self.segments.last(), Some(Seg::Rest(_)));
+        if rest && path == "/" { "" } else { path }.split('/')
     }
 
     /// Whether `path` matches. Allocates nothing unless a literal segment has escapes to decode.
     pub(crate) fn is_match(&self, path: &str) -> bool {
-        let mut parts = trimmed(path).split('/');
+        let mut parts = self.split(path);
         for seg in &self.segments {
+            if let Seg::Rest(_) = seg {
+                // Zero or more segments, none empty and none an encoded `/`.
+                return parts.all(|p| !p.is_empty() && !decoded(p).contains('/'));
+            }
             let Some(p) = parts.next() else {
                 return false;
             };
@@ -94,7 +125,7 @@ impl<T> RoutePattern<T> {
                 Seg::Lit(_) => return false,
                 // An escape decodes to at least one byte, so only an empty segment is empty.
                 Seg::Param(_) if p.is_empty() => return false,
-                Seg::Param(_) => {}
+                Seg::Param(_) | Seg::Rest(_) => {}
             }
         }
         parts.next().is_none()
@@ -102,15 +133,26 @@ impl<T> RoutePattern<T> {
 
     /// The params of a path that [`is_match`](RoutePattern::is_match)ed (owned values, built only now).
     pub(crate) fn params(&self, path: &str) -> PathParams {
-        let parts = trimmed(path).split('/');
-        self.segments
-            .iter()
-            .zip(parts)
-            .filter_map(|(seg, p)| match seg {
-                Seg::Param(name) => Some((name.clone(), decoded(p).into_owned())),
-                Seg::Lit(_) => None,
-            })
-            .collect()
+        let mut parts = self.split(path);
+        let mut out = PathParams::new();
+        for seg in &self.segments {
+            match seg {
+                Seg::Lit(_) => {
+                    parts.next();
+                }
+                Seg::Param(name) => {
+                    out.push((
+                        name.clone(),
+                        decoded(parts.next().unwrap_or("")).into_owned(),
+                    ));
+                }
+                Seg::Rest(name) => {
+                    let rest: Vec<_> = parts.by_ref().map(decoded).collect();
+                    out.push((name.clone(), rest.join("/")));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -164,5 +206,33 @@ mod tests {
         assert_eq!(r.params("/p/caf%C3%A9")[0].1, "café");
         assert!(RoutePattern::new("/café", ()).is_match("/caf%C3%A9"));
         assert!(RoutePattern::new("/", ()).is_match("/"));
+    }
+
+    #[test]
+    #[should_panic(expected = "must be the last")]
+    fn a_rest_segment_must_be_last() {
+        RoutePattern::new("/docs/:path*/edit", ());
+    }
+
+    #[test]
+    fn a_rest_segment_is_least_specific_and_takes_the_rest() {
+        let mut routes = Vec::new();
+        for p in ["/:all*", "/docs/:path*", "/docs/:slug", "/docs/intro"] {
+            insert(&mut routes, RoutePattern::new(p, p));
+        }
+        let hit = |path: &str| {
+            find(&routes, path)
+                .map(|(v, ps)| (*v, ps.into_iter().map(|(_, v)| v).collect::<Vec<_>>()))
+        };
+        assert_eq!(hit("/docs/intro"), Some(("/docs/intro", vec![])));
+        assert_eq!(hit("/docs/a"), Some(("/docs/:slug", vec!["a".into()])));
+        assert_eq!(
+            hit("/docs/a/b%20c"),
+            Some(("/docs/:path*", vec!["a/b c".into()]))
+        );
+        assert_eq!(hit("/docs"), Some(("/docs/:path*", vec!["".into()])));
+        assert_eq!(hit("/"), Some(("/:all*", vec!["".into()])));
+        assert_eq!(hit("/x/y"), Some(("/:all*", vec!["x/y".into()])));
+        assert_eq!(hit("/docs/a%2Fb/c"), None);
     }
 }

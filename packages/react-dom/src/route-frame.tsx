@@ -14,6 +14,7 @@ const frame: CSSProperties = {
   outline: "none",
 };
 
+/** Props of `RouteFrame`. */
 export interface RouteFrameProps {
   /** The route's Viewdat path: when it changes, focus moves to the frame (the screen reader announces the new page). */
   path: string;

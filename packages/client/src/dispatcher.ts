@@ -29,6 +29,7 @@ export interface EventSender {
   sendEvent(path: string, body: EventRequest, opts: { signal: AbortSignal; idempotencyKey?: string }): Promise<EventResult>;
 }
 
+/** An in-app navigation a `navigate` action asks for: the target path, whether it replaces the current entry, and how it is presented. */
 export interface NavigateRequest {
   to: string;
   replace?: boolean;
@@ -37,10 +38,17 @@ export interface NavigateRequest {
 
 export type RefreshRequest = { kind: "explicit"; keep?: string[]; within?: number } | { kind: "recovery"; cause: string; within?: number };
 
+/** What an app action handler receives besides its params: the view it runs on and what triggered it. */
 export interface AppActionContext {
   /** Dispatch another action on the same view. */
   dispatch(action: Action): Promise<Outcome>;
-  view: { path: string; state: { get(key: string): Json | undefined } };
+  view: {
+    path: string;
+    state: {
+      /** Reads one state key of the view; `undefined` means unset. */
+      get(key: string): Json | undefined;
+    };
+  };
   /** The failure that caused this action to run, when it runs as an `onError`. */
   error?: { code: string; status?: number };
   /** The node whose event dispatched the action, if any. */
@@ -85,6 +93,7 @@ export type BatchSource = "event" | "channel" | "local" | "stream" | "optimistic
 /** How a dispatched action ended. Only "ok" lets a sequence continue. */
 export type Outcome = "ok" | "failed" | "cancelled" | "dropped" | "unknown";
 
+/** Where a dispatched action came from: the node and the event name, when it came from one. */
 export interface Origin {
   /** Node whose event dispatched the action (for `once` and app action context). */
   node?: RNode;

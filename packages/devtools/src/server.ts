@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { type AppInfo, WIRE_VERSION } from "./protocol.js";
 
+/** Options for `startDevtoolsServer`. */
 export interface DevtoolsServerOptions {
   /** Default 7357. 0 picks a free port. */
   port?: number;
@@ -22,10 +23,12 @@ export interface DevtoolsServerOptions {
   allowOrigins?: readonly string[];
 }
 
+/** A running devtools server, as `startDevtoolsServer` returns it. */
 export interface DevtoolsServer {
   readonly url: string;
   readonly port: number;
   readonly host: string;
+  /** Stops the server and drops every app and UI connection. */
   close(): Promise<void>;
 }
 

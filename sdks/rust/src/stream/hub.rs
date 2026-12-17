@@ -1053,11 +1053,19 @@ impl Hub {
             label: Some(label.clone()),
             no_sealing: true,
         })));
+        // This render's remote sections add their state and channels after its ops (sections §8.1).
+        let ctx = ctx.with_fresh_sink();
         let ops = match std::panic::AssertUnwindSafe(expand_ops(plan.ops.clone(), &ctx))
             .catch_unwind()
             .await
         {
-            Ok(Ok(ops)) => ops,
+            Ok(Ok(mut ops)) => {
+                ctx.push_remote_ops(&mut ops);
+                // What the platform answers vary on is this render's too; a no-store one makes it per
+                // subscriber (sections §8.1).
+                track.fetch_or(ctx.remote_varies(), Ordering::Relaxed);
+                ops
+            }
             Ok(Err(e)) => {
                 app.logger.error(&format!(
                     "{label}: expansion failed ({e}); sending an empty batch"

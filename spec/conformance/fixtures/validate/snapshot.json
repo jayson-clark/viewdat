@@ -1,0 +1,146 @@
+[
+  {
+    "kind": "validate",
+    "description": "a snapshot of a document, with its ETag, catalog, and locale",
+    "schema": "protocol",
+    "def": "Snapshot",
+    "input": {
+      "path": "/a",
+      "document": {
+        "viewdat": "1.0",
+        "path": "/a",
+        "root": {
+          "type": "Text",
+          "props": {
+            "text": "x"
+          }
+        }
+      },
+      "etag": "\"e1\"",
+      "catalog": "shop@3",
+      "locale": "en"
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a snapshot of an empty view",
+    "schema": "protocol",
+    "def": "Snapshot",
+    "input": {
+      "path": "/promo",
+      "document": null,
+      "etag": "\"e2\""
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "a snapshot carries the theme its document names",
+    "schema": "protocol",
+    "def": "Snapshot",
+    "input": {
+      "path": "/a",
+      "document": {
+        "viewdat": "1.0",
+        "path": "/a",
+        "root": {
+          "type": "Text",
+          "props": {
+            "text": "x"
+          }
+        },
+        "theme": "brand@7"
+      },
+      "theme": {
+        "tokens": {}
+      }
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "unknown members are allowed",
+    "schema": "protocol",
+    "def": "Snapshot",
+    "input": {
+      "path": "/a",
+      "document": {
+        "viewdat": "1.0",
+        "path": "/a",
+        "root": {
+          "type": "Text",
+          "props": {
+            "text": "x"
+          }
+        }
+      },
+      "savedAt": 1
+    },
+    "valid": true
+  },
+  {
+    "kind": "validate",
+    "description": "the document is required (null for an empty view)",
+    "schema": "protocol",
+    "def": "Snapshot",
+    "input": {
+      "path": "/a"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "the path is a path",
+    "schema": "protocol",
+    "def": "Snapshot",
+    "input": {
+      "path": "a",
+      "document": {
+        "viewdat": "1.0",
+        "path": "/a",
+        "root": {
+          "type": "Text",
+          "props": {
+            "text": "x"
+          }
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "the catalog is name@version",
+    "schema": "protocol",
+    "def": "Snapshot",
+    "input": {
+      "path": "/a",
+      "document": {
+        "viewdat": "1.0",
+        "path": "/a",
+        "root": {
+          "type": "Text",
+          "props": {
+            "text": "x"
+          }
+        }
+      },
+      "catalog": "shop"
+    },
+    "valid": false
+  },
+  {
+    "kind": "validate",
+    "description": "the document must be a document",
+    "schema": "protocol",
+    "def": "Snapshot",
+    "input": {
+      "path": "/a",
+      "document": {
+        "root": {}
+      }
+    },
+    "valid": false
+  }
+]

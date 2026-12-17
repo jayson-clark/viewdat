@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { catalog } from "@example/catalog";
+import { catalog } from "@example/catalog/client";
 import { shopTheme } from "@example/catalog/theme";
 import type { ThemeValues } from "@viewdat/catalog";
 import {

@@ -1,0 +1,109 @@
+{
+  "kind": "remote",
+  "description": "a forwarded event's sectionId: the platform path, then # and the platform's own sectionId; a path that isn't a platform path (a . or .. segment, encoded or not, after a single leading /) is refused",
+  "envelopes": [
+    {
+      "sectionId": "/menu/5",
+      "expect": {
+        "path": "/menu/5"
+      }
+    },
+    {
+      "sectionId": "/menu/5#recs",
+      "expect": {
+        "path": "/menu/5",
+        "sectionId": "recs"
+      }
+    },
+    {
+      "sectionId": "/menu/5?x=1#a#b",
+      "expect": {
+        "path": "/menu/5?x=1",
+        "sectionId": "a#b"
+      }
+    },
+    {
+      "sectionId": "/",
+      "expect": {
+        "path": "/"
+      }
+    },
+    {
+      "sectionId": "menu",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "//evil.test/x",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "/a\\b",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "/a#",
+      "expect": {
+        "path": "/a",
+        "sectionId": ""
+      }
+    },
+    {
+      "sectionId": "/a\tb",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "/../admin",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "/a/../b",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "/a/./b",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "/a/%2e%2E/b",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "/a/%2F..%2Fb",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "/a/.%2e",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "/%zz",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "/a?b=../c",
+      "expect": {
+        "path": "/a?b=../c"
+      }
+    },
+    {
+      "sectionId": "/a/..?x",
+      "error": "invalid_request"
+    },
+    {
+      "sectionId": "/a/...",
+      "expect": {
+        "path": "/a/..."
+      }
+    },
+    {
+      "sectionId": "/a/.b",
+      "expect": {
+        "path": "/a/.b"
+      }
+    }
+  ]
+}

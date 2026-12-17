@@ -115,12 +115,21 @@ describe("documentScript / readDocumentScript", () => {
   it("escapes <, U+2028 and U+2029 and round-trips", () => {
     const d = page();
     const html = documentScript(d, { etag: '"abc"' });
-    expect(html.startsWith('<script type="application/json" id="viewdat-doc" data-etag="&#34;abc&#34;">')).toBe(true);
+    expect(html.startsWith('<script type="application/json" id="viewdat-doc">')).toBe(true);
     const body = html.slice(html.indexOf(">") + 1, html.lastIndexOf("</script>"));
     expect(body).not.toMatch(/[<\u2028\u2029]/);
     expect(body).toContain("\\u003c");
     document.body.innerHTML = html;
-    expect(readDocumentScript()).toEqual({ document: d, etag: '"abc"' });
+    expect(readDocumentScript()).toEqual({ path: d.path, document: d, etag: '"abc"' });
+  });
+
+  it("embeds one snapshot (protocol §10.1), with the registry's catalog and the theme", () => {
+    const d = page();
+    const theme = { tokens: { color: { accent: "#f00" } } };
+    const html = documentScript(d, { etag: '"e"', theme, render: { registry } });
+    expect(html.match(/<script/g)).toHaveLength(1);
+    const body = JSON.parse(html.slice(html.indexOf(">") + 1, html.lastIndexOf("</script>")));
+    expect(body).toEqual({ path: d.path, document: d, etag: '"e"', catalog: `${registry.info.name}@${registry.info.version}`, theme });
   });
 
   it("is null when missing or malformed", () => {
@@ -128,6 +137,8 @@ describe("documentScript / readDocumentScript", () => {
     document.body.innerHTML = '<script type="application/json" id="viewdat-doc">{nope</script>';
     expect(readDocumentScript()).toBeNull();
     document.body.innerHTML = '<script type="application/json" id="viewdat-doc">{"a":1}</script>';
+    expect(readDocumentScript()).toBeNull();
+    document.body.innerHTML = '<script type="application/json" id="viewdat-doc">{"path":"/a","document":null}</script>';
     expect(readDocumentScript()).toBeNull();
   });
 });

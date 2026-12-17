@@ -11,6 +11,7 @@ import { inlineText, media, mediaWidth, richText, sizeProps, video } from "./sch
  */
 export type RawGroup = "space" | "radius" | "color" | "font";
 
+/** Options for `defineStd`. */
 export interface DefineStdOptions<R extends RawGroup = never> {
   /** The groups of raw values std's props take next to tokens. Default: none (tokens only). */
   raw?: readonly R[];
@@ -20,6 +21,7 @@ const HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const hex = z.string().regex(HEX);
 /** A raw color: a hex color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), the same in both schemes, or one per scheme. */
 const rawColor = z.union([hex, z.object({ light: hex, dark: hex })]);
+/** A raw color value: a hex color for both schemes, or one per scheme (`{ light, dark }`). */
 export type RawColor = string | { light: string; dark: string };
 
 const px = z.number().min(0);
@@ -205,6 +207,11 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
         events: ["appear"],
         a11y: true,
       }),
+      Region: component({
+        description:
+          "Another view of the app's server, loaded by `path` in its own request: a live part of a page that is cached, or one that changes on its own schedule. It has its own caching, events, and channels. Shows nothing until it loads (give it a `minHeight` to keep its place), and nothing where the page is rendered on the server.",
+        props: z.object({ path: z.string().regex(/^\/(?![\\/])/), ...sizeProps }),
+      }),
       Icon: component({
         description: "A glyph the app supplies by name (createStdRegistry({ icons })).",
         props: z.object({ name: z.string(), size: z.number().positive().optional(), tone }),
@@ -300,4 +307,5 @@ export function defineStd<const R extends RawGroup = never>(options: DefineStdOp
  */
 export const std = defineStd();
 
+/** The type of the standard catalog (`std`), tokens only. */
 export type Std = typeof std;

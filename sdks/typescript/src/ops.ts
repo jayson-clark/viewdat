@@ -43,13 +43,16 @@ function replace(a: string | Source, b?: Source | TargetOptions, c?: TargetOptio
 export const ops = {
   /** `replace(node)` targets the node's own id; `replace(id, node)` targets `id`. */
   replace,
+  /** Inserts nodes into a slot of `parent`, by default at the end of `children` (protocol §6.4). */
   insert(parent: string, nodes: Source | readonly Source[], opts?: PlaceOptions): SourceInsertOp {
     const list = Array.isArray(nodes) ? [...(nodes as Source[])] : [nodes as Source];
     return assignDefined<SourceInsertOp>({ op: "insert", parent, nodes: list }, opts);
   },
+  /** Removes a node and its subtree; not the root (protocol §6.5). */
   remove(id: string, opts?: TargetOptions): SourceRemoveOp {
     return assignDefined<SourceRemoveOp>({ op: "remove", id }, opts);
   },
+  /** Moves an existing node to a new place, keeping its subtree and UI state (protocol §6.6). */
   move(id: string, parent: string, opts?: PlaceOptions & { ifExists?: boolean }): SourceMoveOp {
     return assignDefined<SourceMoveOp>({ op: "move", id, parent }, opts);
   },
@@ -64,9 +67,22 @@ export const ops = {
   ): SourceUpdateOp {
     return assignDefined<SourceUpdateOp>({ op: "update", id }, changes);
   },
+  /** Shallow-merges into the state map; `null` deletes a key (protocol §6.7). */
   setState(values: Record<string, Value>): SourceSetStateOp {
     return { op: "setState", values };
   },
+  /**
+   * A `setState` op answering a form's send (interactivity guide: Forms): it sets the error key `<form>.error.<field>`
+   * of every field in `errors` and clears (`null`) the error key of every other field in `fields`, so errors from an
+   * earlier attempt never linger. A field in `errors` but not in `fields` is set too.
+   */
+  formErrors(form: string, fields: readonly string[], errors: Readonly<Record<string, string | null | undefined>> = {}): SourceSetStateOp {
+    const values: Record<string, Value> = {};
+    for (const f of fields) values[`${form}.error.${f}`] = null;
+    for (const [f, message] of Object.entries(errors)) if (message != null) values[`${form}.error.${f}`] = message;
+    return { op: "setState", values };
+  },
+  /** Shallow-merges into `document.meta`; `null` deletes a key (protocol §6.8). */
   meta(values: Record<string, Json>): SourceOp {
     return { op: "meta", values };
   },
@@ -75,9 +91,11 @@ export const ops = {
     if (id !== null && !isThemeId(id)) throw new Error(`ops.theme: "${id}" is not a theme id (1 to 128 characters from A-Za-z0-9._@-)`);
     return { op: "theme", theme: id };
   },
+  /** Adds a channel to the view's subscriptions (protocol §6.11). */
   subscribe(channel: string): SourceOp {
     return { op: "subscribe", channel };
   },
+  /** Removes a channel from the view's subscriptions (protocol §6.11). */
   unsubscribe(channel: string): SourceOp {
     return { op: "unsubscribe", channel };
   },

@@ -6,7 +6,11 @@ import { pathToFileURL } from "node:url";
 import { catalogJsonErrors, catalogJsonOf, checkCatalog, checkCatalogCompat, isCatalog, type CatalogJson } from "@viewdat/catalog/runtime";
 import { runDevtools } from "./devtools.js";
 import { generators } from "./gen/index.js";
+import { takeSnapshots } from "./snapshot.js";
 
+export { takeSnapshots, type SnapshotOptions, type SnapshotRecord } from "./snapshot.js";
+
+/** Options for `loadCatalog` and `loadChecked`. */
 export interface LoadOptions {
   /** Module export holding the catalog. Default: `catalog`, then `default`, then the only export that is a catalog. */
   exportName?: string;
@@ -66,6 +70,7 @@ export async function sectionsManifest(file: string, exportName?: string): Promi
   return JSON.stringify(app.sectionsManifest());
 }
 
+/** catalog.json as the CLI writes it: two-space indented, with a trailing newline. */
 export const stringifyCatalog = (json: CatalogJson) => `${JSON.stringify(json, null, 2)}\n`;
 
 /** Loads a catalog (module or catalog.json) and checks it on its own (every `since`, `$defs`). `issues` is empty when valid. */
@@ -74,8 +79,11 @@ export async function loadChecked(file: string, options: LoadOptions = {}): Prom
   return { json, issues: checkCatalog(json) };
 }
 
+/** Where `main` writes; defaults to the process's stdout and stderr. */
 export interface CliIO {
+  /** Writes command output (help, generated code, catalog.json, results). */
   out(s: string): void;
+  /** Writes errors, violations, and status messages. */
   err(s: string): void;
 }
 
@@ -98,6 +106,15 @@ const USAGE = `Usage:
       @viewdat/devtools/bridge. Pages on localhost always connect; --allow-origin (repeatable) admits another dev
       host, e.g. http://192.168.1.5:5173.
 
+  viewdat snapshot --base-url <url> --catalog <catalog> --locale <tag>... [--platform web] [--timezone UTC]
+                   [--paths <file>] [--out <snapshots.json>] [--allow-private] [<path>...]
+      Load each path from the server as a signed-out client of the catalog would, once per --locale, and write the
+      snapshots (protocol §10.1) as a JSON array, for createClient({ seed }). --paths is a file of paths, one per
+      line. Documents served private or no-store are refused unless --allow-private.
+  viewdat render-worker init [--out render-worker.tsx] [--registry ./src/registry] [--export registry]
+      Write a render worker script for a server in another language: it imports the app's registry (the --export of
+      the --registry module) and serves HTML renders over stdin and stdout (serveRenderWorker). Never overwrites.
+
 <catalog> is a catalog.json or a module (.ts, .js) exporting a catalog.`;
 
 /** The flags each command accepts; anything else is an error. */
@@ -108,7 +125,14 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   export: ["out", "export"],
   sections: ["app", "export"],
   devtools: ["port", "host", "allow-origin"],
+  "render-worker": ["out", "registry", "export"],
+  snapshot: ["base-url", "catalog", "locale", "platform", "timezone", "paths", "out", "allow-private"],
 };
+
+/** Flags that take no value. */
+const SWITCHES = new Set(["allow-private"]);
+/** Flags that may repeat; their values are kept comma-joined (none of them can hold a comma). */
+const REPEATABLE = new Set(["allow-origin", "locale"]);
 
 const LANG_BY_EXTENSION: Record<string, string> = { ".py": "python", ".rs": "rust" };
 
@@ -122,7 +146,13 @@ export async function main(argv: string[], io: CliIO = { out: (s) => process.std
       io.out(`${USAGE}\n`);
       return 0;
     }
-    if (a.startsWith("--")) {
+    if (a.startsWith("--") && SWITCHES.has(a.slice(2).split("=")[0]!)) {
+      if (a.includes("=")) {
+        io.err(`${a.slice(0, a.indexOf("="))} takes no value\n`);
+        return 2;
+      }
+      flags.set(a.slice(2), "true");
+    } else if (a.startsWith("--")) {
       const eq = a.indexOf("=");
       const name = eq < 0 ? a.slice(2) : a.slice(2, eq);
       const value = eq < 0 ? argv[i + 1] : a.slice(eq + 1);
@@ -131,8 +161,7 @@ export async function main(argv: string[], io: CliIO = { out: (s) => process.std
         return 2;
       }
       if (eq < 0) i++;
-      // `--allow-origin` may repeat; the values are kept comma-joined (an origin has no comma).
-      flags.set(name, name === "allow-origin" && flags.has(name) ? `${flags.get(name)},${value}` : value);
+      flags.set(name, REPEATABLE.has(name) && flags.has(name) ? `${flags.get(name)},${value}` : value);
     } else args.push(a);
   }
   const [command, ...rest] = args;
@@ -211,6 +240,22 @@ export async function main(argv: string[], io: CliIO = { out: (s) => process.std
       }
       case "devtools":
         return rest.length === 0 ? await runDevtools(flags, io) : usage();
+      case "snapshot":
+        return await runSnapshot(flags, rest, io);
+      case "render-worker": {
+        if (rest.length !== 1 || rest[0] !== "init") return usage();
+        const out = flags.get("out") ?? "render-worker.tsx";
+        try {
+          // "wx": never overwrite, even a file that appears between a check and the write.
+          await writeFile(out, renderWorkerScript(out, flags.get("registry") ?? "./src/registry", exportName ?? "registry"), { flag: "wx" });
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+          io.err(`viewdat render-worker init: ${out} exists; pass another --out\n`);
+          return 1;
+        }
+        io.err(`wrote ${out}\n`);
+        return 0;
+      }
     }
   } catch (e) {
     io.err(`${(e as Error).message}\n`);
@@ -222,4 +267,60 @@ export async function main(argv: string[], io: CliIO = { out: (s) => process.std
 function violations(io: CliIO, issues: string[]): number {
   io.err(`✗ ${issues.length} violation(s):\n${issues.map((x) => `  ${x}`).join("\n")}\n`);
   return 1;
+}
+
+async function runSnapshot(flags: Map<string, string>, positional: string[], io: CliIO): Promise<number> {
+  const baseUrl = flags.get("base-url");
+  const catalogFile = flags.get("catalog");
+  const locales = flags.get("locale")?.split(",") ?? [];
+  if (!baseUrl || !catalogFile || locales.length === 0) {
+    io.err("viewdat snapshot: --base-url, --catalog, and at least one --locale are required\n");
+    return 2;
+  }
+  const listed = flags.has("paths")
+    ? (await readFile(flags.get("paths")!, "utf8"))
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith("#"))
+    : [];
+  const paths = [...positional, ...listed];
+  if (paths.length === 0) {
+    io.err("viewdat snapshot: give the paths to load (arguments or --paths)\n");
+    return 2;
+  }
+  const catalog = await loadCatalog(catalogFile);
+  const snapshots = await takeSnapshots({
+    baseUrl,
+    catalog,
+    paths,
+    locales,
+    platform: flags.get("platform") ?? "web",
+    timezone: flags.get("timezone") ?? "UTC",
+    allowPrivate: flags.has("allow-private"),
+    warn: (m) => io.err(`warning: ${m}\n`),
+  });
+  const text = `${JSON.stringify(snapshots, null, 2)}\n`;
+  const out = flags.get("out");
+  if (out) {
+    await writeFile(out, text);
+    io.err(`wrote ${out} (${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"}, ${catalog.name}@${catalog.version})\n`);
+  } else io.out(text);
+  return 0;
+}
+
+/** The script `viewdat render-worker init` writes. */
+function renderWorkerScript(out: string, registryModule: string, exportName: string): string {
+  if (exportName !== "default" && !/^[A-Za-z_$][\w$]*$/.test(exportName)) throw new Error(`--export ${exportName} isn't a JavaScript name`);
+  const binding = exportName === "default" ? "registry" : exportName;
+  const from = JSON.stringify(registryModule);
+  const imported = exportName === "default" ? `import registry from ${from};` : `import { ${exportName} } from ${from};`;
+  return `// Renders this app's Viewdat pages for a server written in another language. The server starts it
+// (for example \`npx tsx ${out}\`) and sends one JSON request per line on stdin; each answer is one line on
+// stdout. Give it the setup the client hydrates with (wrap, breakpoints, theme, allowUrls), or the markup won't match.
+// Docs: https://jayson-clark.github.io/viewdat/guide/client#servers-in-other-languages
+import { serveRenderWorker } from "@viewdat/react-dom/server";
+${imported}
+
+await serveRenderWorker({ registry: ${binding} });
+`;
 }

@@ -1,0 +1,37 @@
+{
+  "kind": "expand",
+  "description": "a root section with nothing to show makes the view empty, also through a section whose output is a reference to it (sections \u00a72)",
+  "mode": "production",
+  "sections": {
+    "none": {
+      "output": null
+    },
+    "alias": {
+      "output": {
+        "section": "none"
+      }
+    },
+    "ok": {
+      "output": {
+        "type": "Text",
+        "props": {
+          "text": "ok"
+        }
+      }
+    }
+  },
+  "source": {
+    "viewdat": "1.0",
+    "path": "/home",
+    "root": {
+      "section": "alias"
+    }
+  },
+  "expect": {
+    "document": {
+      "viewdat": "1.0",
+      "path": "/home",
+      "root": null
+    }
+  }
+}

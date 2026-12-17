@@ -1,0 +1,32 @@
+{
+  "kind": "catalog-compat",
+  "description": "a part's adoption history is fixed",
+  "old": {
+    "name": "shop",
+    "version": 12,
+    "minProtocol": "1.0",
+    "components": {},
+    "parts": {
+      "acme-menu": {
+        "5": 10,
+        "7": 12
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 13,
+    "minProtocol": "1.0",
+    "components": {},
+    "parts": {
+      "acme-menu": {
+        "5": 11,
+        "8": 13
+      }
+    }
+  },
+  "expect": [
+    "part_changed:acme-menu.5",
+    "part_changed:acme-menu.7"
+  ]
+}

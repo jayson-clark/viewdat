@@ -1,5 +1,6 @@
 import type { A11yProps } from "@viewdat/react";
 
+/** The `aria-*` attributes and `role` that `a11yProps` returns. */
 export interface WebA11yAttributes {
   "aria-label"?: string;
   "aria-description"?: string;
@@ -8,6 +9,7 @@ export interface WebA11yAttributes {
   "aria-level"?: number;
 }
 
+/** Options for `a11yProps`. */
 export interface A11yOptions {
   /**
    * The heading level (1–6) for `a11yRole: "header"`, sent as `aria-level`. Default: none, so

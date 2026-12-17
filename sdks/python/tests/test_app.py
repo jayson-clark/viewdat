@@ -547,6 +547,11 @@ def test_rejects_duplicate_and_non_namespaced_global_events_at_startup() -> None
     app.route("/x").event("x.y")(lambda ctx: [])
     with pytest.raises(ValueError, match="registered twice"):
         app.route("/x").event("x.y")(lambda ctx: [])
+    app.route("/d/:path*").view(lambda ctx, path: Text(text=path))
+    with pytest.raises(ValueError, match="registered twice"):
+        app.route("/d/:rest*").view(lambda ctx, rest: Text(text=rest))
+    with pytest.raises(ValueError, match="must be the last"):
+        app.route("/e/:path*/x").view(lambda ctx, path: Text(text=path))
     with pytest.raises(ValueError, match="camelCase"):
         app.section("Bad-Name")(lambda ctx: Text(text=""))
     with pytest.raises(TypeError, match="not a path parameter"):

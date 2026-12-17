@@ -19,10 +19,13 @@ export interface SectionRef {
   fallback?: RNode;
 }
 
+/** How `ViewdatEditorView` draws section references (source mode). */
 export interface SectionRefsOption {
+  /** Renders one section reference in place of a node. */
   render(ref: SectionRef): ReactNode;
 }
 
+/** Options for `useEditorStore`. */
 export interface UseEditorStoreOptions {
   /** Source mode (protocol §9): accept section references as opaque leaves. */
   sourceMode?: boolean;
@@ -33,6 +36,7 @@ export function useEditorStore(doc: Document, options: UseEditorStoreOptions = {
   return useDocumentStore(doc, options);
 }
 
+/** Props of `ViewdatEditorView`. */
 export interface ViewdatEditorViewProps extends LocalThemeProps {
   /** A store from `useEditorStore`. */
   store: ViewStore;

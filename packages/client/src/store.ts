@@ -78,6 +78,7 @@ export class Preview {
 
 export type PreviewResult = { ok: true; preview: Preview; effects: SideEffectOp[]; stats: ApplyStats } | { ok: false; error: ApplyError };
 
+/** Payload and tree limits (protocol §11). `ClientOptions.limits` overrides any of them. */
 export interface Limits {
   /**
    * Decoded size of one document, batch, event response, NDJSON line, or channel message
@@ -105,6 +106,13 @@ export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
   liveTreeNodes: 50_000,
 });
 
+/** The tree a renderer last showed, before a `reload` or `inherit` (`ViewStore.takePrevious`): its root and its instances. */
+export interface PreviousTree {
+  readonly root: Node;
+  instanceOf(node: Node): object | undefined;
+}
+
+/** A problem the client reports instead of throwing (`onDiagnostic`, `client.observe`): a stable `code`, a message, and optional detail. */
 export interface Diagnostic {
   code: string;
   message: string;
@@ -225,6 +233,8 @@ export function isSectionRef(v: unknown): boolean {
  * a copy-on-write draft that copies each node at most once, and commits
  * (and notifies) once, or discards everything on the first invalid op.
  */
+let nextLineage = 1;
+
 export class ViewStore {
   readonly limits: Limits;
   private readonly opts: StoreOptions;
@@ -363,6 +373,40 @@ export class ViewStore {
    */
   instanceOfNode(node: Node): object | undefined {
     return this.cellOf.get(node);
+  }
+
+  private previous: PreviousTree | null = null;
+
+  private treeOf(): PreviousTree | null {
+    const root = this.getRoot();
+    const cells = this.cellOf;
+    return root ? { root, instanceOf: (n) => cells.get(n) } : null;
+  }
+
+  /**
+   * Stays the same across the stores that replace one another in one view (`inherit`), so a renderer keeps their
+   * tree mounted rather than starting over.
+   */
+  lineage: number = nextLineage++;
+
+  /**
+   * Makes this store the next of `from` in one view (a revalidated copy replacing a prefetched or saved one, a client
+   * store replacing the one hydration rendered): it takes `from`'s lineage, and `from`'s tree is its previous tree.
+   */
+  inherit(from: ViewStore): void {
+    this.lineage = from.lineage;
+    this.previous ??= from.previous ?? from.treeOf();
+  }
+
+  /**
+   * The tree a renderer last showed before a `reload` or `inherit`, once: a renderer pairs its instances with the
+   * new tree's, so what both trees have stays mounted (scroll positions and local state survive a refresh). Null
+   * when taken, or when there was none.
+   */
+  takePrevious(): PreviousTree | null {
+    const p = this.previous;
+    this.previous = null;
+    return p;
   }
 
   /** A canonical Document snapshot of the current view. */
@@ -523,7 +567,10 @@ export class ViewStore {
    */
   reload(doc: Document, carried?: Record<string, Json>): void {
     const theme = this.theme;
+    // The oldest tree not yet taken: the one a renderer showed, when several reloads come before it renders again.
+    const before = this.previous ?? this.treeOf();
     this.load(doc);
+    this.previous = before;
     this.previews = [];
     this.shadow.clear();
     if (carried) for (const k in carried) this.state.set(k, carried[k] as Json);

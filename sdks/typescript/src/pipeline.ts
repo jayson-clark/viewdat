@@ -26,6 +26,7 @@ import { type Sealer, routedPath } from "./seal.js";
 import { StreamHub, parseChannels, parseLastEventId, type Connection } from "./stream.js";
 import type { OpList, SectionRef, SourceDocument, SourceOp } from "./types.js";
 import { guardContext } from "./varies.js";
+import { REMOTE_SINK, mergedCache, newSink, signBatch, sinkUsed, withSink, withSinkOps, type ForwardTarget, type Remote, type RemoteSink } from "./remote.js";
 
 /** What a view request produced. */
 export type ViewRun =
@@ -50,6 +51,8 @@ export interface ViewEntry {
 
 const utf8 = new TextEncoder();
 const NO_HEADERS = new Headers();
+/** How long a forwarded publish waits for the host to answer, as in the Python and Rust SDKs. */
+const FORWARD_TIMEOUT_MS = 10_000;
 /** An encoded document that is exactly the empty document a `204` stands for (protocol §2.1): `root: null`, the request's path, nothing else. */
 function isBareEmpty(d: Document, path: string): boolean {
   return d.root === null && d.path === path && Object.keys(d).length === 3;
@@ -75,6 +78,10 @@ export interface Registry {
   readonly sections: Map<string, SectionDef>;
   readonly channelRoutes: { pattern: string; re: RegExp; keys: string[]; authorize: ChannelAuthorize<any, any, any> }[];
   themes: ThemeResolver<any> | undefined;
+  /** Platforms whose views this app shows as remote sections (sections §8), by namespace. */
+  readonly remotes: Map<string, Remote>;
+  /** Publishes a source batch (`app.publish`), for batches a platform forwards (sections §8.4). */
+  publish: (channel: string, ops: SourceOp[]) => Promise<number>;
 }
 
 /** Serves an app's requests. Shared by `app.fetch` and the test client. */
@@ -172,8 +179,15 @@ export class Pipeline {
       track: (v) => v.forEach((d) => varies.add(d)),
       ctx: (sid, depth) => ({ ...base, sectionId: sid, section: sectionMethod(() => renv, depth) }),
     };
-    const base: Context<any, any> = { ...ctx, section: sectionMethod(() => renv) };
-    const expanded = await expandOps(ops, renv);
+    // A fresh sink per render: what this render's remote sections add goes to its own subscribers.
+    const sink = this.app.remotes.size ? newSink() : undefined;
+    const base = { ...ctx, section: sectionMethod(() => renv), ...(sink && { [REMOTE_SINK]: sink }) } as Context<any, any>;
+    const expanded = withSinkOps(await expandOps(ops, renv), sink);
+    if (sink) {
+      // The platform's answers say what they vary on; one it forbids storing is rendered per subscriber.
+      for (const d of sink.varies) varies.add(d);
+      if (sink.noStore) varies.add("user");
+    }
     return {
       ops: new Encoder({
         catalog: this.app.catalog,
@@ -185,6 +199,55 @@ export class Pipeline {
       }).ops(expanded),
       varies,
     };
+  }
+
+  /**
+   * Posts a published batch, signed, to each host that shows this app's views as remote sections (sections §8.4):
+   * expanded once with a context that has no user, encoded for this app's own catalog version. It never fails: the
+   * publish itself has already happened, so a failure (here or at a host) is logged.
+   */
+  async forwardBatch(channel: string, ops: SourceOp[], targets: readonly ForwardTarget[]): Promise<void> {
+    try {
+      await this.postBatch(channel, ops, targets);
+    } catch (e) {
+      this.app.logger.error(`forwarding a batch of "${channel}" failed`, e);
+    }
+  }
+
+  private async postBatch(channel: string, ops: SourceOp[], targets: readonly ForwardTarget[]): Promise<void> {
+    const url = new URL(`http://internal${this.app.basePath}/`);
+    const { ctx, env, client } = await this.context(new Request(url), url, "/", {}, undefined, true);
+    const renv: ExpandEnv = {
+      ...env,
+      lenient: true,
+      noSeal: true,
+      ctx: (sid, depth) => ({ ...ctx, sectionId: sid, section: sectionMethod(() => renv, depth) }),
+    };
+    const encoded = new Encoder({
+      catalog: this.app.catalog,
+      version: client.catalog.version,
+      mode: "production",
+      logger: this.app.logger,
+      sealing: this.sealing,
+    }).ops(await expandOps(ops, renv));
+    await Promise.all(
+      targets.map(async (t) => {
+        const body = JSON.stringify({ channel, ops: encoded, path: t.path?.(channel) ?? "/" });
+        try {
+          const res = await (t.fetch ?? fetch)(t.url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Viewdat-Signature": await signBatch(body, t.key) },
+            body,
+            redirect: "manual",
+            signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
+          });
+          await res.body?.cancel();
+          if (!res.ok) this.app.logger.error(`forwarding a batch of "${channel}" to ${t.url}: ${res.status}`);
+        } catch (e) {
+          this.app.logger.error(`forwarding a batch of "${channel}" to ${t.url} failed`, e);
+        }
+      }),
+    );
   }
 
   /** A preflight is answered before routing and authentication; every other response gets the CORS headers (http.md §9). */
@@ -203,6 +266,15 @@ export class Pipeline {
         if (pathname === `${this.app.basePath}/_viewdat/preview`) return await handlePreview(this.sectionHost, request, method);
         if (pathname === `${this.app.basePath}/_viewdat/themes` || pathname.startsWith(`${this.app.basePath}/_viewdat/themes/`)) {
           return await handleTheme(this.themeHost, request, method, themesRoute(pathname, this.app.basePath));
+        }
+        const publishTo = this.app.remotes.size ? remotePublishRoute(pathname, this.app.basePath) : undefined;
+        const remote = publishTo === undefined ? undefined : this.app.remotes.get(publishTo);
+        if (remote) {
+          if (method !== "POST") throw new ViewdatError("method_not_allowed", { status: 405, headers: { Allow: "POST" } });
+          const body = await readBody(request, this.app.maxBodyBytes);
+          const batch = await remote.receiveBatch(request.headers.get("viewdat-signature"), body);
+          await this.app.publish(batch.channel, batch.ops);
+          return new Response(null, { status: 204, headers: { "Viewdat-Protocol": PROTOCOL_VERSION } });
         }
         if (this.app.channelRoutes.length && pathname === `${this.app.basePath}/_viewdat/stream`) {
           if (method !== "GET") throw new ViewdatError("method_not_allowed", { status: 405, headers: { Allow: "GET" } });
@@ -369,6 +441,8 @@ export class Pipeline {
       mode: this.app.mode,
       section: sectionMethod(() => env),
     };
+    // What remote sections add to the response (sections §8.1): shared by every section context made from this one.
+    if (this.app.remotes.size) (ctx as { [REMOTE_SINK]?: RemoteSink })[REMOTE_SINK] = newSink();
     return { ctx, env, client, identity };
   }
 
@@ -419,6 +493,14 @@ export class Pipeline {
     }
 
     const result = await def.render(sctx, m.params);
+    const sink = (ctx as { [REMOTE_SINK]?: RemoteSink })[REMOTE_SINK];
+    /** The headers once the remote sections have rendered: no more shareable than what they loaded (sections §8.1). */
+    const final = () => {
+      if (!sinkUsed(sink)) return headers;
+      const v = def.varies ? [...new Set([...def.varies, ...sink.varies])] : undefined;
+      const c = cacheHeaders(v, mergedCache(def.cache, sink));
+      return { Vary: c.vary, "Cache-Control": c.cacheControl };
+    };
     // An empty view with nothing else (protocol §2.1): 204, with a document's ETag, Cache-Control, and Vary, whatever the Accept.
     const empty = () => {
       const etag = versionTag ?? EMPTY_ETAG;
@@ -429,19 +511,23 @@ export class Pipeline {
     const source: SourceDocument = { ...result, path: result.path ?? ctx.path };
     let document: Document;
     if (o.progressive) {
-      const p = await renderProgressive(this.progressiveHost, source, env, client, o.validate);
-      if (p.parts) return { status: 200, etag: versionTag, headers, document: p.document, parts: p.parts, cancel: p.cancel };
+      const p = await renderProgressive(this.progressiveHost, source, env, client, o.validate, sink);
+      if (p.parts) return { status: 200, etag: versionTag, headers: final(), document: p.document, parts: p.parts, cancel: p.cancel };
       document = p.document; // nothing deferred: plain JSON, with its content-hash ETag
     } else {
-      document = this.encoder(client, o.validate).document(await expandDocument(source, env));
+      document = this.encoder(client, o.validate).document(withSink(await expandDocument(source, env), sink));
     }
+    const out = final();
     // Decided after encoding, so fields equal to their defaults don't count (HTTP §3.2).
-    if (isBareEmpty(document, ctx.path)) return empty();
+    if (isBareEmpty(document, ctx.path)) {
+      const e = empty();
+      return { ...e, headers: out };
+    }
     // Encoded once: the content-hash ETag and the response share the bytes.
     const body = utf8.encode(JSON.stringify(document));
     const etag = versionTag ?? etagOf(body);
-    if (!versionTag && matchesEtag(inm, etag)) return { status: 304, etag, headers };
-    return { status: 200, etag, headers, document, body };
+    if (!versionTag && matchesEtag(inm, etag)) return { status: 304, etag, headers: out };
+    return { status: 200, etag, headers: out, document, body };
   }
 
   async runEvent(
@@ -451,6 +537,21 @@ export class Pipeline {
   ): Promise<{ body: string; ops: Op[] }> {
     const url = new URL(request.url);
     const rel = this.relPath(url);
+    // A remote's event (`ns/event`) goes to its platform, after the visitor is authenticated (sections §8.3).
+    const slash = req.event.indexOf("/");
+    const remote = slash > 0 ? this.app.remotes.get(req.event.slice(0, slash)) : undefined;
+    if (remote) {
+      const { ctx, client } = await this.context(request, url, rel, {}, o.user);
+      const encode = (ops: SourceOp[]) => this.encoder(client, o.validate).ops(ops);
+      try {
+        const ops = encode(await remote.forward(ctx, req, o.idempotencyKey));
+        return { body: JSON.stringify({ ops }), ops };
+      } catch (e) {
+        if (e instanceof ViewdatError && e.ops)
+          throw new ViewdatError(e.code, { status: e.status, message: e.message, ops: encode(e.ops as SourceOp[]) as SourceOp[] });
+        throw e;
+      }
+    }
     // The view at this path owns the event if it declares it; otherwise a global event of that name.
     const view = match(this.app.views, rel);
     const scoped = view?.value.events.get(req.event);
@@ -472,7 +573,8 @@ export class Pipeline {
     if (o.idempotencyKey) ctx.idempotencyKey = o.idempotencyKey;
 
     const run = async () => {
-      const finish = async (list: OpList) => this.encoder(client, o.validate, sealPath).ops(await expandOps(list, env));
+      const sink = (base as { [REMOTE_SINK]?: RemoteSink })[REMOTE_SINK];
+      const finish = async (list: OpList) => this.encoder(client, o.validate, sealPath).ops(withSinkOps(await expandOps(list, env), sink));
       let list: OpList;
       try {
         list = await def.handler(ctx, args);
@@ -600,4 +702,10 @@ function rawQueryParam(search: string, name: string): string | null {
     if (key === name) return eq < 0 ? "" : pair.slice(eq + 1);
   }
   return null;
+}
+
+/** The remote namespace of `{basePath}/_viewdat/remote/{ns}/publish` (sections §8.4), or undefined for another path. */
+function remotePublishRoute(pathname: string, basePath: string): string | undefined {
+  if (!pathname.startsWith(`${basePath}/_viewdat/remote/`)) return undefined;
+  return /^\/_viewdat\/remote\/([^/]+)\/publish$/.exec(pathname.slice(basePath.length))?.[1];
 }

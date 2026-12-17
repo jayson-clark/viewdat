@@ -5,18 +5,26 @@ import type { ClientRuntime } from "./client.js";
 import { Dispatcher, type AppActionContext, type BatchSource, type NavigateRequest, type Origin, type Outcome, type RefreshRequest } from "./dispatcher.js";
 import { carriedKeys, type RefreshTrigger } from "./refresh.js";
 import { ViewStore, type Diagnostic, type DocumentError } from "./store.js";
+import type { Snapshot } from "./snapshot.js";
 import type { StreamLine } from "./transport.js";
+import { isViewPath } from "./url.js";
 import { setKey } from "./values.js";
 
 /** What a view needs from the app: navigation and compiled-in app actions. */
 export interface ViewHost {
+  /** Navigates within the app (a `navigate` action). */
   navigate(req: NavigateRequest): void | Promise<void>;
+  /** Goes back (a `back` action). */
   back(): void | Promise<void>;
+  /** Opens an external URL. Only URLs the allowlist accepts reach it. */
   openUrl(url: string): void | Promise<void>;
+  /** True if the app implements this app action. */
   hasAppAction(name: string): boolean;
+  /** Runs an app action with resolved params. */
   runAppAction(name: string, params: Record<string, Json>, ctx: AppActionContext): unknown;
 }
 
+/** Why a view load or refresh failed. `kind` classifies it: `http` is any other HTTP error status, `network` a lost connection or timeout. */
 export interface ViewError {
   kind: "not_found" | "unauthorized" | "upgrade_required" | "overloaded" | "http" | "network" | "invalid_document";
   status?: number;
@@ -25,6 +33,7 @@ export interface ViewError {
   message: string;
 }
 
+/** What a view shows right now; replaced (never mutated) on every change. */
 export interface ViewSnapshot {
   /** `error` only when there is nothing to show: a failed refresh keeps a `ready` view (see `refreshError`). */
   readonly status: "loading" | "ready" | "empty" | "error";
@@ -51,6 +60,7 @@ export interface ViewSnapshot {
   readonly incomplete: boolean;
 }
 
+/** A server theme (protocol §15): its id and the resource fetched for it. */
 export interface ViewTheme {
   id: string;
   resource: ThemeResource;
@@ -95,12 +105,12 @@ type Fetched =
   | { kind: "error"; error: ViewError }
   | { kind: "aborted" };
 
+let nextViewId = 1;
+
 /**
  * One mounted view: loads its document, owns its store and dispatcher, and
  * performs refreshes (protocol §6.10) with the carry-over rules.
  */
-let nextViewId = 1;
-
 export class View {
   /** Identifies the view in observer events. */
   readonly id = nextViewId++;
@@ -159,7 +169,9 @@ export class View {
 
   // ── observing ──
 
+  /** The current `ViewSnapshot`. Stable until the view changes (for `useSyncExternalStore`). */
   getSnapshot = (): ViewSnapshot => this.snapshot;
+  /** Calls `fn` when the snapshot changes. Returns the unsubscribe function. */
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -231,6 +243,26 @@ export class View {
       if (this.snapshot.store) void this.performRefresh({ keep: null, recovery: "revalidate" });
       return;
     }
+    // `options.offline: "first"`: the saved (or bundled) copy opens at once, online too, then revalidates (protocol §10).
+    // Read once: an offline load falls back to the same copy.
+    const savedCopy = this.client.persister || this.client.options.seed ? this.savedCopy() : null;
+    if (savedCopy) {
+      const ctl = new AbortController();
+      this.op = ctl;
+      const saved = await savedCopy;
+      if (this.disposed || ctl.signal.aborted) return;
+      const first = saved?.document?.options?.offline === "first" ? saved.document : null;
+      const gate = first ? this.themeGate(first.theme, ctl.signal) : undefined;
+      if (gate) await gate;
+      if (this.op === ctl) this.op = null;
+      if (this.disposed || ctl.signal.aborted) return;
+      if (first) {
+        this.requestedAt = Date.now();
+        this.install(first, saved?.etag);
+        if (this.snapshot.store) void this.performRefresh({ keep: null, recovery: "revalidate" });
+        return;
+      }
+    }
     const ctl = new AbortController();
     this.op = ctl;
     this.set({ status: "loading", error: null, refreshing: false, refreshError: null });
@@ -238,17 +270,16 @@ export class View {
     if (this.op === ctl) this.op = null;
     if (this.disposed || ctl.signal.aborted || r.kind === "aborted" || r.kind === "not_modified") return;
     if (r.kind === "error") {
-      // Offline: a persisted copy of an `options.offline` document stands in, marked stale (protocol §10).
-      const p = r.error.kind === "network" ? await this.client.persister : null;
-      const copy = p ? await p.load(this.path) : null;
+      // Offline: a persisted (or bundled) copy of an `options.offline` document stands in, marked stale (protocol §10).
+      const copy = r.error.kind === "network" && savedCopy ? await savedCopy : null;
+      const p = copy && this.client.persister ? await this.client.persister : null;
       if (this.disposed || ctl.signal.aborted) return;
-      if (!p || !copy) return this.fail(r.error);
-      // A persisted empty view keeps its ETag, so the next load can be answered `304`.
-      if (copy.doc) this.install(copy.doc, undefined);
-      else this.install(emptyDocument(this.path), copy.etag);
+      if (!copy) return this.fail(r.error);
+      // A copy saved unchanged keeps its ETag, so the next load can be answered `304`.
+      this.install(copy.document ?? emptyDocument(this.path), copy.etag);
       if (this.snapshot.store) {
         this.set({ stale: true });
-        this.offOnline = p.online(() => void this.performRefresh({ keep: null, recovery: "online" }));
+        if (p) this.offOnline = p.online(() => void this.performRefresh({ keep: null, recovery: "online" }));
       }
       return;
     }
@@ -260,6 +291,18 @@ export class View {
     this.requestedAt = this.sentAt;
     this.install(r.document, r.etag, r.rest !== undefined);
     if (r.rest) void this.consumeStream(r.rest, r.controller);
+  }
+
+  /**
+   * The persisted copy of this view, else its bundled snapshot (`options.seed`). A snapshot's theme goes into the
+   * theme cache, so the view opens with it.
+   */
+  private async savedCopy(): Promise<Snapshot | null> {
+    const p = this.client.persister ? await this.client.persister : null;
+    const copy = (p ? await p.load(this.path) : null) ?? this.client.seeded(this.path) ?? null;
+    const id = copy?.document?.theme;
+    if (copy?.theme && isThemeId(id) && !this.client.themes.get(id)) this.client.themes.ready.set(id, copy.theme);
+    return copy;
   }
 
   /**
@@ -333,7 +376,10 @@ export class View {
   }
 
   private mount(store: ViewStore, doc: Document, etag: string | undefined, progressive: boolean) {
-    if (this.snapshot.store && this.snapshot.store !== store) this.dropStore();
+    if (this.snapshot.store && this.snapshot.store !== store) {
+      store.inherit(this.snapshot.store); // what both trees have stays mounted
+      this.dropStore();
+    }
     this.etag = etag;
     this.loadedVersion = store.getVersion();
     this.dispatcher?.dispose();
@@ -369,8 +415,43 @@ export class View {
       ...this.trackPending(doc, store, progressive),
     });
     this.watchPersist(store, doc, etag);
+    this.hintPrefetch(store);
     this.client.obs?.view(this, "ready");
     this.subscriptionsListener?.();
+  }
+
+  // ── prefetch hints (meta.prefetch) ──
+
+  private hintTimer: unknown = null;
+  private hinted: readonly string[] | null = null;
+
+  /**
+   * Prefetches the paths the document's `meta.prefetch` names (the views it most likely leads to), a moment after it
+   * is shown and one at a time, into the client's prefetch cache. A hidden view waits until it is shown again. Nothing
+   * is fetched when the cache is off (`cache.size` 0), or the device asks to save data.
+   */
+  private hintPrefetch(store: ViewStore) {
+    if (this.hintTimer !== null) this.client.scheduler.clearTimeout(this.hintTimer);
+    this.hintTimer = null;
+    this.hinted = null;
+    if (!this.client.caching) return;
+    const paths = prefetchHints(store.getMeta().prefetch, store.getPath());
+    if (!paths.length || savesData()) return;
+    this.hinted = paths;
+    if (this.visible) this.scheduleHints();
+  }
+
+  private scheduleHints() {
+    const paths = this.hinted;
+    if (!paths || this.hintTimer !== null) return;
+    this.hintTimer = this.client.scheduler.setTimeout(async () => {
+      this.hintTimer = null;
+      this.hinted = null;
+      for (const path of paths) {
+        if (this.disposed) return;
+        await this.client.prefetch(path);
+      }
+    }, PREFETCH_HINT_DELAY_MS);
   }
 
   // ── themes (protocol §15) ──
@@ -415,10 +496,16 @@ export class View {
     void this.client.persister?.then((p) => {
       if (!p || this.snapshot.store !== store) return;
       if (bare) return p.saveEmpty(this.path, etag);
-      const off = p.watch(store, this.path);
+      // The served ETag goes with the copy only while the store holds exactly what was served (HTTP §3.1).
+      const off = p.watch(store, this.path, () => (this.snapshot.store === store && this.pristine(store) ? this.etag : undefined));
       if (!this.disposed) this.persistOff = off;
       else off(); // closed before the chunk loaded: writes what it had
     });
+  }
+
+  /** The store holds exactly the served document: no change since it was installed, nothing streaming or deferred. */
+  private pristine(store: ViewStore): boolean {
+    return store.getVersion() === this.loadedVersion && this.stream === null && !this.snapshot.deferred.length;
   }
 
   // ── progressive documents (streaming §1) ──
@@ -706,7 +793,7 @@ export class View {
     this.op = ctl;
     this.set({ refreshing: true });
     // Conditional reload only for an untouched, complete view (HTTP §3.1).
-    const pristine = store.getVersion() === this.loadedVersion && !wasStreaming && !this.snapshot.deferred.length;
+    const pristine = !wasStreaming && this.pristine(store);
     const during: (readonly Op[])[] = [];
     this.during = during;
     const result = await this.fetchDocument(pristine ? this.etag : undefined, ctl);
@@ -802,8 +889,14 @@ export class View {
     this.visible = visible;
     if (!visible) {
       this.wasHidden = true;
+      // Hints not yet sent wait until the view is shown again (`hinted` is kept).
+      if (this.hintTimer !== null) {
+        this.client.scheduler.clearTimeout(this.hintTimer);
+        this.hintTimer = null;
+      }
       return;
     }
+    this.scheduleHints();
     const scheduled = this.cancelScheduled();
     if (scheduled) {
       void this.performRefresh(scheduled);
@@ -818,6 +911,7 @@ export class View {
     }
   }
 
+  /** Unmounts the view: aborts its requests and stream, cancels its timers and drops its listeners. Safe to call twice. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -830,6 +924,7 @@ export class View {
     this.statusOff?.();
     this.offOnline?.();
     this.cancelScheduled();
+    if (this.hintTimer !== null) this.client.scheduler.clearTimeout(this.hintTimer);
     this.dispatcher?.dispose();
     this.client.obs?.view(this, "close");
     if (this.snapshot.store) this.snapshot.store.onState = null;
@@ -837,6 +932,26 @@ export class View {
     this.onDispose();
   }
 }
+
+/** How long after a view is shown its prefetch hints wait, so its own images and requests go first. */
+const PREFETCH_HINT_DELAY_MS = 1000;
+/** The most paths one document's `meta.prefetch` prefetches. */
+const MAX_PREFETCH_HINTS = 8;
+
+/** The view paths in a `meta.prefetch` value, without `self`, duplicates, and anything that isn't a view path. */
+function prefetchHints(value: unknown, self: string): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const p of value) {
+    if (!isViewPath(p) || p === self || out.includes(p)) continue;
+    out.push(p);
+    if (out.length === MAX_PREFETCH_HINTS) break;
+  }
+  return out;
+}
+
+/** Whether the device asks apps to use less data (`navigator.connection.saveData`, where the platform has it). */
+const savesData = (): boolean => (globalThis as { navigator?: { connection?: { saveData?: boolean } } }).navigator?.connection?.saveData === true;
 
 const RECOVERY_STREAK_MS = 10_000;
 const MAX_RECOVERY_BACKOFF_MS = 8000;

@@ -4,6 +4,7 @@ import { runtimeOf, type ClientRuntime } from "@viewdat/client/internal";
 import { expoFetchStream } from "./expo-fetch.js";
 import { xhrTextStream } from "./xhr-stream.js";
 
+/** Options for the React Native `createClient`: the client options (`platform` defaults to `Platform.OS`). */
 export type NativeClientOptions = ClientOptions;
 
 /**

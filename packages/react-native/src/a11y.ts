@@ -1,6 +1,7 @@
 import type { AccessibilityRole } from "react-native";
 import type { A11yProps } from "@viewdat/react";
 
+/** The React Native accessibility props that `a11yProps` returns. */
 export interface NativeA11yProps {
   accessible?: boolean;
   accessibilityLabel?: string;

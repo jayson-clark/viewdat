@@ -21,6 +21,7 @@ import { ViewdatError, consoleLogger, type Logger } from "./errors.js";
 import { routedPath, type Sealer, Unsealable } from "./seal.js";
 import { isDeferRef, isSectionRef, toOps, type OpList, type Source, type SourceDocument, type SourceOp, type SourceNode } from "./types.js";
 
+/** The app's mode: `"development"` adds checks and warnings (output validation by default, undeclared `varies`); `"production"` is for deployed apps. */
 export type Mode = "development" | "production";
 
 export interface EncoderOptions {
@@ -143,7 +144,7 @@ export class Encoder {
     if (d.options) {
       const o: Document["options"] = {};
       if (d.options.refreshOnFocus) o.refreshOnFocus = true;
-      if (d.options.offline) o.offline = true;
+      if (d.options.offline) o.offline = d.options.offline === "first" ? "first" : true;
       if (hasKeys(o)) out.options = o;
     }
     this.ids = null;
@@ -239,6 +240,8 @@ export class Encoder {
         const o: ServerAction = { do: "server", event: s.event };
         const sealed = (s as { seal?: boolean }).seal ? this.seal(s) : undefined;
         if (sealed !== undefined) o.sealed = sealed;
+        // Already sealed elsewhere (a remote section's platform, sections §8.2): passed through unopened.
+        else if (s.sealed !== undefined) o.sealed = s.sealed;
         else if (s.args !== undefined) o.args = s.args;
         this.env(s.args);
         if (s.send !== undefined && s.send !== "none") o.send = s.send;

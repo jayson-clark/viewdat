@@ -203,3 +203,21 @@ def test_answers_426_when_the_document_root_itself_is_too_new() -> None:
     with pytest.raises(ViewdatError) as err:
         e.document({"path": "/", "root": Carousel()})
     assert (err.value.status, err.value.code) == (426, "upgrade_required")
+
+
+def test_part_version_reads_the_parts_table() -> None:
+    from viewdat._catalog import load_catalog
+
+    cat = load_catalog(
+        {
+            "name": "shop",
+            "version": 14,
+            "minProtocol": "1.0",
+            "components": {},
+            "parts": {"acme-menu": {"5": 12, "7": 14}},
+        }
+    )
+    assert cat.part_version("acme-menu") == 7
+    assert cat.part_version("acme-menu", 13) == 5
+    assert cat.part_version("acme-menu", 11) is None
+    assert cat.part_version("std") is None

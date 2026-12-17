@@ -9,10 +9,21 @@ npm install @viewdat/react @viewdat/react-dom           # web
 npx expo install @viewdat/react @viewdat/react-native   # React Native
 ```
 
+Client code takes the catalog as `catalog.json`, typed by the TypeScript catalog. The TypeScript catalog itself brings zod into the bundle, which roughly triples what a web page downloads ([bundle size](#bundle-size)):
+
+```ts
+// viewdat/catalog.ts
+import type { catalog as shop } from "@shop/ui-catalog"; // types only
+import { catalogFromJson } from "@viewdat/catalog/runtime";
+import json from "@shop/ui-catalog/catalog.json";
+
+export const catalog = catalogFromJson<typeof shop>(json); // for createClient, createRegistry, defineActions, defineTheme
+```
+
 ```tsx
 import { createClient, ViewdatProvider } from "@viewdat/react-native"; // or "@viewdat/react-dom"
 import { useExpoRouterAdapter } from "@viewdat/react-native/expo-router";
-import { catalog } from "@shop/ui-catalog";
+import { catalog } from "./viewdat/catalog";
 import { registry } from "./viewdat/registry";
 import { appActions } from "./viewdat/actions";
 
@@ -71,15 +82,17 @@ The registry implements the catalog's components ([catalogs](catalogs.md#impleme
 
 ### Bundle size
 
-The TypeScript catalog brings zod into the bundle. To leave it out, use `catalog.json` with the catalog's types, and pass the result wherever the client needs a catalog:
+What a web page downloads to run Viewdat, minified and gzipped, without React and React DOM (about 68 KB more):
 
-```ts
-import type { catalog as shop } from "@shop/ui-catalog"; // types only
-import { catalogFromJson } from "@viewdat/catalog/runtime";
-import json from "@shop/ui-catalog/catalog.json";
+| Setup | gzip |
+| --- | --- |
+| `@viewdat/client` alone, with `catalog.json` | 18 KB |
+| A page that hydrates: `@viewdat/react-dom`, std's components and theme, `catalog.json` | 42 KB |
+| The same page with the TypeScript catalog | 136 KB, almost all of it zod |
 
-export const catalog = catalogFromJson<typeof shop>(json); // for createClient, createRegistry, defineActions, defineTheme
-```
+Live channels, offline persistence, server themes, and `observe()` are separate chunks that load only when used (about 10 KB more in all). The first two rows are budgets that CI enforces ([performance](performance.md#budgets)).
+
+[Packages](packages.md) says which entry points belong in client code. So import the TypeScript catalog in client code only for its types, and pass `catalog.json` through `catalogFromJson` ([setup](#setup)). In a development build, `createClient` from `@viewdat/react-dom` warns in the browser console when it gets the TypeScript catalog. The client then also skips the zod check of app action params, which only development builds make.
 
 ## Views
 
@@ -111,6 +124,27 @@ You can mix Viewdat views and hand-written ones freely. The navigation adapter d
 
 A view with no tree (`root: null`, or a `204`) is [empty](server.md#empty-views): it renders nothing and takes no space. Its channels stay live, so the server can fill it later.
 
+### Views from another server
+
+Most apps talk to one server, and when a partner's content belongs in your pages, your server can [show it as a section](server.md#sections-from-another-server). When the other server's view is a widget your app places itself, such as a vendor's loyalty card or support chat, give it its own client in a nested provider:
+
+```tsx
+const vendor = createClient({ baseUrl: "https://loyalty.vendor.com/ui", catalog, part: "vendor-loyalty", headers: vendorAuth });
+
+<ViewdatProvider client={client} registry={registry} actions={actions} theme={theme} navigation={navigation}>
+  <ViewdatRouteScreen ... />
+  <ViewdatProvider client={vendor} registry={registry} actions={{}} theme={theme}>
+    <ViewdatView path="/card" />
+  </ViewdatProvider>
+</ViewdatProvider>
+```
+
+- **Each view talks to its own server.** The vendor's views load from, post events to, and stream from the vendor's server, over the vendor client's own connection.
+- **Its catalog is a part of yours.** Include the vendor's catalog package in your catalog ([composing catalogs](catalogs.md#composing-catalogs)), and `part` makes the vendor client announce that part at the version your app has, so the vendor's server encodes for it.
+- **You decide what it may do.** The nested provider's `actions` are the only app actions the vendor's views can call, and the vendor client's `allowUrls` the only URLs they can open. Without a `navigation` adapter, their `navigate` and `openUrl` actions fail (a `no_navigation` diagnostic, and the action's `onError`); pass one, or a wrapper of yours, to let them through.
+- **Pass your `theme`** to the nested provider too, so the vendor's views look like your app (a provider doesn't inherit one). The vendor's server themes apply on top only where your theme allows it.
+- **Identity is yours to pass.** The vendor client's `headers` add what the vendor's server reads, typically a short-lived token your server mints for that audience.
+
 ### View status
 
 `useViewStatus()` describes the nearest view, for banners and refresh indicators:
@@ -126,7 +160,7 @@ A view with no tree (`root: null`, or a `204`) is [empty](server.md#empty-views)
 
 ### Refreshes
 
-The client refreshes a view by itself when it may be out of sync with the server, for example after an update it couldn't apply. It keeps what the user typed into bound inputs, but resets scroll position and server-written state. A refresh that the server or an action asks for keeps only the state keys it lists in `keep` ([protocol §6.10](../../spec/protocol.md#610-refresh)).
+The client refreshes a view by itself when it may be out of sync with the server, for example after an update it couldn't apply. It keeps what the user typed into bound inputs and resets server-written state. Every refresh keeps scroll positions and other component state where the new tree has the same nodes (the same id and type or, for nodes without an id, the same type at the same position among such siblings), so a reload that changes a few rows doesn't jump to the top. A refresh that the server or an action asks for keeps only the state keys it lists in `keep` ([protocol §6.10](../../spec/protocol.md#610-refresh)).
 
 **A failed refresh never replaces a working view.** The view stays `ready`, with its input, and gets `stale: true` and a `refreshError`. It tries again when it next becomes visible. Only a view whose first load failed shows the error UI.
 
@@ -185,7 +219,7 @@ export default async function Page({ params }: { params: Promise<{ viewdat?: str
 import { ViewdatProvider, ViewdatView, createClient } from "@viewdat/react-dom";
 import { useNextAdapter } from "@viewdat/react-dom/next";
 import type { Document } from "@viewdat/protocol";
-import { catalog } from "@/viewdat/catalog";
+import { catalog } from "@/viewdat/catalog";   // catalog.json, as in Setup
 import { registry } from "@/viewdat/registry";   // importable on the server: no browser-only code at module level
 
 const client = createClient({ baseUrl: process.env.NEXT_PUBLIC_VIEWDAT_URL!, catalog });
@@ -379,6 +413,8 @@ A document lists the channels it wants, and the client keeps one connection open
 
 A prefetched view opens at once, with no loading state, and then checks with the server for changes. `prefetch` never rejects: a failure is a `prefetch_failed` diagnostic.
 
+The server can say which views a view most likely leads to, in its `meta.prefetch` ([server guide](server.md#prefetch-hints)). A second after the view is shown, the client prefetches them one at a time, up to 8, skipping the view's own path and anything that isn't a view path. A hidden view waits until it is shown again. Nothing is prefetched with the cache off (`cache: { size: 0 }`) or when the device asks to save data (`navigator.connection.saveData`).
+
 ## Offline
 
 Local actions and app actions work offline. Server events fail at once with code `offline` and run `onError`. Viewdat never queues them: an app that needs offline writes implements an app action with its own queue.
@@ -399,9 +435,37 @@ createClient({
 
 - **An app with users must set `identity`** to the user's id. Saved views are separated by it, so without it the next person to log in can see the previous user's views. Also call `client.clearPersisted()` on logout, which deletes every saved view.
 - **A view opened offline** is `ready` with `stale: true`, so you can show a banner.
+- **`offline: "first"`** opens the saved copy whenever there is one, online too, so the view shows with no wait. It then loads again at once (a `304` when nothing changed: a copy keeps the ETag it was served with until local state changes it), and a changed document replaces the copy the way a refresh does (bound input and scroll positions are kept). The server chooses it per view (below): it suits views that are the same for everyone or change slowly, such as a home screen or a menu.
 - **Reconnecting** refreshes the view. React Native has no `online` event, so call `client.refreshAll("online")` from your connectivity listener.
 - **Writes** are delayed by half a second. On React Native, call `client.flushPersisted()` when `AppState` changes to `background`. The web does this by itself. Views saved with another catalog version are ignored.
+- **Saved views are snapshots** ([protocol §10.1](../../spec/protocol.md#101-snapshots)): `{ path, document, etag?, catalog, locale }`, one JSON string per view under a `viewdat:` key. A server-rendered page carries the same shape (`readDocumentScript()` returns one), and so do documents bundled with an app. The `Snapshot` type and `isSnapshot` come from `@viewdat/client`.
+- **Images and other files** a saved view shows aren't saved with it. `onPersist(snapshot)` is called after each copy is written, so the app can keep them itself, with the service worker cache or the platform's image cache. The app knows which of its props hold images, so it walks the document for them. Copies are written after every change, so the same view comes again: skip what you already have.
+
+  ```ts
+  createClient({ ..., onPersist: ({ document }) => document && cacheImages(imagesIn(document.root)) });
+  ```
 - **Storage.** `webStoragePersistence({ maxEntryChars })` uses `localStorage` and skips entries over 512 Ki characters. `memoryPersistence()` is for tests. For anything else, implement `Persistence` (`get`, `set`, `delete`, `keys`). A failing store never breaks a view: it is reported as `persist_failed`.
+
+### Documents bundled with the app
+
+An app can ship with snapshots of some views, so they open with no network on first launch. `viewdat snapshot` loads them from your server as a signed-out client of your catalog, once per locale, and writes a JSON file:
+
+```sh
+viewdat snapshot --base-url https://api.example.com --catalog catalog.json \
+  --locale en --locale fr --platform ios --out src/snapshots.json /home /menu
+```
+
+The paths can also come from a file, one per line (`--paths paths.txt`; `#` starts a comment).
+
+```ts
+import snapshots from "./snapshots.json";
+
+createClient({ ..., seed: snapshots });
+```
+
+A seeded view opens like a saved one: at once if its document says `offline: "first"` (it then loads again), and otherwise only when the network fails. A saved copy wins over a seed, and seeds for another catalog version or locale are ignored, so rebuild them when the catalog changes.
+
+The command refuses documents served `private` or `no-store`, which is every view that doesn't declare `varies` without `user` ([caching](server.md#caching)): they may be personal. Pass `--allow-private` for a view that is the same for every signed-out visitor. It warns when a view varies by platform or time zone, since a snapshot holds only the one the run asked for (`--platform`, default `web`; `--timezone`, default `UTC`).
 
 ## Locale and time zone
 
@@ -429,8 +493,9 @@ Setting `allowUrls` replaces the default list. Relative URLs resolve against `ba
 // server
 import { documentScript, headTags, renderDocumentToString } from "@viewdat/react-dom/server";
 
-const html = renderDocumentToString(doc, { registry });   // or renderDocumentToStream
-const page = `<head>${headTags(doc)}</head><body><div id="root">${html}</div>${documentScript(doc, { etag })}</body>`;
+const render = { registry };                              // the same options for both
+const html = renderDocumentToString(doc, render);          // or renderDocumentToStream
+const page = `<head>${headTags(doc)}</head><body><div id="root">${html}</div>${documentScript(doc, { etag, render })}</body>`;
 ```
 
 ```tsx
@@ -441,13 +506,82 @@ const saved = readDocumentScript()!;
 <ViewdatRouteScreen initialDocument={saved.document} initialEtag={saved.etag} initialTheme={saved.theme} />
 ```
 
-The first render uses the saved document and makes no request. Give the server and the client the same setup, or the markup won't match:
+`documentScript` embeds a [snapshot](#offline) (the document, its ETag, its theme, and the registry's catalog), and `readDocumentScript()` returns it. The first render uses the saved document and makes no request. Give the server and the client the same setup, or the markup won't match:
 
 - `wrap` adds whatever your client has between the provider and the view.
 - `as: "region"` renders a plain `<ViewdatView>` instead of a route screen.
 - `breakpoints`, `theme`, and `allowUrls` are the same as on the client.
 - `initialEnv` (`{ breakpoint: "md", colorScheme: "light" }`) is what `$env` reads until the page has hydrated. Pass the same value to `<ViewdatProvider>`. A `visible` on `breakpoint` doesn't need it: CSS picks the right variant.
 - `initialTheme` is the [server theme](#server-themes) the document names. Pass it to `documentScript` too, as `theme`.
+
+**When the markup doesn't match**, React warns about a DOM node. Passing the render options to `documentScript` as `render` makes a development build say which setting differs instead: the server records its setup next to the document, and the client reports a `hydration_mismatch` diagnostic naming each setting it has differently (`as`, `initialEnv`, `breakpoints`, the themes, `allowUrls`, or the registry). Production builds record nothing. `wrap` can't be compared, so check it when nothing else differs.
+
+### Pages that need no client
+
+Many pages work as plain HTML: text, images, and links. `needsClient(document, registry)` says whether a page needs the client, and why:
+
+```ts
+import { needsClient } from "@viewdat/react-dom/server";
+
+const { needed, reasons } = needsClient(doc, registry);   // reasons: ["/root/children/2 (Button): on.press is a server action"]
+```
+
+A page needs the client for live updates (`channels`, `refreshOnFocus`), state (`$state` references and bindings), `$env` references other than `breakpoint` (CSS handles that one), `appear` and `disappear`, a component whose markup needs a script (std's `Region`, whose view loads in the browser), and every action that isn't a `navigate` or `openUrl` the component renders as a real link. std's pressable `Stack` and `Button`, and inline links in `Text` and `RichText`, are real links. Your own components say so with `staticBehavior`:
+
+```ts
+const registry = createRegistry(catalog, {
+  Card: staticBehavior(Card, { links: ["press"] }),     // renders press navigations as <a href>
+  Map: staticBehavior(Map, { needsScript: true }),     // draws in an effect
+  ...
+});
+```
+
+When `needed` is false, serve the page without the client's script. When it's true and the page is mostly read, load the client late with `hydrateOn` from `@viewdat/react-dom/loader`, a few hundred bytes:
+
+```ts
+import { hydrateOn } from "@viewdat/react-dom/loader";
+
+hydrateOn("interaction", () => import("./hydrate.js"));   // or "idle", or "visible"
+```
+
+The tap that starts loading isn't replayed, so the first tap on a button can be lost on a slow connection, which `"idle"` mostly avoids. Links work before hydration. Text typed or boxes checked before hydration go into state: std's inputs do it, and your own bound inputs can with `useHydratedInput(id, value, write, read)`. The render worker reports `needsClient` as `live`.
+
+### Servers in other languages
+
+The markup comes from your registry, which is React code, so only TypeScript can render it. A Python or Rust server gets its HTML from a **render worker**: a small script of your app's that runs as its own process and answers on stdin and stdout.
+
+```sh
+npx viewdat render-worker init --registry ./src/registry   # writes render-worker.tsx; bundle it with your app
+```
+
+The server starts the worker once and asks it for pages. Each answer has the page's `body` (for the element you hydrate), `head` (the title and head tags), and `script` (the document script). The server gives it a [snapshot](#offline) of the view: the document, its ETag, and the theme the document names.
+
+::: code-group
+
+```python [Python]
+from viewdat.render_worker import RenderWorker
+
+worker = RenderWorker(["node", "dist/render-worker.js"])
+
+page = await worker.render({"path": path, "document": document, "etag": etag}, initial_env={"colorScheme": "light"})
+html = f"<head>{page.head}</head><body><div id=\"root\">{page.body}</div>{page.script}</body>"
+```
+
+```rust [Rust]
+// viewdat = { features = ["render-worker"] }
+use viewdat::render_worker::{RenderOptions, RenderWorker};
+
+let worker = RenderWorker::new(tokio::process::Command::new("node").arg("dist/render-worker.js"));
+
+let page = worker.render(&json!({ "path": path, "document": document, "etag": etag }), RenderOptions::default()).await?;
+let html = format!("<head>{}</head><body><div id=\"root\">{}</div>{}</body>", page.head, page.body, page.script);
+```
+
+:::
+
+Each answer also has `live`: whether the page needs the client at all ([above](#pages-that-need-no-client)). One worker process serves concurrent renders, and one that exits is started again on the next render. Rendering is CPU work on one thread, so a busy server runs several (Python `RenderWorker(cmd, processes=4)`, Rust `.processes(4)`), and each render goes to the one with the fewest in flight. A render that takes longer than the timeout (10 s by default; Python `timeout=`, Rust `.timeout(...)`) fails and stops its process, since a stuck render blocks every render on it. Give the worker the setup the client hydrates with (`wrap`, `breakpoints`, `theme`, `allowUrls` in `serveRenderWorker`'s options), as for any server rendering. A TypeScript server doesn't need a worker: it calls `renderDocumentToString`, or `createRenderWorker({ registry }).render(...)` for the same three parts.
+
+**The worker protocol**, for a client in another language: each request is one line of JSON, `{ "id", "snapshot", "initialEnv"?, "as"? }`, and each answer one line, `{ "id", "body", "head", "script", "live" }` or `{ "id", "error": { "message" } }`. Answers may come in any order; match them by `id`.
 
 ### Head metadata
 
