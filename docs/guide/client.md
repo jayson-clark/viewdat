@@ -439,6 +439,11 @@ createClient({
 - **Reconnecting** refreshes the view. React Native has no `online` event, so call `client.refreshAll("online")` from your connectivity listener.
 - **Writes** are delayed by half a second. On React Native, call `client.flushPersisted()` when `AppState` changes to `background`. The web does this by itself. Views saved with another catalog version are ignored.
 - **Saved views are snapshots** ([protocol §10.1](../../spec/protocol.md#101-snapshots)): `{ path, document, etag?, catalog, locale }`, one JSON string per view under a `viewdat:` key. A server-rendered page carries the same shape (`readDocumentScript()` returns one), and so do documents bundled with an app. The `Snapshot` type and `isSnapshot` come from `@viewdat/client`.
+- **Images and other files** a saved view shows aren't saved with it. `onPersist(snapshot)` is called after each copy is written, so the app can keep them itself, with the service worker cache or the platform's image cache. The app knows which of its props hold images, so it walks the document for them. Copies are written after every change, so the same view comes again: skip what you already have.
+
+  ```ts
+  createClient({ ..., onPersist: ({ document }) => document && cacheImages(imagesIn(document.root)) });
+  ```
 - **Storage.** `webStoragePersistence({ maxEntryChars })` uses `localStorage` and skips entries over 512 Ki characters. `memoryPersistence()` is for tests. For anything else, implement `Persistence` (`get`, `set`, `delete`, `keys`). A failing store never breaks a view: it is reported as `persist_failed`.
 
 ### Documents bundled with the app

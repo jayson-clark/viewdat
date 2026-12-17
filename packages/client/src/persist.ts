@@ -59,6 +59,7 @@ export class Persister {
     private readonly version: string,
     private readonly sched: Scheduler,
     private readonly report: (message: string) => void,
+    private readonly onPersist?: (snapshot: Snapshot) => void | Promise<void>,
   ) {}
 
   private scope(): string {
@@ -209,6 +210,13 @@ export class Persister {
         const snapshot: Snapshot = { path: p.path, ...p.doc(), catalog: this.version, locale: p.locale };
         await this.store.set(key, JSON.stringify(snapshot));
         this.failing.delete(key);
+        if (this.onPersist && gen === this.cleared) {
+          try {
+            await this.onPersist(snapshot);
+          } catch (err) {
+            this.report(`onPersist failed: ${(err as Error)?.message ?? err}`);
+          }
+        }
       },
       "write failed",
       key,
@@ -243,7 +251,13 @@ export class Persister {
 /** The client's persister: namespaced by `identity()` and `locale`, versioned by the catalog. */
 export function createPersister(client: ClientRuntime, locale: () => string): Persister {
   const { options } = client;
-  return new Persister(options.persistence!, options.identity ?? (() => "default"), locale, client.catalogId, client.scheduler, (msg) =>
-    client.diagnostic({ code: "persist_failed", message: `persistence: ${msg}` }),
+  return new Persister(
+    options.persistence!,
+    options.identity ?? (() => "default"),
+    locale,
+    client.catalogId,
+    client.scheduler,
+    (msg) => client.diagnostic({ code: "persist_failed", message: `persistence: ${msg}` }),
+    options.onPersist,
   );
 }

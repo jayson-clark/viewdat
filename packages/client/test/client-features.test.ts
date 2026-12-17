@@ -251,6 +251,33 @@ describe("offline persistence", () => {
     s.dispose();
   });
 
+  it("onPersist: called with each saved copy after it is written; a failure is a persist_failed diagnostic", async () => {
+    const persistence = memoryPersistence();
+    const seen: { path: string; text: string; stored: boolean }[] = [];
+    let fail = false;
+    const onPersist = async (snap: { path: string; document: Document | null }) => {
+      seen.push({
+        path: snap.path,
+        text: (snap.document!.root as any).children[0].props.text,
+        stored: (await persistence.get("viewdat:default:en:/o")) !== null,
+      });
+      if (fail) throw new Error("disk full");
+    };
+    const { client, advance, diagnostics } = env((c) => json(c.url.endsWith("/o") ? offlineDoc() : doc("/plain")), { persistence, onPersist });
+    await client.openView("/plain", host()).load();
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await advance(500);
+    expect(seen).toEqual([{ path: "/o", text: "saved", stored: true }]);
+    fail = true;
+    s.getSnapshot().store!.writeState("n", 2);
+    await advance(500);
+    expect(seen).toHaveLength(2);
+    expect(diagnostics.filter((d) => d.code === "persist_failed").map((d) => d.message)).toEqual(["persistence: onPersist failed: disk full"]);
+    s.dispose();
+  });
+
   it("deletes a stale entry when the document is no longer offline, once, when watching starts", async () => {
     const persistence = memoryPersistence();
     await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@14" }));

@@ -100,6 +100,13 @@ export interface ClientOptions {
    */
   persistence?: Persistence;
   /**
+   * Called after each copy of an offline view is saved, with what was saved (its theme isn't part of it). Copies are
+   * saved after every change (debounced), so the same view comes again: use it to keep what the copy needs to show
+   * offline, such as the images its documents name, which the app knows how to find (its own image props). An
+   * error it throws or rejects with is a `persist_failed` diagnostic.
+   */
+  onPersist?: (snapshot: Snapshot) => void | Promise<void>;
+  /**
    * Snapshots bundled with the app (protocol §10.1), for example written by `viewdat snapshot`. A view with one (for
    * this catalog and locale) opens from it as from a persisted copy: at once when its document says
    * `options.offline: "first"` (then it revalidates), and otherwise only when the network fails. A persisted copy
