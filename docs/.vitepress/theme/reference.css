@@ -1,6 +1,5 @@
 /* The generated API reference (pageClass "reference", set in config.ts): signatures, types, and property lists
-   are wide, so its pages use the width the guides keep narrow for reading. */
-/* The whole layout may grow wider than the site's 1440px on a wide screen. */
+   are wide, so its pages use the width the guides keep narrow for reading, up to 1680px instead of the site's 1440px. */
 .Layout.reference {
   --vp-layout-max-width: 1680px;
 }
