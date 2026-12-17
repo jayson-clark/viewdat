@@ -99,6 +99,11 @@ pub fn app() -> AppHandle {
         )
         .view("/size-guide", size_guide)
         .view(
+            "/regions/presses",
+            Route::new(presses).event("presses.add", presses_add),
+        )
+        .view("/region", region_page)
+        .view(
             "/signup",
             Route::new(signup).event("auth.signup", auth_signup),
         )
@@ -605,6 +610,56 @@ async fn size_guide(_ctx: Ctx) -> Document {
     .with_theme(THEME)
 }
 
+// ── std Region: a page loads another view of this server in its own request ──
+
+/// The count lives in this process, for the demo only.
+static PRESSES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn presses_row() -> Stack {
+    let count = PRESSES.load(std::sync::atomic::Ordering::Relaxed);
+    Stack::new()
+        .id("root")
+        .direction(StackDirection::Row)
+        .gap(Space::Md)
+        .align(StackAlign::Center)
+        .child(Text::new(format!("Pressed {count} times")).id("presses-count"))
+        .child(
+            Button::new("Press")
+                .id("presses-add")
+                .on_press(server("presses.add")),
+        )
+}
+
+async fn presses(_ctx: Ctx) -> Document {
+    Document::new(presses_row()).with_meta("head", json!({ "robots": "noindex" }))
+}
+
+async fn presses_add(_ctx: Ctx) -> Vec<Op> {
+    PRESSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    ops![ops::replace(presses_row())]
+}
+
+async fn region_page(_ctx: Ctx) -> Document {
+    Document::new(
+        Screen::new().id("root").title("Region").child(
+            Stack::new()
+                .gap(Space::Md)
+                .padding(Space::Lg)
+                .child(Text::new("Region").text_style(TextStyle::Title).heading(1))
+                .child(Text::new(
+                    "The counter below is another view of this server, loaded in its own request. \
+                     Its button sends its event to that view.",
+                ))
+                .child(
+                    Region::new("/regions/presses")
+                        .id("presses")
+                        .min_height(44.0),
+                ),
+        ),
+    )
+    .with_theme(THEME)
+}
+
 // ── Sign-up form: validation rules live only on the server ──────────────────
 
 async fn signup(_ctx: Ctx) -> Document {
@@ -880,6 +935,8 @@ mod tests {
             "/feed",
             "/product/tee",
             "/regions/promo",
+            "/region",
+            "/regions/presses",
         ] {
             let res = app
                 .test()

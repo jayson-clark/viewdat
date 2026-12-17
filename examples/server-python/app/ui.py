@@ -43,6 +43,7 @@ from .components import (
     ListItem,
     PagePlaceholder,
     ProductCard,
+    Region,
     Screen,
     Skeleton,
     Stack,
@@ -645,6 +646,65 @@ def size_guide(ctx):
                         Text(text="Size guide", text_style="title", heading=1),
                         [Text(text=row) for row in rows],
                         Button(label="Done", on_press=back()),
+                    ],
+                )
+            ],
+        ),
+        theme=THEME,
+    )
+
+
+# ── std Region: a page loads another view of this server in its own request ──
+
+# The count lives in this process, for the demo only.
+presses = 0
+
+
+def presses_row():
+    return Stack(
+        id="root",
+        direction="row",
+        gap="md",
+        align="center",
+        children=[
+            Text(id="presses-count", text=f"Pressed {presses} times"),
+            Button(id="presses-add", label="Press", on_press=server("presses.add")),
+        ],
+    )
+
+
+presses_route = app.route("/regions/presses")
+
+
+@presses_route.view
+def presses_view(ctx):
+    return Document(root=presses_row(), meta={"head": {"robots": "noindex"}})
+
+
+@presses_route.event("presses.add")
+def add_press(ctx):
+    global presses
+    presses += 1
+    return [ops.replace(presses_row())]
+
+
+@app.route("/region").view
+def region_page(ctx):
+    return Document(
+        root=Screen(
+            id="root",
+            title="Region",
+            children=[
+                Stack(
+                    gap="md",
+                    padding="lg",
+                    children=[
+                        Text(text="Region", text_style="title", heading=1),
+                        Text(
+                            text="The counter below is another view of this server, loaded in its "
+                            "own request. Its button sends its event to that view."
+                        ),
+                        Region(id="presses", path="/regions/presses", min_height=44),
                     ],
                 )
             ],

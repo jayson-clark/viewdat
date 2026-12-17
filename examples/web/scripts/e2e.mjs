@@ -279,19 +279,17 @@ try {
   check("windowing keeps ≤ 5 real pages", counts.rows <= 100 && counts.placeholders >= 1, JSON.stringify(counts));
   await screenshot("6-feed");
 
-  await send("Page.navigate", { url: APP + "/std" });
-  check("std Region: /std/presses loads in its own request", await waitFor(`document.body.innerText.includes("Pressed ")`));
+  await send("Page.navigate", { url: APP + "/region" });
+  check("std Region: /regions/presses loads in its own request", await waitFor(`document.body.innerText.includes("Pressed ")`));
   const pressed = await evaluate(`return Number(document.body.innerText.match(/Pressed (\\d+) times/)[1])`);
   await clickText("button", "Press");
   check(
     "std Region: its event goes to its own path and updates it",
-    (await waitFor(`document.body.innerText.includes("Pressed ${pressed + 1} times")`)) && requests.some((r) => r.startsWith("POST /std/presses ")),
+    (await waitFor(`document.body.innerText.includes("Pressed ${pressed + 1} times")`)) && requests.some((r) => r.startsWith("POST /regions/presses ")),
     requests.filter((r) => r.includes("presses")).join(" | "),
   );
 
-  // /std shows an Embed the registry doesn't allow, on purpose.
-  const unexpected = consoleErrors.filter((e) => !e.includes('url_blocked: Embed of "https://example.com/"'));
-  check("no console errors or warnings", unexpected.length === 0, unexpected.slice(0, 5).join(" | "));
+  check("no console errors or warnings", consoleErrors.length === 0, consoleErrors.slice(0, 5).join(" | "));
 } catch (e) {
   check("script error", false, e.message);
   if (consoleErrors.length) console.log(`console errors:\n${consoleErrors.slice(0, 10).join("\n")}`);
