@@ -18,6 +18,7 @@ export type { View, ViewError, ViewHost, ViewSnapshot, ViewTheme } from "./view.
 export type { EnvStore } from "./environment.js";
 export type { Env, EnvKey } from "./values.js";
 export type { Persistence } from "./persist.js";
+export { isSnapshot, snapshotFits, type Snapshot } from "./snapshot.js";
 export { DEFAULT_ALLOWED_URLS, type UrlAllowList } from "./url.js";
 export type { Diagnostic, LimitName, Limits } from "./store.js";
 export type { AppActionContext, EventResult, NavigateRequest, Origin, Outcome } from "./dispatcher.js";

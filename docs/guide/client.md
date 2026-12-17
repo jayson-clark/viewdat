@@ -414,6 +414,7 @@ createClient({
 - **A view opened offline** is `ready` with `stale: true`, so you can show a banner.
 - **Reconnecting** refreshes the view. React Native has no `online` event, so call `client.refreshAll("online")` from your connectivity listener.
 - **Writes** are delayed by half a second. On React Native, call `client.flushPersisted()` when `AppState` changes to `background`. The web does this by itself. Views saved with another catalog version are ignored.
+- **Saved views are snapshots** ([protocol §10.1](../../spec/protocol.md#101-snapshots)): `{ path, document, etag?, catalog, locale }`, one JSON string per view under a `viewdat:` key. A server-rendered page carries the same shape (`readDocumentScript()` returns one), and so do documents bundled with an app. The `Snapshot` type and `isSnapshot` come from `@viewdat/client`.
 - **Storage.** `webStoragePersistence({ maxEntryChars })` uses `localStorage` and skips entries over 512 Ki characters. `memoryPersistence()` is for tests. For anything else, implement `Persistence` (`get`, `set`, `delete`, `keys`). A failing store never breaks a view: it is reported as `persist_failed`.
 
 ## Locale and time zone
@@ -455,7 +456,7 @@ const saved = readDocumentScript()!;
 <ViewdatRouteScreen initialDocument={saved.document} initialEtag={saved.etag} initialTheme={saved.theme} />
 ```
 
-The first render uses the saved document and makes no request. Give the server and the client the same setup, or the markup won't match:
+`documentScript` embeds a [snapshot](#offline) (the document, its ETag, its theme, and the registry's catalog), and `readDocumentScript()` returns it. The first render uses the saved document and makes no request. Give the server and the client the same setup, or the markup won't match:
 
 - `wrap` adds whatever your client has between the provider and the view.
 - `as: "region"` renders a plain `<ViewdatView>` instead of a route screen.

@@ -204,14 +204,14 @@ describe("offline persistence", () => {
     expect(set).toHaveBeenCalledTimes(1);
     const [key, value] = set.mock.calls[0]!;
     expect(key).toBe("viewdat:default:en:/o");
-    expect(JSON.parse(value).doc.state).toEqual({ n: 2 });
+    expect(JSON.parse(value).document.state).toEqual({ n: 2 });
     plain.dispose();
     s.dispose();
   });
 
   it("deletes a stale entry when the document is no longer offline, once, when watching starts", async () => {
     const persistence = memoryPersistence();
-    await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@14", doc: offlineDoc() }));
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@14" }));
     const del = vi.spyOn(persistence, "delete");
     const { client } = env(() => json(doc("/o")), { persistence }); // the server no longer marks it offline
     const s = client.openView("/o", host());
@@ -228,7 +228,7 @@ describe("offline persistence", () => {
 
   it("deletes a loaded copy saved under another catalog version", async () => {
     const persistence = memoryPersistence();
-    await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@13", doc: offlineDoc() }));
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@13" }));
     const { client } = env(() => Promise.reject(new TypeError("offline")), { persistence });
     const s = client.openView("/o", host());
     await s.load();
@@ -236,6 +236,30 @@ describe("offline persistence", () => {
     await flush();
     expect(s.getSnapshot().status).toBe("error");
     expect(await persistence.keys()).toEqual([]);
+  });
+
+  it("drops an entry in the format before snapshots", async () => {
+    const persistence = memoryPersistence();
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@14", doc: offlineDoc() }));
+    const { client } = env(() => Promise.reject(new TypeError("offline")), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    expect(s.getSnapshot().status).toBe("error");
+    expect(await persistence.keys()).toEqual([]);
+  });
+
+  it("opens a persisted snapshot offline, and writes one", async () => {
+    const persistence = memoryPersistence();
+    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@14", locale: "en" }));
+    const { client } = env(() => Promise.reject(new TypeError("offline")), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    await flush();
+    expect(s.getSnapshot()).toMatchObject({ status: "ready", stale: true });
+    s.dispose();
   });
 
   it("flushes a pending write when the view goes away", async () => {
@@ -604,11 +628,11 @@ describe("persistence details", () => {
 
     s.getSnapshot().store!.writeState("n", 3);
     await client.flushPersisted();
-    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).doc.state).toEqual({ n: 3 });
+    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).document.state).toEqual({ n: 3 });
     s.getSnapshot().store!.writeState("n", 4);
     handlers.pagehide!();
     await flush();
-    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).doc.state).toEqual({ n: 4 });
+    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).document.state).toEqual({ n: 4 });
   });
 });
 

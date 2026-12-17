@@ -254,7 +254,7 @@ export class View {
       if (this.disposed || ctl.signal.aborted) return;
       if (!p || !copy) return this.fail(r.error);
       // A persisted empty view keeps its ETag, so the next load can be answered `304`.
-      if (copy.doc) this.install(copy.doc, undefined);
+      if (copy.document) this.install(copy.document, undefined);
       else this.install(emptyDocument(this.path), copy.etag);
       if (this.snapshot.store) {
         this.set({ stale: true });

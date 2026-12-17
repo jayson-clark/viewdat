@@ -89,7 +89,7 @@ it("a server theme is in the first paint, and hydration keeps it without fetchin
 
   document.body.innerHTML = documentScript(doc, { theme: brand });
   const saved = readDocumentScript()!;
-  expect(saved).toEqual({ document: doc, theme: brand });
+  expect(saved).toEqual({ path: doc.path, document: doc, theme: brand });
   const { el, loadTheme } = await hydrate(html, saved.document, { initialTheme: saved.theme });
   expect(el.querySelector("p")!.style.color).toBe("rgb(18, 52, 86)");
   expect(loadTheme).not.toHaveBeenCalled();

@@ -583,6 +583,21 @@ Stored or authored documents may contain **section references** (`{ "section": "
 
 Apps that need offline writes should implement them as app actions with their own durable queue.
 
+### 10.1 Snapshots
+
+A **snapshot** is a view's document as it travels or is stored outside a load: embedded in a server-rendered page, persisted by a client, or bundled with an app. Every one has the same JSON shape (`Snapshot` in the JSON Schema):
+
+| Member | Required | Meaning |
+|---|---|---|
+| `path` | yes | The view path the document was loaded at. |
+| `document` | yes | The document, or `null` for an empty view (§2.1). |
+| `etag` | no | The `ETag` it was served with. Present only while no op has changed the document since, so a client MAY revalidate it with `If-None-Match` ([http §3.1](http.md#31-conditional-loads)). |
+| `catalog` | no | `name@version` of the catalog it was rendered for. |
+| `locale` | no | The locale it was rendered for. |
+| `theme` | no | The theme resource `document.theme` names (§15), so the view opens with its theme without a fetch. A store that keeps themes separately (§10) MAY leave it out. |
+
+A client MUST ignore a snapshot whose `catalog` isn't its own catalog's `name@version`, or whose `locale` isn't its locale. `catalog` may be absent only where the source guarantees it: a page the app's own server rendered for its own client. A client ignores members it doesn't know.
+
 ## 11. Limits (recommended defaults)
 
 Clients SHOULD enforce configurable limits. There are two kinds, and they're enforced differently:
