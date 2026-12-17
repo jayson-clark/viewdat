@@ -200,6 +200,44 @@ To fail a request on purpose, throw a `ViewdatError` (`viewdat::Error` in Rust) 
 throw new ViewdatError("cart.not_found", { status: 404, ops: [refresh()] });
 ```
 
+### Paths
+
+A view path is literal segments and `:name` params: `/orders/:id`. The last segment may be a **rest segment**, `:name*`, which takes every remaining segment, or none: `/docs/:path*` matches `/docs`, `/docs/forms`, and `/docs/guide/forms`, with `path` set to `""`, `"forms"`, and `"guide/forms"`.
+
+A request goes to the most specific view, whatever the order you registered them in: segment by segment, a literal beats a param, and a param beats a rest segment. So `/docs/intro` and `/docs/:slug` are tried before `/docs/:path*`. A view at `/:path*` gets every path no other view matches, which is how a CMS serves pages it looks up by path. It throws `not_found` for paths it doesn't know:
+
+::: code-group
+
+```ts [TypeScript]
+app.view("/:path*", async (ctx, { path }) => {
+  const page = await cms.page(path);
+  if (!page) throw new ViewdatError("not_found", { status: 404 });
+  return page.document;
+});
+```
+
+```python [Python]
+@app.route("/:path*").view
+async def page(ctx, path: str):
+    found = await cms.page(path)
+    if found is None:
+        raise ViewdatError("not_found", status=404)
+    return found.document
+```
+
+```rust [Rust]
+app.view("/:path*", |ctx: Ctx| async move {
+    let page = cms::page(ctx.param("path").unwrap_or("")).await?;
+    page.map(|p| p.document).ok_or_else(|| Error::new("not_found").with_status(404))
+})
+```
+
+:::
+
+Nothing changes on the client: the router's catch-all route ([Navigation](client.md#navigation)) already hands every path to the server.
+
+**Several sites from one server.** Routing ignores the `Host` header. To serve different views per host, run one app per site and choose between them in your framework, before Viewdat sees the request (Hono's `app.route` per host, a Starlette `Host` route, an axum `Router` per host). Each app has its own views, sections, and catalog.
+
 ### Retried events
 
 Clients retry an event when the network fails, with the same `Viewdat-Idempotency-Key`. To keep a retry from running the handler twice, pass a `dedupe` store with `get` and `set` methods that remembers responses by key. Scope the keys by user, because they come from clients.

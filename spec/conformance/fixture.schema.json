@@ -284,6 +284,7 @@
               "varies": { "type": "array", "items": { "enum": ["locale", "timezone", "catalog", "platform", "user"] }, "uniqueItems": true },
               "cache": { "type": "string", "description": "The view's Cache-Control." },
               "version": { "type": "string", "description": "The view has a version function returning this value (HTTP §3.1)." },
+              "echoParams": { "const": true, "description": "The render's document gets its root's `text` prop replaced by the path params, as `name=value` pairs sorted by name and joined with `&` (values unescaped)." },
               "reads": { "$ref": "#/$defs/Dimensions", "description": "The dimensions the stub render reads from the request context (user via ctx.user, locale via ctx.client.locale, catalog via supports(), and so on). Development mode checks them against `varies` (HTTP §7)." }
             },
             "additionalProperties": false

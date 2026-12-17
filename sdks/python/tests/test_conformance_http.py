@@ -177,9 +177,14 @@ def build_http_app(fx: dict[str, Any], **options: Any) -> App:
     for path, spec in (fx.get("views") or {}).items():
         version = spec.get("version")
 
-        def render(ctx: Any, _s: dict[str, Any] = spec, **_: Any) -> Any:
+        def render(ctx: Any, _s: dict[str, Any] = spec, **params: Any) -> Any:
             read_dimensions(ctx, _s.get("reads") or [])
-            return stub_result(_s["render"])
+            out = stub_result(_s["render"])
+            if not _s.get("echoParams"):
+                return out
+            text = "&".join(f"{k}={params[k]}" for k in sorted(params))
+            root = {**out["root"], "props": {**out["root"]["props"], "text": text}}
+            return {**out, "root": root}
 
         app.route(path).view(
             render,

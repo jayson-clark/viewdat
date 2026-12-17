@@ -10,6 +10,8 @@ A client is configured with a `baseUrl` (e.g. `https://api.example.com/ui`). The
 
 View paths may contain `:param` segments (`/items/:id`). A request matches the most specific pattern: compared segment by segment, a literal segment beats a `:param` segment, so `/items/new` wins over `/items/:id` whatever the registration order. A pattern is written decoded (`/café`), and the request path is split at `/` first, then each segment is percent-decoded **once**: `/caf%C3%A9` matches `/café`, `%2F` never separates segments, and `/%2561dmin` is not `/admin`. Two patterns that differ only in parameter names are the same pattern, and registering one twice is a startup error.
 
+The last segment of a pattern may be a **rest segment**, `:name*`, which matches zero or more remaining segments (`/docs/:path*` matches `/docs`, `/docs/a`, and `/docs/a/b`). Its value is those segments, each percent-decoded once, joined with `/`: `""` for `/docs`, `"a/b"` for `/docs/a/b` (a trailing slash is ignored, as everywhere). A rest segment is the least specific kind, after a literal and a `:param`, so `/docs/:path*` is tried after `/docs/intro` and `/docs/:slug`; it never matches a path with an empty segment (`/docs/a//b`) or a segment that decodes to `/` (`/docs/a%2Fb`), so two request paths never give one value. A rest segment anywhere but last is a startup error. `/:path*` matches every path and suits a catch-all view: its render throws `not_found` (status `404`) for paths it doesn't know.
+
 ## 2. Headers
 
 Request headers sent by clients. **Required** says what a client sends: MUST, SHOULD, or MAY, per RFC 2119.

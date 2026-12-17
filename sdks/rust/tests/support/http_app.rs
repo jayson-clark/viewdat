@@ -204,9 +204,15 @@ fn app(fx: &Value) -> App {
     for (path, s) in fx["views"].as_object().into_iter().flatten() {
         let render = s["render"].clone();
         let reads = reads_of(s);
+        let echo = s["echoParams"] == true;
         let mut def = Route::new(move |ctx: Ctx| {
             read_dimensions(&ctx, &reads);
-            let render = render.clone();
+            let mut render = render.clone();
+            if echo {
+                let mut params: Vec<_> = ctx.params().map(|(k, v)| format!("{k}={v}")).collect();
+                params.sort();
+                render["document"]["root"]["props"]["text"] = Value::from(params.join("&"));
+            }
             async move {
                 let v = outcome(&render)?;
                 Ok::<_, Error>(if v["empty"] == true {

@@ -21,8 +21,13 @@ import type { OpList, Source, SourceDocument, SourceNode } from "./types.js";
 
 // ── Public types ────────────────────────────────────────────────────────────
 
-type ParamNames<P extends string> = P extends `${string}:${infer Rest}` ? (Rest extends `${infer N}/${infer Tail}` ? N | ParamNames<`/${Tail}`> : Rest) : never;
-/** `{ slug: string }` for `"/p/:slug"`. */
+type ParamName<N extends string> = N extends `${infer R}*` ? R : N;
+type ParamNames<P extends string> = P extends `${string}:${infer Rest}`
+  ? Rest extends `${infer N}/${infer Tail}`
+    ? ParamName<N> | ParamNames<`/${Tail}`>
+    : ParamName<Rest>
+  : never;
+/** `{ slug: string }` for `"/p/:slug"`; `{ path: string }` for `"/docs/:path*"` (the rest of the path, `""` at `/docs`). */
 export type PathParams<P extends string> = { [K in ParamNames<P>]: string };
 /** `{ id: string }` for `"order/:id"`; a last `*` segment adds `"*"`. */
 export type ChannelParams<P extends string> = PathParams<P> & (P extends "*" | `${string}/*` ? { "*": string } : {});

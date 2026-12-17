@@ -198,7 +198,13 @@ export function build(f: any) {
     const def: ViewDef<any, any, any> = {
       render: (ctx) => {
         reads(ctx, s.reads);
-        return outcome(s.render);
+        const out = outcome(s.render);
+        if (!s.echoParams) return out;
+        const text = Object.keys(ctx.params)
+          .sort()
+          .map((k) => `${k}=${ctx.params[k]}`)
+          .join("&");
+        return { ...out, root: { ...out.root, props: { ...out.root.props, text } } };
       },
     };
     if (s.varies) def.varies = s.varies;
