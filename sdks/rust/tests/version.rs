@@ -288,3 +288,16 @@ fn answers_426_when_the_document_root_itself_is_too_new() {
     let e = r.unwrap_err();
     assert_eq!((e.code(), e.status()), ("upgrade_required", 426));
 }
+
+#[test]
+fn part_version_reads_the_parts_table() {
+    let cat = Catalog::from_value(serde_json::json!({
+        "name": "shop", "version": 14, "minProtocol": "1.0", "components": {},
+        "parts": { "acme-menu": { "5": 12, "7": 14 } }
+    }))
+    .unwrap();
+    assert_eq!(cat.part_version("acme-menu", None), Some(7));
+    assert_eq!(cat.part_version("acme-menu", Some(13)), Some(5));
+    assert_eq!(cat.part_version("acme-menu", Some(11)), None);
+    assert_eq!(cat.part_version("std", None), None);
+}

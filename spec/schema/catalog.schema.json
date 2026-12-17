@@ -44,6 +44,17 @@
       "minItems": 1,
       "description": "The values of the `breakpoint` token group, narrowest first (catalog-format §2). Required with a `breakpoint` group, absent without one."
     },
+    "parts": {
+      "type": "object",
+      "description": "The catalogs included in this one, directly or through another include (catalog-format §4): part name → part version → the version of this catalog that adopted it.",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "propertyNames": { "pattern": "^[1-9][0-9]*$" },
+        "additionalProperties": { "$ref": "#/$defs/Since" }
+      }
+    },
     "$defs": {
       "type": "object",
       "description": "Generated from `tokens`: \"tokens.<group>\" → { enum: [...] }. Prop schemas reference these as #/$defs/tokens.<group>.",

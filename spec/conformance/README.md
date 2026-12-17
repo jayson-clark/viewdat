@@ -375,6 +375,9 @@ Each SDK builds both nodes from the JSON (as `expand` does for documents), calls
 | `breakpoints_in_params` | `ns.action.param` | An app action param is marked `x-viewdat-breakpoints` (breakpoint maps are for component props). |
 | `breakpoints_reordered` | none | Two breakpoints listed in the old `breakpoints` are in the other order in the new one. |
 | `catalog_renamed` | none | The catalog's name changed. |
+| `part_changed` | `part.version` | A part version in the old `parts` was removed, or is adopted at another catalog version. |
+| `part_since_too_high` | `part.version` | A part version adopted at a catalog version above `version`. |
+| `part_not_increasing` | `part.version` | A newer part version is adopted no later than an older one. |
 | `version_not_increased` | none | Something was added, but `version` didn't increase. |
 
 ### `dispatch`: client action dispatch

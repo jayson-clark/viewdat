@@ -1,0 +1,31 @@
+{
+  "kind": "catalog-compat",
+  "description": "adopting a newer part version adds an entry",
+  "old": {
+    "name": "shop",
+    "version": 12,
+    "minProtocol": "1.0",
+    "components": {},
+    "parts": {
+      "acme-menu": {
+        "5": 10
+      }
+    }
+  },
+  "new": {
+    "name": "shop",
+    "version": 13,
+    "minProtocol": "1.0",
+    "components": {},
+    "parts": {
+      "acme-menu": {
+        "5": 10,
+        "7": 13
+      },
+      "std": {
+        "3": 13
+      }
+    }
+  },
+  "expect": []
+}

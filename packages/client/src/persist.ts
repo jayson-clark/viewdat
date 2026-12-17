@@ -242,8 +242,8 @@ export class Persister {
 
 /** The client's persister: namespaced by `identity()` and `locale`, versioned by the catalog. */
 export function createPersister(client: ClientRuntime, locale: () => string): Persister {
-  const { options, info } = client;
-  return new Persister(options.persistence!, options.identity ?? (() => "default"), locale, `${info.name}@${info.version}`, client.scheduler, (msg) =>
+  const { options } = client;
+  return new Persister(options.persistence!, options.identity ?? (() => "default"), locale, client.catalogId, client.scheduler, (msg) =>
     client.diagnostic({ code: "persist_failed", message: `persistence: ${msg}` }),
   );
 }

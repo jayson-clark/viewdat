@@ -256,6 +256,16 @@ describe("offline persistence", () => {
     s.dispose();
   });
 
+  it("announces one of its catalog's parts, at the version it contains, when created for that part", async () => {
+    const withParts = { ...catalogJson, parts: { "acme-menu": { "5": 12, "7": 15 } } };
+    const { client, calls } = env(() => json(doc("/m")), { catalog: withParts, part: "acme-menu" });
+    const v = client.openView("/m", host());
+    await v.load();
+    expect(calls[0]!.headers["Viewdat-Catalog"]).toBe("acme-menu@5");
+    v.dispose();
+    expect(() => env(() => json(doc("/m")), { catalog: withParts, part: "loyalty" })).toThrow(/has no part "loyalty"/);
+  });
+
   it("keeps the served ETag with a copy until its document changes, so revalidating can be answered 304", async () => {
     const persistence = memoryPersistence();
     const first = doc("/f", "served", { options: { offline: "first" }, state: { n: 0 } });

@@ -170,7 +170,7 @@ export function catalogJsonOf(catalog: Catalog<any, any, any> | CatalogJson): Ca
  * no props or params in development.
  */
 export function catalogFromJson<Cat extends Catalog<any, any, any>>(json: CatalogJson): Cat {
-  return { ...json, tokens: json.tokens ?? {}, breakpoints: json.breakpoints ?? [], actions: json.actions ?? {} } as unknown as Cat;
+  return { ...json, tokens: json.tokens ?? {}, breakpoints: json.breakpoints ?? [], actions: json.actions ?? {}, parts: json.parts ?? {} } as unknown as Cat;
 }
 
 const infoCache = new WeakMap<object, CatalogInfo>();
@@ -179,4 +179,19 @@ export function infoOf(catalog: Catalog<any, any, any> | CatalogJson): CatalogIn
   let info = infoCache.get(catalog);
   if (!info) infoCache.set(catalog, (info = catalogInfo(catalogJsonOf(catalog))));
   return info;
+}
+
+/** A parts table: part version → the catalog version that adopted it. */
+export type PartTable = Readonly<Record<number, number>>;
+
+/**
+ * The version of part `part` a catalog at `version` (default: its own) contains: the newest part version adopted at
+ * or before it. Undefined when the catalog doesn't include the part, or included it only later.
+ */
+export function partVersion(catalog: { readonly parts?: Readonly<Record<string, PartTable>> }, part: string, version?: number): number | undefined {
+  const table = catalog.parts?.[part];
+  const at = version ?? (catalog as { version?: number }).version ?? Number.POSITIVE_INFINITY;
+  let best: number | undefined;
+  for (const [k, v] of Object.entries(table ?? {})) if (v <= at && (best === undefined || Number(k) > best)) best = Number(k);
+  return best;
 }

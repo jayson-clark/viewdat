@@ -1,5 +1,5 @@
 import type { Document, Json, Op, SideEffectOp } from "@viewdat/protocol";
-import { breakpointWidthErrors, infoOf, isCatalog, type CatalogInfo, type CatalogJson } from "@viewdat/catalog/runtime";
+import { breakpointWidthErrors, infoOf, isCatalog, partVersion, type CatalogInfo, type CatalogJson, type PartTable } from "@viewdat/catalog/runtime";
 import type { Catalog } from "@viewdat/catalog";
 import { realScheduler, type BatchSource, type Scheduler } from "./dispatcher.js";
 import { View, type ViewHost } from "./view.js";
@@ -42,6 +42,11 @@ export interface ClientOptions {
   baseUrl: string;
   /** The compiled-in catalog: a TypeScript catalog or its catalog.json. */
   catalog: Catalog<any, any, any> | CatalogJson;
+  /**
+   * Talk to the server of one of the catalog's parts (catalog-format §4): the client announces that part, at the
+   * version its catalog contains, instead of the whole catalog. For a vendor's views in another app's page.
+   */
+  part?: string;
   /** "web" (default), "ios", "android", ... (set by the platform package). */
   platform?: string;
   appVersion?: string;
@@ -279,6 +284,8 @@ export interface ViewdatClient {
 /** What the sibling packages and tests reach through `@viewdat/client/internal`. */
 export interface ClientRuntime extends ViewdatClient {
   readonly options: ClientOptions;
+  /** The catalog the client announces (`name@version`): its own, or the part it was created for. */
+  readonly catalogId: string;
   readonly info: CatalogInfo;
   /** The effective limits: `options.limits` over the protocol defaults. */
   readonly limits: Readonly<Limits>;
@@ -332,6 +339,8 @@ export function createClient(options: ClientOptions): ViewdatClient {
 export function createRuntime(options: RuntimeOptions): ClientRuntime {
   const tsCatalog = isCatalog(options.catalog) ? options.catalog : null;
   const info = infoOf(options.catalog);
+  const announced = announcedCatalog(options.catalog, info, options.part);
+  const catalogId = `${announced.name}@${announced.version}`;
   const limits: Readonly<Limits> = Object.freeze({ ...DEFAULT_LIMITS, ...options.limits });
   const allowUrls = options.allowUrls ?? defaultAllowedUrls;
   const locale = options.locale ?? defaultLocale;
@@ -356,7 +365,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       timeout: options.timeout,
       streamFetch: options.streamFetch,
       identity: {
-        catalog: { name: info.name, version: info.version },
+        catalog: announced,
         platform: options.platform ?? "web",
         appVersion: options.appVersion,
         locale,
@@ -368,7 +377,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
   const cache = cacheSize > 0 ? new DocCache(cacheSize) : null;
   const inflight = new Map<string, Promise<void>>();
   let generation = 0;
-  const cacheKey = (path: string) => `${path}\0${locale()}\0${info.name}@${info.version}`;
+  const cacheKey = (path: string) => `${path}\0${locale()}\0${catalogId}`;
   const mode = options.validate ?? "dev";
   const wantValidate = mode === "always" || (mode === "dev" && devBuild);
   const devLoad = wantValidate ? loadDevValidator() : null;
@@ -405,6 +414,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
     env,
     themes: new ThemeCache(),
     info,
+    catalogId,
     limits,
     catalog: tsCatalog,
     transport: baseTransport,
@@ -466,7 +476,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       return p;
     },
     peek: (path) => cache?.get(cacheKey(path)),
-    seeded: (path) => options.seed?.find((s) => s.path === path && snapshotFits(s, `${info.name}@${info.version}`, locale())),
+    seeded: (path) => options.seed?.find((s) => s.path === path && snapshotFits(s, catalogId, locale())),
     prefetching: (path) => inflight.get(cacheKey(path)),
     persister,
     clearPersisted: async () => void (await (await persister)?.clear()),
@@ -606,4 +616,12 @@ class LazyChannels implements Channels {
   close(): void {
     this.impl?.close();
   }
+}
+
+/** The catalog a client announces: its own, or one of its parts at the version it contains (catalog-format §4). */
+function announcedCatalog(catalog: Catalog<any, any, any> | CatalogJson, info: CatalogInfo, part: string | undefined): { name: string; version: number } {
+  if (part === undefined || part === info.name) return { name: info.name, version: info.version };
+  const version = partVersion(catalog as { parts?: Record<string, PartTable> }, part, info.version);
+  if (version === undefined) throw new Error(`createClient: catalog ${info.name}@${info.version} has no part "${part}"`);
+  return { name: part, version };
 }

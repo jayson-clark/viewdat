@@ -129,8 +129,9 @@ An app can include a shared catalog, such as a design system or the optional sta
 - The wire stays at one catalog and one version per client (`Viewdat-Catalog: shop@14`), so compatibility, `since`, `fallback`, and `viewdat compat` work unchanged and every SDK and server language consumes the same file.
 - Collisions and missing token values are definition-time errors, found by `viewdat check`, not at runtime on someone's phone.
 - Adoption is an explicit mapping, so upgrading the shared package is a deliberate step the app's own `since` records, and clients that don't have it are never sent its new components.
+- The included catalogs stay visible as **parts**: `catalog.json` keeps each part's adoption history, so a server whose catalog is one of the parts (a vendor's, answering a composing server or a vendor widget's client) is told the part version the app contains, without knowing the app's catalog. The wire still names one catalog per request.
 
-**Alternatives considered:** several catalogs on the wire (`Viewdat-Catalog: shop@14, std@2`: every SDK would track a set of versions, and collisions would surface at runtime) and a runtime registry of plugins (it moves what a build can check into what a client discovers).
+**Alternatives considered:** several catalogs on the wire (`Viewdat-Catalog: shop@14, std@2`: every SDK would track a set of versions, and collisions would surface at runtime) and a runtime registry of plugins (it moves what a build can check into what a client discovers). For parts: listing every part in the header (`Viewdat-Catalog: shop@14, std@3, acme-menu@7`) would let any server find its part without help, but every request would carry the list and every SDK would parse it, to serve a case where the composing server or the client already knows which part it is talking to.
 
 ## One view for routes and regions
 

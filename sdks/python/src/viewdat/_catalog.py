@@ -190,6 +190,15 @@ class CatalogInfo:
             view = self._views[v] = VersionView(self, v)
         return view
 
+    def part_version(self, part: str, version: int | None = None) -> int | None:
+        """The version of included catalog ``part`` this catalog contains at ``version`` (default:
+        its own): the newest part version adopted at or before it, or ``None``
+        (catalog-format §4)."""
+        at = self.version if version is None else version
+        table = (self.json.get("parts") or {}).get(part) or {}
+        adopted = [int(k) for k, v in table.items() if v <= at]
+        return max(adopted) if adopted else None
+
     # ── Lookups used for messages, `supports`, and tools ──────────────────
 
     def component_since(self, type: str) -> int | None:

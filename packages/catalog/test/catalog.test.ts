@@ -21,6 +21,7 @@ import {
   token,
   darkThemeOf,
   hasDarkValues,
+  partVersion,
 } from "@viewdat/catalog";
 
 const root = join(import.meta.dirname, "../../..");
@@ -366,6 +367,71 @@ describe("include", () => {
     expect(() => app([{ catalog: std, adopted: { 1: 12 } }])).toThrow(/adopted\[1\] must be an app version from 1 to 9/);
     expect(() => app([{ catalog: std, adopted: { 1: 5, 2: 5 } }])).toThrow(/must increase with package versions/);
     expect(() => app([{ catalog: {}, adopted }])).toThrow(/include\[0\]: catalog is not a catalog/);
+  });
+});
+
+describe("parts", () => {
+  const std = (version: number) =>
+    defineCatalog({ name: "std", version, components: { Text: component({ since: 1 }), ...(version >= 3 ? { Badge: component({ since: 3 }) } : {}) } });
+  const menu = defineCatalog({
+    name: "acme-menu",
+    version: 7,
+    components: { MenuItem: component({ since: 5 }) },
+    include: [{ catalog: std(3), adopted: { 1: 2, 3: 6 } }],
+  });
+
+  it("records each part's adoption history, parts of parts composed into the app's versions", () => {
+    const shop = defineCatalog({ name: "shop", version: 14, components: {}, include: [{ catalog: menu, adopted: { 5: 12, 7: 14 } }] });
+    expect(shop.parts).toEqual({ "acme-menu": { 5: 12, 7: 14 }, std: { 1: 12, 3: 14 } });
+    expect(exportCatalog(shop).parts).toEqual({ "acme-menu": { 5: 12, 7: 14 }, std: { 1: 12, 3: 14 } });
+    expect(partVersion(shop, "acme-menu", 13)).toBe(5);
+    expect(partVersion(shop, "acme-menu")).toBe(7);
+    expect(partVersion(shop, "acme-menu", 11)).toBeUndefined();
+    expect(partVersion(shop, "nope")).toBeUndefined();
+    expect(Object.keys(shop.components).sort()).toEqual(["Badge", "MenuItem", "Text"]);
+    // Round trip: a client built from catalog.json reads the same table.
+    expect(partVersion(catalogFromJson(JSON.parse(JSON.stringify(exportCatalog(shop)))), "std", 13)).toBe(1);
+  });
+
+  it("takes a part included directly over the same part carried by another, if it is no older", () => {
+    const shop = defineCatalog({
+      name: "shop",
+      version: 14,
+      components: {},
+      include: [
+        { catalog: menu, adopted: { 7: 14 } },
+        { catalog: std(4), adopted: { 4: 10 } },
+      ],
+    });
+    expect(shop.parts.std).toEqual({ 4: 10 });
+    expect(shop.components.Badge!.since).toBe(10); // from the direct include
+    expect(() =>
+      defineCatalog({
+        name: "shop",
+        version: 14,
+        components: {},
+        include: [
+          { catalog: menu, adopted: { 7: 14 } },
+          { catalog: std(3), adopted: { 1: 14 } },
+        ],
+      }),
+    ).toThrow(/acme-menu@7 \(adopted at 14\) includes std@3, newer than the std@1 this catalog has at 14/);
+  });
+
+  it("refuses a part reached through two others, and a catalog including itself", () => {
+    const loyalty = defineCatalog({ name: "loyalty", version: 1, components: {}, include: [{ catalog: std(3), adopted: { 3: 1 } }] });
+    expect(() =>
+      defineCatalog({
+        name: "shop",
+        version: 14,
+        components: {},
+        include: [
+          { catalog: menu, adopted: { 7: 14 } },
+          { catalog: loyalty, adopted: { 1: 14 } },
+        ],
+      }),
+    ).toThrow(/std reaches this catalog through acme-menu and loyalty: include std directly/);
+    expect(() => defineCatalog({ name: "std", version: 5, components: {}, include: [{ catalog: std(3), adopted: { 3: 5 } }] })).toThrow(/its own name/);
   });
 });
 

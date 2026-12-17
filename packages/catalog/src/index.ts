@@ -21,7 +21,7 @@ export {
   type TokenValuesOf,
 } from "./define.js";
 export { exportCatalog, toJsonSchema, type ActionJson, type CatalogJson, type ComponentJson, type JsonSchema } from "./json.js";
-export { catalogFromJson, catalogInfo, catalogJsonOf, infoOf, isCatalog, isCatalogJson, type CatalogInfo } from "./runtime.js";
+export { catalogFromJson, catalogInfo, catalogJsonOf, infoOf, isCatalog, isCatalogJson, partVersion, type CatalogInfo, type PartTable } from "./runtime.js";
 export { checkCatalog, checkCatalogCompat, catalogJsonErrors } from "./compat.js";
 export {
   currentBreakpoint,

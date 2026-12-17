@@ -84,6 +84,7 @@ Catalogs are usually written in TypeScript ([guide](../docs/guide/catalogs.md)) 
 | `$defs` | Generated from `tokens` by `viewdat export`: one `"tokens.<group>": { "enum": [...] }` per group, listing every value. Prop and param schemas reference token groups as `{ "$ref": "#/$defs/tokens.<group>" }`. It MUST agree with `tokens`, and `viewdat check` verifies that. |
 | `components` | Map of component name (`PascalCase`: `^[A-Z][A-Za-z0-9]*$`) to component definition. |
 | `actions` | Map of app action name (`namespace.name`: `^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$`) to action definition. Names without a `.` are reserved for built-ins. |
+| `parts` | The catalogs included in this one ([§4](#4-multiple-catalogs)): part name → `{ "partVersion": catalogVersion }`, the version of this catalog that adopted each part version. Absent when nothing is included. |
 
 ### Component
 
@@ -151,6 +152,7 @@ Old app binaries live for years, so a catalog only ever grows.
 - Adding a required prop or parameter to something that exists.
 - Accepting children where none were accepted (add a slot), accepting fewer types of them, or changing whether an existing prop is bindable. None of these has a `since`, so servers couldn't tell which apps know about the change.
 - Reordering the breakpoints already listed in `breakpoints`.
+- Changing or removing an entry of `parts` (adopting a newer part version adds one).
 - Making an optional prop required, or narrowing a type.
 - Changing the meaning of an existing prop.
 
@@ -174,4 +176,11 @@ The `encode` conformance fixtures pin these rules down ([conformance](conformanc
 
 ## 4. Multiple catalogs
 
-A client compiles exactly one catalog. Apps that combine packages (e.g. a design-system catalog plus an app-specific one) merge them at build time into a single named, versioned catalog. Merging is a TypeScript-level operation (`defineCatalog({ include })`) and doesn't appear in the protocol.
+A client compiles exactly one catalog. Apps that combine packages (e.g. a design-system catalog plus an app-specific one, or a vendor's components) merge them at build time into a single named, versioned catalog (`defineCatalog({ include })`). The included catalogs are its **parts**: each keeps its own name and versions, and `adopted` maps the part versions the app took in to the app versions that took them in.
+
+`parts` in catalog.json records that history for every part, including parts of parts, so that any version of the app maps to the part versions it contains: at app version `N`, the app has part version `max { p : parts[part][p] ≤ N }`, and no version of the part when there is none. Merging itself doesn't appear in the protocol, and the `Viewdat-Catalog` header names one catalog. The table is for talking to a server whose catalog is one of the parts:
+
+- **A server composing another's views** sends that server `Viewdat-Catalog: {part}@{version}` for the client's version, and loads nothing from it for a client without the part.
+- **A client talking to a part's own server** (a vendor's widget) announces the part as its catalog, at the part version it contains.
+
+A part included directly supplies its components, actions, and token values, also where another part includes it, and a part reached only through several other parts is an error (include it directly). At each app version, a part carried by another part MUST be no newer than the one the app includes directly, because that part's server may send what its own version has. `defineCatalog` checks these, and `viewdat compat` keeps `parts` append-only (§3).
