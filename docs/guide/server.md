@@ -286,6 +286,32 @@ Pages that change only when someone publishes them (articles, landing pages, a C
 
 Sealed args in stored pages are signed with the key that was current at publish time. Keep old keys in `sealKeys` for as long as pages built with them are served, or render those pages again when you rotate.
 
+### Sitemaps
+
+Crawlers find pages through links and `sitemap.xml`. Viewdat has no list of your paths (a view pattern like `/p/:slug` stands for any number of pages), so the sitemap comes from the same source the views read: your content store, product catalog, or CMS. Serve it from a route of your web framework, next to the Viewdat app:
+
+```ts
+// a route of your web framework (Hono here), outside the Viewdat app
+site.get("/sitemap.xml", async () => {
+  const pages = await cms.published();   // [{ path: "/p/spring-sale", updatedAt: Date }, ...]
+  const urls = pages.map((p) => `<url><loc>https://example.com${p.path}</loc><lastmod>${p.updatedAt.toISOString()}</lastmod></url>`);
+  return new Response(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`, {
+    headers: { "Content-Type": "application/xml" },
+  });
+});
+```
+
+The same list feeds `viewdat snapshot --paths` ([bundled documents](client.md#documents-bundled-with-the-app)) and any static export you script. Each page's `meta.head` carries its `canonical` and `alternates` ([head metadata](client.md#head-metadata)).
+
+### Draft previews
+
+Editors want to see a draft at its real URL before publishing. A preview is a request with a preview cookie (or a signed `?preview=` link) from someone allowed to preview:
+
+- **The view reads the draft** when the request is a preview, and the published version otherwise.
+- **Declare `user` in `varies` for it**, or make the view vary on user whenever previews are possible, so the preview is `private` and no CDN shares it. Better still, send previews to a separate path (`/preview/p/:slug`) whose view declares `varies: ["user"]` and `cache: "no-store"`, and keep the public view's caching as it is.
+- **Never store a preview's output** with the published pages ([pre-rendered pages](#pre-rendered-pages)) or in bundled snapshots: a draft would be served to everyone.
+- Sections render drafts the same way in the editor's whole-document preview ([editors](editors.md#previewing-the-whole-document)).
+
 ## Empty views
 
 A view can have nothing to show, such as a banner behind a feature flag. The handler says so, and the answer is `204 No Content` ([HTTP §3.2](../../spec/http.md#32-empty-views)):
