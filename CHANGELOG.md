@@ -6,6 +6,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- Docs: a view from another server can have its own client in a nested `ViewdatProvider` (client guide, Views from another server).
 - **Remote sections** (sections §8): `app.remote(ns, { baseUrl, part, headers, publishKeys })` registers another Viewdat server, and `remote.view(ctx, path)` shows one of its views as a section. Its ids, state keys, events, and channels go under `ns/`; its events are forwarded back (sealed args unopened, idempotency key kept); its state, channels, and caching join the host's response; `forwardPublishes` on the platform posts its batches, signed, to the host. A section render may return `null` to show nothing. Conformance fixtures: `remote`.
 - **Catalog parts** (catalog-format §4): `catalog.json` records each included catalog's adoption history as `parts`, parts of parts too, so any app version maps to the part versions it contains. `partVersion(catalog, part, version)` (TypeScript, zod-free), Python `CatalogInfo.part_version`, Rust `Catalog::part_version`; `createClient({ part })` announces a part to that part's own server. A part included directly supplies its components where another part carries it too, and must be no older; `viewdat compat` keeps `parts` append-only (`part_changed`, `part_since_too_high`, `part_not_increasing`).
 - **Docs:** bots on public forms (a timestamp sealed into the submit button by an `appear` event, security guide), sitemaps, and draft previews (server guide).

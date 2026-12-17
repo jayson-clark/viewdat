@@ -124,6 +124,27 @@ You can mix Viewdat views and hand-written ones freely. The navigation adapter d
 
 A view with no tree (`root: null`, or a `204`) is [empty](server.md#empty-views): it renders nothing and takes no space. Its channels stay live, so the server can fill it later.
 
+### Views from another server
+
+Most apps talk to one server, and when a partner's content belongs in your pages, your server can [show it as a section](server.md#sections-from-another-server). When the other server's view is a widget your app places itself, such as a vendor's loyalty card or support chat, give it its own client in a nested provider:
+
+```tsx
+const vendor = createClient({ baseUrl: "https://loyalty.vendor.com/ui", catalog, part: "vendor-loyalty", headers: vendorAuth });
+
+<ViewdatProvider client={client} registry={registry} actions={actions} theme={theme} navigation={navigation}>
+  <ViewdatRouteScreen ... />
+  <ViewdatProvider client={vendor} registry={registry} actions={{}} theme={theme}>
+    <ViewdatView path="/card" />
+  </ViewdatProvider>
+</ViewdatProvider>
+```
+
+- **Each view talks to its own server.** The vendor's views load from, post events to, and stream from the vendor's server, over the vendor client's own connection.
+- **Its catalog is a part of yours.** Include the vendor's catalog package in your catalog ([composing catalogs](catalogs.md#composing-catalogs)), and `part` makes the vendor client announce that part at the version your app has, so the vendor's server encodes for it.
+- **You decide what it may do.** The nested provider's `actions` are the only app actions the vendor's views can call, and the vendor client's `allowUrls` the only URLs they can open. Without a `navigation` adapter, their `navigate` and `openUrl` actions fail (a `no_navigation` diagnostic, and the action's `onError`); pass one, or a wrapper of yours, to let them through.
+- **Pass your `theme`** to the nested provider too, so the vendor's views look like your app (a provider doesn't inherit one). The vendor's server themes apply on top only where your theme allows it.
+- **Identity is yours to pass.** The vendor client's `headers` add what the vendor's server reads, typically a short-lived token your server mints for that audience.
+
 ### View status
 
 `useViewStatus()` describes the nearest view, for banners and refresh indicators:

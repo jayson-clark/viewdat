@@ -289,3 +289,5 @@ A page can show a view of another Viewdat server, a platform, as one of its sect
 - The namespace is per platform, not per placement, so a channel batch can be rewritten without knowing where the section sits. A page that shows the same platform view twice registers the platform twice.
 
 **Alternatives considered:** one client talking to several servers (several base URLs, stream connections, trust rules, and themes in one client), and the host relaying the platform's stream (a connection per channel, held by a server that is otherwise stateless).
+
+A widget the app places itself, rather than content in its pages, can still talk to its own server: it gets a second client in a nested provider ([client guide](client.md#views-from-another-server)). Each client keeps one server, and the app decides, through that provider, what the widget may do.
