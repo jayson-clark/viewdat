@@ -168,3 +168,24 @@ def test_document_fields_after_root_are_keyword_only() -> None:
     assert Document(node("Stack"), state={"a": 1}).state == {"a": 1}
     with pytest.raises(TypeError):
         Document(node("Stack"), {"a": 1})  # type: ignore[misc]
+
+
+def test_form_errors_sets_the_given_errors_and_clears_the_rest() -> None:
+    assert ops.form_errors(
+        "signup", ["email", "password", "name"], {"email": "Taken.", "name": None}
+    ) == {
+        "op": "setState",
+        "values": {
+            "signup.error.email": "Taken.",
+            "signup.error.password": None,
+            "signup.error.name": None,
+        },
+    }
+    assert ops.form_errors("f", ["a", "b"]) == {
+        "op": "setState",
+        "values": {"f.error.a": None, "f.error.b": None},
+    }
+    assert ops.form_errors("f", ["a"], {"c": "x"}) == {
+        "op": "setState",
+        "values": {"f.error.a": None, "f.error.c": "x"},
+    }

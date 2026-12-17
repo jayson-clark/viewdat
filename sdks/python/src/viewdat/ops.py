@@ -6,7 +6,7 @@ list."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, overload
 
 from ._types import Action, Animate, Op, Position, Source
@@ -20,6 +20,7 @@ __all__ = [
     "root",
     "update",
     "set_state",
+    "form_errors",
     "meta",
     "theme",
     "subscribe",
@@ -137,6 +138,20 @@ def root(node: Source | None, /, *, animate: Animate | None = None) -> Op:
 def set_state(values: Mapping[str, Any]) -> Op:
     """Merges into state; ``None`` deletes a key."""
     return {"op": "setState", "values": dict(values)}
+
+
+def form_errors(
+    form: str, fields: Iterable[str], errors: Mapping[str, str | None] | None = None
+) -> Op:
+    """The answer to a form's send (interactivity guide: Forms): one ``setState`` that sets the
+    error key ``<form>.error.<field>`` of every field in ``errors`` and clears (``None``) the error
+    key of every other field in ``fields``, so errors from an earlier attempt never linger. A field
+    in ``errors`` but not in ``fields`` is set too."""
+    values: dict[str, Any] = {f"{form}.error.{f}": None for f in fields}
+    for f, message in (errors or {}).items():
+        if message is not None:
+            values[f"{form}.error.{f}"] = message
+    return {"op": "setState", "values": values}
 
 
 def meta(values: Mapping[str, Any]) -> Op:

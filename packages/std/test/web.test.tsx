@@ -648,6 +648,26 @@ describe("inputs", () => {
     expect((screen.getByLabelText("On") as HTMLInputElement).checked).toBe(false);
   });
 
+  it("inputs bound to keys that were never set are empty and editable, with no error shown (protocol §5.1)", () => {
+    const fields = stackOf(
+      { type: "TextField", id: "f", props: { value: { $state: "form.name" }, label: "Name", error: { $state: "form.error.name" } } },
+      { type: "Checkbox", id: "c", props: { checked: { $state: "form.on" }, label: "On" } },
+      { type: "Select", id: "sz", props: { value: { $state: "form.size" }, label: "Size", options: [{ value: "s", label: "Small" }] } },
+      { type: "DateField", id: "d", props: { value: { $state: "form.day" }, label: "Day" } },
+    );
+    render(view(fields, undefined, { registry: createRegistry(std, stdComponents()) }));
+    const name = screen.getByLabelText("Name") as HTMLInputElement;
+    expect(name.value).toBe("");
+    expect(name.readOnly).toBe(false);
+    expect(name.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect((screen.getByLabelText("On") as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText("Size") as HTMLSelectElement).value).toBe("");
+    expect((screen.getByLabelText("Day") as HTMLInputElement).value).toBe("");
+    fireEvent.change(name, { target: { value: "Ada" } });
+    expect(name.value).toBe("Ada");
+  });
+
   it("TextField variants: password, multiline, number", () => {
     const { container } = render(
       view(

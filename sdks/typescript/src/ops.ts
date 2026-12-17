@@ -67,6 +67,17 @@ export const ops = {
   setState(values: Record<string, Value>): SourceSetStateOp {
     return { op: "setState", values };
   },
+  /**
+   * The answer to a form's send (interactivity guide: Forms): one `setState` that sets the error key
+   * `<form>.error.<field>` of every field in `errors` and clears (`null`) the error key of every other field in
+   * `fields`, so errors from an earlier attempt never linger. A field in `errors` but not in `fields` is set too.
+   */
+  formErrors(form: string, fields: readonly string[], errors: Readonly<Record<string, string | null | undefined>> = {}): SourceSetStateOp {
+    const values: Record<string, Value> = {};
+    for (const f of fields) values[`${form}.error.${f}`] = null;
+    for (const [f, message] of Object.entries(errors)) if (message != null) values[`${form}.error.${f}`] = message;
+    return { op: "setState", values };
+  },
   meta(values: Record<string, Json>): SourceOp {
     return { op: "meta", values };
   },

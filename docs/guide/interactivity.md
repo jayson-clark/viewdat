@@ -102,23 +102,51 @@ After the first load, every change is a batch of ops. There is no "send the whol
 
 Shown above. `remove` the row, `replace` the total section, `update` the badge, and `run` a toast. When the handler can render the cart section before and after the change, `diff(before, after)` produces the `remove`, `update`, and `move` ops for it, so you don't write them by hand ([server guide](server.md#diffing-instead-of-replacing)).
 
-### Form validation
+### Forms
+
+A form is bound inputs, one `server` event that sends them, and errors kept in state. Name the keys after the form: `signup.email` for a field, `signup.error.email` for its error, `signup.submitting` for the busy flag.
 
 ```jsonc
-// Button
-{ "type": "Button", "id": "signup", "props": { "label": "Create account", "busy": { "$state": "submitting" } },
-  "on": { "press": { "do": "server", "event": "auth.signup", "send": ["email", "password"], "pending": "submitting", "concurrency": "drop" } } }
-```
-
-Response when the email is taken. This is a *successful* HTTP response, because validation failures are UI:
-
-```json
-{ "ops": [
-  { "op": "replace", "id": "email-error", "node": { "type": "Text", "props": { "text": "That email is already registered.", "tone": "danger" } } }
+{ "type": "Stack", "id": "signup", "children": [
+  { "type": "TextField", "props": { "label": "Email", "keyboard": "email",
+      "value": { "$state": "signup.email" }, "error": { "$state": "signup.error.email" } } },
+  { "type": "TextField", "props": { "label": "Password", "secure": true,
+      "value": { "$state": "signup.password" }, "error": { "$state": "signup.error.password" } } },
+  { "type": "Button", "props": { "label": "Create account", "busy": { "$state": "signup.submitting" } },
+    "on": { "press": { "do": "server", "event": "auth.signup", "send": ["signup.email", "signup.password"],
+                       "pending": "signup.submitting", "concurrency": "drop" } } }
 ] }
 ```
 
-On success: `{ "op": "run", "action": { "do": "navigate", "to": "/welcome", "replace": true } }`. The validation rules live only on the server and behave identically on web, iOS, and Android.
+- **Don't seed the keys.** A field bound to a key that isn't set shows its empty value, and an `error` bound to one shows no error ([protocol §5.1](../../spec/protocol.md#51-bindable-props)). `document.state` needs only values the server wants to fill in.
+- **`send` lists the fields.** The handler gets exactly those keys in `ctx.state`, validated against its state schema.
+- **`pending` and `drop`.** The button is busy while the request runs, and a second tap is ignored rather than sent again. A retry after a network failure carries the same idempotency key, so the handler doesn't run twice ([server guide](server.md#retried-events)).
+
+**Errors are a successful response**, because they are UI: one `setState` that sets each field's error and clears the others, so an error from the last attempt never lingers. `formErrors` builds it:
+
+```ts
+"auth.signup": event({
+  state: z.object({ "signup.email": z.string().optional(), "signup.password": z.string().optional() }),
+  handler: async (ctx) => {
+    const errors = await validateSignup(ctx.state);   // e.g. { email: "That email is already registered." }
+    if (errors) return [ops.formErrors("signup", ["email", "password"], errors)];
+    await createAccount(ctx.state);
+    return [ops.replace("signup", <Text text="Check your email to finish signing up." />)];
+  },
+}),
+```
+
+```python
+return [ops.form_errors("signup", ["email", "password"], errors)]
+```
+
+```rust
+ops![ops::form_errors("signup", ["email", "password"]).error("email", "That email is already registered.")]
+```
+
+Its output is an ordinary op: `{ "op": "setState", "values": { "signup.error.email": "That email is already registered.", "signup.error.password": null } }`.
+
+**On success**, replace the form with a thank-you (as above), or navigate: `{ "op": "run", "action": { "do": "navigate", "to": "/welcome", "replace": true } }`. The validation rules live only on the server and behave identically on web, iOS, and Android.
 
 ### Search as you type
 

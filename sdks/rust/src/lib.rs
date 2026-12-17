@@ -124,7 +124,9 @@ pub use document::Document;
 pub use encode::{Encoder, Mode};
 pub use error::{Error, Logger, Result, StderrLogger};
 pub use node::{Defer, Element, Node, SectionRef, Str, defer, node, section};
-pub use ops::{Animate, InsertOp, MoveOp, Op, Position, RemoveOp, ReplaceOp, RootOp, UpdateOp};
+pub use ops::{
+    Animate, FormErrors, InsertOp, MoveOp, Op, Position, RemoveOp, ReplaceOp, RootOp, UpdateOp,
+};
 pub use parse::ParseError;
 #[cfg(feature = "redis")]
 pub use redis_backend::{RedisBackend, RedisBuilder};

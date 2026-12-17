@@ -300,6 +300,50 @@ pub fn set_state(values: impl IntoObject) -> Op {
     }
 }
 
+/// The answer to a form's send (interactivity guide: Forms): one `setState` that sets the error key
+/// `<form>.error.<field>` of every field given an [`error`](FormErrors::error) and clears (`null`) the
+/// error key of every other field in `fields`, so errors from an earlier attempt never linger.
+///
+/// ```
+/// use viewdat::ops;
+/// let op: ops::Op = ops::form_errors("signup", ["email", "password"]).error("email", "That email is taken.").into();
+/// ```
+pub fn form_errors<S: AsRef<str>>(form: &str, fields: impl IntoIterator<Item = S>) -> FormErrors {
+    let mut values = Object::new();
+    for f in fields {
+        values.insert(format!("{form}.error.{}", f.as_ref()), Value::Null);
+    }
+    FormErrors {
+        form: form.to_owned(),
+        values,
+    }
+}
+
+/// `form_errors` builder ([`form_errors`]).
+#[derive(Debug, Clone, PartialEq)]
+#[must_use]
+pub struct FormErrors {
+    form: String,
+    values: Object,
+}
+
+impl FormErrors {
+    /// Sets one field's error message (a field not in `fields` is set too).
+    pub fn error(mut self, field: &str, message: impl Into<String>) -> Self {
+        self.values.insert(
+            format!("{}.error.{field}", self.form),
+            Value::String(message.into()),
+        );
+        self
+    }
+}
+
+impl From<FormErrors> for Op {
+    fn from(f: FormErrors) -> Op {
+        Op::SetState { values: f.values }
+    }
+}
+
 /// Shallow-merges into `document.meta`.
 pub fn meta(values: impl IntoObject) -> Op {
     Op::Meta {
@@ -625,5 +669,30 @@ fn set_entry<T>(list: &mut Vec<(String, Option<T>)>, key: String, value: Option<
         slot.1 = value;
     } else {
         list.push((key, value));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn form_errors_sets_the_given_errors_and_clears_the_rest() {
+        let op: Op = form_errors("signup", ["email", "password"])
+            .error("email", "Taken.")
+            .error("name", "Required.")
+            .into();
+        let Op::SetState { values } = op else {
+            panic!("not setState")
+        };
+        assert_eq!(
+            Value::Object(values),
+            json!({ "signup.error.email": "Taken.", "signup.error.password": null, "signup.error.name": "Required." })
+        );
+        let Op::SetState { values } = form_errors("f", Vec::<String>::new()).into() else {
+            panic!()
+        };
+        assert!(values.is_empty());
     }
 }

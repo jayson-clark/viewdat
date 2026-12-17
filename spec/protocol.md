@@ -223,6 +223,8 @@ A component may declare props as **bindable** in the catalog (e.g. `TextField.va
 { "type": "TextField", "props": { "value": { "$state": "email" } } }
 ```
 
+A binding to a key that isn't set is valid: the prop resolves to `null`, so the component receives no value (§3) and MUST show its empty value (an empty text field, an unchecked box, no selection), and the first write sets the key. Servers therefore don't need to put bound keys in `document.state`.
+
 Binding updates MUST be applied before any action triggered by the same user interaction is dispatched. A `change` handler that sends a server event therefore sees the new value.
 
 ## 6. Ops
