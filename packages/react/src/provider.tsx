@@ -103,6 +103,7 @@ export function CoreProvider(props: CoreProviderProps): ReactNode {
     const rt = new Runtime();
     syncCommitted(rt, props);
     rt.animator = props.animator;
+    rt.View = ViewdatView;
     rt.platform = props.platform;
     rt.initialEnv = props.initialEnv;
     rt.allowUrls = props.allowUrls;

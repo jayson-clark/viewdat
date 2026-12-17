@@ -56,7 +56,7 @@ import {
 import { parseDate } from "./date.js";
 import { useEmbedAllowed } from "./embed.js";
 import { focalPosition, pickSource, placeholderColor, placeholderImage } from "./media.js";
-import { ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
+import { NestedView, ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, hasMark } from "./rich.js";
@@ -731,6 +731,24 @@ const embedBox = (props: Props, parent: FlexParent | null, theme: ThemeValues, l
   };
 };
 
+/** Another view, loaded in its own request, in a column box like a Stack's. */
+function Region({ props }: { props: Props }) {
+  const theme = useLook();
+  const parent = useContext(ParentContext);
+  const self = useFlexParent("column", {});
+  const box = useBox(props, parent, (l) => ({ ...flexBox, display: "flex", flexDirection: "column", ...sizeStyle(props, parent, theme, l) }));
+  return (
+    <>
+      {box.sheet}
+      <div className={box.className} style={box.style}>
+        <ParentContext value={self}>
+          <NestedView path={props.path as string} />
+        </ParentContext>
+      </div>
+    </>
+  );
+}
+
 function Embed({ props, events, embeds }: { props: Props; events: { appear?: (() => void) | undefined }; embeds: StdOptions["embeds"] }) {
   const theme = useLook();
   const parent = useContext(ParentContext);
@@ -1184,6 +1202,7 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Icon: (p: any) => <Icon {...p} icons={icons} />,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Embed: (p: any) => <Embed {...p} embeds={options.embeds} />,
+    Region,
     Button: staticBehavior((p: any) => <Button {...p} icons={icons} />, press),
     TextField,
     Select,

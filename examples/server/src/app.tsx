@@ -18,6 +18,7 @@ const {
   Image,
   Video,
   Embed,
+  Region,
   List,
   ListItem,
   Divider,
@@ -573,6 +574,27 @@ const TOUR = {
 /** The map std's Embed shows; the registries allow `https://www.openstreetmap.org/export/embed.html`. */
 const MAP = "https://www.openstreetmap.org/export/embed.html?bbox=-0.1300%2C51.5040%2C-0.1180%2C51.5100&layer=mapnik";
 
+/** What /std's Region shows: a view of its own, with its own event. */
+let presses = 0;
+const Presses = () => (
+  <Stack id="root" direction="row" gap="md" align="center">
+    <Text id="presses-count" text={`Pressed ${presses} times`} />
+    <Button id="presses-add" label="Press" onPress={server("presses.add")} />
+  </Stack>
+);
+
+app.view("/std/presses", {
+  render: () => ({ root: Presses(), meta: { head: { robots: "noindex" } } }),
+  events: {
+    "presses.add": event({
+      handler: () => {
+        presses++;
+        return [ops.replace(Presses())];
+      },
+    }),
+  },
+});
+
 app.view("/std", {
   render: () => ({
     root: (
@@ -646,6 +668,10 @@ app.view("/std", {
           <Text text="Embed" textStyle="heading" heading={2} />
           <Embed id="map" url={MAP} title="A map of Westminster" aspect={{ base: 4 / 3, md: 16 / 9 }} radius="md" maxWidth={720} />
           <Embed id="blocked" url="https://example.com/" title="Not allowed: renders nothing" />
+
+          {/* Region: another view, in its own request, with its own events. */}
+          <Text text="Region" textStyle="heading" heading={2} />
+          <Region id="presses" path="/std/presses" minHeight={44} />
 
           <Text text="Inputs" textStyle="heading" heading={2} />
           <Stack id="inputs" gap="md" maxWidth={420}>

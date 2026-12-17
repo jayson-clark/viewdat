@@ -1,3 +1,4 @@
+import type { ComponentType } from "react";
 import type { Json } from "@viewdat/protocol";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import type { AppActionContext, Diagnostic, Env, NavigateRequest, UrlAllowList, ViewHost } from "@viewdat/client";
@@ -70,6 +71,8 @@ export class PresentationStack {
  */
 export class Runtime {
   client: ClientRuntime | null = null;
+  /** `ViewdatView`, set by the provider, for nested views (`NestedView`) to render without importing it. */
+  View: ComponentType<{ path: string }> | null = null;
   registry!: ViewdatRegistry<any>;
   actions: AppActions | undefined;
   navigation: NavigationAdapter | undefined;

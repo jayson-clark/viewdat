@@ -85,8 +85,9 @@ it("std's components and theme bring no zod, and a registry from catalog.json ne
 
 // The script a server-rendered page loads to hydrate (performance.md, Budgets): the web client, std's registry and
 // theme, and catalog.json; React itself is the app's and not counted. Measured 43,185 B on 2026-12-17 (the same page
-// with the TypeScript catalog: 139,210 B, almost all zod). ~6% headroom.
-const HYDRATION_BUDGET_GZIP_BYTES = 45 * 1024;
+// with the TypeScript catalog: 139,210 B, almost all zod), then 46,189 B after std's Region (and its schema in
+// catalog.json), prefetch hints, onPersist, and trees kept across refreshes. ~6% headroom.
+const HYDRATION_BUDGET_GZIP_BYTES = 48 * 1024;
 
 it("a server-rendered page's hydration script, with std and catalog.json, has no zod and fits the budget", async () => {
   const { main, inputs } = await bundle(`

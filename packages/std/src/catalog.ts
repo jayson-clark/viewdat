@@ -207,6 +207,11 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
         events: ["appear"],
         a11y: true,
       }),
+      Region: component({
+        description:
+          "Another view of the app's server, loaded by `path` in its own request: a live part of a page that is cached, or one that changes on its own schedule. It has its own caching, events, and channels. Shows nothing until it loads (give it a `minHeight` to keep its place), and nothing where the page is rendered on the server.",
+        props: z.object({ path: z.string().regex(/^\/(?![\\/])/), ...sizeProps }),
+      }),
       Icon: component({
         description: "A glyph the app supplies by name (createStdRegistry({ icons })).",
         props: z.object({ name: z.string(), size: z.number().positive().optional(), tone }),
