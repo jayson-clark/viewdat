@@ -46,6 +46,7 @@
   },
   "devDependencies": {
     "@viewdat/devtools": "workspace:*",
+    "@viewdat/server": "workspace:*",
     "zod": "^4.6.7"
   },
   "scripts": {

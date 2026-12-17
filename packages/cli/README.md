@@ -14,6 +14,7 @@ viewdat compat old/catalog.json catalog.json                    # is the new ver
 viewdat export ./src/catalog.ts --out catalog.json              # TypeScript catalog → catalog.json
 viewdat sections export --app ./src/app.ts > sections.json      # the app's sections manifest
 viewdat devtools [--port 7357]                                  # the devtools web app
+viewdat snapshot --base-url $API --catalog catalog.json --locale en /home   # snapshots to bundle (createClient({ seed }))
 ```
 
 - `<catalog>` is a `catalog.json` or a module (`.ts`, `.js`) that exports a catalog. `--export <name>` picks the export (default `catalog`, then `default`, then the only export that is a catalog).

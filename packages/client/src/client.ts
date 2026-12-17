@@ -11,6 +11,7 @@ import { defaultAllowedUrls, urlAllowed, type UrlAllowList } from "./url.js";
 import { HttpTransport, type StreamFetch, type Transport } from "./transport.js";
 import { DocCache, type CacheEntry } from "./cache.js";
 import type { Persister, Persistence } from "./persist.js";
+import { snapshotFits, type Snapshot } from "./snapshot.js";
 import type { ObserveHooks } from "./observe.js";
 
 // ── Options ────────────────────────────────────────────────────────────────
@@ -93,6 +94,13 @@ export interface ClientOptions {
    * `asyncStoragePersistence` (`@viewdat/react-native`). Off when unset.
    */
   persistence?: Persistence;
+  /**
+   * Snapshots bundled with the app (protocol §10.1), for example written by `viewdat snapshot`. A view with one (for
+   * this catalog and locale) opens from it as from a persisted copy: at once when its document says
+   * `options.offline: "first"` (then it revalidates), and otherwise only when the network fails. A persisted copy
+   * wins over a seed.
+   */
+  seed?: readonly Snapshot[];
   /**
    * Namespaces persisted entries. Default: a constant, which is only right for an app without users.
    * An app with users must return the signed-in user's id, so that a logout never shows another
@@ -287,6 +295,8 @@ export interface ClientRuntime extends ViewdatClient {
   peek(path: string): CacheEntry | undefined;
   /** The prefetch of `path` still in flight, if any (a view opening meanwhile waits for it). */
   prefetching(path: string): Promise<void> | undefined;
+  /** The bundled snapshot of `path` (`options.seed`) for this catalog and locale, if any. */
+  seeded(path: string): Snapshot | undefined;
   /** Offline persistence (loaded on demand), or null when `persistence` is unset. */
   readonly persister: Promise<Persister | null> | null;
   /** The themes fetched so far, shared by every view (protocol §15.3). */
@@ -456,6 +466,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       return p;
     },
     peek: (path) => cache?.get(cacheKey(path)),
+    seeded: (path) => options.seed?.find((s) => s.path === path && snapshotFits(s, `${info.name}@${info.version}`, locale())),
     prefetching: (path) => inflight.get(cacheKey(path)),
     persister,
     clearPersisted: async () => void (await (await persister)?.clear()),

@@ -206,3 +206,68 @@ describe("viewdat devtools", () => {
     expect((await run("devtools", "--port", "99999")).code).toBe(2);
   });
 });
+
+describe("viewdat snapshot", () => {
+  const setup = async () => {
+    const { createApp } = await import("@viewdat/server");
+    const { catalog } = await import("./fixtures/shop.catalog.ts");
+    const app = createApp({ catalog, mode: "production" });
+    app.view("/home", {
+      varies: ["locale", "catalog"],
+      cache: "public, max-age=60",
+      render: (ctx) => ({ root: { type: "Text", props: { text: `home ${ctx.client.locale}` } } }),
+    });
+    app.view("/promo", { varies: ["catalog"], cache: "public, max-age=60", render: () => null });
+    app.view("/me", () => ({ root: { type: "Text", props: { text: "personal" } } }));
+    const fetch = vi.fn((url: string | URL | Request, init?: RequestInit) => app.fetch(new Request(url, init)));
+    vi.stubGlobal("fetch", fetch);
+    const dir = mkdtempSync(join(tmpdir(), "viewdat-snap-"));
+    return { dir, fetch, catalogFile: join(import.meta.dirname, "fixtures/shop.catalog.ts") };
+  };
+
+  it("writes one snapshot per path and locale, as a signed-out client of the catalog", async () => {
+    const { dir, catalogFile } = await setup();
+    const out = join(dir, "snapshots.json");
+    const r = await run(
+      "snapshot",
+      "--base-url",
+      "https://api.test",
+      "--catalog",
+      catalogFile,
+      "--locale",
+      "en",
+      "--locale",
+      "fr",
+      "--out",
+      out,
+      "/home",
+      "/promo",
+    );
+    expect(r.err).toContain("wrote");
+    expect(r.code).toBe(0);
+    const snaps = JSON.parse(readFileSync(out, "utf8"));
+    expect(snaps).toHaveLength(4);
+    expect(snaps[0]).toMatchObject({ path: "/home", catalog: "shop@2", locale: "en", document: { path: "/home", root: { props: { text: "home en" } } } });
+    expect(snaps[0].etag).toMatch(/^"/);
+    expect(snaps[1]).toMatchObject({ path: "/promo", document: null, locale: "en" });
+    expect(snaps[2]).toMatchObject({ path: "/home", locale: "fr", document: { root: { props: { text: "home fr" } } } });
+    vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true });
+  });
+
+  it("refuses a private document unless --allow-private", async () => {
+    const { catalogFile } = await setup();
+    const refused = await run("snapshot", "--base-url", "https://api.test", "--catalog", catalogFile, "--locale", "en", "/me");
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("can't be bundled");
+    const allowed = await run("snapshot", "--base-url", "https://api.test", "--catalog", catalogFile, "--locale", "en", "--allow-private", "/me");
+    expect(allowed.code).toBe(0);
+    expect(JSON.parse(allowed.out)[0].document.root.props.text).toBe("personal");
+    vi.unstubAllGlobals();
+  });
+
+  it("needs a base URL, a catalog, a locale, and paths", async () => {
+    expect((await run("snapshot", "/home")).code).toBe(2);
+    expect((await run("snapshot", "--base-url", "https://x", "--catalog", "c.json", "--locale", "en")).code).toBe(2);
+  });
+});

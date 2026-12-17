@@ -418,6 +418,25 @@ createClient({
 - **Saved views are snapshots** ([protocol §10.1](../../spec/protocol.md#101-snapshots)): `{ path, document, etag?, catalog, locale }`, one JSON string per view under a `viewdat:` key. A server-rendered page carries the same shape (`readDocumentScript()` returns one), and so do documents bundled with an app. The `Snapshot` type and `isSnapshot` come from `@viewdat/client`.
 - **Storage.** `webStoragePersistence({ maxEntryChars })` uses `localStorage` and skips entries over 512 Ki characters. `memoryPersistence()` is for tests. For anything else, implement `Persistence` (`get`, `set`, `delete`, `keys`). A failing store never breaks a view: it is reported as `persist_failed`.
 
+### Documents bundled with the app
+
+An app can ship with snapshots of some views, so they open with no network on first launch. `viewdat snapshot` loads them from your server as a signed-out client of your catalog, once per locale, and writes a JSON file:
+
+```sh
+viewdat snapshot --base-url https://api.example.com --catalog catalog.json \
+  --locale en --locale fr --platform ios --out src/snapshots.json /home /menu
+```
+
+```ts
+import snapshots from "./snapshots.json";
+
+createClient({ ..., seed: snapshots });
+```
+
+A seeded view opens like a saved one: at once if its document says `offline: "first"` (it then loads again), and otherwise only when the network fails. A saved copy wins over a seed, and seeds for another catalog version or locale are ignored, so rebuild them when the catalog changes.
+
+The command refuses documents served `private` or `no-store`, which is every view that doesn't declare `varies` without `user` ([caching](server.md#caching)): they may be personal. Pass `--allow-private` for a view that is the same for every signed-out visitor. It warns when a view varies by platform or time zone, since a snapshot holds only the one the run asked for (`--platform`, default `web`; `--timezone`, default `UTC`).
+
 ## Locale and time zone
 
 The client sends its locale and time zone with every request, and the server does all text and date formatting. They come from the device unless you set `locale` and `timezone`, for example `createClient({ locale: () => settings.language })`.

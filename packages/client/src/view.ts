@@ -5,6 +5,7 @@ import type { ClientRuntime } from "./client.js";
 import { Dispatcher, type AppActionContext, type BatchSource, type NavigateRequest, type Origin, type Outcome, type RefreshRequest } from "./dispatcher.js";
 import { carriedKeys, type RefreshTrigger } from "./refresh.js";
 import { ViewStore, type Diagnostic, type DocumentError } from "./store.js";
+import type { Snapshot } from "./snapshot.js";
 import type { StreamLine } from "./transport.js";
 import { setKey } from "./values.js";
 
@@ -241,12 +242,11 @@ export class View {
       if (this.snapshot.store) void this.performRefresh({ keep: null, recovery: "revalidate" });
       return;
     }
-    // `options.offline: "first"`: the saved copy opens at once, online too, then revalidates (protocol §10).
-    if (this.client.persister) {
+    // `options.offline: "first"`: the saved (or bundled) copy opens at once, online too, then revalidates (protocol §10).
+    if (this.client.persister || this.client.options.seed) {
       const ctl = new AbortController();
       this.op = ctl;
-      const p = await this.client.persister;
-      const saved = p ? await p.load(this.path) : null;
+      const saved = await this.savedCopy();
       if (this.disposed || ctl.signal.aborted) return;
       const first = saved?.document?.options?.offline === "first" ? saved.document : null;
       const gate = first ? this.themeGate(first.theme, ctl.signal) : undefined;
@@ -267,17 +267,17 @@ export class View {
     if (this.op === ctl) this.op = null;
     if (this.disposed || ctl.signal.aborted || r.kind === "aborted" || r.kind === "not_modified") return;
     if (r.kind === "error") {
-      // Offline: a persisted copy of an `options.offline` document stands in, marked stale (protocol §10).
-      const p = r.error.kind === "network" ? await this.client.persister : null;
-      const copy = p ? await p.load(this.path) : null;
+      // Offline: a persisted (or bundled) copy of an `options.offline` document stands in, marked stale (protocol §10).
+      const copy = r.error.kind === "network" ? await this.savedCopy() : null;
+      const p = copy && this.client.persister ? await this.client.persister : null;
       if (this.disposed || ctl.signal.aborted) return;
-      if (!p || !copy) return this.fail(r.error);
+      if (!copy) return this.fail(r.error);
       // A persisted empty view keeps its ETag, so the next load can be answered `304`.
       if (copy.document) this.install(copy.document, undefined);
       else this.install(emptyDocument(this.path), copy.etag);
       if (this.snapshot.store) {
         this.set({ stale: true });
-        this.offOnline = p.online(() => void this.performRefresh({ keep: null, recovery: "online" }));
+        if (p) this.offOnline = p.online(() => void this.performRefresh({ keep: null, recovery: "online" }));
       }
       return;
     }
@@ -289,6 +289,18 @@ export class View {
     this.requestedAt = this.sentAt;
     this.install(r.document, r.etag, r.rest !== undefined);
     if (r.rest) void this.consumeStream(r.rest, r.controller);
+  }
+
+  /**
+   * The persisted copy of this view, else its bundled snapshot (`options.seed`). A snapshot's theme goes into the
+   * theme cache, so the view opens with it.
+   */
+  private async savedCopy(): Promise<Snapshot | null> {
+    const p = this.client.persister ? await this.client.persister : null;
+    const copy = (p ? await p.load(this.path) : null) ?? this.client.seeded(this.path) ?? null;
+    const id = copy?.document?.theme;
+    if (copy?.theme && isThemeId(id) && !this.client.themes.get(id)) this.client.themes.ready.set(id, copy.theme);
+    return copy;
   }
 
   /**

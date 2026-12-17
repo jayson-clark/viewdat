@@ -266,6 +266,48 @@ describe("offline persistence", () => {
     s.dispose();
   });
 
+  it('opens a bundled snapshot (seed): at once for "first", else only offline, and never for another catalog', async () => {
+    const text = (v: { getSnapshot(): { store: { toDocument(): Document } | null } }) =>
+      (v.getSnapshot().store!.toDocument().root as unknown as { children: { props: { text: string } }[] }).children[0]!.props.text;
+    const seed = [
+      { path: "/f", document: doc("/f", "bundled", { options: { offline: "first" as const } }), catalog: "shop@14" },
+      { path: "/o", document: offlineDoc("/o", "bundled"), catalog: "shop@14", locale: "en" },
+      { path: "/old", document: doc("/old", "bundled", { options: { offline: "first" as const } }), catalog: "shop@13" },
+    ];
+    let down = false;
+    let answer!: (r: Response) => void;
+    const { client, calls } = env(
+      (c) => {
+        if (down) throw new TypeError("offline");
+        if (c.url.endsWith("/f")) return new Promise<Response>((r) => (answer = r));
+        return json(doc(new URL(c.url).pathname, "server"));
+      },
+      { seed },
+    );
+    const f = client.openView("/f", host());
+    await f.load();
+    expect(f.getSnapshot()).toMatchObject({ status: "ready", stale: false });
+    expect(text(f)).toBe("bundled");
+    await flush();
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/f"]);
+    answer(json(doc("/f", "server", { options: { offline: "first" } })));
+    await vi.waitFor(() => expect(text(f)).toBe("server"));
+
+    const o = client.openView("/o", host());
+    await o.load();
+    expect(text(o)).toBe("server");
+    const old = client.openView("/old", host());
+    await old.load();
+    expect(text(old)).toBe("server");
+
+    down = true;
+    const offline = client.openView("/o", host());
+    await offline.load();
+    expect(offline.getSnapshot()).toMatchObject({ status: "ready", stale: true });
+    expect(text(offline)).toBe("bundled");
+    for (const v of [f, o, old, offline]) v.dispose();
+  });
+
   it("drops an entry in the format before snapshots", async () => {
     const persistence = memoryPersistence();
     await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@14", doc: offlineDoc() }));
