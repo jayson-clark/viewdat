@@ -524,7 +524,7 @@ import { needsClient } from "@viewdat/react-dom/server";
 const { needed, reasons } = needsClient(doc, registry);   // reasons: ["/root/children/2 (Button): on.press is a server action"]
 ```
 
-A page needs the client for live updates (`channels`, `refreshOnFocus`), state (`$state` references and bindings), `$env` references other than `breakpoint` (CSS handles that one), `appear` and `disappear`, a component whose markup needs a script, and every action that isn't a `navigate` or `openUrl` the component renders as a real link. std's pressable `Stack` and `Button`, and inline links in `Text` and `RichText`, are real links. Your own components say so with `staticBehavior`:
+A page needs the client for live updates (`channels`, `refreshOnFocus`), state (`$state` references and bindings), `$env` references other than `breakpoint` (CSS handles that one), `appear` and `disappear`, a component whose markup needs a script (std's `Region`, whose view loads in the browser), and every action that isn't a `navigate` or `openUrl` the component renders as a real link. std's pressable `Stack` and `Button`, and inline links in `Text` and `RichText`, are real links. Your own components say so with `staticBehavior`:
 
 ```ts
 const registry = createRegistry(catalog, {

@@ -36,10 +36,11 @@ export function hydrateOn(trigger: HydrateTrigger, load: () => unknown, root: El
       const h = setTimeout(go, 200);
       stops.push(() => clearTimeout(h));
     }
-  } else {
+  } else if (typeof IntersectionObserver === "function") {
     const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && go());
     io.observe(root);
     stops.push(() => io.disconnect());
-  }
+  } else go(); // no way to tell when it is seen: load now
+
   return stop;
 }

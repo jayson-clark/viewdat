@@ -1202,7 +1202,7 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Icon: (p: any) => <Icon {...p} icons={icons} />,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
     Embed: (p: any) => <Embed {...p} embeds={options.embeds} />,
-    Region,
+    Region: staticBehavior(Region, { needsScript: true }), // its view loads in the browser
     Button: staticBehavior((p: any) => <Button {...p} icons={icons} />, press),
     TextField,
     Select,

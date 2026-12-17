@@ -30,6 +30,12 @@ export function isExternalUrl(to: string): boolean {
   return SCHEME_PREFIX.test(t) || /^[\\/]{2}/.test(t);
 }
 
+/** True for a path of a view of this app: one that starts with a single `/` (not `//` or `/\\`, which leave it). */
+export const isViewPath = (p: unknown): p is string => typeof p === "string" && /^\/(?![\\/])/.test(p);
+
+/** True for a URL a web page can link to as is: `https:`, `http:`, `mailto:`, `tel:` (before the allowlist is asked). */
+export const isLinkUrl = (u: unknown): u is string => typeof u === "string" && /^(https?:|mailto:|tel:)/i.test(u);
+
 const SCHEME = /^[a-z][a-z0-9+.-]*:$/i;
 
 /**

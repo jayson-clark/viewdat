@@ -7,6 +7,7 @@ import { carriedKeys, type RefreshTrigger } from "./refresh.js";
 import { ViewStore, type Diagnostic, type DocumentError } from "./store.js";
 import type { Snapshot } from "./snapshot.js";
 import type { StreamLine } from "./transport.js";
+import { isViewPath } from "./url.js";
 import { setKey } from "./values.js";
 
 /** What a view needs from the app: navigation and compiled-in app actions. */
@@ -243,10 +244,12 @@ export class View {
       return;
     }
     // `options.offline: "first"`: the saved (or bundled) copy opens at once, online too, then revalidates (protocol §10).
-    if (this.client.persister || this.client.options.seed) {
+    // Read once: an offline load falls back to the same copy.
+    const savedCopy = this.client.persister || this.client.options.seed ? this.savedCopy() : null;
+    if (savedCopy) {
       const ctl = new AbortController();
       this.op = ctl;
-      const saved = await this.savedCopy();
+      const saved = await savedCopy;
       if (this.disposed || ctl.signal.aborted) return;
       const first = saved?.document?.options?.offline === "first" ? saved.document : null;
       const gate = first ? this.themeGate(first.theme, ctl.signal) : undefined;
@@ -268,7 +271,7 @@ export class View {
     if (this.disposed || ctl.signal.aborted || r.kind === "aborted" || r.kind === "not_modified") return;
     if (r.kind === "error") {
       // Offline: a persisted (or bundled) copy of an `options.offline` document stands in, marked stale (protocol §10).
-      const copy = r.error.kind === "network" ? await this.savedCopy() : null;
+      const copy = r.error.kind === "network" && savedCopy ? await savedCopy : null;
       const p = copy && this.client.persister ? await this.client.persister : null;
       if (this.disposed || ctl.signal.aborted) return;
       if (!copy) return this.fail(r.error);
@@ -373,7 +376,10 @@ export class View {
   }
 
   private mount(store: ViewStore, doc: Document, etag: string | undefined, progressive: boolean) {
-    if (this.snapshot.store && this.snapshot.store !== store) this.dropStore();
+    if (this.snapshot.store && this.snapshot.store !== store) {
+      store.inherit(this.snapshot.store); // what both trees have stays mounted
+      this.dropStore();
+    }
     this.etag = etag;
     this.loadedVersion = store.getVersion();
     this.dispatcher?.dispose();
@@ -428,8 +434,9 @@ export class View {
     if (this.hintTimer !== null) this.client.scheduler.clearTimeout(this.hintTimer);
     this.hintTimer = null;
     this.hinted = null;
+    if (!this.client.caching) return;
     const paths = prefetchHints(store.getMeta().prefetch, store.getPath());
-    if (!paths.length || savesData()) return; // with the cache off, `prefetch` does nothing
+    if (!paths.length || savesData()) return;
     this.hinted = paths;
     if (this.visible) this.scheduleHints();
   }
@@ -438,6 +445,7 @@ export class View {
     const paths = this.hinted;
     if (!paths || this.hintTimer !== null) return;
     this.hintTimer = this.client.scheduler.setTimeout(async () => {
+      this.hintTimer = null;
       this.hinted = null;
       for (const path of paths) {
         if (this.disposed) return;
@@ -881,7 +889,8 @@ export class View {
     this.visible = visible;
     if (!visible) {
       this.wasHidden = true;
-      if (this.hintTimer !== null && this.hinted) {
+      // Hints not yet sent wait until the view is shown again (`hinted` is kept).
+      if (this.hintTimer !== null) {
         this.client.scheduler.clearTimeout(this.hintTimer);
         this.hintTimer = null;
       }
@@ -927,14 +936,14 @@ export class View {
 /** How long after a view is shown its prefetch hints wait, so its own images and requests go first. */
 const PREFETCH_HINT_DELAY_MS = 1000;
 /** The most paths one document's `meta.prefetch` prefetches. */
-export const MAX_PREFETCH_HINTS = 8;
+const MAX_PREFETCH_HINTS = 8;
 
 /** The view paths in a `meta.prefetch` value, without `self`, duplicates, and anything that isn't a view path. */
-export function prefetchHints(value: unknown, self: string): string[] {
+function prefetchHints(value: unknown, self: string): string[] {
   if (!Array.isArray(value)) return [];
   const out: string[] = [];
   for (const p of value) {
-    if (typeof p !== "string" || !/^\/(?![\\/])/.test(p) || p === self || out.includes(p)) continue;
+    if (!isViewPath(p) || p === self || out.includes(p)) continue;
     out.push(p);
     if (out.length === MAX_PREFETCH_HINTS) break;
   }

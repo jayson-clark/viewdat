@@ -7,7 +7,8 @@ import type { Animator } from "./animation.js";
 import { breakpointTable } from "./env.js";
 import type { EnvFacts, ViewdatPlatform } from "./platform.js";
 import { ThemeHost } from "./theme.js";
-import { Runtime, devBuild } from "./runtime.js";
+import { devBuild } from "@viewdat/client/internal";
+import { Runtime } from "./runtime.js";
 import { ViewdatView } from "./view.js";
 import type { AppActions, DiagnosticHandler, NavigationAdapter, ViewdatRegistry, ViewDefaults } from "./types.js";
 
@@ -107,7 +108,7 @@ export function CoreProvider(props: CoreProviderProps): ReactNode {
     rt.platform = props.platform;
     rt.initialEnv = props.initialEnv;
     rt.allowUrls = props.allowUrls;
-    rt.setup = { theme: props.theme, breakpoints: props.breakpoints };
+    rt.hydrationSetup = { theme: props.theme, breakpoints: props.breakpoints };
     rt.ownEnv = new EnvStore(props.breakpoints);
     if (props.initialEnv) rt.ownEnv.set(props.initialEnv);
     rtRef.current = rt;

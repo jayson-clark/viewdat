@@ -14,7 +14,7 @@ import {
 } from "react";
 import type { BoolOrRef, EnvKey, Json, Node as RNode, Value } from "@viewdat/protocol";
 import type { Env } from "@viewdat/client";
-import { collectRefKeys, resolve, truthy, type ViewStore, type StateReader } from "@viewdat/client/internal";
+import { collectRefKeys, resolve, truthy, type PreviousTree, type ViewStore, type StateReader } from "@viewdat/client/internal";
 import { EditorContext, useViewdatContext, useViewContext, type EditorSeam, type ViewContextValue } from "./context.js";
 import { hiddenIn } from "./env.js";
 import { actionHref } from "./href.js";
@@ -170,34 +170,11 @@ function isPlainRef(v: unknown): v is { $state: string } {
 const instanceKeys = new WeakMap<object, number>();
 let nextInstanceKey = 1;
 function instanceKey(store: ViewStore, node: RNode): number | undefined {
-  carryReload(store);
   const inst = store.instanceOfNode(node);
   if (!inst) return undefined;
   let k = instanceKeys.get(inst);
   if (k === undefined) instanceKeys.set(inst, (k = nextInstanceKey++));
   return k;
-}
-
-/**
- * Makes `to` (a store built from the same document) render with `from`'s instance keys, so the
- * components `from` rendered are kept, not remounted, when the tree switches stores (hydration).
- * The stores copy their nodes, so the two trees are walked in parallel.
- */
-export function adoptInstances(from: ViewStore, to: ViewStore): void {
-  const pair = (a: RNode, b: RNode) => {
-    const x = from.instanceOfNode(a);
-    const y = to.instanceOfNode(b);
-    if (x && y) instanceKeys.set(y, instanceKey(from, a)!);
-    list(a.children, b.children);
-    if (a.slots && b.slots) for (const k in a.slots) list(a.slots[k], b.slots[k]);
-    if (a.fallback && b.fallback) pair(a.fallback, b.fallback);
-  };
-  const list = (a: RNode[] | undefined, b: RNode[] | undefined) => {
-    if (a && b) for (let i = 0; i < a.length && i < b.length; i++) pair(a[i]!, b[i]!);
-  };
-  const a = from.getRoot();
-  const b = to.getRoot();
-  if (a && b) pair(a, b);
 }
 
 /**
@@ -207,7 +184,8 @@ export function adoptInstances(from: ViewStore, to: ViewStore): void {
  * sibling at the same position under a paired parent; in both cases only when the types match. Nothing else is
  * compared: what changed is rendered as a change.
  */
-function pairTrees(a: RNode, oldInstance: (n: RNode) => object | undefined, b: RNode, newInstance: (n: RNode) => object | undefined): void {
+function pairTrees(prev: PreviousTree, b: RNode, newInstance: (n: RNode) => object | undefined): void {
+  const a = prev.root;
   const byId = new Map<string, RNode>();
   const collect = (n: RNode) => {
     if (n.id !== undefined) byId.set(n.id, n);
@@ -219,7 +197,7 @@ function pairTrees(a: RNode, oldInstance: (n: RNode) => object | undefined, b: R
   const pair = (old: RNode | undefined, next: RNode) => {
     const matched = old !== undefined && old.type === next.type ? old : undefined;
     if (matched) {
-      const x = oldInstance(matched);
+      const x = prev.instanceOf(matched);
       const y = newInstance(next);
       const k = x && instanceKeys.get(x);
       if (k !== undefined && y) instanceKeys.set(y, k);
@@ -237,24 +215,10 @@ function pairTrees(a: RNode, oldInstance: (n: RNode) => object | undefined, b: R
   pair(a.id === b.id ? a : undefined, b);
 }
 
-/** `pairTrees` for a store that replaces another (a revalidated copy, a prefetched document). */
-export function carryInstances(from: ViewStore, to: ViewStore): void {
-  const a = from.getRoot();
-  const b = to.getRoot();
-  if (a && b)
-    pairTrees(
-      a,
-      (n) => from.instanceOfNode(n),
-      b,
-      (n) => to.instanceOfNode(n),
-    );
-}
-
-/** `pairTrees` for a store that reloaded (a refresh, protocol §6.10), before its new tree first renders. */
-function carryReload(store: ViewStore): void {
+/** Pairs the tree a store replaced (a refresh, a revalidated copy, hydration's) with its new one, before that renders. */
+function carryPrevious(store: ViewStore, root: RNode | undefined): void {
   const prev = store.takePrevious();
-  const root = prev && store.getRoot();
-  if (prev && root) pairTrees(prev.root, prev.instanceOf, root, (n) => store.instanceOfNode(n));
+  if (prev && root) pairTrees(prev, root, (n) => store.instanceOfNode(n));
 }
 
 // ── Events ──
@@ -481,6 +445,7 @@ export function ViewdatRoot(): ReactNode {
   const subscribe = useCallback((cb: () => void) => store.subscribe(rt.animator ? rt.animator.gate(store, cb) : cb), [store, rt]);
   const getSnapshot = useShellSnapshot(store, () => store.getRoot() ?? undefined);
   const root = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  carryPrevious(store, root);
   // An empty view (protocol §2.1) renders nothing.
   return root ? renderChild(root, editor?.decorate ? "" : undefined, "root") : null;
 }

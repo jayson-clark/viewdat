@@ -74,7 +74,7 @@ export interface TypeEntry {
   /** Dev-mode prop validation. */
   readonly validate: ((props: unknown) => { success: true } | { success: false; error: { message: string; issues?: unknown } }) | null;
   /** What the component does without a script (`staticBehavior`), for `needsClient`. */
-  readonly static: StaticBehavior;
+  readonly staticBehavior: StaticBehavior;
 }
 
 /**

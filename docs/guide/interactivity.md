@@ -92,7 +92,7 @@ After the first load, every change is a batch of ops. There is no "send the whol
 
 `replace` on the root is still a legal op, because that's just what `replace` means, but it's the expensive end of the spectrum. `refresh` exists only to recover from broken state.
 
-**What if the client is stale?** A stateless server can't know whether this client still shows `item-A`; another device may already have removed it. Mark ops whose target might legitimately be gone with `ifExists: true`, and they are skipped instead of failing the batch. Without it, a missing target discards the batch and triggers a recovery refresh. That refresh keeps whatever the user typed into bound inputs, but it does reset scroll position and server-written state ([protocol §6.10](../../spec/protocol.md#610-refresh)).
+**What if the client is stale?** A stateless server can't know whether this client still shows `item-A`; another device may already have removed it. Mark ops whose target might legitimately be gone with `ifExists: true`, and they are skipped instead of failing the batch. Without it, a missing target discards the batch and triggers a recovery refresh. That refresh keeps whatever the user typed into bound inputs, and the scroll position of the nodes the new tree still has, but resets server-written state ([protocol §6.10](../../spec/protocol.md#610-refresh)).
 
 **How do I know which ops to send without server state?** Use the **sections pattern** ([server guide](server.md#the-sections-pattern)). Build each view from functions that each render one section with a stable id. A handler re-runs the sections its change affected and returns `replace` ops for them. You never diff anything. You just know which parts of the UI depend on what you changed.
 

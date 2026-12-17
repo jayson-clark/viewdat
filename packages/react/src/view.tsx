@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isThemeId, type Action, type Document, type EventRequest, type Json, type Op } from "@viewdat/protocol";
 import type { ChannelStatus, Diagnostic, EventResult, Origin, View, ViewError, ViewSnapshot } from "@viewdat/client";
-import { Dispatcher, ViewStore, type ClientRuntime, type DispatchHost, type StoreOptions } from "@viewdat/client/internal";
+import { Dispatcher, ViewStore, devBuild, type ClientRuntime, type DispatchHost, type StoreOptions } from "@viewdat/client/internal";
 import type { Env } from "@viewdat/client";
 import {
   PresentedContext,
@@ -15,11 +15,9 @@ import {
   type ViewContextValue,
 } from "./context.js";
 import { actionHref } from "./href.js";
-import { ViewdatRoot, adoptInstances, carryInstances } from "./renderer.js";
+import { ViewdatRoot } from "./renderer.js";
 import type { ViewdatPlatform } from "./platform.js";
-import { devBuild, type Runtime } from "./runtime.js";
-import { hydrationDifferences, renderedWith, renderedWithOf } from "./hydration.js";
-import type { ViewdatRegistry } from "./types.js";
+import type { Runtime } from "./runtime.js";
 import { useColorScheme, type MergedTheme } from "./theme.js";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 
@@ -216,11 +214,14 @@ function RemoteView({
         void client.persister?.then((p) => p?.saveTheme(id, initialTheme));
       }
       s.setDocument(doc, initialEtag);
-      if (devBuild && fromPre) checkHydration(rt, client, registry, doc, routeScreen !== null, initialTheme);
+      // Loaded only in development builds, so production bundles don't carry the check.
+      if (devBuild && fromPre) {
+        const [d, route] = [doc, routeScreen !== null];
+        void import("./hydration-check.js").then((m) => m.checkHydration(rt, client, registry, d, route, initialTheme));
+      }
       const installed = s.getSnapshot().store;
       if (fromPre && pre && installed) {
-        storeKeys.set(installed, storeKey(pre));
-        adoptInstances(pre, installed);
+        installed.inherit(pre); // the tree hydration rendered stays mounted
         carryState(pre, installed);
       }
     } else void s.load();
@@ -247,15 +248,6 @@ function RemoteView({
   }, [view, isVisible]);
 
   const store = snap.store ?? (!view && !first.current.spent ? pre : null);
-  // A refresh (or a revalidated copy) replaces the view's store: keep the tree mounted where the new document agrees
-  // with the old one, so scroll positions and local state survive (protocol §6.10).
-  const shown = useRef<{ view: View | null; store: ViewStore | null }>({ view: null, store: null });
-  const last = shown.current;
-  if (store && view && last.view === view && last.store && last.store !== store && !storeKeys.has(store)) {
-    storeKeys.set(store, storeKey(last.store));
-    carryInstances(last.store, store);
-  }
-  shown.current = { view, store };
   const ctx = useMemo<ViewContextValue | null>(
     () => (store ? { store, view, dispatch: (action: Action, origin?: Origin) => (view ? view.dispatch(action, origin) : Promise.resolve("dropped")) } : null),
     [view, store],
@@ -292,7 +284,8 @@ function ViewBody({ ctx }: { ctx: ViewContextValue }): ReactNode {
     <ViewContext value={ctx}>
       {fonts && rt.platform?.serverFonts?.(fonts)}
       {Inside && <Inside />}
-      <ViewdatRoot key={storeKey(ctx.store)} />
+      {/* Keyed by lineage: a store that replaces another in this view (ViewStore.inherit) keeps the tree mounted. */}
+      <ViewdatRoot key={ctx.store.lineage} />
     </ViewContext>
   );
 }
@@ -351,14 +344,6 @@ function detached(
   } catch {
     return null;
   }
-}
-
-const storeKeys = new WeakMap<ViewStore, number>();
-let nextStoreKey = 1;
-function storeKey(store: ViewStore): number {
-  let k = storeKeys.get(store);
-  if (k === undefined) storeKeys.set(store, (k = nextStoreKey++));
-  return k;
 }
 
 /** The `View` of the nearest `<ViewdatView>` (null for a view rendered from a `document`). */
@@ -573,41 +558,6 @@ function createViewDispatcher(store: ViewStore, rt: Runtime, onEvent: () => View
       },
     },
   });
-}
-
-/**
- * Development builds: when a server-rendered document hydrates, compares the setup the server rendered it with (if the
- * page said, through `documentScript(doc, { render })`) with this client's, and reports each setting that differs.
- */
-function checkHydration(
-  rt: Runtime,
-  client: ClientRuntime,
-  registry: ViewdatRegistry<any>,
-  doc: Document,
-  route: boolean,
-  initialTheme: ThemeResource | undefined,
-): void {
-  const server = renderedWithOf(doc);
-  if (!server) return;
-  const here = renderedWith({
-    as: route ? "route" : "region",
-    registry,
-    initialEnv: rt.initialEnv,
-    breakpoints: client.options.breakpoints ?? rt.setup.breakpoints,
-    theme: rt.setup.theme,
-    initialTheme,
-    allowUrls: client.options.allowUrls,
-  });
-  const differences = hydrationDifferences(server, here);
-  if (differences.length === 0) return;
-  rt.diagnostic(
-    {
-      code: "hydration_mismatch",
-      message: `${doc.path} was server-rendered with another setup, so its markup may not match: ${differences.join("; ")}`,
-      detail: { server, client: here },
-    },
-    doc.path,
-  );
 }
 
 /**

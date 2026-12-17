@@ -13,8 +13,9 @@ const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const BUDGET_GZIP_BYTES = 19.5 * 1024; // main chunk measured 18,700 B gzip on 2026-12-03; observation, persistence, channels, and theme fetching are separate chunks. ~6% headroom
 // Measured 18,280 B on 2026-12-14, up from 14,381 B: Select, DateField, Video, Embed, blurhash decoding, layers,
 // order, and breakpoint maps on style props, with the example catalog.json their props grow. std's own catalog no
-// longer comes along (the theme takes only its tokens). ~5% headroom.
-const STD_BUDGET_GZIP_BYTES = 19.25 * 1024;
+// longer comes along (the theme takes only its tokens). Then 19,720 B on 2026-12-17, after Region (its component,
+// nested views, and its script requirement) and the shared view-path checks. ~4% headroom.
+const STD_BUDGET_GZIP_BYTES = 20.5 * 1024;
 
 /** `@viewdat/<pkg>[/<sub>]` → packages/<pkg>/src/<sub|index>.ts, like the vitest aliases. */
 const sources: Plugin = {
@@ -102,6 +103,10 @@ it("a server-rendered page's hydration script, with std and catalog.json, has no
   const gz = gzipSync(main).byteLength;
   console.log(`hydration script (web client, std, catalog.json): ${gz} B gzip`);
   expect(inputs.filter((p) => p.includes("zod"))).toEqual([]);
+  // Development-only code (the hydration setup check, console warnings) is behind `devBuild`, which folds away.
+  const text = new TextDecoder().decode(main);
+  expect(text).not.toContain("hydration_mismatch");
+  expect(text).not.toContain("[viewdat]");
   expect(gz).toBeLessThan(HYDRATION_BUDGET_GZIP_BYTES);
 });
 

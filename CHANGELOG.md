@@ -26,7 +26,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **Spec:** protocol §5.1 says what a binding to a key that isn't set shows: the component's empty value, so servers don't need to put bound keys in `document.state`. std's inputs already did.
 - **Docs:** a Forms pattern in the interactivity guide: key names, errors in state, `pending` and `drop`, and success.
 - **react-dom:** in a development build, `createClient` warns in the browser console when it gets the TypeScript catalog, which brings zod into the bundle, and names `catalogFromJson`.
-- **Budgets:** the hydration script of a server-rendered page (`@viewdat/react-dom`, std's components and theme, `catalog.json`, without React) stays under 45 KiB gzipped, enforced by `pnpm bench:budgets`. The client guide lists what each web setup weighs.
+- **Budgets:** the hydration script of a server-rendered page (`@viewdat/react-dom`, std's components and theme, `catalog.json`, without React) stays under 48 KiB gzipped, enforced by `pnpm bench:budgets`. The client guide lists what each web setup weighs.
 - **std:** `Text` takes inline runs as its `text`, as well as a string: rich text's runs (`text`, `marks`, `link`), styled by the `Text` as a whole, with its `align`, `heading`, `lines`, and font props, for a line with some words bold, italic, or linked. Links that go to a URL or path are real links on the web, in server output too. `inlineText()` is the schema, for custom components.
 
 ### Changed

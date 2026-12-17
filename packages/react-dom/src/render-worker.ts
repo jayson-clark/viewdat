@@ -1,7 +1,6 @@
-import { isSnapshot, type Snapshot } from "@viewdat/client";
-import type { Document } from "@viewdat/protocol";
+import { isSnapshot } from "@viewdat/client";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
-import { documentScript } from "./document-script.js";
+import { documentScript, type PageSnapshot } from "./document-script.js";
 import { headTags } from "./head.js";
 import { needsClient } from "@viewdat/react/internal";
 import { renderDocumentToString, type RenderDocumentOptions } from "./server.js";
@@ -12,7 +11,7 @@ export type RenderWorkerOptions = Omit<RenderDocumentOptions, "initialEnv" | "as
 /** One page to render: a snapshot of its view (protocol §10.1), and what varies per request. */
 export interface RenderRequest {
   /** The view's document, ETag, and the theme it names. */
-  snapshot: Snapshot & { document: Document };
+  snapshot: PageSnapshot;
   /** What `$env` reads until the page hydrates (`RenderDocumentOptions.initialEnv`). */
   initialEnv?: RenderDocumentOptions["initialEnv"];
   /** `"route"` (default) or `"region"`. */
@@ -39,7 +38,7 @@ export interface RenderWorker {
   render(request: RenderRequest): RenderedPage;
   /**
    * Answers requests as newline-delimited JSON: each input line is `{ "id", ...RenderRequest }`, and each output line
-   * `{ "id", "body", "head", "script" }` or `{ "id", "error": { "message" } }`. Resolves when the input ends.
+   * `{ "id", "body", "head", "script", "live" }` or `{ "id", "error": { "message" } }`. Resolves when the input ends.
    */
   serve(input: AsyncIterable<string | Uint8Array>, write: (line: string) => void): Promise<void>;
 }

@@ -24,7 +24,7 @@ export function createRegistry<const Cat extends Catalog<any, any, any>>(catalog
       slots: Object.keys(def.slots ?? {}),
       bindable: info.bindable(type),
       validate: schema?.safeParse ? (v) => schema.safeParse!(v) : null,
-      static: (impl as { [STATIC]?: StaticBehavior })[STATIC] ?? {},
+      staticBehavior: (impl as { [STATIC]?: StaticBehavior })[STATIC] ?? {},
     });
   }
   if (missing.length) throw new Error(`createRegistry(${catalog.name}): missing implementations for ${missing.join(", ")}`);

@@ -14,8 +14,9 @@ export { isInViewport, appearTransition, type Rect } from "./appear.js";
 export { createAnimator, animationHint, type AnimationHint } from "./animation.js";
 export { PresentationStack } from "./runtime.js";
 export { needsClient, type ClientNeed } from "./needs-client.js";
-export { NestedView, MAX_NESTING } from "./nested.js";
-export { hydrationDifferences, renderedWith, setRenderedWith, type RenderedWith, type RenderSetup } from "./hydration.js";
+export { NestedView } from "./nested.js";
+export { setRenderedWith, type RenderedWith, type RenderSetup } from "./hydration.js";
+export { hydrationDifferences, renderedWith } from "./hydration-check.js";
 
 /** What a route component passes to `<ViewdatView>`: everything but `path`, which the route supplies. */
 export type ViewdatRouteScreenProps = Omit<RemoteViewProps, "path">;

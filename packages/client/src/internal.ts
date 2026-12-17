@@ -4,11 +4,12 @@
 
 export { createRuntime, runtimeOf, type ClientRuntime, type RuntimeOptions } from "./client.js";
 export { View } from "./view.js";
-export { isExternalUrl, urlAllowed } from "./url.js";
+export { isExternalUrl, isLinkUrl, isViewPath, urlAllowed } from "./url.js";
 export {
   DEFAULT_LIMITS,
   ViewStore,
   isSectionRef,
+  type PreviousTree,
   type StoreOptions,
 } from "./store.js";
 export {
@@ -27,3 +28,4 @@ export { collectRefKeys, deepEqual, resolve, truthy, type StateReader } from "./
 export { currentBreakpoint } from "@viewdat/catalog/runtime";
 export { EnvStore } from "./environment.js";
 export { checkFontUrls } from "./themes.js";
+export { devBuild } from "./env.js";

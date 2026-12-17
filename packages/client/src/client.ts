@@ -305,6 +305,8 @@ export interface ClientRuntime extends ViewdatClient {
   readonly validate: boolean;
   /** The event builders, set only while observers are attached and their chunk is loaded. */
   obs: ObserveHooks | null;
+  /** Whether prefetched documents are kept (`cache.size` isn't 0): without it, `prefetch` does nothing. */
+  readonly caching: boolean;
   /** The cached prefetch entry for `path`, if any. */
   peek(path: string): CacheEntry | undefined;
   /** The prefetch of `path` still in flight, if any (a view opening meanwhile waits for it). */
@@ -482,6 +484,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       }
       return p;
     },
+    caching: cache !== null,
     peek: (path) => cache?.get(cacheKey(path)),
     seeded: (path) => options.seed?.find((s) => s.path === path && snapshotFits(s, catalogId, locale())),
     prefetching: (path) => inflight.get(cacheKey(path)),

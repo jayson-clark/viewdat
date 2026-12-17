@@ -56,7 +56,7 @@ export class Persister {
     private readonly store: Persistence,
     private readonly identity: () => string,
     private readonly locale: () => string,
-    private readonly version: string,
+    private readonly catalogId: string,
     private readonly sched: Scheduler,
     private readonly report: (message: string) => void,
     private readonly onPersist?: (snapshot: Snapshot) => void | Promise<void>,
@@ -72,7 +72,7 @@ export class Persister {
     try {
       const raw = await this.store.get(key);
       const e: unknown = raw ? JSON.parse(raw) : null;
-      if (isSnapshot(e) && e.catalog === this.version && e.path === path) return e;
+      if (isSnapshot(e) && e.catalog === this.catalogId && e.path === path) return e;
       // A copy from another catalog version (or an older format) is never loadable again: drop it.
       if (raw) this.remove(key);
     } catch (err) {
@@ -207,20 +207,23 @@ export class Persister {
     this.run(
       async () => {
         if (gen !== this.cleared) return;
-        const snapshot: Snapshot = { path: p.path, ...p.doc(), catalog: this.version, locale: p.locale };
+        const snapshot: Snapshot = { path: p.path, ...p.doc(), catalog: this.catalogId, locale: p.locale };
         await this.store.set(key, JSON.stringify(snapshot));
         this.failing.delete(key);
-        if (this.onPersist && gen === this.cleared) {
-          try {
-            await this.onPersist(snapshot);
-          } catch (err) {
-            this.report(`onPersist failed: ${(err as Error)?.message ?? err}`);
-          }
-        }
+        // Not awaited: the app's work (downloading images, say) mustn't hold up `flushAll` on page hide, or `clear`.
+        if (this.onPersist && gen === this.cleared) void this.notify(this.onPersist, snapshot);
       },
       "write failed",
       key,
     );
+  }
+
+  private async notify(onPersist: (snapshot: Snapshot) => void | Promise<void>, snapshot: Snapshot): Promise<void> {
+    try {
+      await onPersist(snapshot);
+    } catch (err) {
+      this.report(`onPersist failed: ${(err as Error)?.message ?? err}`);
+    }
   }
 
   /** Runs `fn` now, tracking it; a failure is reported (for a write, once per key until one succeeds). */

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 // std's Region: another view of the same server, loaded by path inside a page.
 import { act } from "@testing-library/react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Document, Node as RNode } from "@viewdat/protocol";
 import { ViewdatProvider, ViewdatView, createClient } from "@viewdat/react-dom";
-import { renderDocumentToString } from "@viewdat/react-dom/server";
+import { needsClient, renderDocumentToString } from "@viewdat/react-dom/server";
 import { std } from "@viewdat/std";
 import { stdBreakpoints } from "@viewdat/std/client";
 import { createStdRegistry } from "@viewdat/std/web";
@@ -129,4 +129,41 @@ it("renders nothing on the server, so the page hydrates and loads it then", () =
   );
   expect(html).toContain("Page");
   expect(html).not.toContain("stock");
+  // So a page with a Region needs its script.
+  const need = needsClient(doc("/home", { type: "Region", props: { path: "/home/stock" } }), registry);
+  expect(need).toMatchObject({ needed: true });
+});
+
+it("hydrates without a mismatch, with a loading UI, then loads its view", async () => {
+  const page = doc("/home", {
+    type: "Stack",
+    id: "r",
+    children: [
+      { type: "Text", props: { text: "Page" } },
+      { type: "Region", props: { path: "/home/stock" } },
+    ],
+  });
+  // As a server renders it: without a window, and as a region (the page around it is the app's).
+  vi.stubGlobal("window", undefined);
+  const html = renderDocumentToString(page, { registry, breakpoints: stdBreakpoints, as: "region" });
+  vi.unstubAllGlobals();
+  const { client } = server({ "/home": page, "/home/stock": doc("/home/stock", { type: "Text", props: { text: "In stock" } }) });
+  const el = document.createElement("div");
+  el.innerHTML = html;
+  document.body.append(el);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const recoverable = vi.fn();
+  await act(async () => {
+    root = hydrateRoot(
+      el,
+      <ViewdatProvider client={client} registry={registry} viewDefaults={{ loading: <p aria-busy="true" /> }}>
+        <ViewdatView path="/home" initialDocument={page} />
+      </ViewdatProvider>,
+      { onRecoverableError: recoverable },
+    );
+  });
+  await vi.waitFor(() => expect(el.textContent).toContain("In stock"));
+  expect(recoverable).not.toHaveBeenCalled();
+  expect(errors.mock.calls.filter((c) => !String(c[0]).includes("multiple renderers"))).toEqual([]);
+  errors.mockRestore();
 });
