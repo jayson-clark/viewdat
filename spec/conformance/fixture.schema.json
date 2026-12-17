@@ -11,7 +11,7 @@
     "Fixture": {
       "type": "object",
       "required": ["kind"],
-      "properties": { "kind": { "enum": ["apply", "refresh", "resolve", "validate", "serialize", "expand", "catalog-compat", "dispatch", "args", "progressive", "stream", "encode", "http", "diff", "breakpoint"] } },
+      "properties": { "kind": { "enum": ["apply", "refresh", "resolve", "validate", "serialize", "expand", "catalog-compat", "dispatch", "args", "progressive", "stream", "encode", "http", "diff", "breakpoint", "remote"] } },
       "allOf": [
         { "if": { "properties": { "kind": { "const": "apply" } } }, "then": { "$ref": "#/$defs/Apply" } },
         { "if": { "properties": { "kind": { "const": "refresh" } } }, "then": { "$ref": "#/$defs/Refresh" } },
@@ -19,6 +19,7 @@
         { "if": { "properties": { "kind": { "const": "validate" } } }, "then": { "$ref": "#/$defs/Validate" } },
         { "if": { "properties": { "kind": { "const": "serialize" } } }, "then": { "$ref": "#/$defs/Serialize" } },
         { "if": { "properties": { "kind": { "const": "diff" } } }, "then": { "$ref": "#/$defs/Diff" } },
+        { "if": { "properties": { "kind": { "const": "remote" } } }, "then": { "$ref": "#/$defs/Remote" } },
         { "if": { "properties": { "kind": { "const": "expand" } } }, "then": { "$ref": "#/$defs/Expand" } },
         { "if": { "properties": { "kind": { "const": "catalog-compat" } } }, "then": { "$ref": "#/$defs/CatalogCompat" } },
         { "if": { "properties": { "kind": { "const": "dispatch" } } }, "then": { "$ref": "#/$defs/Dispatch" } },
@@ -403,6 +404,42 @@
         "error": { "const": true }
       },
       "oneOf": [{ "required": ["expect"] }, { "required": ["error"] }],
+      "additionalProperties": false
+    },
+    "Remote": {
+      "type": "object",
+      "description": "Rewriting a platform's output into a remote's namespace (sections §8.2), or reading a forwarded event's sectionId (§8.3).",
+      "required": ["kind", "description"],
+      "properties": {
+        "kind": true,
+        "description": { "type": "string" },
+        "namespace": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "path": { "type": "string" },
+        "document": { "type": "object" },
+        "ops": { "type": "array", "items": { "type": "object" } },
+        "actions": { "type": "array", "items": { "type": "object" } },
+        "expect": {},
+        "envelopes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["sectionId"],
+            "properties": {
+              "sectionId": { "type": "string" },
+              "expect": { "type": "object", "required": ["path"], "properties": { "path": { "type": "string" }, "sectionId": { "type": "string" } }, "additionalProperties": false },
+              "error": { "const": "invalid_request" }
+            },
+            "oneOf": [{ "required": ["expect"] }, { "required": ["error"] }],
+            "additionalProperties": false
+          }
+        }
+      },
+      "oneOf": [
+        { "required": ["namespace", "path", "document", "expect"] },
+        { "required": ["namespace", "path", "ops", "expect"] },
+        { "required": ["namespace", "path", "actions", "expect"] },
+        { "required": ["envelopes"] }
+      ],
       "additionalProperties": false
     },
     "Serialize": {

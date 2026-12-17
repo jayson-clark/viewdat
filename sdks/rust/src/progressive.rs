@@ -135,18 +135,22 @@ async fn render_part(
         if let Some(sid) = &sid {
             stamp_element(&mut node, sid);
         }
-        let op = Op::Replace {
+        #[cfg_attr(not(feature = "remote"), allow(unused_mut))]
+        let mut ops = vec![Op::Replace {
             id: d.id.clone(),
             node: Node::Element(node),
             animate: Animate::Off,
             if_exists: false,
-        };
+        }];
+        // A remote section rendered in this part adds its state and channels after it (sections §8.1).
+        #[cfg(feature = "remote")]
+        ops.extend(ctx.remote.ops());
         let mut enc = app.encoder(ctx.client_info(), validate);
         #[cfg(feature = "sealing")]
         {
             enc = enc.sealing(app.inner.sealing.clone(), seal.path.clone());
         }
-        let ops = enc.ops(std::slice::from_ref(&op))?;
+        let ops = enc.ops(&ops)?;
         if ops == "[]" {
             return Err(Error::new("catalog_incompatible").with_message(format!(
                 "defer \"{}\": the rendered node isn't available at the client's catalog",
@@ -251,6 +255,12 @@ pub(crate) async fn render(
         ..Env::default()
     })));
     let doc = match expand_document(doc, &pctx, app.inner.mode == crate::Mode::Development).await {
+        #[cfg(feature = "remote")]
+        Ok(mut d) => {
+            ctx.remote.merge_into(&mut d);
+            d
+        }
+        #[cfg(not(feature = "remote"))]
         Ok(d) => d,
         Err(e) => {
             parts.abort_all();

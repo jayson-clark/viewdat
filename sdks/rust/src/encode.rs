@@ -835,7 +835,11 @@ impl<'a> Encoder<'a> {
                         w.str(&sealed);
                     }
                     None => {
-                        if let Some(args) = &s.args {
+                        // Already sealed elsewhere (a remote section's platform, sections §8.2): passed through unopened.
+                        if let Some(sealed) = &s.sealed {
+                            w.raw(",\"sealed\":");
+                            w.str(sealed);
+                        } else if let Some(args) = &s.args {
                             w.raw(",\"args\":");
                             self.scan_env_object(args)?;
                             write_object(w, args);

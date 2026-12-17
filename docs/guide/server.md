@@ -444,6 +444,80 @@ app.section("recommendedProducts", SectionDef::new(recommended_products))     //
 
 In code, `section("recommendedProducts", { limit: 6 }, ...)` builds a reference, and `ctx.section(...)` renders one right away. The SDK expands references before sending, so the client never sees them. Events sent from a section's output are best registered as global events, since the section can appear on any view. See [sections](../../spec/sections.md) for the full rules.
 
+A section's `render` may return `null` (`None` in Python) to show nothing. That isn't a failure, so the reference's `fallback` isn't used. A view whose root is such a section is [empty](#empty-views), and an op that renders one again removes what it showed.
+
+### Sections from another server
+
+Your app can show views of another Viewdat server, such as a partner's menu or a booking widget, as sections of its own. Your server loads them server to server, so the visitor's app still talks to one server, with one catalog, one stream connection, and your theme and URL rules. Register the other server (the *platform*) under a namespace, and load its views from a section:
+
+```ts
+const acme = app.remote("acme", {
+  baseUrl: "https://menu.acme.com/ui",
+  part: "acme-menu",                                          // the platform's catalog, a part of yours
+  headers: (ctx) => ({ Authorization: `Bearer ${tokenFor(ctx.user, "menu.acme.com")}` }),
+  publishKeys: [{ kid: "k1", secret: process.env.ACME_PUBLISH_KEY! }],
+});
+
+app.section("menu", {
+  params: z.object({ store: z.string() }),
+  render: (ctx, { store }) => acme.view(ctx, `/menu/${store}`),
+});
+```
+
+```python
+acme = app.remote(
+    "acme",
+    base_url="https://menu.acme.com/ui",
+    part="acme-menu",
+    headers=lambda ctx: {"Authorization": f"Bearer {token_for(ctx.user, 'menu.acme.com')}"},
+    publish_keys=[RemoteKey("k1", os.environ["ACME_PUBLISH_KEY"])],     # from viewdat.remote
+)
+
+@app.section("menu")
+async def menu(ctx, params: MenuParams):
+    return await acme.view(ctx, f"/menu/{params.store}")
+```
+
+```rust
+// Cargo feature "remote"
+let acme = Remote::new("acme", "https://menu.acme.com/ui", "acme-menu")
+    .headers(|ctx: Ctx| async move { Ok(vec![("Authorization", format!("Bearer {}", token_for(&ctx)?))]) })
+    .publish_keys([("k1", std::env::var("ACME_PUBLISH_KEY")?)]);
+let menu = acme.clone();
+let app = App::new(catalog).remote(acme).section(
+    "menu",
+    SectionDef::new(move |ctx: Ctx, p: MenuParams| {
+        let menu = menu.clone();
+        async move { menu.view(&ctx, &format!("/menu/{}", p.store)).await }
+    }),
+);
+```
+
+What your server does with it ([sections §8](../../spec/sections.md#8-remote-sections)):
+
+- **Its catalog is a part of yours.** Include the platform's catalog package in your catalog ([composing catalogs](catalogs.md#composing-catalogs)), so your app can draw its components. Your server tells the platform the version of that part the visitor's app has, and shows nothing to an app version without it.
+- **Its names go under the namespace.** The platform's node ids, state keys, events, and channels become `acme/...`, so they can't collide with yours. Target them that way from your own code (`ops.update("acme/list", ...)`). The platform's own ops are rewritten for you.
+- **Its events go back to it.** Events named `acme/...` are forwarded to the platform, after your `auth` runs, with the visitor's idempotency key. Sealed args pass through unopened, because the seal is the platform's. The answer comes back rewritten, errors included.
+- **Its state and channels join yours.** The view's initial state and channels are merged into your document, or added as `setState` and `subscribe` ops when the section is rendered by an event.
+- **Caching is no more shareable than the platform's.** A platform answer that is `private` makes your response vary on the user, `no-store` makes it `no-store`, and your `max-age` is capped at the platform's. A view with a `version` function must include the platform's content in it.
+- **Its `meta`, `theme`, and `root` ops are dropped,** because the view is yours. Give the platform view's root an `id` and target that instead.
+- **Its links are yours too.** A `navigate` goes to a path of your app, so a platform composed this way links to paths you serve, or uses `openUrl`.
+
+**Who the visitor is.** Viewdat doesn't define how the platform learns who the visitor is. The `headers` hook adds whatever the platform's `auth` reads, typically a token your server mints for the visitor with the platform as its audience and a short expiry. The platform then authorizes forwarded requests like any other, and its `varies` tells your server what it may cache.
+
+**Live updates from the platform.** The platform posts each batch it publishes, signed, to `/_viewdat/remote/acme/publish` on your server, which rewrites it and publishes it on `acme/{channel}`. Your visitors get it over their one stream connection. On the platform:
+
+```ts
+const app = createApp({
+  catalog,
+  forwardPublishes: [{ url: "https://shop.example.com/ui/_viewdat/remote/acme/publish", key: { kid: "k1", secret: process.env.SHOP_PUBLISH_KEY! }, channels: ["menu:*"] }],
+});
+```
+
+In Python the platform passes `forward_publishes=[ForwardTarget(url=..., key=RemoteKey("k1", ...), channels=["menu:*"])]` to `App`, and in Rust it calls `.forward_publishes(ForwardTarget::new(url, kid, secret).channels(["menu:*"]))`. A target's `channels` are names, or prefixes ending in `*`.
+
+The platform expands a forwarded batch once, for no user, so per-user content goes in a `refresh` instead. Your channel rules decide who may subscribe: a remote's channels are refused until you register a pattern for them, such as `app.channel("acme/:channel", (ctx, { channel }) => channel.startsWith("menu:"))` for menus every visitor may see.
+
 ## Live updates
 
 Publish ops to a channel, and every view subscribed to it updates:

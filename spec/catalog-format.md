@@ -180,7 +180,7 @@ A client compiles exactly one catalog. Apps that combine packages (e.g. a design
 
 `parts` in catalog.json records that history for every part, including parts of parts, so that any version of the app maps to the part versions it contains: at app version `N`, the app has part version `max { p : parts[part][p] ≤ N }`, and no version of the part when there is none. Merging itself doesn't appear in the protocol, and the `Viewdat-Catalog` header names one catalog. The table is for talking to a server whose catalog is one of the parts:
 
-- **A server composing another's views** sends that server `Viewdat-Catalog: {part}@{version}` for the client's version, and loads nothing from it for a client without the part.
+- **A server composing another's views** ([sections §8](sections.md#8-remote-sections)) sends that server `Viewdat-Catalog: {part}@{version}` for the client's version, and loads nothing from it for a client without the part.
 - **A client talking to a part's own server** (a vendor's widget) announces the part as its catalog, at the part version it contains.
 
 A part included directly supplies its components, actions, and token values, also where another part includes it, and a part reached only through several other parts is an error (include it directly). At each app version, a part carried by another part MUST be no newer than the one the app includes directly, because that part's server may send what its own version has. `defineCatalog` checks these, and `viewdat compat` keeps `parts` append-only (§3).

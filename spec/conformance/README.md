@@ -340,6 +340,19 @@ Checks `diff(before, after)` ([diff](../diff.md)), the SDK helper that turns two
 
 Each SDK builds both nodes from the JSON (as `expand` does for documents), calls its `diff`, and compares the canonical JSON of the result with `expect` byte for byte. With `"error": true`, `diff` must fail instead of returning ops. `pnpm spec:check` also applies every `expect` to `before` with the reference op applier and checks that the result equals `after` (or `afterCanonical`, the canonical form a fixture gives when its `after` spells out defaults, since diff compares canonical encodings), so a fixture can't encode a wrong diff.
 
+### `remote`: rewriting a platform's output
+
+Checks the rewriting of remote sections ([sections §8.2](../sections.md#82-rewriting)) and the reading of a forwarded event's `sectionId` ([§8.3](../sections.md#83-events)).
+
+```jsonc
+{ "kind": "remote", "namespace": "acme", "path": "/menu/5", "document": { /* platform Document */ }, "expect": { "root": { /* Node */ }, "state": { }, "channels": [ ] } }
+{ "kind": "remote", "namespace": "acme", "path": "/menu/5", "ops": [ /* Op */ ], "expect": [ /* Op: the ones the host owns dropped */ ] }
+{ "kind": "remote", "namespace": "acme", "path": "/menu/5", "actions": [ /* Action */ ], "expect": [ /* Action */ ] }
+{ "kind": "remote", "envelopes": [ { "sectionId": "/menu/5#recs", "expect": { "path": "/menu/5", "sectionId": "recs" } }, { "sectionId": "//x", "error": "invalid_request" } ] }
+```
+
+Each SDK rewrites the input with `namespace` and `path` and compares the result with `expect` as JSON (key order ignored). A document's `expect` holds its `root` (`null` for an empty view), `state`, and `channels`. For `envelopes`, each `sectionId` must split as `expect` says, or be refused with `invalid_request`. `pnpm spec:check` validates each rewritten node, op, and action against the protocol schema.
+
 ### `catalog-compat`: catalog evolution checker
 
 ```jsonc

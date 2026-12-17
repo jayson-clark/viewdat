@@ -188,6 +188,7 @@ impl Action {
                         .transpose()?
                         .unwrap_or_default(),
                     seal: opt_bool(m, "seal", &what)?,
+                    sealed: opt_str(m, "sealed", &what)?,
                     once: false,
                 }))
             }

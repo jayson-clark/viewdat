@@ -240,6 +240,8 @@ export class Encoder {
         const o: ServerAction = { do: "server", event: s.event };
         const sealed = (s as { seal?: boolean }).seal ? this.seal(s) : undefined;
         if (sealed !== undefined) o.sealed = sealed;
+        // Already sealed elsewhere (a remote section's platform, sections §8.2): passed through unopened.
+        else if (s.sealed !== undefined) o.sealed = s.sealed;
         else if (s.args !== undefined) o.args = s.args;
         this.env(s.args);
         if (s.send !== undefined && s.send !== "none") o.send = s.send;

@@ -85,14 +85,14 @@ impl Keys {
     }
 }
 
-fn mac(secret: &[u8], input: &[u8]) -> [u8; 32] {
+pub(crate) fn mac(secret: &[u8], input: &[u8]) -> [u8; 32] {
     let mut m =
         <Hmac<Sha256> as KeyInit>::new_from_slice(secret).expect("HMAC takes any key length");
     m.update(input);
     m.finalize().into_bytes().into()
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

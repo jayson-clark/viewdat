@@ -144,6 +144,8 @@ impl AppHandle {
             depth: 0,
             env: None,
             reads: None,
+            #[cfg(feature = "remote")]
+            remote: Default::default(),
         }
     }
 
@@ -194,6 +196,22 @@ impl AppHandle {
                     return Err(method_not_allowed(&parts.method, "GET"));
                 }
                 return self.open_stream(parts, None).await;
+            }
+            // A platform's signed channel batch (sections §8.4).
+            #[cfg(feature = "remote")]
+            if let Some(remote) = self.remote_publish_route(path) {
+                if parts.method != Method::POST {
+                    return Err(method_not_allowed(&parts.method, "POST"));
+                }
+                check_body_size(&parts.headers, &body, self.inner.max_body)?;
+                let (channel, ops) = remote.received(&parts.headers, &body)?;
+                self.publish(channel, ops).await?;
+                let mut h = respond::headers();
+                h.insert(
+                    respond::VIEWDAT_PROTOCOL,
+                    HeaderValue::from_static(crate::PROTOCOL_VERSION),
+                );
+                return Ok(full(respond::build(204, h, Bytes::new())));
             }
             if let Some(id) = self.theme_route(path) {
                 return self.handle_theme(parts, id, ae).await;

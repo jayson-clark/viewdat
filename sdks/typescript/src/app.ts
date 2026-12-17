@@ -1,4 +1,5 @@
 import type { Json } from "@viewdat/protocol";
+import { Remote, forwards, type ForwardTarget, type RemoteOptions } from "./remote.js";
 import { infoOf, type Catalog } from "@viewdat/catalog";
 import type { z } from "zod";
 import type { ChannelBackend } from "./memory-backend.js";
@@ -153,8 +154,8 @@ export interface SectionOptions<U, P extends Schema, Cat> {
   varies?: Dimension[];
   /** For editors: label, category, icon (sections §6). */
   meta?: Record<string, Json>;
-  /** Produces the section's output for a reference, given its validated params. */
-  render: (ctx: Context<U, Cat>, params: Infer<P, Record<string, Json>>) => Source | Promise<Source>;
+  /** Produces the section's output for a reference, given its validated params; null shows nothing. */
+  render: (ctx: Context<U, Cat>, params: Infer<P, Record<string, Json>>) => Source | null | Promise<Source | null>;
 }
 
 /**
@@ -223,6 +224,11 @@ export interface AppOptions<Cat extends Catalog<any, any, any>, U> {
    * may use them, after the app's `auth`, and a falsy result is `403 forbidden`.
    */
   authorizePreview?: (ctx: Context<U, Cat>) => boolean | Promise<boolean>;
+  /**
+   * On a platform whose views other servers show as remote sections (sections §8.4): every batch published on a
+   * channel a target takes is also posted, signed, to that host.
+   */
+  forwardPublishes?: readonly ForwardTarget[];
 }
 
 /** Authorizes a subscription to channels matching a pattern (`"order/:id"`). */
@@ -282,6 +288,8 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
       sections: new Map(),
       channelRoutes: [],
       themes: undefined,
+      remotes: new Map(),
+      publish: (channel, ops) => this.publish(channel, ops),
     };
     this.pipeline = new Pipeline(this.registry);
     this.publishHost = { dev, logger, info, deferTimeout };
@@ -328,6 +336,18 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
       def.sealed = true;
     }
     return def;
+  }
+
+  /**
+   * Registers another Viewdat server, the platform, whose views this app shows as remote sections (sections §8). Its
+   * ids, state keys, events, and channels go under `ns/`; events named `ns/...` are forwarded to it, and batches it
+   * signs are published on `ns/{channel}`. Show one of its views from a section's render with `remote.view(ctx, path)`.
+   */
+  remote(ns: string, options: RemoteOptions<Context<U, Cat>>): Remote<Context<U, Cat>> {
+    if (this.registry.remotes.has(ns)) throw new Error(`remote "${ns}" is registered twice`);
+    const r = new Remote<Context<U, Cat>>(ns, options, { catalog: this.catalog as never });
+    this.registry.remotes.set(ns, r);
+    return r;
   }
 
   /** Registers a section that references can name (spec/sections.md). */
@@ -407,7 +427,10 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
   async publish(channel: string, list: OpList): Promise<number> {
     if (!validChannel(channel)) throw new TypeError(`publish: the channel must be a string of 1 to 256 characters`);
     const ops = await prepareBatch(this.publishHost, channel, list);
-    return this.backend.publish(channel, JSON.stringify(ops));
+    const seq = await this.backend.publish(channel, JSON.stringify(ops));
+    const targets = (this.registry.opts.forwardPublishes ?? []).filter((t) => forwards(t, channel));
+    if (targets.length) await this.pipeline.forwardBatch(channel, ops, targets);
+    return seq;
   }
 
   /** Stream tier counters for this instance (docs/guide/performance.md, Measuring). */

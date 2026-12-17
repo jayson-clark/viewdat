@@ -1,0 +1,207 @@
+{
+  "kind": "remote",
+  "description": "actions: server events, state keys, nested ops and actions; navigation's paths unchanged, its state references rewritten",
+  "namespace": "acme",
+  "path": "/menu/5",
+  "actions": [
+    {
+      "do": "server",
+      "event": "menu.add",
+      "args": {
+        "n": 1
+      },
+      "sectionId": "recs",
+      "optimistic": [
+        {
+          "op": "remove",
+          "id": "i1"
+        },
+        {
+          "op": "setState",
+          "values": {
+            "adding": true
+          }
+        }
+      ],
+      "onError": {
+        "do": "toggleState",
+        "key": "failed"
+      },
+      "send": "all"
+    },
+    {
+      "do": "server",
+      "event": "menu.add",
+      "send": "none"
+    },
+    {
+      "do": "setState",
+      "values": {
+        "a": {
+          "$state": "b"
+        }
+      }
+    },
+    {
+      "do": "toggleState",
+      "key": "open"
+    },
+    {
+      "do": "refresh",
+      "keep": [
+        "draft"
+      ],
+      "within": 1000
+    },
+    {
+      "do": "apply",
+      "ops": [
+        {
+          "op": "update",
+          "id": "i1",
+          "props": {
+            "busy": true
+          }
+        }
+      ]
+    },
+    {
+      "do": "sequence",
+      "actions": [
+        {
+          "do": "back"
+        },
+        {
+          "do": "navigate",
+          "to": "/orders/1",
+          "presentation": "sheet"
+        },
+        {
+          "do": "openUrl",
+          "url": "https://acme.test"
+        },
+        {
+          "do": "navigate",
+          "to": {
+            "$state": "next"
+          }
+        },
+        {
+          "do": "openUrl",
+          "url": {
+            "$state": "link"
+          }
+        }
+      ]
+    },
+    {
+      "do": "analytics.track",
+      "name": "menu",
+      "value": {
+        "$state": "count"
+      },
+      "once": true
+    }
+  ],
+  "expect": [
+    {
+      "do": "server",
+      "event": "acme/menu.add",
+      "args": {
+        "n": 1
+      },
+      "sectionId": "/menu/5#recs",
+      "optimistic": [
+        {
+          "op": "remove",
+          "id": "acme/i1"
+        },
+        {
+          "op": "setState",
+          "values": {
+            "acme/adding": true
+          }
+        }
+      ],
+      "onError": {
+        "do": "toggleState",
+        "key": "acme/failed"
+      },
+      "send": "all"
+    },
+    {
+      "do": "server",
+      "event": "acme/menu.add",
+      "send": "none",
+      "sectionId": "/menu/5"
+    },
+    {
+      "do": "setState",
+      "values": {
+        "acme/a": {
+          "$state": "acme/b"
+        }
+      }
+    },
+    {
+      "do": "toggleState",
+      "key": "acme/open"
+    },
+    {
+      "do": "refresh",
+      "keep": [
+        "acme/draft"
+      ],
+      "within": 1000
+    },
+    {
+      "do": "apply",
+      "ops": [
+        {
+          "op": "update",
+          "id": "acme/i1",
+          "props": {
+            "busy": true
+          }
+        }
+      ]
+    },
+    {
+      "do": "sequence",
+      "actions": [
+        {
+          "do": "back"
+        },
+        {
+          "do": "navigate",
+          "to": "/orders/1",
+          "presentation": "sheet"
+        },
+        {
+          "do": "openUrl",
+          "url": "https://acme.test"
+        },
+        {
+          "do": "navigate",
+          "to": {
+            "$state": "acme/next"
+          }
+        },
+        {
+          "do": "openUrl",
+          "url": {
+            "$state": "acme/link"
+          }
+        }
+      ]
+    },
+    {
+      "do": "analytics.track",
+      "name": "menu",
+      "value": {
+        "$state": "acme/count"
+      },
+      "once": true
+    }
+  ]
+}

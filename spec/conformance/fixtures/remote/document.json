@@ -1,0 +1,200 @@
+{
+  "kind": "remote",
+  "description": "a platform document: root, state, and channels in the namespace; meta, theme, and options left out",
+  "namespace": "acme",
+  "path": "/menu/5",
+  "document": {
+    "viewdat": "1.0",
+    "path": "/menu/5",
+    "theme": "acme@2",
+    "meta": {
+      "title": "Menu"
+    },
+    "options": {
+      "refreshOnFocus": true
+    },
+    "state": {
+      "label": "Tea",
+      "picked": {
+        "$literal": {
+          "$state": "x"
+        }
+      }
+    },
+    "channels": [
+      "menu:5"
+    ],
+    "root": {
+      "type": "MenuList",
+      "id": "list",
+      "$src": {
+        "section": "s",
+        "path": "root"
+      },
+      "slots": {
+        "header": [
+          {
+            "type": "Text",
+            "id": "h",
+            "props": {
+              "text": {
+                "$state": "label"
+              }
+            }
+          }
+        ]
+      },
+      "children": [
+        {
+          "type": "MenuItem",
+          "id": "i1",
+          "visible": {
+            "$state": "open",
+            "not": true
+          },
+          "props": {
+            "label": {
+              "$state": "label",
+              "eq": "Tea"
+            },
+            "size": {
+              "$env": "breakpoint"
+            },
+            "items": [
+              {
+                "$state": "a"
+              },
+              1
+            ]
+          },
+          "on": {
+            "press": {
+              "do": "server",
+              "event": "menu.add",
+              "args": {
+                "sku": "tea",
+                "note": {
+                  "$state": "note"
+                }
+              },
+              "send": [
+                "note"
+              ],
+              "pending": "adding",
+              "concurrency": "drop",
+              "concurrencyKey": "add-tea",
+              "debounce": 200,
+              "once": true
+            }
+          }
+        },
+        {
+          "type": "MenuItem",
+          "fallback": {
+            "type": "Text",
+            "id": "fb"
+          },
+          "on": {
+            "press": {
+              "do": "server",
+              "event": "menu.buy",
+              "sealed": "p1.eyJlIjoiYS5iIiwiYSI6eyJjIjoxfSwicCI6Ii94In0.OqgvsnPHeK4x_Ep3XOAuknI3CRMIXruwtD3x-GPoIEA",
+              "sectionId": "recs"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "root": {
+      "type": "MenuList",
+      "id": "acme/list",
+      "slots": {
+        "header": [
+          {
+            "type": "Text",
+            "id": "acme/h",
+            "props": {
+              "text": {
+                "$state": "acme/label"
+              }
+            }
+          }
+        ]
+      },
+      "children": [
+        {
+          "type": "MenuItem",
+          "id": "acme/i1",
+          "visible": {
+            "$state": "acme/open",
+            "not": true
+          },
+          "props": {
+            "label": {
+              "$state": "acme/label",
+              "eq": "Tea"
+            },
+            "size": {
+              "$env": "breakpoint"
+            },
+            "items": [
+              {
+                "$state": "acme/a"
+              },
+              1
+            ]
+          },
+          "on": {
+            "press": {
+              "do": "server",
+              "event": "acme/menu.add",
+              "args": {
+                "sku": "tea",
+                "note": {
+                  "$state": "acme/note"
+                }
+              },
+              "send": [
+                "acme/note"
+              ],
+              "pending": "acme/adding",
+              "concurrency": "drop",
+              "concurrencyKey": "add-tea",
+              "debounce": 200,
+              "once": true,
+              "sectionId": "/menu/5"
+            }
+          }
+        },
+        {
+          "type": "MenuItem",
+          "fallback": {
+            "type": "Text",
+            "id": "acme/fb"
+          },
+          "on": {
+            "press": {
+              "do": "server",
+              "event": "acme/menu.buy",
+              "sealed": "p1.eyJlIjoiYS5iIiwiYSI6eyJjIjoxfSwicCI6Ii94In0.OqgvsnPHeK4x_Ep3XOAuknI3CRMIXruwtD3x-GPoIEA",
+              "sectionId": "/menu/5#recs"
+            }
+          }
+        }
+      ]
+    },
+    "state": {
+      "acme/label": "Tea",
+      "acme/picked": {
+        "$literal": {
+          "$state": "x"
+        }
+      }
+    },
+    "channels": [
+      "acme/menu:5"
+    ]
+  }
+}

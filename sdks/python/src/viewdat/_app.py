@@ -50,6 +50,7 @@ from ._stream import StreamHub, StreamMetrics, StreamOptions
 from ._types import Dimension, Mode
 from .channels import ChannelBackend, MemoryBackend
 from .nodes import to_ops
+from .remote import DEFAULT_TIMEOUT, ForwardTarget, Remote, RemoteKey, Transport
 
 _SECTION_NAME = re.compile(r"[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*")
 
@@ -219,6 +220,10 @@ class App:
     least 32 bytes (UTF-8). ``cors=Cors(origins=[...])`` turns on the CORS helper (http.md §9).
     ``authorize_preview=authorize`` (a function of the request's ``ctx``, sync or async, returning a
     bool) serves the section manifest and previews (sections §6). All three are off by default.
+
+    ``forward_publishes=[ForwardTarget(url=..., key=...)]``: on a platform whose views other
+    servers show as remote sections (sections §8.4), every batch published on a channel a target
+    takes is also posted, signed, to that host.
     """
 
     #: ``"thread"`` or ``"inline"``: where sync user functions run.
@@ -264,6 +269,7 @@ class App:
         seal_keys: Sequence[tuple[str, str]] | None = None,
         cors: Cors | None = None,
         authorize_preview: Callable[[Context], Any] | None = None,
+        forward_publishes: Sequence[ForwardTarget] | None = None,
     ) -> None:
         if sync_handlers not in ("thread", "inline"):
             raise ValueError(f'sync_handlers must be "thread" or "inline", not {sync_handlers!r}')
@@ -318,6 +324,9 @@ class App:
         self._hub_instance: StreamHub | None = None
         self._backend_instance: ChannelBackend | None = None
         self._backend_started = False
+        #: Platforms whose views this app shows as remote sections (sections §8), by namespace.
+        self._remotes: dict[str, Remote] = {}
+        self._forward_publishes: tuple[ForwardTarget, ...] = tuple(forward_publishes or ())
         self._pipeline = Pipeline(self)
 
     def identity_of(self, user: Any) -> str:
@@ -402,6 +411,50 @@ class App:
 
         return register
 
+    def remote(
+        self,
+        ns: str,
+        *,
+        base_url: str,
+        part: str,
+        headers: Callable[[Context], Any] | None = None,
+        publish_keys: Sequence[RemoteKey | tuple[str, str]] = (),
+        timeout: float = DEFAULT_TIMEOUT,
+        transport: Transport | None = None,
+    ) -> Remote:
+        """Registers another Viewdat server, the platform, whose views this app shows as remote
+        sections (sections §8). Its ids, state keys, events, and channels go under ``ns/``;
+        events named ``ns/...`` are forwarded to it, and batches it signs are published on
+        ``ns/{channel}``. Show one of its views from a section's render::
+
+            acme = app.remote("acme", base_url="https://menu.acme.com/ui", part="acme-menu")
+
+            @app.section("menu")
+            async def menu(ctx, params: MenuParams):
+                return await acme.view(ctx, f"/menu/{params.store}")
+
+        ``part`` is the catalog part the platform's catalog is (catalog-format §4): the platform
+        gets the visitor's version of it. ``headers(ctx)`` (sync or async) adds headers to every
+        request to the platform, typically a short-lived token for the visitor (sections §8.5).
+        ``publish_keys`` (``[(kid, secret), ...]``) are the keys the platform signs forwarded
+        batches with; without them the publish endpoint refuses everything. ``timeout`` is in
+        seconds; ``transport`` sends the requests (default: ``viewdat.remote.default_transport``,
+        the standard library's ``urllib``)."""
+        if ns in self._remotes:
+            raise ValueError(f'remote "{ns}" is registered twice')
+        r = Remote(
+            ns,
+            base_url=base_url,
+            part=part,
+            headers=headers,
+            publish_keys=publish_keys,
+            timeout=timeout,
+            transport=transport,
+            info=self.info,
+        )
+        self._remotes[ns] = r
+        return r
+
     def section[F: Callable[..., Any]](
         self,
         name: str,
@@ -416,7 +469,8 @@ class App:
             def badge(ctx, params: BadgeParams): ...
 
         The render function takes ``ctx`` and optionally the validated params (typed by
-        ``params=`` or the parameter's annotation) and returns one node. ``varies`` says what
+        ``params=`` or the parameter's annotation) and returns one node, or ``None`` to show
+        nothing (not a failure: no fallback applies). ``varies`` says what
         the output depends on (default: everything; in development a render that reads
         something it doesn't declare fails with ``500 undeclared_varies``)."""
         if not _SECTION_NAME.fullmatch(name):
@@ -557,7 +611,10 @@ class App:
         batch may contain section references, which the server holding each subscriber's
         connection expands with that subscriber's context, once per variant. Defers are awaited
         here, since a published batch travels as JSON. Inline nodes go to every subscriber
-        unchanged: in development the SDK warns about string props on them."""
+        unchanged: in development the SDK warns about string props on them.
+
+        With ``forward_publishes``, the batch is then posted to each target that takes the
+        channel (sections §8.4); a host that fails is logged."""
         if not valid_channel(channel):
             raise TypeError("publish: the channel must be a string of 1 to 256 characters")
         if not isinstance(ops, (list, tuple)):
@@ -573,7 +630,11 @@ class App:
                 )
         if self.dev:
             warn_inline(self, channel, lst)
-        return await self.backend.publish(channel, dumps(lst).decode())
+        seq = await self.backend.publish(channel, dumps(lst).decode())
+        targets = [t for t in self._forward_publishes if t.takes(channel)]
+        if targets:
+            await self._pipeline.forward_batch(channel, lst, targets)
+        return seq
 
     def stream_metrics(self) -> StreamMetrics:
         """Stream tier counters for this instance (docs/guide/performance.md, Measuring)."""

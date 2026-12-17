@@ -5,6 +5,7 @@ import { qValues } from "./accept.js";
 import type { ClientInfo } from "./client.js";
 import { pickEncoding } from "./compress.js";
 import type { Encoder } from "./encode.js";
+import { sinkOps, withSink, type RemoteSink } from "./remote.js";
 import { ViewdatError, type Logger } from "./errors.js";
 import { expandDeferFallback, expandDocument, inlineEnv, resolveDefer, stampNode, type ExpandEnv } from "./expand.js";
 import type { DeferRef, SourceDocument, SourceNode } from "./types.js";
@@ -39,6 +40,7 @@ export async function renderProgressive(
   env: ExpandEnv,
   client: ClientInfo,
   validate: boolean | undefined,
+  sink?: RemoteSink,
 ): Promise<{ document: Document; parts?: AsyncIterable<string>; cancel: () => void }> {
   interface Task {
     ac: AbortController;
@@ -59,7 +61,7 @@ export async function renderProgressive(
         const t: Task = { ac: new AbortController() };
         tasks.set(d.defer, t);
         const partEnv: ExpandEnv = { ...env, defer: { timeout: host.deferTimeout, signal: t.ac.signal } };
-        void renderPart(host, d, sid, depth, partEnv, client, validate, t.ac.signal, sealPath).then((line) => {
+        void renderPart(host, d, sid, depth, partEnv, client, validate, t.ac.signal, sealPath, sink).then((line) => {
           t.line = line;
           t.order = finished++;
           t.onDone?.(line);
@@ -69,7 +71,7 @@ export async function renderProgressive(
   };
   let document: Document;
   try {
-    document = host.encoder(client, validate).document(await expandDocument(source, penv));
+    document = host.encoder(client, validate).document(withSink(await expandDocument(source, penv), sink));
   } catch (e) {
     cancel();
     throw e;
@@ -99,10 +101,12 @@ async function renderPart(
   validate: boolean | undefined,
   signal: AbortSignal,
   sealPath: string | null,
+  sink?: RemoteSink,
 ): Promise<string | null> {
   const line = (node: SourceNode): string | null => {
     const stamped = sid !== undefined ? stampNode(node, sid) : node;
-    const ops = host.encoder(client, validate, sealPath).ops([{ op: "replace", id: d.defer, node: stamped }]);
+    // A remote section rendered in this part adds its state and channels after it (sections §8.1).
+    const ops = host.encoder(client, validate, sealPath).ops([{ op: "replace", id: d.defer, node: stamped }, ...sinkOps(sink)]);
     if (!ops.length)
       throw new ViewdatError("catalog_incompatible", {
         status: 500,

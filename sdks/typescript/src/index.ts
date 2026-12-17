@@ -38,5 +38,6 @@ export type { Cors } from "./cors.js";
 export type { Mode } from "./encode.js";
 export type { Dimension } from "./expand.js";
 export type { SealKey } from "./seal.js";
+export { Remote, signBatch, verifySignature, type ForwardTarget, type RemoteKey, type RemoteOptions } from "./remote.js";
 export type { DeliveryInfo, StreamMetrics, StreamOptions } from "./stream.js";
 export type { Child, DeferRef, SourceMap, OpList, SectionRef, Source, SourceDocument, SourceOp, SourceNode } from "./types.js";

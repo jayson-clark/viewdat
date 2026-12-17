@@ -389,6 +389,17 @@ function applyToTree(root, ops) {
 // ── Per-kind checks ─────────────────────────────────────────────────────────
 
 const kinds = {
+  remote(f, file) {
+    // The rewritten output is ordinary protocol: the nodes, ops, and actions a host sends its client.
+    if (f.document) {
+      if (f.expect.root !== null) check(file, "expect.root", def("Node"), f.expect.root);
+      check(file, "document.root", def("Node"), f.document.root);
+    }
+    (f.ops ?? []).forEach((o, i) => check(file, `ops[${i}]`, def("Op"), o));
+    if (f.ops) f.expect.forEach((o, i) => check(file, `expect[${i}]`, def("Op"), o));
+    (f.actions ?? []).forEach((a, i) => check(file, `actions[${i}]`, def("Action"), a));
+    if (f.actions) f.expect.forEach((a, i) => check(file, `expect[${i}]`, def("Action"), a));
+  },
   diff(f, file) {
     // `after` may be a source tree (spelled-out defaults) when the fixture gives its canonical form in `afterCanonical`.
     for (const k of ["before", "after", ...(f.afterCanonical ? ["afterCanonical"] : [])]) {

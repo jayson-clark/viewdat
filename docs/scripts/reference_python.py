@@ -1,7 +1,8 @@
 """Generates the Python API reference (docs/reference/python, not committed) with griffe.
 
 One page per public module: what ``viewdat`` exports (its ``__all__``), and the public submodules
-(``viewdat.ops``, ``viewdat.channels``, ``viewdat.testing``, ``viewdat.redis``, ``viewdat.render_worker``). Names are read
+(``viewdat.ops``, ``viewdat.channels``, ``viewdat.remote``, ``viewdat.testing``, ``viewdat.redis``,
+``viewdat.render_worker``). Names are read
 statically from the sources, so nothing is imported or run.
 
 Run from the repository root:
@@ -19,7 +20,15 @@ import griffe
 
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "docs/reference/python"
-MODULES = ["viewdat", "viewdat.ops", "viewdat.channels", "viewdat.testing", "viewdat.redis", "viewdat.render_worker"]
+MODULES = [
+    "viewdat",
+    "viewdat.ops",
+    "viewdat.channels",
+    "viewdat.remote",
+    "viewdat.testing",
+    "viewdat.redis",
+    "viewdat.render_worker",
+]
 
 
 def public_names(module: griffe.Module) -> list[str]:

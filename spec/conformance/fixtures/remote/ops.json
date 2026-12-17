@@ -1,0 +1,227 @@
+{
+  "kind": "remote",
+  "description": "every op: targets, nodes, values, and channels in the namespace; meta, theme, and root ops dropped",
+  "namespace": "acme",
+  "path": "/menu/5",
+  "ops": [
+    {
+      "op": "replace",
+      "id": "i1",
+      "node": {
+        "type": "MenuItem",
+        "id": "i1"
+      }
+    },
+    {
+      "op": "update",
+      "id": "i1",
+      "props": {
+        "label": {
+          "$state": "label"
+        },
+        "busy": null
+      },
+      "on": {
+        "press": null,
+        "longPress": {
+          "do": "setState",
+          "values": {
+            "open": true
+          }
+        }
+      },
+      "visible": {
+        "$state": "open"
+      }
+    },
+    {
+      "op": "insert",
+      "parent": "list",
+      "slot": "children",
+      "at": {
+        "before": "i1"
+      },
+      "nodes": [
+        {
+          "type": "MenuItem",
+          "id": "i3"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "parent": "list",
+      "at": "start",
+      "nodes": [
+        {
+          "type": "MenuItem",
+          "id": "i4"
+        }
+      ]
+    },
+    {
+      "op": "remove",
+      "id": "i2",
+      "ifExists": true,
+      "animate": true
+    },
+    {
+      "op": "move",
+      "id": "i3",
+      "parent": "list",
+      "at": {
+        "after": "i4"
+      }
+    },
+    {
+      "op": "setState",
+      "values": {
+        "count": 2,
+        "copy": {
+          "$state": "count"
+        },
+        "raw": {
+          "$literal": {
+            "$state": "count"
+          }
+        }
+      }
+    },
+    {
+      "op": "subscribe",
+      "channel": "menu:5"
+    },
+    {
+      "op": "unsubscribe",
+      "channel": "menu:4"
+    },
+    {
+      "op": "meta",
+      "values": {
+        "title": "x"
+      }
+    },
+    {
+      "op": "theme",
+      "theme": "acme@3"
+    },
+    {
+      "op": "root",
+      "node": {
+        "type": "MenuList",
+        "id": "list"
+      }
+    },
+    {
+      "op": "run",
+      "action": {
+        "do": "toast.show",
+        "text": {
+          "$state": "msg"
+        }
+      }
+    }
+  ],
+  "expect": [
+    {
+      "op": "replace",
+      "id": "acme/i1",
+      "node": {
+        "type": "MenuItem",
+        "id": "acme/i1"
+      }
+    },
+    {
+      "op": "update",
+      "id": "acme/i1",
+      "props": {
+        "label": {
+          "$state": "acme/label"
+        },
+        "busy": null
+      },
+      "on": {
+        "press": null,
+        "longPress": {
+          "do": "setState",
+          "values": {
+            "acme/open": true
+          }
+        }
+      },
+      "visible": {
+        "$state": "acme/open"
+      }
+    },
+    {
+      "op": "insert",
+      "parent": "acme/list",
+      "slot": "children",
+      "at": {
+        "before": "acme/i1"
+      },
+      "nodes": [
+        {
+          "type": "MenuItem",
+          "id": "acme/i3"
+        }
+      ]
+    },
+    {
+      "op": "insert",
+      "parent": "acme/list",
+      "at": "start",
+      "nodes": [
+        {
+          "type": "MenuItem",
+          "id": "acme/i4"
+        }
+      ]
+    },
+    {
+      "op": "remove",
+      "id": "acme/i2",
+      "ifExists": true,
+      "animate": true
+    },
+    {
+      "op": "move",
+      "id": "acme/i3",
+      "parent": "acme/list",
+      "at": {
+        "after": "acme/i4"
+      }
+    },
+    {
+      "op": "setState",
+      "values": {
+        "acme/count": 2,
+        "acme/copy": {
+          "$state": "acme/count"
+        },
+        "acme/raw": {
+          "$literal": {
+            "$state": "count"
+          }
+        }
+      }
+    },
+    {
+      "op": "subscribe",
+      "channel": "acme/menu:5"
+    },
+    {
+      "op": "unsubscribe",
+      "channel": "acme/menu:4"
+    },
+    {
+      "op": "run",
+      "action": {
+        "do": "toast.show",
+        "text": {
+          "$state": "acme/msg"
+        }
+      }
+    }
+  ]
+}

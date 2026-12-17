@@ -1,0 +1,782 @@
+#![cfg(feature = "remote")]
+//! Remote sections (sections §8): two apps in one process, a platform and a host whose requests to the
+//! platform go straight into the platform app; and the remote conformance fixtures.
+
+mod support;
+
+use bytes::Bytes;
+use futures::future::BoxFuture;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::convert::Infallible;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+use support::{HandleBytes, Lines, fixtures};
+use viewdat::__private::{Rewriter, jcs, parse_envelope};
+use viewdat::{
+    App, AppHandle, Catalog, Ctx, Dimension, Document, Error, ForwardTarget, Mode, Op,
+    PublishedBatch, Remote, Route, SectionDef, node, ops, sealed, section, server, sign_batch,
+    state, verify_signature,
+};
+
+const SECRET: &str = "remote-test-secret-0123456789abcdef0123456789";
+
+fn menu_catalog() -> Catalog {
+    Catalog::from_value(json!({
+        "name": "acme-menu", "version": 3, "minProtocol": "1.0",
+        "components": {
+            "MenuList": { "since": 1, "props": { "type": "object", "properties": {} }, "children": true },
+            "MenuItem": {
+                "since": 2,
+                "props": { "type": "object", "properties": { "label": { "type": "string" } } },
+                "events": { "press": { "since": 2 } },
+                "children": false
+            }
+        }
+    }))
+    .unwrap()
+}
+
+/// The host's catalog: acme-menu@3 adopted at shop@2.
+fn shop_catalog() -> Catalog {
+    Catalog::from_value(json!({
+        "name": "shop", "version": 5, "minProtocol": "1.0",
+        "components": {
+            "Page": { "since": 1, "props": { "type": "object", "properties": {} }, "children": true },
+            "MenuList": { "since": 2, "props": { "type": "object", "properties": {} }, "children": true },
+            "MenuItem": {
+                "since": 2,
+                "props": { "type": "object", "properties": { "label": { "type": "string" } } },
+                "events": { "press": { "since": 2 } },
+                "children": false
+            }
+        },
+        "parts": { "acme-menu": { "3": 2 } }
+    }))
+    .unwrap()
+}
+
+#[derive(Deserialize)]
+struct Add {
+    sku: String,
+}
+#[derive(Deserialize)]
+struct Note {
+    note: Option<String>,
+}
+#[derive(Deserialize)]
+struct Buy {
+    cents: u32,
+}
+
+type Transport = Arc<
+    dyn Fn(http::Request<Bytes>) -> BoxFuture<'static, Result<http::Response<Bytes>, Infallible>>
+        + Send
+        + Sync,
+>;
+
+/// What the platform received: each request's headers and JSON body.
+type Seen = Arc<Mutex<Vec<(http::HeaderMap, Option<Value>)>>>;
+
+/// A platform app, and the transport that routes the host's requests into it.
+struct Platform {
+    transport: Transport,
+    /// What the platform received: each request's headers and JSON body.
+    seen: Seen,
+    /// The next request is answered `503` with `Cache-Control: no-store`, without reaching the platform.
+    fail_next: Arc<AtomicBool>,
+}
+
+impl Platform {
+    fn transport(
+        &self,
+    ) -> impl Fn(
+        http::Request<Bytes>,
+    ) -> BoxFuture<'static, Result<http::Response<Bytes>, Infallible>>
+    + Send
+    + Sync
+    + 'static {
+        let t = self.transport.clone();
+        move |req| t(req)
+    }
+}
+
+fn platform(cache: Option<&str>, empty: bool) -> Platform {
+    let mut route = Route::new(move |ctx: Ctx| async move {
+        if empty {
+            return Document::empty();
+        }
+        let store = ctx.param("store").unwrap_or_default().to_owned();
+        Document::new(
+            node("MenuList")
+                .with_id("list")
+                .with_child(
+                    node("MenuItem")
+                        .with_id("i1")
+                        .with_prop("label", state("label"))
+                        .with_on(
+                            "press",
+                            server("menu.add")
+                                .arg("sku", "tea")
+                                .pending("adding")
+                                .send(["note"]),
+                        ),
+                )
+                .with_child(
+                    node("MenuItem")
+                        .with_id("i2")
+                        .with_on("press", server("menu.buy").arg("cents", 300).seal()),
+                ),
+        )
+        .with_state("label", format!("Tea ({store})"))
+        .with_channel(format!("menu:{store}"))
+    })
+    .varies([Dimension::Locale, Dimension::Catalog])
+    .event("menu.add", |ctx: Ctx, a: Add| async move {
+        let note: Note = ctx.state()?;
+        Ok::<_, Error>(vec![
+            Op::from(ops::update("i1").prop(
+                "label",
+                format!("{} added {}", a.sku, note.note.unwrap_or_default()),
+            )),
+            ops::set_state(json!({ "adding": false })),
+        ])
+    });
+    if let Some(c) = cache {
+        route = route.cache(c);
+    }
+    let app = App::new(menu_catalog())
+        .mode(Mode::Production)
+        .logger(Lines::default())
+        .seal_keys([("p1", SECRET)])
+        .view(
+            "/menu/:store",
+            route.event(
+                "menu.buy",
+                sealed(|_ctx: Ctx, b: Buy| async move {
+                    if b.cents > 100 {
+                        return Err(Error::new("menu.sold_out")
+                            .with_status(409)
+                            .with_message("Sold out")
+                            .with_ops([ops::remove("i2")]));
+                    }
+                    Ok(Vec::<Op>::new())
+                }),
+            ),
+        )
+        .build();
+    let seen: Seen = Arc::default();
+    let fail_next = Arc::new(AtomicBool::new(false));
+    let (log, fail) = (seen.clone(), fail_next.clone());
+    let transport: Transport = Arc::new(move |req: http::Request<Bytes>| {
+        let (app, log, fail) = (app.clone(), log.clone(), fail.clone());
+        Box::pin(async move {
+            if fail.swap(false, Ordering::SeqCst) {
+                let mut res = http::Response::new(Bytes::from_static(b"down"));
+                *res.status_mut() = http::StatusCode::SERVICE_UNAVAILABLE;
+                res.headers_mut()
+                    .insert("cache-control", http::HeaderValue::from_static("no-store"));
+                return Ok(res);
+            }
+            let body =
+                (!req.body().is_empty()).then(|| serde_json::from_slice(req.body()).unwrap());
+            log.lock().unwrap().push((req.headers().clone(), body));
+            Ok(app.handle_bytes(req).await)
+        })
+    });
+    Platform {
+        transport,
+        seen,
+        fail_next,
+    }
+}
+
+#[derive(Deserialize)]
+struct Store {
+    store: String,
+}
+
+fn host_with(p: &Platform, extra: impl FnOnce(App) -> App) -> AppHandle {
+    let acme = Remote::new("acme", "https://menu.acme.test", "acme-menu")
+        .headers(|_ctx: Ctx| async { Ok(vec![("Authorization", "Bearer visitor-token")]) })
+        .publish_keys([("k1", SECRET)])
+        .transport(p.transport());
+    let menu = acme.clone();
+    let app = App::new(shop_catalog())
+        .mode(Mode::Production)
+        .logger(Lines::default())
+        .remote(acme)
+        .section(
+            "menu",
+            SectionDef::new(move |ctx: Ctx, p: Store| {
+                let menu = menu.clone();
+                async move { menu.view(&ctx, &format!("/menu/{}", p.store)).await }
+            }),
+        )
+        .view(
+            "/home",
+            Route::new(|_ctx: Ctx| async {
+                Document::new(
+                    node("Page")
+                        .with_id("page")
+                        .with_child(section("menu", json!({ "store": "5" })).with_id("menu")),
+                )
+            })
+            .varies([Dimension::Locale, Dimension::Catalog])
+            .cache("max-age=300"),
+        );
+    extra(app).build()
+}
+
+fn host(p: &Platform) -> AppHandle {
+    host_with(p, |a| a)
+}
+
+fn get(path: &str, catalog: &str) -> http::Request<Bytes> {
+    http::Request::get(path)
+        .header("Viewdat-Protocol", "1.0")
+        .header("Viewdat-Locale", "en")
+        .header("Viewdat-Catalog", catalog)
+        .body(Bytes::new())
+        .unwrap()
+}
+
+fn get_home(catalog: &str) -> http::Request<Bytes> {
+    get("/home", catalog)
+}
+
+fn post(body: Value, idempotency_key: Option<&str>) -> http::Request<Bytes> {
+    let mut r = http::Request::post("/home")
+        .header("Viewdat-Protocol", "1.0")
+        .header("Viewdat-Locale", "en")
+        .header("Viewdat-Catalog", "shop@5")
+        .header("Content-Type", "application/json");
+    if let Some(k) = idempotency_key {
+        r = r.header("Viewdat-Idempotency-Key", k);
+    }
+    r.body(Bytes::from(body.to_string())).unwrap()
+}
+
+fn json_of(res: &http::Response<Bytes>) -> Value {
+    serde_json::from_slice(res.body()).unwrap()
+}
+
+fn header<'a>(res: &'a http::Response<Bytes>, name: &str) -> &'a str {
+    res.headers()
+        .get(name)
+        .map(|v| v.to_str().unwrap())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn shows_a_platform_view_as_a_section_in_the_remotes_namespace() {
+    let p = platform(Some("max-age=60"), false);
+    let res = host(&p).handle_bytes(get_home("shop@5")).await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(header(&res, "cache-control"), "max-age=60");
+    let doc = json_of(&res);
+    assert_eq!(doc["state"], json!({ "acme/label": "Tea (5)" }));
+    assert_eq!(doc["channels"], json!(["acme/menu:5"]));
+    let list = &doc["root"]["children"][0];
+    assert_eq!(list["id"], "acme/list");
+    assert_eq!(
+        list["children"][0],
+        json!({
+            "type": "MenuItem",
+            "id": "acme/i1",
+            "props": { "label": { "$state": "acme/label" } },
+            "on": { "press": {
+                "do": "server", "event": "acme/menu.add", "args": { "sku": "tea" },
+                "send": ["acme/note"], "pending": "acme/adding", "sectionId": "/menu/5"
+            } }
+        })
+    );
+    assert!(
+        list["children"][1]["on"]["press"]["sealed"]
+            .as_str()
+            .unwrap()
+            .starts_with("p1.")
+    );
+    // The platform got the visitor's context, the part version shop@5 contains, and the identity hook's header.
+    let seen = p.seen.lock().unwrap();
+    let h = &seen[0].0;
+    assert_eq!(h["viewdat-catalog"], "acme-menu@3");
+    assert_eq!(h["viewdat-locale"], "en");
+    assert_eq!(h["authorization"], "Bearer visitor-token");
+    assert_eq!(h["accept"], "application/json");
+}
+
+#[tokio::test]
+async fn forwards_the_platforms_events_and_rewrites_the_answer() {
+    let p = platform(None, false);
+    let res = host(&p)
+        .handle_bytes(post(
+            json!({
+                "event": "acme/menu.add", "args": { "sku": "tea" },
+                "state": { "acme/note": "hot", "mine": 1 }, "sectionId": "/menu/5"
+            }),
+            Some("k-1"),
+        ))
+        .await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        json_of(&res)["ops"],
+        json!([
+            { "op": "update", "id": "acme/i1", "props": { "label": "tea added hot" } },
+            { "op": "setState", "values": { "acme/adding": false } }
+        ])
+    );
+    let seen = p.seen.lock().unwrap();
+    assert_eq!(
+        seen[0].1,
+        Some(json!({ "event": "menu.add", "args": { "sku": "tea" }, "state": { "note": "hot" } }))
+    );
+    assert_eq!(seen[0].0["viewdat-idempotency-key"], "k-1");
+}
+
+#[tokio::test]
+async fn passes_sealed_args_through_and_the_platforms_errors_back_with_their_ops() {
+    let p = platform(None, false);
+    let h = host(&p);
+    let doc = json_of(&h.handle_bytes(get_home("shop@5")).await);
+    let press = &doc["root"]["children"][0]["children"][1]["on"]["press"];
+    let res = h
+        .handle_bytes(post(
+            json!({ "event": press["event"], "sealed": press["sealed"], "sectionId": press["sectionId"] }),
+            None,
+        ))
+        .await;
+    assert_eq!(res.status(), 409);
+    let body = json_of(&res);
+    assert_eq!(body["error"]["code"], "menu.sold_out");
+    assert_eq!(body["error"]["message"], "Sold out");
+    assert_eq!(body["ops"], json!([{ "op": "remove", "id": "acme/i2" }]));
+}
+
+#[tokio::test]
+async fn adds_the_platforms_state_and_channels_after_a_host_event_that_re_renders_it() {
+    let p = platform(None, false);
+    let h = host_with(&p, |a| {
+        a.event("page.store", |_ctx: Ctx| async {
+            vec![ops::replace(
+                section("menu", json!({ "store": "6" })).with_id("acme/list"),
+            )]
+        })
+    });
+    let res = h
+        .handle_bytes(post(json!({ "event": "page.store" }), None))
+        .await;
+    let out = json_of(&res)["ops"].clone();
+    let names: Vec<&str> = out
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["op"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["replace", "setState", "subscribe"]);
+    assert_eq!(out[0]["id"], "acme/list");
+    assert_eq!(
+        out[1],
+        json!({ "op": "setState", "values": { "acme/label": "Tea (6)" } })
+    );
+    assert_eq!(
+        out[2],
+        json!({ "op": "subscribe", "channel": "acme/menu:6" })
+    );
+}
+
+#[tokio::test]
+async fn refuses_a_remote_event_without_its_platform_path() {
+    let p = platform(None, false);
+    let res = host(&p)
+        .handle_bytes(post(
+            json!({ "event": "acme/menu.add", "args": { "sku": "tea" } }),
+            None,
+        ))
+        .await;
+    assert_eq!(res.status(), 400);
+    assert_eq!(json_of(&res)["error"]["code"], "invalid_request");
+    assert!(p.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn shows_nothing_for_an_empty_platform_view_or_an_app_version_without_the_part() {
+    let p = platform(None, true);
+    let doc = json_of(&host(&p).handle_bytes(get_home("shop@5")).await);
+    assert_eq!(doc["root"]["id"], "page");
+    assert!(doc["root"].get("children").is_none());
+
+    let q = platform(None, false);
+    let old = json_of(&host(&q).handle_bytes(get_home("shop@1")).await);
+    assert!(old["root"].get("children").is_none());
+    assert!(q.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn is_no_more_shareable_than_the_platforms_answer() {
+    let no_store = host(&platform(Some("no-store"), false))
+        .handle_bytes(get_home("shop@5"))
+        .await;
+    assert_eq!(header(&no_store, "cache-control"), "no-store");
+    let revalidated = host(&platform(None, false))
+        .handle_bytes(get_home("shop@5"))
+        .await;
+    assert_eq!(header(&revalidated, "cache-control"), "no-cache");
+}
+
+#[tokio::test]
+async fn publishes_a_platforms_signed_batches_on_the_hosts_channel_rewritten() {
+    let h = host(&platform(None, false));
+    let got: Arc<Mutex<Vec<PublishedBatch>>> = Arc::default();
+    let sink = got.clone();
+    let _unlisten = h
+        .backend()
+        .listen(
+            "acme/menu:5",
+            Arc::new(move |b| sink.lock().unwrap().push(b)),
+        )
+        .await
+        .unwrap();
+    let posts = Arc::new(Mutex::new(0));
+    let (to_host, count) = (h.clone(), posts.clone());
+    let plat = App::new(menu_catalog())
+        .mode(Mode::Production)
+        .logger(Lines::default())
+        .forward_publishes(
+            ForwardTarget::new(
+                "https://shop.test/_viewdat/remote/acme/publish",
+                "k1",
+                SECRET,
+            )
+            .channels(["menu:*"])
+            .path(|c: &str| format!("/menu/{}", &c[5..]))
+            .transport(move |req: http::Request<Bytes>| {
+                let (h, count) = (to_host.clone(), count.clone());
+                async move {
+                    *count.lock().unwrap() += 1;
+                    let res = h.handle_bytes(req).await;
+                    assert_eq!(res.status(), 204);
+                    Ok::<_, Infallible>(res)
+                }
+            }),
+        )
+        .build();
+    plat.publish(
+        "menu:5",
+        vec![
+            Op::from(ops::update("i1").prop("label", "Sold out")),
+            ops::replace(
+                node("MenuItem")
+                    .with_id("i2")
+                    .with_on("press", server("menu.add").arg("sku", "x")),
+            )
+            .into(),
+        ],
+    )
+    .await
+    .unwrap();
+    // Not a channel the host takes.
+    plat.publish("other", vec![ops::remove("i1")])
+        .await
+        .unwrap();
+    assert_eq!(*posts.lock().unwrap(), 1);
+    for _ in 0..100 {
+        if !got.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let got = got.lock().unwrap();
+    assert_eq!(got.len(), 1);
+    let published: Value = serde_json::from_str(&got[0].ops).unwrap();
+    assert_eq!(
+        published,
+        json!([
+            { "op": "update", "id": "acme/i1", "props": { "label": "Sold out" } },
+            { "op": "replace", "id": "acme/i2", "node": {
+                "type": "MenuItem", "id": "acme/i2",
+                "on": { "press": { "do": "server", "event": "acme/menu.add", "args": { "sku": "x" }, "sectionId": "/menu/5" } }
+            } }
+        ])
+    );
+}
+
+#[tokio::test]
+async fn refuses_a_batch_with_a_bad_or_old_signature() {
+    let h = host(&platform(None, false));
+    let body = json!({ "channel": "menu:5", "ops": [] }).to_string();
+    let send = |sig: String| {
+        let (h, body) = (h.clone(), body.clone());
+        async move {
+            h.handle_bytes(
+                http::Request::post("/_viewdat/remote/acme/publish")
+                    .header("Content-Type", "application/json")
+                    .header("Viewdat-Signature", sig)
+                    .body(Bytes::from(body))
+                    .unwrap(),
+            )
+            .await
+        }
+    };
+    let now = SystemTime::now();
+    let wrong = send(sign_batch(body.as_bytes(), "k1", "wrong", now)).await;
+    assert_eq!(wrong.status(), 401);
+    assert_eq!(json_of(&wrong)["error"]["code"], "invalid_signature");
+    let old = send(sign_batch(
+        body.as_bytes(),
+        "k1",
+        SECRET,
+        now - Duration::from_secs(600),
+    ))
+    .await;
+    assert_eq!(old.status(), 401);
+    let ok = send(sign_batch(body.as_bytes(), "k1", SECRET, now)).await;
+    assert_eq!(ok.status(), 204);
+    let get = h
+        .handle_bytes(
+            http::Request::get("/_viewdat/remote/acme/publish")
+                .body(Bytes::new())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(get.status(), 405);
+}
+
+// ── Nothing to show, failures, and varies ───────────────────────────────────
+
+fn host_varying(p: &Platform, mode: Mode) -> AppHandle {
+    let acme = Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(p.transport());
+    let menu = acme.clone();
+    let menu_ref = || {
+        section("menu", json!({ "store": "5" }))
+            .with_id("menu")
+            .with_fallback(node("Page").with_id("menu"))
+    };
+    App::new(shop_catalog())
+        .mode(mode)
+        .logger(Lines::default())
+        .remote(acme)
+        // Declares that it varies on nothing of its own: what the platform's answer varies on is added.
+        .section(
+            "menu",
+            SectionDef::new(move |ctx: Ctx, p: Store| {
+                let menu = menu.clone();
+                async move { menu.view(&ctx, &format!("/menu/{}", p.store)).await }
+            })
+            .varies([]),
+        )
+        .view(
+            "/whole",
+            Route::new(|_ctx: Ctx| async {
+                Document::new(section("menu", json!({ "store": "5" })))
+            })
+            .varies([Dimension::Catalog]),
+        )
+        .view(
+            "/home",
+            Route::new(move |_ctx: Ctx| async move {
+                Document::new(node("Page").with_id("page").with_child(menu_ref()))
+            })
+            .varies([Dimension::Catalog])
+            .cache("max-age=300")
+            .event("reload", |_ctx: Ctx| async {
+                vec![ops::replace(
+                    section("menu", json!({ "store": "5" })).with_id("menu"),
+                )]
+            }),
+        )
+        .build()
+}
+
+#[tokio::test]
+async fn a_root_section_with_nothing_to_show_makes_the_view_empty() {
+    for mode in [Mode::Production, Mode::Development] {
+        let res = host_varying(&platform(None, true), mode)
+            .handle_bytes(get("/whole", "shop@5"))
+            .await;
+        assert_eq!(res.status(), 204, "{mode:?}");
+    }
+}
+
+#[tokio::test]
+async fn re_rendering_a_section_that_now_has_nothing_to_show_removes_it() {
+    let res = host_varying(&platform(None, true), Mode::Production)
+        .handle_bytes(post(json!({ "event": "reload" }), None))
+        .await;
+    assert_eq!(
+        json_of(&res),
+        json!({ "ops": [{ "op": "remove", "id": "menu", "ifExists": true }] })
+    );
+}
+
+#[tokio::test]
+async fn reading_the_visitors_context_for_the_platform_is_not_an_undeclared_read() {
+    let res = host_varying(&platform(None, false), Mode::Development)
+        .handle_bytes(get_home("shop@5"))
+        .await;
+    assert_eq!(res.status(), 200, "{}", String::from_utf8_lossy(res.body()));
+    assert!(
+        header(&res, "vary")
+            .to_ascii_lowercase()
+            .contains("viewdat-locale")
+    );
+}
+
+#[tokio::test]
+async fn a_failed_platform_answer_uses_the_fallback_and_leaves_the_hosts_caching_alone() {
+    let p = platform(Some("no-store"), false);
+    p.fail_next.store(true, Ordering::SeqCst);
+    let res = host_varying(&p, Mode::Production)
+        .handle_bytes(get_home("shop@5"))
+        .await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(header(&res, "cache-control"), "max-age=300");
+    assert_eq!(
+        json_of(&res)["root"]["children"][0],
+        json!({ "type": "Page", "id": "menu" })
+    );
+}
+
+// ── Rewriting (sections §8.2) ───────────────────────────────────────────────
+
+#[test]
+fn rewrites_ops_and_actions_keeps_literals_and_env_references_and_drops_host_ops() {
+    let rw = Rewriter::new("acme", "/menu/5");
+    let got = rw.ops(
+        json!([
+            { "op": "insert", "parent": "list", "at": { "after": "i1" }, "nodes": [{ "type": "MenuItem", "id": "i3", "visible": { "$env": "breakpoint", "eq": "lg" } }] },
+            { "op": "move", "id": "i3", "parent": "list", "at": { "before": "i1" } },
+            { "op": "setState", "values": { "a": { "$state": "b" }, "c": { "$literal": { "$state": "x" } } } },
+            { "op": "subscribe", "channel": "menu:5" },
+            { "op": "meta", "values": { "title": "x" } },
+            { "op": "theme", "theme": null },
+            { "op": "root", "node": null },
+            { "op": "run", "action": { "do": "sequence", "actions": [
+                { "do": "toggleState", "key": "open" },
+                { "do": "refresh", "keep": ["q"] },
+                { "do": "apply", "ops": [{ "op": "remove", "id": "i1" }] },
+                { "do": "navigate", "to": "/x" }
+            ] } }
+        ])
+        .as_array()
+        .unwrap(),
+    );
+    assert_eq!(
+        Value::Array(got),
+        json!([
+            { "op": "insert", "parent": "acme/list", "at": { "after": "acme/i1" }, "nodes": [{ "type": "MenuItem", "id": "acme/i3", "visible": { "$env": "breakpoint", "eq": "lg" } }] },
+            { "op": "move", "id": "acme/i3", "parent": "acme/list", "at": { "before": "acme/i1" } },
+            { "op": "setState", "values": { "acme/a": { "$state": "acme/b" }, "acme/c": { "$literal": { "$state": "x" } } } },
+            { "op": "subscribe", "channel": "acme/menu:5" },
+            { "op": "run", "action": { "do": "sequence", "actions": [
+                { "do": "toggleState", "key": "acme/open" },
+                { "do": "refresh", "keep": ["acme/q"] },
+                { "do": "apply", "ops": [{ "op": "remove", "id": "acme/i1" }] },
+                { "do": "navigate", "to": "/x" }
+            ] } }
+        ])
+    );
+}
+
+#[test]
+fn keeps_the_platforms_own_section_id_behind_its_path_and_reads_it_back() {
+    let rw = Rewriter::new("acme", "/menu/5");
+    assert_eq!(
+        rw.action(&json!({
+            "do": "server", "event": "e.v", "sectionId": "recs",
+            "optimistic": [{ "op": "remove", "id": "i1" }],
+            "onError": { "do": "setState", "values": { "err": true } }
+        })),
+        json!({
+            "do": "server", "event": "acme/e.v", "sectionId": "/menu/5#recs",
+            "optimistic": [{ "op": "remove", "id": "acme/i1" }],
+            "onError": { "do": "setState", "values": { "acme/err": true } }
+        })
+    );
+    let e = parse_envelope(Some("/menu/5#recs")).unwrap();
+    assert_eq!(
+        (e.path.as_str(), e.section_id.as_deref()),
+        ("/menu/5", Some("recs"))
+    );
+    let e = parse_envelope(Some("/menu/5")).unwrap();
+    assert_eq!((e.path.as_str(), e.section_id), ("/menu/5", None));
+    for bad in ["menu", "//evil.test/x", "/a\\b", "/a\u{0}"] {
+        let e = parse_envelope(Some(bad)).unwrap_err();
+        assert!(e.message().contains("single"), "{bad}: {}", e.message());
+    }
+}
+
+#[test]
+fn signs_and_verifies_batches() {
+    let key = [("k1", SECRET)];
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_766_000_000);
+    let later = at + Duration::from_secs(100);
+    let sig = sign_batch(b"{}", "k1", SECRET, at);
+    assert!(verify_signature(Some(&sig), b"{}", &key, later));
+    assert!(!verify_signature(Some(&sig), b"{ }", &key, later));
+    assert!(!verify_signature(
+        Some(&sig),
+        b"{}",
+        &[("k2", SECRET)],
+        later
+    ));
+}
+
+// ── Conformance (spec/conformance/fixtures/remote) ──────────────────────────
+
+#[test]
+fn remote_conformance_fixtures() {
+    let all = fixtures("remote");
+    for (name, fx) in &all {
+        if let Some(envelopes) = fx["envelopes"].as_array() {
+            for e in envelopes {
+                let sid = e["sectionId"].as_str().unwrap();
+                match e["error"].as_str() {
+                    Some(code) => {
+                        let err = parse_envelope(Some(sid)).unwrap_err();
+                        assert_eq!(err.code(), code, "{name}: {sid:?}");
+                    }
+                    None => {
+                        let got = parse_envelope(Some(sid))
+                            .unwrap_or_else(|err| panic!("{name}: {sid:?}: {err}"));
+                        let mut want = json!({ "path": got.path });
+                        if let Some(s) = got.section_id {
+                            want["sectionId"] = Value::from(s);
+                        }
+                        assert_eq!(jcs(&want), jcs(&e["expect"]), "{name}: {sid:?}");
+                    }
+                }
+            }
+            continue;
+        }
+        let rw = Rewriter::new(
+            fx["namespace"].as_str().unwrap(),
+            fx["path"].as_str().unwrap(),
+        );
+        let got = if fx.get("document").is_some() {
+            let d = rw.document(&fx["document"]);
+            json!({ "root": d.root, "state": d.state, "channels": d.channels })
+        } else if let Some(list) = fx["ops"].as_array() {
+            Value::Array(rw.ops(list))
+        } else {
+            Value::Array(
+                fx["actions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|a| rw.action(a))
+                    .collect(),
+            )
+        };
+        assert_eq!(
+            jcs(&got),
+            jcs(&fx["expect"]),
+            "{name}: {}",
+            fx["description"]
+        );
+    }
+    if support::has_spec() {
+        assert_eq!(all.len(), 4, "the remote fixtures");
+    }
+}

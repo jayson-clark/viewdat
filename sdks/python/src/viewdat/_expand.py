@@ -29,7 +29,8 @@ CHANNEL_SECTION_TIMEOUT = 10.0
 
 @dataclass(slots=True)
 class SectionDef:
-    """A registered section. ``render(ctx, params)`` returns one node (sync or async);
+    """A registered section. ``render(ctx, params)`` returns one node, or ``None`` to show
+    nothing (sync or async);
     ``parse(params)`` validates params (raising ``ValueError`` with a message)."""
 
     render: Callable[[Any, Any], Any]
@@ -66,6 +67,10 @@ class ExpandEnv:
     #: Stamps ``$src`` on the root of each expansion of a reference in the source document
     #: (development and previews, sections §3.1).
     src: bool = False
+    #: References whose section had nothing to show (not a failure), by ``id()``, holding the
+    #: reference so the id isn't reused: a root one makes the view empty, a replaced one is
+    #: removed (sections §2).
+    nothing: dict[int, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -107,6 +112,11 @@ async def expand_document[D: Mapping[str, Any]](doc: D, env: ExpandEnv) -> D:
     if type(r) is CoroutineType:
         r = await r
     if r is None:
+        if _shows_nothing(env, src):
+            # A root section with nothing to show makes the view empty (sections §2).
+            out = dict(doc)
+            out["root"] = None
+            return out  # type: ignore[return-value]
         raise ViewdatError(
             "render_failed", "the document root section failed and has no fallback", status=500
         )
@@ -147,6 +157,12 @@ async def expand_ops(lst: Sequence[Any], env: ExpandEnv) -> list[Op]:
         o, r = item
         if o["op"] != "insert":
             if r is None:
+                # A section with nothing to show now takes away what it showed (sections §2).
+                if _shows_nothing(env, o["node"]):
+                    if o["op"] == "root":
+                        out.append({"op": "root", "node": None})
+                    elif o.get("id") is not None:
+                        out.append({"op": "remove", "id": o["id"], "ifExists": True})
                 continue
             out.append(o if r is o["node"] else {**o, "node": r})
         else:
@@ -427,6 +443,10 @@ def _assemble(n: Mapping[str, Any], parts: list[Any], names: list[str]) -> Any:
     return out
 
 
+def _shows_nothing(env: ExpandEnv, src: Any) -> bool:
+    return env.nothing.get(id(src)) is src
+
+
 async def _expand_ref(
     ref: Mapping[str, Any],
     depth: int,
@@ -437,6 +457,7 @@ async def _expand_ref(
 ) -> Node | None:
     rid = ref.get("id")
     sid = rid if rid is not None else outer_sid
+    out: Any = None
     try:
         if depth > MAX_SECTION_DEPTH:
             raise _section_error(
@@ -475,6 +496,10 @@ async def _expand_ref(
             raise _section_error("render_failed", ref, f"raised: {e}") from e
         if probed:
             check(ctx, d.varies, f'section "{ref["section"]}"')  # type: ignore[arg-type]
+        # Nothing to show is not a failure (sections §2): no fallback, nothing in its place.
+        if out is None and not strict:
+            env.nothing[id(ref)] = ref
+            return None
         if not isinstance(out, Mapping):
             raise _section_error("render_failed", ref, "returned no node")
         if env.no_seal and (ev := sealed_event(out)) is not None:
@@ -487,6 +512,10 @@ async def _expand_ref(
             env.track(DIMENSIONS)
         return _failed(ref, e, env, strict)
     fallback = ref.get("fallback")
+    if node is None and out is not None and _shows_nothing(env, out):
+        # Its output is a reference to a section with nothing to show: so has this one.
+        env.nothing[id(ref)] = ref
+        return None
     if node is None:
         # Its output root failed (production) and was removed.
         return _with_id(fallback, rid) if fallback else None

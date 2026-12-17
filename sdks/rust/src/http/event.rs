@@ -92,6 +92,28 @@ impl AppHandle {
         force_validate: bool,
     ) -> Result<String> {
         let rel = self.rel_path(parts.uri.path())?;
+        // A remote's event (`ns/event`) goes to its platform, after the visitor is authenticated (sections §8.3).
+        #[cfg(feature = "remote")]
+        if let Some(remote) = self.remote_of(&req.event) {
+            let remote = remote.clone();
+            let rel = rel.to_owned();
+            let ctx = self
+                .context(parts, rel, PathParams::new(), user, req.section_id.clone())
+                .await?;
+            return match remote.forward(&ctx, &req, idempotency_key.as_deref()).await {
+                Ok(ops) => {
+                    let encoded = self.encoder_for(&ctx, force_validate).ops(&ops)?;
+                    Ok(format!("{{\"ops\":{encoded}}}"))
+                }
+                Err(mut e) => {
+                    if !e.0.ops.is_empty() {
+                        let ops = std::mem::take(&mut e.0.ops);
+                        e.0.encoded_ops = Some(self.encoder_for(&ctx, force_validate).ops(&ops)?);
+                    }
+                    Err(e)
+                }
+            };
+        }
         let Some((entry, params)) = self.route_event(rel, &req.event) else {
             return Err(Error::bad_request(
                 "unknown_event",
@@ -172,13 +194,20 @@ impl AppHandle {
             Err(mut e) => {
                 // Encode recovery ops in this client's context too.
                 if !e.0.ops.is_empty() {
-                    let ops = expand_ops(std::mem::take(&mut e.0.ops), ctx).await?;
+                    #[cfg_attr(not(feature = "remote"), allow(unused_mut))]
+                    let mut ops = expand_ops(std::mem::take(&mut e.0.ops), ctx).await?;
+                    // A remote section re-rendered here adds its state and channels after (sections §8.1).
+                    #[cfg(feature = "remote")]
+                    ops.extend(ctx.remote.ops());
                     e.0.encoded_ops = Some(self.encoder_for(ctx, force_validate).ops(&ops)?);
                 }
                 return Err(e);
             }
         };
-        let ops = expand_ops(list, ctx).await?;
+        #[cfg_attr(not(feature = "remote"), allow(unused_mut))]
+        let mut ops = expand_ops(list, ctx).await?;
+        #[cfg(feature = "remote")]
+        ops.extend(ctx.remote.ops());
         let encoded = self.encoder_for(ctx, force_validate).ops(&ops)?;
         Ok(format!("{{\"ops\":{encoded}}}"))
     }

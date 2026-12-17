@@ -27,6 +27,10 @@ pub struct Ctx {
     pub(crate) env: Option<Arc<crate::expand::Env>>,
     /// Development only: the dimensions the render holding this context reads (http.md §7).
     pub(crate) reads: Option<Arc<AtomicU8>>,
+    /// What this request's remote sections add to its response (sections §8.1), shared by every
+    /// context made from the request's.
+    #[cfg(feature = "remote")]
+    pub(crate) remote: crate::remote::SinkRef,
 }
 
 pub(crate) struct CtxInner {
@@ -225,6 +229,8 @@ impl Ctx {
             depth,
             env: self.env.clone(),
             reads: reads.clone(),
+            #[cfg(feature = "remote")]
+            remote: self.remote.clone(),
         };
         (ctx, reads)
     }
@@ -244,7 +250,25 @@ impl Ctx {
             depth: self.depth,
             env,
             reads: self.reads.clone(),
+            #[cfg(feature = "remote")]
+            remote: self.remote.clone(),
         }
+    }
+
+    /// The same context without development read tracking: what a remote section reads for its platform
+    /// isn't the section's own read (the platform's `Vary` is added instead, sections §8.1).
+    #[cfg(feature = "remote")]
+    pub(crate) fn untracked(&self) -> Ctx {
+        let mut c = self.clone();
+        c.reads = None;
+        c
+    }
+
+    /// The same context with its own remote-section sink: one channel render's (sections §8.1).
+    #[cfg(feature = "remote")]
+    pub(crate) fn with_fresh_sink(mut self) -> Ctx {
+        self.remote = crate::remote::SinkRef::default();
+        self
     }
 
     /// The event name, in an event handler.

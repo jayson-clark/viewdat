@@ -23,7 +23,8 @@ export interface SectionDef<Ctx = any, P = any> {
   params?: z.ZodType<P, any>;
   varies?: Dimension[];
   meta?: Record<string, Json>;
-  render(ctx: Ctx, params: P): Source | Promise<Source>;
+  /** One node, or null to show nothing (sections §2). */
+  render(ctx: Ctx, params: P): Source | null | Promise<Source | null>;
 }
 
 export interface ExpandEnv {
@@ -95,6 +96,8 @@ const isPromise = (v: unknown): v is Promise<unknown> => typeof (v as Promise<un
 export async function expandDocument<D extends SourceDocument>(doc: D, env: ExpandEnv): Promise<D> {
   if (doc.root === null) return doc; // an empty view (protocol §2.1)
   const root = await expandSource(doc.root, 0, undefined, env, env.src ? "root" : undefined);
+  // A root section with nothing to show makes the view empty (sections §2).
+  if (!root && showsNothing(doc.root)) return { ...doc, root: null };
   if (!root) throw new ViewdatError("render_failed", { status: 500, message: "the document root section failed and has no fallback" });
   return root === doc.root ? doc : { ...doc, root };
 }
@@ -105,7 +108,13 @@ export async function expandOps(list: OpList, env: ExpandEnv): Promise<SourceOp[
     toOps(list).map((o): Maybe<SourceOp | null> => {
       if (o.op === "replace" || (o.op === "root" && o.node !== null)) {
         const r = expandSource(o.node!, 0, undefined, env);
-        const done = (node: SourceNode | null) => (node === null ? null : node === o.node ? o : { ...o, node });
+        const done = (node: SourceNode | null): SourceOp | null => {
+          if (node !== null) return node === o.node ? o : { ...o, node };
+          // A section with nothing to show now takes away what it showed (sections §2).
+          if (!showsNothing(o.node!)) return null;
+          if (o.op === "root") return { op: "root", node: null };
+          return o.id !== undefined ? { op: "remove", id: o.id, ifExists: true } : null;
+        };
         return isPromise(r) ? r.then(done) : done(r);
       }
       if (o.op === "insert") {
@@ -296,6 +305,10 @@ function expandNode(n: SourceNode, depth: number, sid: string | undefined, env: 
   return parts.some(isPromise) ? Promise.all(parts).then(assemble) : assemble(parts);
 }
 
+/** References whose section had nothing to show (not a failure): a root one makes the view empty, a replaced one is removed. */
+const nothing = new WeakSet<object>();
+const showsNothing = (src: Source): boolean => typeof src === "object" && src !== null && nothing.has(src);
+
 async function expandRef(
   ref: SectionRef,
   depth: number,
@@ -306,6 +319,7 @@ async function expandRef(
 ): Promise<SourceNode | null> {
   const sid = ref.id ?? outerSid;
   let node: SourceNode | null;
+  let out: Source | null = null;
   try {
     if (depth > MAX_SECTION_DEPTH) throw sectionError("section_depth_exceeded", ref, `nested deeper than ${MAX_SECTION_DEPTH} references`);
     const def = env.sections.get(ref.section);
@@ -322,7 +336,6 @@ async function expandRef(
         );
       params = r.data;
     }
-    let out: Source;
     try {
       const ctx = env.ctx(sid, depth);
       const rendered = def.render(env.guard ? env.guard(ctx, def.varies, `section "${ref.section}"`) : ctx, params);
@@ -331,6 +344,11 @@ async function expandRef(
       if (e instanceof ViewdatError && e.code === "undeclared_varies") throw e;
       throw sectionError("render_failed", ref, `threw: ${(e as Error)?.message ?? String(e)}`, e);
     }
+    // Nothing to show is not a failure (sections §2): no fallback, nothing in its place.
+    if (out === null && !strict) {
+      nothing.add(ref);
+      return null;
+    }
     if (out === null || typeof out !== "object") throw sectionError("render_failed", ref, "returned no node");
     if (env.noSeal && holdsSeal(out))
       throw sectionError("render_failed", ref, "seals an action, which a published batch can't: it has no view path to bind (protocol §7.3.1)");
@@ -338,6 +356,11 @@ async function expandRef(
   } catch (e) {
     env.track?.(ALL_DIMENSIONS);
     return failed(ref, e, env, strict);
+  }
+  if (!node && out !== null && showsNothing(out)) {
+    // Its output is a reference to a section with nothing to show: so has this one.
+    nothing.add(ref);
+    return null;
   }
   if (!node) {
     // Its output root failed (production) and was removed.

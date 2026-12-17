@@ -42,8 +42,9 @@ impl From<EventFn> for EventEntry {
         }
     }
 }
+/// A section render's future: its node, or `None` to show nothing (sections §2).
 pub(crate) type RenderFn = Box<
-    dyn Fn(Ctx, Value) -> std::result::Result<BoxFuture<'static, Result<Node>>, String>
+    dyn Fn(Ctx, Value) -> std::result::Result<BoxFuture<'static, Result<Option<Node>>>, String>
         + Send
         + Sync,
 >;
@@ -326,19 +327,26 @@ where
     }
 }
 
-/// What a section render returns: `viewdat::Result<impl Into<Node>>`.
+/// What a section render returns: `viewdat::Result<impl Into<Node>>`, or
+/// `viewdat::Result<Option<impl Into<Node>>>` where `None` shows nothing (sections §2: not a failure, so no
+/// fallback applies; a remote section's `Remote::view` returns one).
 pub trait IntoSection: Send {
-    /// The node, or an error.
-    fn into_section(self) -> Result<Node>;
+    /// The node, `None` for nothing to show, or an error.
+    fn into_section(self) -> Result<Option<Node>>;
 }
 impl<N: Into<Node> + Send> IntoSection for Result<N> {
-    fn into_section(self) -> Result<Node> {
-        self.map(Into::into)
+    fn into_section(self) -> Result<Option<Node>> {
+        self.map(|n| Some(n.into()))
+    }
+}
+impl<N: Into<Node> + Send> IntoSection for Result<Option<N>> {
+    fn into_section(self) -> Result<Option<Node>> {
+        self.map(|n| n.map(Into::into))
     }
 }
 
 /// A section render: `async fn(Ctx) -> Result<Node>` or
-/// `async fn(Ctx, P) -> Result<Node>` with typed params `P: Deserialize`
+/// `async fn(Ctx, P) -> Result<Node>` (or `Result<Option<Node>>`, see [`IntoSection`]) with typed params `P: Deserialize`
 /// (params that don't fit are an `invalid_params` expansion error).
 pub trait SectionRender<M>: Send + Sync + 'static {
     #[doc(hidden)]

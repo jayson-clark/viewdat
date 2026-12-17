@@ -1053,10 +1053,19 @@ impl Hub {
             label: Some(label.clone()),
             no_sealing: true,
         })));
+        // This render's remote sections add their state and channels after its ops (sections §8.1).
+        #[cfg(feature = "remote")]
+        let ctx = ctx.with_fresh_sink();
         let ops = match std::panic::AssertUnwindSafe(expand_ops(plan.ops.clone(), &ctx))
             .catch_unwind()
             .await
         {
+            #[cfg(feature = "remote")]
+            Ok(Ok(mut ops)) => {
+                ops.extend(ctx.remote.ops());
+                ops
+            }
+            #[cfg(not(feature = "remote"))]
             Ok(Ok(ops)) => ops,
             Ok(Err(e)) => {
                 app.logger.error(&format!(

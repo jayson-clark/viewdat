@@ -278,3 +278,14 @@ The real risk is a client changing args the server chose (a price, a refund amou
 ## Devtools are a local web app behind a dev-only bridge
 
 `viewdat devtools` serves a local web UI, and a development client opts in with `connectDevtools(client)` over a WebSocket. The bridge is a no-op in production builds, and the client's observation code loads only when `client.observe()` is called. One UI serves web and React Native clients with no browser extension or native tooling, and a production app pays about 100 bytes gzipped for the hook point ([devtools](devtools.md)).
+
+## Another server's views are composed by the host
+
+A page can show a view of another Viewdat server, a platform, as one of its sections ([sections §8](../../spec/sections.md#8-remote-sections)). The host loads it server to server and puts the platform's ids, state keys, events, and channels under a namespace. The client sees ordinary output.
+
+- One security boundary per client: the host authenticates the visitor before anything reaches the platform, and its URL allowlist, theme, and channel rules apply to the platform's content as to its own.
+- One catalog negotiation, one stream connection, and one ETag per view, so caching, recovery, and offline copies work unchanged.
+- The server stays stateless: a forwarded event finds its platform path in the `sectionId` the host gave the action, and live updates arrive as signed posts from the platform instead of a connection the host keeps open.
+- The namespace is per platform, not per placement, so a channel batch can be rewritten without knowing where the section sits. A page that shows the same platform view twice registers the platform twice.
+
+**Alternatives considered:** one client talking to several servers (several base URLs, stream connections, trust rules, and themes in one client), and the host relaying the platform's stream (a connection per channel, held by a server that is otherwise stateless).

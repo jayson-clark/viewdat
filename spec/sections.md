@@ -41,7 +41,7 @@ async def recommended_products(ctx, params: RecParams):
     return product_carousel(await recs.for_user(ctx.user, params.limit))
 ```
 
-A section's `render` returns **one Node** and receives the same request context as views and events: user, client info, locale, time zone. When it's expanded for a channel subscriber, that context comes from the subscriber's stream connection ([streaming §2.1.1](streaming.md#211-published-batches-are-expanded-per-subscriber)).
+A section's `render` returns **one Node**, or nothing (`null`, `None`) to show nothing, which is not a failure: the reference is left out and its `fallback` isn't used. A document whose root reference shows nothing is empty (protocol §2.1), and an op's reference that shows nothing takes away what was there: a `replace` becomes `{ "op": "remove", "id": ..., "ifExists": true }`, and a `root` op's node becomes `null`. It receives the same request context as views and events: user, client info, locale, time zone. When it's expanded for a channel subscriber, that context comes from the subscriber's stream connection ([streaming §2.1.1](streaming.md#211-published-batches-are-expanded-per-subscriber)).
 
 A section MAY declare which parts of the context its output depends on, with `varies` (any of `"locale"`, `"timezone"`, `"catalog"`, `"platform"`, `"user"`; the default is all of them). SDKs use it to cache channel expansions. Declaring less than the output really depends on is a bug: subscribers would receive another variant's output. SDKs SHOULD catch it in development, as they do for views (`undeclared_varies`, [HTTP §7](http.md#7-caching)).
 
@@ -225,3 +225,74 @@ An editor that holds a **source document** (references and all) can ask the serv
 ## 7. Conformance
 
 The `expand` fixture kind ([conformance](conformance/README.md)) provides a source document, stubbed section outputs, and the expected wire document, covering id inheritance, recursion, fallback, and ordering. The `http` fixtures cover `seal: true` and the endpoints of §6, including the whole-document preview. `expand` fixtures in development mode show `$src` (§3.1), and production fixtures show none.
+
+## 8. Remote sections
+
+**Status:** Normative for SDKs that offer it. Clients see nothing new: a remote section is ordinary output.
+
+A **remote section** is a section whose output is a view of another Viewdat server, the **platform**, loaded by this server, the **host**, server to server. The visitor's client talks only to the host. The host registers each platform under a **namespace** (`^[a-z][a-z0-9-]*$`, e.g. `acme`) with the platform's base URL and the catalog part the platform's catalog is ([catalog-format §4](catalog-format.md#4-multiple-catalogs)).
+
+### 8.1 Loading
+
+A section's `render` loads a platform view with the remote's `view(ctx, path)`, which sends `GET {platform base URL}{path}` with:
+
+- `Viewdat-Protocol`, `Viewdat-Platform`, `Viewdat-App-Version`, `Viewdat-Locale`, and `Viewdat-Timezone` from the visitor's request, `Accept: application/json` (never a progressive response), and the headers of the remote's `headers(ctx)` hook (identity, [§8.5](#85-identity)).
+- `Viewdat-Catalog: {part}@{N}`, where `N` is the part version the visitor's catalog version contains. When it contains none, nothing is loaded and the section shows nothing.
+
+The answer becomes the section's output:
+
+- **`200`:** the document's `root`, rewritten (§8.2), becomes the output. Its `state` and `channels`, rewritten, join the host's response: a document's `state` (the host's own keys win) and `channels`, or, in ops (an event's answer, a published batch, a deferred part), a `setState` and one `subscribe` per channel after the section's op. Its `meta`, `theme`, and `options` are not used: the host's own apply.
+- **`204`, or a document with a `null` root:** the section renders nothing. A section render MAY return nothing (`null`, `None`) to show nothing; that is not an error.
+- **Anything else** (a non-2xx status, a body that isn't a document, a timeout, default 10 s): the render fails with `remote_failed`, and the reference's `fallback` applies ([§3](#3-expansion-rules)).
+
+**Caching.** The host's response is no more shareable than the platform's answer: when that answer has `Cache-Control: no-store`, the host's response is `no-store`; when it is `private`, the host's response varies on `user`; the host's `max-age` is at most the platform's (`no-cache` or none counting as 0); and each `Viewdat-*` header the answer's `Vary` names adds its dimension (`locale`, `timezone`, `platform`, `catalog`) to the host's. A view with a `version` function ([HTTP §3.1](http.md#31-conditional-loads)) that shows a remote section MUST fold the platform's content into its version. In a progressive response, the caching of a remote section inside a deferred part can't change the headers, which went out with the first line: such a view declares its caching itself.
+
+### 8.2 Rewriting
+
+The platform's ids, state keys, event names, and channels are its own, so the host puts them in the namespace `ns` before they reach the client, and takes them out on the way back. Rewriting with namespace `ns` and platform path `p` (the platform document's `path`) is:
+
+| Where | Rewrite |
+|---|---|
+| Node `id` | `ns/id` |
+| `{ "$state": k }` anywhere a Value is (props, `visible`, action args and params, `setState` values); not inside `$literal` | `{ "$state": "ns/k" }` |
+| Document `state`, `setState` op and action `values` | each key `k` → `ns/k`, each value rewritten as a Value |
+| Document `channels`, `subscribe` / `unsubscribe` `channel` | `ns/channel` |
+| `server` action | `event` → `ns/event`; `send` list keys and `pending` → `ns/key`; `sectionId` → `p`, or `p#sid` when the action had `sectionId: sid`; `optimistic` ops and `onError` rewritten; `sealed` unchanged |
+| `toggleState` `key`, `refresh` `keep` keys | `ns/key` |
+| `apply` `ops`, `sequence` `actions` | rewritten |
+| `replace`, `update`, `remove`, `move` `id`; `insert` and `move` `parent` and `at.before` / `at.after` | `ns/id` |
+| `update` `props`, `on`, `visible` | rewritten as above (a `null` stays `null`) |
+| `meta`, `theme`, and `root` ops | dropped: the host owns the view (a platform composed this way gives its root an `id` and targets it) |
+| `navigate`, `back`, `openUrl`, app actions | unchanged, apart from Values |
+
+`$src` on platform nodes is removed. Everything else (`type`, `fallback`, slots, children, `once`, `concurrency`, `concurrencyKey`, `debounce`) is kept, recursively. The `encode` rules of the host then apply to the result as to any output, against the host's catalog at the visitor's version.
+
+### 8.3 Events
+
+An event whose name starts with `ns/` for a registered remote is the platform's. After the host authenticates the visitor (HTTP §4's order), it forwards the event instead of handling it:
+
+1. **Where.** The request's `sectionId` is `p` or `p#sid`. `p` must start with a single `/` and contain no `#`, `\`, or control character; otherwise, or without a `sectionId`, the event is `400 invalid_request`. The host posts to `{platform base URL}{p}`.
+2. **What.** `{ "event": <the name without "ns/">, "args" or "sealed" (unchanged), "state": <the sent keys that start with "ns/", without it>, "sectionId": sid (when present) }`, with the headers of §8.1, `Content-Type: application/json`, and the visitor's `Viewdat-Idempotency-Key`, so the platform deduplicates retries.
+3. **The answer.** A `2xx` batch is rewritten with `p` and answered as the host's own. A non-2xx answer with an error body is answered with its status, code, and message, and its `ops` rewritten. No answer, or one that isn't JSON, is `502 remote_failed`.
+
+A sealed action is passed through unopened: the seal binds the platform's event and path, which is where the host posts it ([protocol §7.3.1](protocol.md#731-sealed-args)). The host never runs its own handlers or idempotency store for a forwarded event.
+
+### 8.4 Channels
+
+A platform's channel batches reach the host's visitors through the host's own stream connection. The platform **forwards** each batch it publishes on a channel the host takes, by posting it to the host:
+
+```
+POST {host base URL}/_viewdat/remote/{ns}/publish
+Content-Type: application/json
+Viewdat-Signature: t=1766000000,k=k1,v1=<base64url HMAC-SHA256 of "{t}.{body}">
+
+{ "channel": "menu:store-5", "ops": [ ... ], "path": "/menu/store-5" }
+```
+
+- The platform expands the batch's section references once, with a context that has no user, and encodes it for its own catalog version. `path` (optional, default `/`) is the platform path its actions post to.
+- The host checks the signature with the remote's keys (any of them, by `k`) and that `t` is within 300 seconds of its clock, else `401 invalid_signature`; rewrites the ops with `ns` and `path` (§8.2); publishes them on its own channel `ns/{channel}`; and answers `204`. Its stream tier then encodes them per subscriber, as for any batch.
+- Subscribing to `ns/{channel}` is authorized by the host's channel rules like any channel: a remote's channels are refused until the host registers a pattern for them.
+
+### 8.5 Identity
+
+Viewdat defines no token format. The remote's `headers(ctx)` hook adds what the platform's `auth` reads, typically a short-lived token the host mints for the visitor with the platform as its audience. The platform authorizes forwarded requests as it does any request, and its `varies` and caching decide what the host's response may share (§8.1).

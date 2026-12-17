@@ -26,6 +26,7 @@ from ._expand import (
 from ._http import NDJSON_CONTENT_TYPE, LineCompressor, dumps, pick_encoding
 from ._request import Response
 from ._types import Node
+from .remote import RemoteSink, sink_ops, with_sink
 
 #: Builds an encoder for one response; the argument is the view path seals are bound to
 #: (``None``: a document uses its own).
@@ -137,6 +138,7 @@ async def render_progressive(
     logger: Logger,
     defer_timeout: float,
     version_tag: str | None,
+    sink: RemoteSink | None = None,
 ) -> ViewOut:
     """Expands a view for a progressive response: defers are collected and started as they're
     met, the document is encoded with their placeholders, and each part becomes one line as it
@@ -155,7 +157,7 @@ async def render_progressive(
             raise ViewdatError("invalid_output", f'two defers have the id "{did}"', status=500)
         part = _Part(
             asyncio.ensure_future(
-                _render_part(d, sid, depth, part_env, encoder, source["path"], logger)
+                _render_part(d, sid, depth, part_env, encoder, source["path"], logger, sink)
             )
         )
         tasks[did] = part
@@ -179,7 +181,7 @@ async def render_progressive(
 
     penv = dataclasses.replace(env, defer=DeferEnv(defer_timeout, collect))
     try:
-        document = encoder(None).document(await expand_document(source, penv))
+        document = encoder(None).document(with_sink(await expand_document(source, penv), sink))
     except BaseException:
         cancel()
         raise
@@ -224,6 +226,7 @@ async def _render_part(
     encoder: EncoderFor,
     path: str,
     logger: Logger,
+    sink: RemoteSink | None = None,
 ) -> bytes | None:
     """One deferred part as an NDJSON line, its fallback's line if it fails, or ``None``: the id
     stays deferred (streaming §1.3)."""
@@ -231,7 +234,9 @@ async def _render_part(
 
     def line(node: Node) -> bytes:
         stamped = stamp_node(node, sid) if sid is not None else node
-        ops = encoder(path).ops([{"op": "replace", "id": did, "node": stamped}])
+        # A remote section rendered in this part adds its state and channels after it (sections
+        # §8.1).
+        ops = encoder(path).ops([{"op": "replace", "id": did, "node": stamped}, *sink_ops(sink)])
         if not ops:
             raise ViewdatError(
                 "catalog_incompatible",
