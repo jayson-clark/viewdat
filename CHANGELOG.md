@@ -6,6 +6,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **Prefetch hints:** a document's `meta.prefetch` names the views it most likely leads to, and the client prefetches up to 8 of them a second after the view is shown (not while it is hidden, with the cache off, or under `saveData`).
 - **std `Region`**: another view of the app's server, loaded by `path` inside a page, with its own request, caching, events, and channels: a live part of a cached page. Shows nothing until it loads and on the server; a view inside itself, or more than four deep, is refused (`nested_view_refused`).
 - Docs: a view from another server can have its own client in a nested `ViewdatProvider` (client guide, Views from another server).
 - **Remote sections** (sections §8): `app.remote(ns, { baseUrl, part, headers, publishKeys })` registers another Viewdat server, and `remote.view(ctx, path)` shows one of its views as a section. Its ids, state keys, events, and channels go under `ns/`; its events are forwarded back (sealed args unopened, idempotency key kept); its state, channels, and caching join the host's response; `forwardPublishes` on the platform posts its batches, signed, to the host. A section render may return `null` to show nothing. Conformance fixtures: `remote`.

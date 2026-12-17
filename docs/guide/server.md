@@ -263,6 +263,16 @@ In Python these are arguments of `@route.view(...)`, and in Rust methods of `Rou
 - A view that varies on `user` is always `private`, whatever `cache` says.
 - In development, a view or section that reads something its `varies` leaves out (`ctx.user`, `ctx.client.locale`) fails with `500 undeclared_varies`. Production doesn't check, and could serve one user's output to another.
 
+### Prefetch hints
+
+A view can name the views it most likely leads to, and the client loads them in the background a second after it shows this one, so opening one of them shows it at once ([client guide](client.md#prefetching)):
+
+```ts
+render: (ctx) => ({ root: <ProductList products={top} />, meta: { prefetch: top.slice(0, 3).map((p) => `/product/${p.id}`) } }),
+```
+
+Name only a few views, and only ones that are cheap to render and cacheable: every visitor who sees the view requests them. The client takes up to 8.
+
 ### Pre-rendered pages
 
 Pages that change only when someone publishes them (articles, landing pages, a CMS) can be rendered once, at publish time, instead of on every request:

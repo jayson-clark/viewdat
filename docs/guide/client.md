@@ -413,6 +413,8 @@ A document lists the channels it wants, and the client keeps one connection open
 
 A prefetched view opens at once, with no loading state, and then checks with the server for changes. `prefetch` never rejects: a failure is a `prefetch_failed` diagnostic.
 
+The server can say which views a view most likely leads to, in its `meta.prefetch` ([server guide](server.md#prefetch-hints)). A second after the view is shown, the client prefetches them one at a time, up to 8, skipping the view's own path and anything that isn't a view path. A hidden view waits until it is shown again. Nothing is prefetched with the cache off (`cache: { size: 0 }`) or when the device asks to save data (`navigator.connection.saveData`).
+
 ## Offline
 
 Local actions and app actions work offline. Server events fail at once with code `offline` and run `onError`. Viewdat never queues them: an app that needs offline writes implements an app action with its own queue.

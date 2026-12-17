@@ -409,8 +409,41 @@ export class View {
       ...this.trackPending(doc, store, progressive),
     });
     this.watchPersist(store, doc, etag);
+    this.hintPrefetch(store);
     this.client.obs?.view(this, "ready");
     this.subscriptionsListener?.();
+  }
+
+  // ── prefetch hints (meta.prefetch) ──
+
+  private hintTimer: unknown = null;
+  private hinted: readonly string[] | null = null;
+
+  /**
+   * Prefetches the paths the document's `meta.prefetch` names (the views it most likely leads to), a moment after it
+   * is shown and one at a time, into the client's prefetch cache. A hidden view waits until it is shown again. Nothing
+   * is fetched when the cache is off (`cache.size` 0), or the device asks to save data.
+   */
+  private hintPrefetch(store: ViewStore) {
+    if (this.hintTimer !== null) this.client.scheduler.clearTimeout(this.hintTimer);
+    this.hintTimer = null;
+    this.hinted = null;
+    const paths = prefetchHints(store.getMeta().prefetch, store.getPath());
+    if (!paths.length || savesData()) return; // with the cache off, `prefetch` does nothing
+    this.hinted = paths;
+    if (this.visible) this.scheduleHints();
+  }
+
+  private scheduleHints() {
+    const paths = this.hinted;
+    if (!paths || this.hintTimer !== null) return;
+    this.hintTimer = this.client.scheduler.setTimeout(async () => {
+      this.hinted = null;
+      for (const path of paths) {
+        if (this.disposed) return;
+        await this.client.prefetch(path);
+      }
+    }, PREFETCH_HINT_DELAY_MS);
   }
 
   // ── themes (protocol §15) ──
@@ -848,8 +881,13 @@ export class View {
     this.visible = visible;
     if (!visible) {
       this.wasHidden = true;
+      if (this.hintTimer !== null && this.hinted) {
+        this.client.scheduler.clearTimeout(this.hintTimer);
+        this.hintTimer = null;
+      }
       return;
     }
+    this.scheduleHints();
     const scheduled = this.cancelScheduled();
     if (scheduled) {
       void this.performRefresh(scheduled);
@@ -877,6 +915,7 @@ export class View {
     this.statusOff?.();
     this.offOnline?.();
     this.cancelScheduled();
+    if (this.hintTimer !== null) this.client.scheduler.clearTimeout(this.hintTimer);
     this.dispatcher?.dispose();
     this.client.obs?.view(this, "close");
     if (this.snapshot.store) this.snapshot.store.onState = null;
@@ -884,6 +923,26 @@ export class View {
     this.onDispose();
   }
 }
+
+/** How long after a view is shown its prefetch hints wait, so its own images and requests go first. */
+const PREFETCH_HINT_DELAY_MS = 1000;
+/** The most paths one document's `meta.prefetch` prefetches. */
+export const MAX_PREFETCH_HINTS = 8;
+
+/** The view paths in a `meta.prefetch` value, without `self`, duplicates, and anything that isn't a view path. */
+export function prefetchHints(value: unknown, self: string): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const p of value) {
+    if (typeof p !== "string" || !/^\/(?![\\/])/.test(p) || p === self || out.includes(p)) continue;
+    out.push(p);
+    if (out.length === MAX_PREFETCH_HINTS) break;
+  }
+  return out;
+}
+
+/** Whether the device asks apps to use less data (`navigator.connection.saveData`, where the platform has it). */
+const savesData = (): boolean => (globalThis as { navigator?: { connection?: { saveData?: boolean } } }).navigator?.connection?.saveData === true;
 
 const RECOVERY_STREAK_MS = 10_000;
 const MAX_RECOVERY_BACKOFF_MS = 8000;

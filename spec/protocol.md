@@ -43,7 +43,7 @@ A **document** describes one view. A **view** is the unit a server serves: a pat
 | `state` | object | no | Initial state map (§5). Defaults to `{}`. Values are plain JSON: they MUST NOT contain state references, because there is no state to resolve them against yet. `$literal` is allowed and unwrapped. |
 | `channels` | string[] | no | Channels the client should subscribe to while the view is mounted. |
 | `deferred` | string[] | no | Only on the first line of a progressive (NDJSON) response: ids of placeholders still to come ([streaming §1.2](streaming.md#12-deferred-ids-and-completion)). Servers MUST NOT send it in a plain JSON document. |
-| `meta` | object | no | Free-form, app-defined (title, analytics view name, ...). Changed with the `meta` op. |
+| `meta` | object | no | Free-form, app-defined (title, analytics view name, ...). Changed with the `meta` op. The official clients read a few keys by convention: `title`, `head` (web), and `prefetch`, paths to prefetch in the background. |
 | `theme` | string | no | The id of the server theme this view uses ([§15](#15-themes)): 1 to 128 characters from `A-Za-z0-9._@-`. Absent: the client's default theme. Changed with the `theme` op (§6.12). |
 | `options.refreshOnFocus` | boolean | no | If true, the client refreshes (§6.10) when the view becomes visible again after being hidden. |
 | `options.offline` | boolean or `"first"` | no | If true, the client MAY persist this document and its latest state, and show it when the view is opened without connectivity ([offline](#10-offline)). `"first"` is `true`, and the client SHOULD also open the saved copy at once when online, then revalidate it (§10). Default `false`: personalized or sensitive views are never persisted unless the server opts in. |

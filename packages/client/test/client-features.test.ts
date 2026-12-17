@@ -128,6 +128,48 @@ describe("prefetch and the document cache", () => {
     expect(textOf(again)).toBe("new");
   });
 
+  it("meta.prefetch: prefetches the hinted views a moment after the view is shown, one at a time", async () => {
+    const hints = ["/b", "/home", "//evil.test/x", "/b", 7, "/c"];
+    const { client, calls, advance } = env((c) => json(doc(new URL(c.url).pathname, "x", c.url.endsWith("/home") ? { meta: { prefetch: hints } } : {})));
+    const s = client.openView("/home", host());
+    await s.load();
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/home"]);
+    await advance(999);
+    expect(calls).toHaveLength(1);
+    await advance(1);
+    await flush();
+    // Its own path, duplicates, and anything that isn't a view path are skipped.
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/home", "/b", "/c"]);
+    expect(client.peek("/b")).toBeDefined();
+    expect(client.peek("/c")).toBeDefined();
+  });
+
+  it("meta.prefetch: a hidden view waits until it is shown, a disposed one never prefetches, and saveData turns hints off", async () => {
+    const respond = (c: Call) => json(doc(new URL(c.url).pathname, "x", c.url.endsWith("/home") ? { meta: { prefetch: ["/b"] } } : {}));
+    const hidden = env(respond);
+    const s = hidden.client.openView("/home", host());
+    s.setVisible(false);
+    await s.load();
+    await hidden.advance(5000);
+    expect(hidden.calls).toHaveLength(1);
+    s.setVisible(true);
+    await hidden.advance(1000);
+    expect(hidden.calls.map((c) => new URL(c.url).pathname)).toEqual(["/home", "/b"]);
+
+    const gone = env(respond);
+    const g = gone.client.openView("/home", host());
+    await g.load();
+    g.dispose();
+    await gone.advance(5000);
+    expect(gone.calls).toHaveLength(1);
+
+    vi.stubGlobal("navigator", { connection: { saveData: true } });
+    const saving = env(respond);
+    await saving.client.openView("/home", host()).load();
+    await saving.advance(5000);
+    expect(saving.calls).toHaveLength(1);
+  });
+
   it("prefetch skips cached documents and shares in-flight loads", async () => {
     const { client, calls } = env(() => json(doc("/a")));
     await Promise.all([client.prefetch("/a"), client.prefetch("/a")]);
