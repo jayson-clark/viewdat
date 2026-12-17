@@ -18,10 +18,14 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const rel = (p) => relative(root, p);
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
-/** A version location: read() returns the version found (or null), write(v) rewrites it. */
-function regexTarget(file, pattern, label = rel(file)) {
+/**
+ * A version location: read() returns the version found (or null), write(v) rewrites it. `spell` turns the
+ * semver version into the form the file holds (both directions compare through it).
+ */
+function regexTarget(file, pattern, { label = rel(file), spell = (v) => v } = {}) {
   return {
     label,
+    spell,
     read() {
       if (!existsSync(file)) return undefined;
       const m = readFileSync(file, "utf8").match(pattern);
@@ -31,7 +35,7 @@ function regexTarget(file, pattern, label = rel(file)) {
       const text = readFileSync(file, "utf8");
       writeFileSync(
         file,
-        text.replace(pattern, (_, pre, _old, post) => `${pre}${v}${post}`),
+        text.replace(pattern, (_, pre, _old, post) => `${pre}${spell(v)}${post}`),
       );
     },
   };
@@ -52,6 +56,7 @@ function npmTargets() {
     if (pkg.private) continue;
     out.push({
       label: `${rel(file)} (${pkg.name})`,
+      spell: (v) => v,
       read: () => JSON.parse(readFileSync(file, "utf8")).version ?? null,
       write(v) {
         // Keep formatting: replace the first top-level "version" value only.
@@ -64,7 +69,21 @@ function npmTargets() {
 }
 
 /** The `version = "..."` line of a `[[package]]` named `viewdat` in a Cargo.lock or uv.lock. */
-const lockEntry = (file) => regexTarget(file, /(\[\[package\]\]\r?\nname = "viewdat"\r?\nversion = ")([^"]*)(")/);
+const lockEntry = (file, options) => regexTarget(file, /(\[\[package\]\]\r?\nname = "viewdat"\r?\nversion = ")([^"]*)(")/, options);
+
+/**
+ * A version as Python spells it (PEP 440 normalized form), which uv writes to its lock files whatever pyproject.toml
+ * says: `0.1.0-rc.3` is `0.1.0rc3`, `1.0.0-alpha.1` is `1.0.0a1`, `1.0.0-beta` is `1.0.0b0`. Applied to a version
+ * already in that form, it changes nothing.
+ */
+function pep440(version) {
+  const m = version.toLowerCase().match(/^(\d+(?:\.\d+)*)[-_.]?(?:(a|alpha|b|beta|c|rc|pre|preview)[-_.]?(\d*))?(\+.*)?$/);
+  if (!m) return version;
+  const [, release, pre, n, local = ""] = m;
+  const tag = pre === undefined ? "" : ({ a: "a", alpha: "a", b: "b", beta: "b" }[pre] ?? "rc");
+  return `${release}${pre === undefined ? "" : `${tag}${Number(n || 0)}`}${local}`;
+}
+const uvLock = (file) => lockEntry(file, { spell: pep440 });
 
 function targets() {
   const list = [
@@ -75,8 +94,8 @@ function targets() {
   // Optional locations: checked only when they exist and hold a version.
   const optional = [
     regexTarget(join(root, "sdks/python/src/viewdat/__init__.py"), /(\n__version__\s*=\s*")([^"]*)(")/),
-    lockEntry(join(root, "sdks/python/uv.lock")),
-    lockEntry(join(root, "examples/server-python/uv.lock")),
+    uvLock(join(root, "sdks/python/uv.lock")),
+    uvLock(join(root, "examples/server-python/uv.lock")),
     lockEntry(join(root, "sdks/rust/Cargo.lock")),
     lockEntry(join(root, "examples/server-rust/Cargo.lock")),
     lockEntry(join(root, "packages/bench/servers/rust/Cargo.lock")),
@@ -107,7 +126,8 @@ if (cmd === "get") {
   const all = targets();
   for (const t of all) {
     const got = t.read();
-    if (got !== want) bad.push(`${t.label}: ${got === undefined ? "missing file" : got === null ? "no version found" : got}`);
+    if (typeof got !== "string" || t.spell(got) !== t.spell(want))
+      bad.push(`${t.label}: ${got === undefined ? "missing file" : got === null ? "no version found" : got}`);
   }
   if (bad.length) {
     console.error(`✗ ${bad.length} location(s) disagree with VERSION ${want}:\n${bad.map((b) => `  ${b}`).join("\n")}\nRun: pnpm version:bump ${want}`);

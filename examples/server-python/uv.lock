@@ -556,7 +556,7 @@ wheels = [
 
 [[package]]
 name = "viewdat"
-version = "0.1.0-rc.3"
+version = "0.1.0rc3"
 source = { editable = "../../sdks/python" }
 dependencies = [
     { name = "pydantic" },
@@ -603,6 +603,7 @@ dev = [
     { name = "starlette", specifier = ">=1.10" },
     { name = "uvicorn", specifier = ">=0.55" },
 ]
+docs = [{ name = "griffe", specifier = ">=2.4.1" }]
 
 [[package]]
 name = "viewdat-example-server"
