@@ -1,4 +1,4 @@
-import { act, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { currentBreakpoint, type ThemeValues } from "@viewdat/catalog/runtime";
 import type { Env } from "@viewdat/client";
 import type { Document } from "@viewdat/protocol";
@@ -6,14 +6,14 @@ import { ViewdatView, type AppActions, type ViewdatRegistry } from "@viewdat/rea
 import { CoreProvider } from "@viewdat/react/internal";
 import { nativePlatform } from "./platform.js";
 
-/** A node of a rendered tree: what `react-test-renderer`'s `toJSON()` returns, with the props made serializable. */
+/** A node of a rendered tree, with the props made serializable. */
 export interface NativeNode {
   type: string;
   props?: Record<string, unknown>;
   children?: (NativeNode | string)[];
 }
 
-/** Renders an element and returns its host tree (`react-test-renderer`'s `toJSON()` shape). Default: `react-test-renderer`. */
+/** Renders an element and returns its host tree: `{ type, props, children }` nodes and strings, or a list of them, or `null`. */
 export type NativeRender = (element: ReactElement) => unknown | Promise<unknown>;
 
 export interface RenderMatrixNativeOptions {
@@ -31,11 +31,11 @@ export interface RenderMatrixNativeOptions {
   /** Built-in themes (the provider's `theme`, what `useTheme()` returns) by name. */
   themes?: Readonly<Record<string, ThemeValues>>;
   /**
-   * How to render. Default: `react-test-renderer` (an optional peer dependency; it is deprecated by React but is
-   * what the React Native jest preset renders with). Pass your own to render with another library: return the
-   * `{ type, props, children }` tree.
+   * How to render: with the test library the app already uses (React Native Testing Library, or a mocked
+   * `react-native` rendered to the DOM), returning the `{ type, props, children }` tree. There is no default,
+   * because React deprecated `react-test-renderer`.
    */
-  render?: NativeRender;
+  render: NativeRender;
 }
 
 /** One rendering of the matrix. */
@@ -90,36 +90,15 @@ export function normalizeTree(tree: unknown): NativeMatrixEntry["tree"] {
 /** Without the device's facts: each render has the environment it is given. */
 const { readEnv: _read, watchEnv: _watch, ...still } = nativePlatform;
 
-async function testRenderer(element: ReactElement): Promise<unknown> {
-  // Not a literal, so a bundler or the type checker doesn't need the optional peer.
-  const name = "react-test-renderer";
-  const mod = (await import(/* @vite-ignore */ name)) as { default?: unknown } & Record<string, unknown>;
-  const lib = (mod.default ?? mod) as { create(el: ReactElement): { toJSON(): unknown; unmount(): void } };
-  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-  const was = env.IS_REACT_ACT_ENVIRONMENT;
-  env.IS_REACT_ACT_ENVIRONMENT = true;
-  try {
-    let renderer!: ReturnType<typeof lib.create>;
-    await act(async () => {
-      renderer = lib.create(element);
-    });
-    const json = renderer.toJSON();
-    await act(async () => renderer.unmount());
-    return json;
-  } finally {
-    env.IS_REACT_ACT_ENVIRONMENT = was;
-  }
-}
-
 /**
  * Renders `document` with the native provider and `registry` at every combination of width, `env` variant and
  * theme, with no network, and returns each host tree to snapshot (`expect(tree).toMatchSnapshot()`). `$env`
- * references read the environment of the combination. Render with `react-test-renderer` (default) or `render`.
+ * references read the environment of the combination, and `render` renders each one.
  * React Native's `useWindowDimensions` and `Dimensions` are not changed: a component that reads them directly
  * sees the test environment's window, so read `$env` or props in components you want to check.
  */
 export async function renderMatrixNative(document: Document, options: RenderMatrixNativeOptions): Promise<NativeMatrixEntry[]> {
-  const { registry, actions, breakpoints, height = 800, render = testRenderer } = options;
+  const { registry, actions, breakpoints, height = 800, render } = options;
   const variants = options.env?.length ? options.env : [{}];
   const themes: [string, ThemeValues | undefined][] = options.themes ? Object.entries(options.themes) : [["", undefined]];
   const out: NativeMatrixEntry[] = [];
