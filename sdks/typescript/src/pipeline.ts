@@ -51,6 +51,8 @@ export interface ViewEntry {
 
 const utf8 = new TextEncoder();
 const NO_HEADERS = new Headers();
+/** How long a forwarded publish waits for the host to answer, as in the Python and Rust SDKs. */
+const FORWARD_TIMEOUT_MS = 10_000;
 /** An encoded document that is exactly the empty document a `204` stands for (protocol §2.1): `root: null`, the request's path, nothing else. */
 function isBareEmpty(d: Document, path: string): boolean {
   return d.root === null && d.path === path && Object.keys(d).length === 3;
@@ -221,6 +223,8 @@ export class Pipeline {
             method: "POST",
             headers: { "Content-Type": "application/json", "Viewdat-Signature": await signBatch(body, t.key) },
             body,
+            // A host that doesn't answer mustn't hold up publish() (sections §8.4).
+            signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
           });
           if (!res.ok) this.app.logger.error(`forwarding a batch of "${channel}" to ${t.url}: ${res.status}`);
         } catch (e) {
