@@ -6,6 +6,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **Refreshes keep scroll positions:** after a refresh or a revalidated saved copy, the React renderer keeps the components of nodes the new tree still has (same id and type, or same position among id-less siblings), so scroll positions and local state survive (protocol §6.10).
 - **`onPersist(snapshot)`** client option: called after each saved copy of an offline view is written, so an app can keep what the copy needs offline, such as its images.
 - **Prefetch hints:** a document's `meta.prefetch` names the views it most likely leads to, and the client prefetches up to 8 of them a second after the view is shown (not while it is hidden, with the cache off, or under `saveData`).
 - **std `Region`**: another view of the app's server, loaded by `path` inside a page, with its own request, caching, events, and channels: a live part of a cached page. Shows nothing until it loads and on the server; a view inside itself, or more than four deep, is refused (`nested_view_refused`).

@@ -107,6 +107,12 @@ export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
 });
 
 /** A problem the client reports instead of throwing (`onDiagnostic`, `client.observe`): a stable `code`, a message, and optional detail. */
+/** The tree before a `reload` (`ViewStore.takePrevious`): its root and its instances. */
+export interface PreviousTree {
+  readonly root: Node;
+  instanceOf(node: Node): object | undefined;
+}
+
 export interface Diagnostic {
   code: string;
   message: string;
@@ -367,6 +373,17 @@ export class ViewStore {
     return this.cellOf.get(node);
   }
 
+  private previous: PreviousTree | null = null;
+  /**
+   * The tree a `reload` replaced, once: a renderer pairs its instances with the new tree's, so what both trees have
+   * stays mounted (scroll positions and local state survive a refresh). Null when taken or after no reload.
+   */
+  takePrevious(): PreviousTree | null {
+    const p = this.previous;
+    this.previous = null;
+    return p;
+  }
+
   /** A canonical Document snapshot of the current view. */
   toDocument(): Document {
     const doc: Document = { viewdat: this.viewdat, path: this.path, root: this.getRoot() };
@@ -525,7 +542,10 @@ export class ViewStore {
    */
   reload(doc: Document, carried?: Record<string, Json>): void {
     const theme = this.theme;
+    const before = this.getRoot();
+    const beforeCells = this.cellOf;
     this.load(doc);
+    this.previous = before ? { root: before, instanceOf: (n) => beforeCells.get(n) } : null;
     this.previews = [];
     this.shadow.clear();
     if (carried) for (const k in carried) this.state.set(k, carried[k] as Json);

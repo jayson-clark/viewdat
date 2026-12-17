@@ -274,3 +274,40 @@ describe("provider props fixed for its lifetime", () => {
     expect(diags).toEqual(["provider_prop_changed"]);
   });
 });
+
+describe("refreshes keep the tree mounted (protocol §6.10)", () => {
+  it("keeps the elements of nodes the new document still has, by id or by position, and remounts what changed type", async () => {
+    let n = 0;
+    const version = (v: number): Document =>
+      doc(
+        {
+          type: "Stack",
+          id: "root",
+          children: [
+            { type: "Text", id: "title", props: { text: `v${v}` } },
+            { type: "Text", props: { text: `anonymous v${v}` } },
+            v === 1 ? { type: "Text", id: "swap", props: { text: "text" } } : { type: "Button", id: "swap", props: { label: "button" } },
+            { type: "Button", id: "reload", props: { label: "reload" }, on: { press: { do: "refresh" } } },
+          ],
+        },
+        undefined,
+        "/page",
+      );
+    const { transport } = fakeTransport({ "/page": () => ({ kind: "document", document: version(++n), url: "/page" }) });
+    const client = createClient({ baseUrl: "https://x", catalog, platform: "web", transport });
+    render(
+      <ViewdatProvider client={client} registry={registry}>
+        <ViewdatView path="/page" />
+      </ViewdatProvider>,
+    );
+    const title = await screen.findByTestId("title");
+    const anonymous = screen.getByText("anonymous v1");
+    const swap = screen.getByTestId("swap");
+    fireEvent.click(screen.getByTestId("reload"));
+    await screen.findByText("v2");
+    expect(screen.getByTestId("title")).toBe(title);
+    expect(screen.getByText("anonymous v2")).toBe(anonymous);
+    expect(screen.getByTestId("swap")).not.toBe(swap);
+    expect(screen.getByTestId("swap").tagName).toBe("BUTTON");
+  });
+});

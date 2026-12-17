@@ -15,7 +15,7 @@ import {
   type ViewContextValue,
 } from "./context.js";
 import { actionHref } from "./href.js";
-import { ViewdatRoot, adoptInstances } from "./renderer.js";
+import { ViewdatRoot, adoptInstances, carryInstances } from "./renderer.js";
 import type { ViewdatPlatform } from "./platform.js";
 import { devBuild, type Runtime } from "./runtime.js";
 import { hydrationDifferences, renderedWith, renderedWithOf } from "./hydration.js";
@@ -247,6 +247,15 @@ function RemoteView({
   }, [view, isVisible]);
 
   const store = snap.store ?? (!view && !first.current.spent ? pre : null);
+  // A refresh (or a revalidated copy) replaces the view's store: keep the tree mounted where the new document agrees
+  // with the old one, so scroll positions and local state survive (protocol §6.10).
+  const shown = useRef<{ view: View | null; store: ViewStore | null }>({ view: null, store: null });
+  const last = shown.current;
+  if (store && view && last.view === view && last.store && last.store !== store && !storeKeys.has(store)) {
+    storeKeys.set(store, storeKey(last.store));
+    carryInstances(last.store, store);
+  }
+  shown.current = { view, store };
   const ctx = useMemo<ViewContextValue | null>(
     () => (store ? { store, view, dispatch: (action: Action, origin?: Origin) => (view ? view.dispatch(action, origin) : Promise.resolve("dropped")) } : null),
     [view, store],

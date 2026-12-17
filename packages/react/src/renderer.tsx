@@ -170,6 +170,7 @@ function isPlainRef(v: unknown): v is { $state: string } {
 const instanceKeys = new WeakMap<object, number>();
 let nextInstanceKey = 1;
 function instanceKey(store: ViewStore, node: RNode): number | undefined {
+  carryReload(store);
   const inst = store.instanceOfNode(node);
   if (!inst) return undefined;
   let k = instanceKeys.get(inst);
@@ -197,6 +198,63 @@ export function adoptInstances(from: ViewStore, to: ViewStore): void {
   const a = from.getRoot();
   const b = to.getRoot();
   if (a && b) pair(a, b);
+}
+
+/**
+ * Gives the nodes of a newer tree of the same view the instance keys of the older tree's nodes where the two agree,
+ * so the components the old tree rendered are kept, with their scroll positions and other local state, instead of
+ * remounting. A node is paired with the old node of the same id, or, for a node without one, with the old id-less
+ * sibling at the same position under a paired parent; in both cases only when the types match. Nothing else is
+ * compared: what changed is rendered as a change.
+ */
+function pairTrees(a: RNode, oldInstance: (n: RNode) => object | undefined, b: RNode, newInstance: (n: RNode) => object | undefined): void {
+  const byId = new Map<string, RNode>();
+  const collect = (n: RNode) => {
+    if (n.id !== undefined) byId.set(n.id, n);
+    n.children?.forEach(collect);
+    for (const k in n.slots) n.slots[k]!.forEach(collect);
+    if (n.fallback) collect(n.fallback);
+  };
+  collect(a);
+  const pair = (old: RNode | undefined, next: RNode) => {
+    const matched = old !== undefined && old.type === next.type ? old : undefined;
+    if (matched) {
+      const x = oldInstance(matched);
+      const y = newInstance(next);
+      const k = x && instanceKeys.get(x);
+      if (k !== undefined && y) instanceKeys.set(y, k);
+    }
+    list(matched?.children, next.children);
+    for (const k in next.slots) list(matched?.slots?.[k], next.slots[k]);
+    if (next.fallback) pair(matched?.fallback, next.fallback);
+  };
+  const list = (old: RNode[] | undefined, next: RNode[] | undefined) => {
+    if (!next) return;
+    const anonymous = old?.filter((n) => n.id === undefined) ?? [];
+    let position = 0;
+    for (const n of next) pair(n.id !== undefined ? byId.get(n.id) : anonymous[position++], n);
+  };
+  pair(a.id === b.id ? a : undefined, b);
+}
+
+/** `pairTrees` for a store that replaces another (a revalidated copy, a prefetched document). */
+export function carryInstances(from: ViewStore, to: ViewStore): void {
+  const a = from.getRoot();
+  const b = to.getRoot();
+  if (a && b)
+    pairTrees(
+      a,
+      (n) => from.instanceOfNode(n),
+      b,
+      (n) => to.instanceOfNode(n),
+    );
+}
+
+/** `pairTrees` for a store that reloaded (a refresh, protocol §6.10), before its new tree first renders. */
+function carryReload(store: ViewStore): void {
+  const prev = store.takePrevious();
+  const root = prev && store.getRoot();
+  if (prev && root) pairTrees(prev.root, prev.instanceOf, root, (n) => store.instanceOfNode(n));
 }
 
 // ── Events ──
