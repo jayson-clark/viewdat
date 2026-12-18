@@ -1,34 +1,26 @@
 import { z } from "zod";
 import { breakpointMap, component, defineCatalog, token, type TokenSchema } from "@viewdat/catalog";
-import { inlineText, media, mediaWidth, richText, sizeProps, video } from "./schema.js";
+import {
+  type DefineStdOptions,
+  fontFamily,
+  fontWeight,
+  media,
+  mediaWidth,
+  type RawColor,
+  type RawGroup,
+  rawColor,
+  sizeProps,
+  textSchemasFor,
+  video,
+} from "./schema.js";
 
-/**
- * The groups of raw values an app can let std's props take, next to tokens (`defineStd({ raw })`):
- * - `space`: a number of px wherever a `space` token goes (padding, gaps, `Spacer.size`).
- * - `radius`: a number of px wherever a `radius` token goes.
- * - `color`: a hex color, or `{ light, dark }` hex colors, wherever a `surface` or `tone` token goes.
- * - `font`: `Text`'s `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, and `letterSpacing`, over its text style.
- */
-export type RawGroup = "space" | "radius" | "color" | "font";
-
-/** Options for `defineStd`. */
-export interface DefineStdOptions<R extends RawGroup = never> {
-  /** The groups of raw values std's props take next to tokens. Default: none (tokens only). */
-  raw?: readonly R[];
-}
-
-const HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-const hex = z.string().regex(HEX);
-/** A raw color: a hex color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), the same in both schemes, or one per scheme. */
-const rawColor = z.union([hex, z.object({ light: hex, dark: hex })]);
-/** A raw color value: a hex color for both schemes, or one per scheme (`{ light, dark }`). */
-export type RawColor = string | { light: string; dark: string };
+export type { DefineStdOptions, RawColor, RawGroup };
 
 const px = z.number().min(0);
 const fontProps = {
-  fontFamily: breakpointMap(z.string().regex(/^[A-Za-z0-9 _-]{1,64}$/)).optional(),
+  fontFamily: breakpointMap(fontFamily).optional(),
   fontSize: breakpointMap(z.number().positive()).optional(),
-  fontWeight: breakpointMap(z.enum(["100", "200", "300", "400", "500", "600", "700", "800", "900"])).optional(),
+  fontWeight: breakpointMap(fontWeight).optional(),
   lineHeight: breakpointMap(z.number().positive()).optional(),
   letterSpacing: breakpointMap(z.number()).optional(),
 };
@@ -47,6 +39,7 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
   const surfaceValue = or("color", token("surface"), rawColor) as Surface<R>;
   const toneValue = or("color", token("tone"), rawColor) as Tone<R>;
   const font = (raw.has("font") ? fontProps : {}) as FontProps<R>;
+  const text = textSchemasFor(raw);
 
   const space = breakpointMap(spaceValue).optional();
   /** Padding all round, on an axis, or on one side (`start` and `end` follow the text direction); the most specific wins. */
@@ -135,9 +128,9 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
       Divider: component({ description: "A hairline rule across the parent Stack.", props: z.object({ vertical: z.boolean().optional() }) }),
       Text: component({
         description:
-          "A line or paragraph of text, styled as a unit. `text` is a string, or inline runs (`{ text, marks?, link? }`, as in RichText) to make some words bold, italic, or a link. `heading` (1 to 6) makes it a heading; `lines` truncates it.",
+          "A line or paragraph of text, styled as a unit. `text` is a string, or inline runs (`{ text, marks?, link?, tone?, highlight?, textStyle? }`, as in RichText) to make some words bold, italic, colored, highlighted, larger, or a link. `heading` (1 to 6) makes it a heading; `lines` truncates it.",
         props: z.object({
-          text: inlineText(),
+          text: text.inline,
           textStyle: breakpointMap(token("textStyle")).optional(),
           tone,
           align: breakpointMap(z.enum(["start", "center", "end"])).optional(),
@@ -150,7 +143,7 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
       }),
       RichText: component({
         props: z.object({
-          content: richText(),
+          content: text.rich,
           textStyle: breakpointMap(token("textStyle")).optional(),
           tone,
           ...sizeProps,

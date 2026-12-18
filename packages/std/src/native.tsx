@@ -62,7 +62,7 @@ import { embedAllowed, useEmbedAllowed } from "./embed.js";
 import { datePickerModule, videoModule, webViewModule, type VideoModule } from "./optional.js";
 import { focalCrop, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { useLinkDispatch } from "./link.js";
-import { HEADING_STYLES, bolder, hasMark } from "./rich.js";
+import { HEADING_STYLES, bolder, hasMark, runLook } from "./rich.js";
 import { levelOf } from "@viewdat/catalog/runtime";
 import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
@@ -174,14 +174,16 @@ function useFlexParent({ direction = "column", gap, gapX, gapY, align }: Props, 
 const ALIGN = { start: "auto", center: "center", end: "right" } as const;
 
 /** A text style and tone as a style; with `own`, the node's own font props over the style, at that level. */
+/** A font family on this platform: "monospace" is a family on Android only. */
+const nativeFamily = (family: string): string => (family === "monospace" && Platform.OS === "ios" ? "Menlo" : family);
+
 function typography(theme: ThemeValues, name: string | undefined, tone?: unknown, own?: { props: Props; level: Level }): TextStyle {
   const t = own ? withFont(textStyleOf(theme, name), own.props, own.level) : textStyleOf(theme, name);
   return {
     fontSize: t.size,
     lineHeight: t.lineHeight,
     fontWeight: t.weight,
-    // "monospace" is a family on Android only.
-    ...(t.family && { fontFamily: t.family === "monospace" && Platform.OS === "ios" ? "Menlo" : t.family }),
+    ...(t.family && { fontFamily: nativeFamily(t.family) }),
     ...(t.letterSpacing !== undefined && { letterSpacing: t.letterSpacing }),
     color: toneOf(theme, tone).color,
   };
@@ -396,13 +398,21 @@ function Text({ props }: { props: Props }) {
 function Runs({ runs, theme, base }: { runs: Inline[] | undefined; theme: ThemeValues; base: TextStyle }) {
   const dispatch = useLinkDispatch();
   return runs?.map((run, i) => {
+    const look = runLook(theme, run);
     const decoration = [hasMark(run, "underline") || run.link ? "underline" : "", hasMark(run, "strike") ? "line-through" : ""].filter(Boolean).join(" ");
+    const code = hasMark(run, "code");
+    // The code mark is the code style's family over the run's own type; its size, weight, and color are the run's, as on the web.
+    const family = code ? textStyleOf(theme, "code").family : look.family;
     const style: TextStyle = {
-      ...(hasMark(run, "bold") && { fontWeight: bolder(base.fontWeight) }),
+      ...(look.color !== undefined ? { color: look.color } : run.link && { color: toneOf(theme, "primary").color }),
+      ...(look.size !== undefined && { fontSize: look.size }),
+      ...(look.weight !== undefined && { fontWeight: look.weight as TextStyle["fontWeight"] }),
+      ...(family !== undefined && { fontFamily: nativeFamily(family) }),
+      ...(look.letterSpacing !== undefined && { letterSpacing: look.letterSpacing }),
+      ...(hasMark(run, "bold") && { fontWeight: bolder(look.weight ?? base.fontWeight) }),
       ...(hasMark(run, "italic") && { fontStyle: "italic" }),
       ...(decoration && { textDecorationLine: decoration as TextStyle["textDecorationLine"] }),
-      ...(hasMark(run, "code") && { ...typography(theme, "code"), fontSize: base.fontSize ?? 14, backgroundColor: surfaceOf(theme, "sunken") }),
-      ...(run.link && { color: toneOf(theme, "primary").color }),
+      ...(look.background !== undefined ? { backgroundColor: look.background } : code && { backgroundColor: surfaceOf(theme, "sunken") }),
     };
     const link = run.link;
     return (

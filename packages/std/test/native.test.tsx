@@ -502,6 +502,31 @@ describe("text", () => {
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/docs" })));
   });
 
+  it("a run has its own tone, highlight, and type over the Text's, and keeps the Text's line height", () => {
+    const text = [
+      { text: "Sale", tone: "danger", textStyle: "subheading" },
+      { text: "today", highlight: "warning", marks: ["bold"] },
+      { text: "only", tone: "#123456", fontFamily: "Brand", fontSize: 13, fontWeight: "300", letterSpacing: 2 },
+      { text: "details", tone: "success", link: { do: "navigate", to: "/sale" } },
+      { text: "SALE", marks: ["code"], highlight: "primary", textStyle: "label" },
+      { text: "mono", marks: ["code"] },
+      { text: "plain" },
+    ];
+    render(view({ type: "Text", id: "t", props: { text: json(text), tone: "muted" } }));
+    expect(styleOf(screen.getByText("plain").parentElement!)).toMatchObject({ lineHeight: 24, color: "#71717a" });
+    const sale = styleOf(screen.getByText("Sale"));
+    expect(sale).toMatchObject({ color: "#dc2626", fontSize: 20, fontWeight: "600" });
+    expect(sale.lineHeight).toBeUndefined();
+    // The warning tone's tint behind the words, which keep the Text's color; bold over the Text's 400.
+    expect(styleOf(screen.getByText("today"))).toEqual({ backgroundColor: "#fef3c7", fontWeight: "700" });
+    expect(styleOf(screen.getByText("only"))).toEqual({ color: "#123456", fontFamily: "Brand", fontSize: 13, fontWeight: "300", letterSpacing: 2 });
+    expect(styleOf(screen.getByText("details"))).toMatchObject({ color: "#15803d", textDecorationLine: "underline" });
+    // The code mark is the code family over the run's own type, under its highlight; and only the family otherwise.
+    expect(styleOf(screen.getByText("SALE"))).toEqual({ fontSize: 14, fontWeight: "500", fontFamily: "Menlo", backgroundColor: "#dbeafe" });
+    expect(styleOf(screen.getByText("mono"))).toEqual({ fontFamily: "Menlo", backgroundColor: "#e4e4e7" });
+    expect(styleOf(screen.getByText("plain"))).toEqual({});
+  });
+
   it("code uses Menlo on iOS and the generic monospace family elsewhere", () => {
     const { unmount } = render(view({ type: "Text", id: "a", props: { text: "x", textStyle: "code" } }));
     expect(styleOf(screen.getByText("x")).fontFamily).toBe("Menlo");

@@ -3118,6 +3118,15 @@
                                   "do"
                                 ],
                                 "additionalProperties": {}
+                              },
+                              "tone": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "highlight": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "textStyle": {
+                                "$ref": "#/$defs/tokens.textStyle"
                               }
                             },
                             "required": [
@@ -3174,6 +3183,15 @@
                                   "do"
                                 ],
                                 "additionalProperties": {}
+                              },
+                              "tone": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "highlight": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "textStyle": {
+                                "$ref": "#/$defs/tokens.textStyle"
                               }
                             },
                             "required": [
@@ -3226,6 +3244,15 @@
                                   "do"
                                 ],
                                 "additionalProperties": {}
+                              },
+                              "tone": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "highlight": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "textStyle": {
+                                "$ref": "#/$defs/tokens.textStyle"
                               }
                             },
                             "required": [
@@ -3280,6 +3307,15 @@
                                   "do"
                                 ],
                                 "additionalProperties": {}
+                              },
+                              "tone": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "highlight": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "textStyle": {
+                                "$ref": "#/$defs/tokens.textStyle"
                               }
                             },
                             "required": [
@@ -3347,6 +3383,15 @@
                                               "do"
                                             ],
                                             "additionalProperties": {}
+                                          },
+                                          "tone": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "highlight": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "textStyle": {
+                                            "$ref": "#/$defs/tokens.textStyle"
                                           }
                                         },
                                         "required": [
@@ -3403,6 +3448,15 @@
                                               "do"
                                             ],
                                             "additionalProperties": {}
+                                          },
+                                          "tone": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "highlight": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "textStyle": {
+                                            "$ref": "#/$defs/tokens.textStyle"
                                           }
                                         },
                                         "required": [
@@ -3455,6 +3509,15 @@
                                               "do"
                                             ],
                                             "additionalProperties": {}
+                                          },
+                                          "tone": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "highlight": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "textStyle": {
+                                            "$ref": "#/$defs/tokens.textStyle"
                                           }
                                         },
                                         "required": [
@@ -3509,6 +3572,15 @@
                                               "do"
                                             ],
                                             "additionalProperties": {}
+                                          },
+                                          "tone": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "highlight": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "textStyle": {
+                                            "$ref": "#/$defs/tokens.textStyle"
                                           }
                                         },
                                         "required": [
@@ -3576,6 +3648,15 @@
                                                           "do"
                                                         ],
                                                         "additionalProperties": {}
+                                                      },
+                                                      "tone": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "highlight": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "textStyle": {
+                                                        "$ref": "#/$defs/tokens.textStyle"
                                                       }
                                                     },
                                                     "required": [
@@ -3632,6 +3713,15 @@
                                                           "do"
                                                         ],
                                                         "additionalProperties": {}
+                                                      },
+                                                      "tone": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "highlight": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "textStyle": {
+                                                        "$ref": "#/$defs/tokens.textStyle"
                                                       }
                                                     },
                                                     "required": [
@@ -3684,6 +3774,15 @@
                                                           "do"
                                                         ],
                                                         "additionalProperties": {}
+                                                      },
+                                                      "tone": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "highlight": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "textStyle": {
+                                                        "$ref": "#/$defs/tokens.textStyle"
                                                       }
                                                     },
                                                     "required": [
@@ -3738,6 +3837,15 @@
                                                           "do"
                                                         ],
                                                         "additionalProperties": {}
+                                                      },
+                                                      "tone": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "highlight": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "textStyle": {
+                                                        "$ref": "#/$defs/tokens.textStyle"
                                                       }
                                                     },
                                                     "required": [
@@ -3805,6 +3913,15 @@
                                                                       "do"
                                                                     ],
                                                                     "additionalProperties": {}
+                                                                  },
+                                                                  "tone": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "highlight": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "textStyle": {
+                                                                    "$ref": "#/$defs/tokens.textStyle"
                                                                   }
                                                                 },
                                                                 "required": [
@@ -3861,6 +3978,15 @@
                                                                       "do"
                                                                     ],
                                                                     "additionalProperties": {}
+                                                                  },
+                                                                  "tone": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "highlight": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "textStyle": {
+                                                                    "$ref": "#/$defs/tokens.textStyle"
                                                                   }
                                                                 },
                                                                 "required": [
@@ -3913,6 +4039,15 @@
                                                                       "do"
                                                                     ],
                                                                     "additionalProperties": {}
+                                                                  },
+                                                                  "tone": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "highlight": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "textStyle": {
+                                                                    "$ref": "#/$defs/tokens.textStyle"
                                                                   }
                                                                 },
                                                                 "required": [
@@ -3967,6 +4102,15 @@
                                                                       "do"
                                                                     ],
                                                                     "additionalProperties": {}
+                                                                  },
+                                                                  "tone": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "highlight": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "textStyle": {
+                                                                    "$ref": "#/$defs/tokens.textStyle"
                                                                   }
                                                                 },
                                                                 "required": [
@@ -7633,7 +7777,7 @@
     },
     "Text": {
       "since": 1,
-      "description": "A line or paragraph of text, styled as a unit. `text` is a string, or inline runs (`{ text, marks?, link? }`, as in RichText) to make some words bold, italic, or a link. `heading` (1 to 6) makes it a heading; `lines` truncates it.",
+      "description": "A line or paragraph of text, styled as a unit. `text` is a string, or inline runs (`{ text, marks?, link?, tone?, highlight?, textStyle? }`, as in RichText) to make some words bold, italic, colored, highlighted, larger, or a link. `heading` (1 to 6) makes it a heading; `lines` truncates it.",
       "props": {
         "type": "object",
         "properties": {
@@ -7674,6 +7818,15 @@
                         "do"
                       ],
                       "additionalProperties": {}
+                    },
+                    "tone": {
+                      "$ref": "#/$defs/tokens.tone"
+                    },
+                    "highlight": {
+                      "$ref": "#/$defs/tokens.tone"
+                    },
+                    "textStyle": {
+                      "$ref": "#/$defs/tokens.textStyle"
                     }
                   },
                   "required": [

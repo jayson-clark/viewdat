@@ -243,6 +243,41 @@ describe("text", () => {
     expect(h.querySelector("s")!.textContent).toBe(" (was $40)");
   });
 
+  it("a run has its own tone, highlight, and type over the Text's, and keeps the Text's line height", () => {
+    const text = [
+      { text: "Sale ", tone: "danger", textStyle: "subheading" },
+      { text: "today", highlight: "warning", marks: ["bold"] },
+      { text: " only", tone: "#123456", fontFamily: "Brand", fontSize: 13, fontWeight: "300", letterSpacing: 2 },
+      { text: " details", tone: "success", link: { do: "navigate", to: "/sale" } },
+      { text: " SALE", marks: ["code"], highlight: "primary" },
+      { text: " plain" },
+    ];
+    const { container } = render(view({ type: "Text", id: "t", props: { text: json(text), tone: "muted" } }));
+    const p = container.querySelector("p")!;
+    expect(p.style.lineHeight).toBe("24px");
+    const sale = screen.getByText("Sale");
+    expect([sale.style.color, sale.style.fontSize, sale.style.fontWeight, sale.style.lineHeight]).toEqual(["rgb(220, 38, 38)", "20px", "600", ""]);
+    const mark = container.querySelector("mark")!;
+    expect(mark.textContent).toBe("today");
+    // The warning tone's tint behind the words, which keep the Text's color.
+    expect([mark.style.background, mark.style.color]).toEqual(["rgb(254, 243, 199)", "inherit"]);
+    expect(mark.querySelector("strong")).not.toBeNull();
+    const only = screen.getByText("only");
+    expect([only.style.color, only.style.fontFamily, only.style.fontSize, only.style.fontWeight, only.style.letterSpacing]).toEqual([
+      "rgb(18, 52, 86)",
+      "Brand",
+      "13px",
+      "300",
+      "2px",
+    ]);
+    // A run's tone colors its link too.
+    expect(screen.getByRole("link", { name: "details" }).style.color).toBe("rgb(21, 128, 61)");
+    // A highlight replaces the code mark's own background.
+    const code = container.querySelectorAll("mark")[1]!.querySelector("code")!;
+    expect([code.style.background, code.style.fontFamily]).toEqual(["", "monospace"]);
+    expect(screen.getByText("plain").getAttribute("style")).toBeNull();
+  });
+
   it("a link in a Text inside a pressable Stack isn't nested in the Stack's link", () => {
     const card: RNode = {
       type: "Stack",

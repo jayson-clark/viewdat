@@ -639,6 +639,20 @@ app.view("/std", {
               { text: ", on one line however narrow the screen is." },
             ]}
           />
+          <Text
+            id="runs-styled"
+            tone="muted"
+            text={[
+              { text: "Sale", tone: "danger", textStyle: "subheading" },
+              { text: " ends " },
+              { text: "tonight", highlight: "warning", marks: ["bold"] },
+              { text: ": use " },
+              { text: "SAVE10", marks: ["code"] },
+              { text: " at checkout, or read the " },
+              { text: "terms", tone: "neutral", link: navigate("/size-guide") },
+              { text: "." },
+            ]}
+          />
           <Stack id="runs-card" padding="md" background="sunken" radius="md" a11yLabel="Back to the shop" onPress={navigate("/")}>
             <Text text={[{ text: "A pressable card, with a " }, { text: "link of its own", link: navigate("/size-guide") }, { text: " inside." }]} />
           </Stack>

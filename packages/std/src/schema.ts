@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { breakpointMap } from "@viewdat/catalog";
+import { breakpointMap, token } from "@viewdat/catalog";
 
 // ── Sizing ─────────────────────────────────────────────────────────────────
 
@@ -32,6 +32,37 @@ export const sizeProps = {
 /** The width of something with no content width of its own (an `Image`): the free space, pixels, or a share of the parent. */
 export const mediaWidth = breakpointMap(z.union([z.literal("fill"), fixedSize, fractionSize])).optional();
 
+// ── Raw values ─────────────────────────────────────────────────────────────
+
+/**
+ * The groups of raw values an app can let std's props take, next to tokens (`defineStd({ raw })`):
+ * - `space`: a number of px wherever a `space` token goes (padding, gaps, `Spacer.size`).
+ * - `radius`: a number of px wherever a `radius` token goes.
+ * - `color`: a hex color, or `{ light, dark }` hex colors, wherever a `surface` or `tone` token goes (text runs' `tone` and `highlight` too).
+ * - `font`: `Text`'s and `RichText`'s `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, and `letterSpacing`, over
+ *   their text style, and the same on a text run (but `lineHeight`, which is its paragraph's).
+ */
+export type RawGroup = "space" | "radius" | "color" | "font";
+
+/** Options for `defineStd`, and for the text schemas (`inlineText`, `richText`) of custom components in a catalog that has them. */
+export interface DefineStdOptions<R extends RawGroup = never> {
+  /** The groups of raw values std's props take next to tokens. Default: none (tokens only). */
+  raw?: readonly R[];
+}
+
+const HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const hex = z.string().regex(HEX);
+/** A raw color: a hex color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), the same in both schemes, or one per scheme. */
+export const rawColor = z.union([hex, z.object({ light: hex, dark: hex })]);
+/** A raw color value: a hex color for both schemes, or one per scheme (`{ light, dark }`). */
+export type RawColor = string | { light: string; dark: string };
+
+/** A raw font family name (letters, digits, spaces, `_` and `-`), and a raw font weight. */
+export const fontFamily = z.string().regex(/^[A-Za-z0-9 _-]{1,64}$/);
+export const fontWeight = z.enum(["100", "200", "300", "400", "500", "600", "700", "800", "900"]);
+/** A raw font weight, `"100"` to `"900"`. */
+export type FontWeight = z.infer<typeof fontWeight>;
+
 // ── Rich text ──────────────────────────────────────────────────────────────
 
 /** The inline marks rich text supports. */
@@ -44,11 +75,23 @@ export interface LinkAction {
   do: string;
   [param: string]: unknown;
 }
-/** A run of rich text with its marks and an optional link. */
+/**
+ * A run of rich text: its words, marks, an optional link, and its own look, over its paragraph's. `tone` colors the
+ * words, `highlight` puts a tone's tint behind them, and `textStyle` sets their size, weight, family, and letter
+ * spacing (the paragraph's line height stays). In a catalog with raw `color`, `tone` and `highlight` also take raw
+ * colors; with raw `font`, a run takes `fontFamily`, `fontSize`, `fontWeight`, and `letterSpacing` too.
+ */
 export interface Inline {
   text: string;
   marks?: Mark[];
   link?: LinkAction;
+  tone?: string | RawColor;
+  highlight?: string | RawColor;
+  textStyle?: string;
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: FontWeight;
+  letterSpacing?: number;
 }
 /** A rich text block: a paragraph, quote, heading (level 1 to 6), code block, or list (each item a list of blocks). */
 export type Block =
@@ -61,35 +104,70 @@ export interface RichText {
   blocks: Block[];
 }
 
-const inline: z.ZodType<Inline> = z.object({
-  text: z.string(),
-  marks: z.array(z.enum(MARKS)).optional(),
-  link: z.looseObject({ do: z.string() }).optional(),
-}) as z.ZodType<Inline>;
-const content = z.array(inline).optional();
-
-const inlineTextSchema: z.ZodType<string | Inline[]> = z.union([z.string(), z.array(inline)]) as z.ZodType<string | Inline[]>;
-/**
- * The schema of `Text`'s `text`: plain text, or inline runs (with `marks` and `link`s, as in rich text). Use it for a
- * prop of a custom component that shows a line or paragraph with some of its words bold or linked.
- */
-export const inlineText = (): z.ZodType<string | Inline[]> => inlineTextSchema;
-
 /** Block schemas nest lists `depth` levels deep (the schema must be finite to export as JSON Schema). */
-function block(depth: number): z.ZodType<Block> {
+function block(depth: number, content: z.ZodType): z.ZodType<Block> {
   const options: z.ZodType[] = [
     z.object({ type: z.literal("paragraph"), content }),
     z.object({ type: z.literal("heading"), level: z.number().int().min(1).max(6), content }),
     z.object({ type: z.literal("quote"), content }),
     z.object({ type: z.literal("code"), language: z.string().optional(), content }),
   ];
-  if (depth > 0) options.push(z.object({ type: z.literal("list"), ordered: z.boolean().optional(), items: z.array(z.array(block(depth - 1))) }));
+  if (depth > 0) options.push(z.object({ type: z.literal("list"), ordered: z.boolean().optional(), items: z.array(z.array(block(depth - 1, content))) }));
   return z.discriminatedUnion("type", options as never) as unknown as z.ZodType<Block>;
 }
 
-const richTextSchema: z.ZodType<RichText> = z.object({ blocks: z.array(block(3)) }) as z.ZodType<RichText>;
-/** The schema of the std rich text value (`{ blocks }`); use it for a prop of a custom component that carries rich text. */
-export const richText = (): z.ZodType<RichText> => richTextSchema;
+interface TextSchemas {
+  inline: z.ZodType<string | Inline[]>;
+  rich: z.ZodType<RichText>;
+}
+const textSchemas = new Map<string, TextSchemas>();
+
+/** The text schemas for a catalog with these raw groups (only `color` and `font` change them): one instance per set. */
+export function textSchemasFor(raw: ReadonlySet<RawGroup>): TextSchemas {
+  const color = raw.has("color");
+  const font = raw.has("font");
+  const key = `${color}|${font}`;
+  let out = textSchemas.get(key);
+  if (!out) {
+    const colorValue = color ? z.union([token("tone"), rawColor]) : token("tone");
+    const inline = z.object({
+      text: z.string(),
+      marks: z.array(z.enum(MARKS)).optional(),
+      link: z.looseObject({ do: z.string() }).optional(),
+      tone: colorValue.optional(),
+      highlight: colorValue.optional(),
+      textStyle: token("textStyle").optional(),
+      ...(font && {
+        fontFamily: fontFamily.optional(),
+        fontSize: z.number().positive().optional(),
+        fontWeight: fontWeight.optional(),
+        letterSpacing: z.number().optional(),
+      }),
+    });
+    const content = z.array(inline).optional();
+    out = {
+      inline: z.union([z.string(), z.array(inline)]) as unknown as z.ZodType<string | Inline[]>,
+      rich: z.object({ blocks: z.array(block(3, content)) }) as unknown as z.ZodType<RichText>,
+    };
+    textSchemas.set(key, out);
+  }
+  return out;
+}
+
+const groups = (options: DefineStdOptions<RawGroup>): ReadonlySet<RawGroup> => new Set(options.raw ?? []);
+
+/**
+ * The schema of `Text`'s `text`: plain text, or inline runs (with `marks`, `link`s, and their own look, as in rich
+ * text). Use it for a prop of a custom component that shows a line or paragraph with some of its words bold, colored,
+ * or linked. Pass the `raw` groups the app's std takes (`inlineText({ raw: ["color"] })`) for runs that take the same.
+ */
+export const inlineText = (options: DefineStdOptions<RawGroup> = {}): z.ZodType<string | Inline[]> => textSchemasFor(groups(options)).inline;
+
+/**
+ * The schema of the std rich text value (`{ blocks }`); use it for a prop of a custom component that carries rich
+ * text. Pass the `raw` groups the app's std takes, as for `inlineText`.
+ */
+export const richText = (options: DefineStdOptions<RawGroup> = {}): z.ZodType<RichText> => textSchemasFor(groups(options)).rich;
 
 // ── Media ──────────────────────────────────────────────────────────────────
 

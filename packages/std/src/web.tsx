@@ -59,7 +59,7 @@ import { focalPosition, pickSource, placeholderColor, placeholderImage } from ".
 import { NestedView, ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
-import { HEADING_STYLES, hasMark } from "./rich.js";
+import { HEADING_STYLES, hasMark, runLook } from "./rich.js";
 import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
 
@@ -359,13 +359,14 @@ function Runs({ runs, theme }: { runs: Inline[] | undefined; theme: ThemeValues 
   const dispatch = useLinkDispatch();
   const hrefOf = useActionHref();
   return runs?.map((run, i) => {
+    const look = runLook(theme, run);
     let node: ReactNode = run.text;
     if (hasMark(run, "code"))
       node = (
         <code
           style={{
             fontFamily: textStyleOf(theme, "code").family,
-            background: surfaceOf(theme, "sunken"),
+            ...(look.background === undefined && { background: surfaceOf(theme, "sunken") }),
             padding: "0 0.25em",
             borderRadius: radiusOf(theme, "sm"),
           }}
@@ -386,14 +387,29 @@ function Runs({ runs, theme }: { runs: Inline[] | undefined; theme: ThemeValues 
           {...(href
             ? linkProps(href, open)
             : { role: "link", tabIndex: 0, onClick: open, onKeyDown: (e: KeyboardEvent) => e.key === "Enter" && open() && e.preventDefault() })}
-          style={{ color: toneOf(theme, "primary").color, textDecoration: "underline" }}
+          style={{ color: look.color ?? toneOf(theme, "primary").color, textDecoration: "underline" }}
         >
           {node}
         </a>
       );
     }
-    // biome-ignore lint/suspicious/noArrayIndexKey: runs have no identity; they only change with the whole value.
-    return <span key={i}>{node}</span>;
+    const style: CSSProperties = {
+      ...(look.color !== undefined && { color: look.color }),
+      ...(look.size !== undefined && { fontSize: look.size }),
+      ...(look.weight !== undefined && { fontWeight: look.weight }),
+      ...(look.family !== undefined && { fontFamily: look.family }),
+      ...(look.letterSpacing !== undefined && { letterSpacing: look.letterSpacing }),
+    };
+    // A highlight is a `<mark>`, in the run's own colors rather than the browser's yellow and black.
+    const highlighted = look.background !== undefined;
+    const Tag = highlighted ? "mark" : "span";
+    const own = highlighted ? { color: "inherit", ...style, background: look.background } : style;
+    return (
+      // biome-ignore lint/suspicious/noArrayIndexKey: runs have no identity; they only change with the whole value.
+      <Tag key={i} {...(Object.keys(own).length > 0 && { style: own })}>
+        {node}
+      </Tag>
+    );
   });
 }
 
