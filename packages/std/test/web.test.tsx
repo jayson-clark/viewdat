@@ -983,6 +983,13 @@ describe("style props take breakpoint maps", () => {
     expect(screen.getByText("Body").closest("p")!.getAttribute("style")).toBe("margin: 0px;");
   });
 
+  it("Text and RichText keep line breaks and spaces, as React Native does", () => {
+    const content = { blocks: [{ type: "paragraph", content: [{ text: "one\ntwo" }] }] };
+    render(view(stackOf({ type: "Text", id: "t", props: { text: "a\nb" } }, { type: "RichText", id: "r", props: { content: json(content) } })));
+    expect(screen.getByText(/^a/).style.whiteSpace).toBe("pre-wrap");
+    expect(screen.getByText(/one/).closest("div")!.style.whiteSpace).toBe("pre-wrap");
+  });
+
   it("a RichText's align and font props, like a Text's: headings keep their sizes, take its tone and family; code keeps its own", () => {
     const content = {
       blocks: [

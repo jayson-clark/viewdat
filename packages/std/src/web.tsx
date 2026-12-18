@@ -343,6 +343,8 @@ function Text({ props }: { props: Props }) {
   const Tag = props.heading ? (`h${props.heading}` as "h1") : "p";
   const style: CSSProperties = {
     ...(props.lines && { display: "-webkit-box", WebkitLineClamp: props.lines, WebkitBoxOrient: "vertical", overflow: "hidden" }),
+    // Line breaks and spaces in the text are kept, as React Native keeps them.
+    whiteSpace: "pre-wrap",
     ...box.style,
   };
   return (
@@ -512,7 +514,7 @@ function RichText({ props }: { props: Props }) {
   return (
     <>
       {box.sheet}
-      <div className={box.className} style={box.style} {...a11yProps(props)}>
+      <div className={box.className} style={{ whiteSpace: "pre-wrap", ...box.style }} {...a11yProps(props)}>
         <Blocks blocks={props.content.blocks} theme={theme} base={BLOCK} ownFamily={props.fontFamily !== undefined} />
       </div>
     </>

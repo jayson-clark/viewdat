@@ -141,6 +141,7 @@ A `Text`'s `text` is a string, or inline runs, the same as rich text's (below), 
 ```
 
 - `Text` is a line or paragraph styled as a unit; `RichText` is flowing content (paragraphs, lists, quotes, headings of their own). Both render runs the same way, and take the same `textStyle`, `tone`, `align`, and font props, so a `Text` that needs a list becomes a `RichText` without losing its look.
+- A line break (`\n`) in the text, or in a run, starts a new line, and spaces are kept as written, on both platforms. A `Text` of a few short lines needs no `RichText`; a list does.
 - Bold is heavier than the text around it, whatever its weight (CSS's `bolder`: 400 becomes 700, 600 becomes 900), on both platforms.
 - Links work as in rich text: inside a pressable `Stack` too, where they stay links of their own. A screen reader reaches each one on its own, except inside a pressable `Stack` on React Native, which it reads as one element unless the `Stack` has an `a11yLabel` (as with buttons in a card), and in a `Text` with an `a11yLabel`, which replaces its words, links included. On React Native, links aren't focusable from a keyboard.
 - Screen readers don't announce bold, italic, or strikethrough. If a mark means something (an old price, struck through), say it in the words too.
