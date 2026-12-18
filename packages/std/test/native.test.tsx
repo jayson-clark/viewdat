@@ -502,6 +502,31 @@ describe("text", () => {
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/docs" })));
   });
 
+  it("a run has its own tone, highlight, and type over the Text's, and keeps the Text's line height", () => {
+    const text = [
+      { text: "Sale", tone: "danger", textStyle: "subheading" },
+      { text: "today", highlight: "warning", marks: ["bold"] },
+      { text: "only", tone: "#123456", fontFamily: "Brand", fontSize: 13, fontWeight: "300", letterSpacing: 2 },
+      { text: "details", tone: "success", link: { do: "navigate", to: "/sale" } },
+      { text: "SALE", marks: ["code"], highlight: "primary", textStyle: "label" },
+      { text: "mono", marks: ["code"] },
+      { text: "plain" },
+    ];
+    render(view({ type: "Text", id: "t", props: { text: json(text), tone: "muted" } }));
+    expect(styleOf(screen.getByText("plain").parentElement!)).toMatchObject({ lineHeight: 24, color: "#71717a" });
+    const sale = styleOf(screen.getByText("Sale"));
+    expect(sale).toMatchObject({ color: "#dc2626", fontSize: 20, fontWeight: "600" });
+    expect(sale.lineHeight).toBeUndefined();
+    // The warning tone's tint behind the words, which keep the Text's color; bold over the Text's 400.
+    expect(styleOf(screen.getByText("today"))).toEqual({ backgroundColor: "#fef3c7", fontWeight: "700" });
+    expect(styleOf(screen.getByText("only"))).toEqual({ color: "#123456", fontFamily: "Brand", fontSize: 13, fontWeight: "300", letterSpacing: 2 });
+    expect(styleOf(screen.getByText("details"))).toMatchObject({ color: "#15803d", textDecorationLine: "underline" });
+    // The code mark is the code family over the run's own type, under its highlight; and only the family otherwise.
+    expect(styleOf(screen.getByText("SALE"))).toEqual({ fontSize: 14, fontWeight: "500", fontFamily: "Menlo", backgroundColor: "#dbeafe" });
+    expect(styleOf(screen.getByText("mono"))).toEqual({ fontFamily: "Menlo", backgroundColor: "#e4e4e7" });
+    expect(styleOf(screen.getByText("plain"))).toEqual({});
+  });
+
   it("code uses Menlo on iOS and the generic monospace family elsewhere", () => {
     const { unmount } = render(view({ type: "Text", id: "a", props: { text: "x", textStyle: "code" } }));
     expect(styleOf(screen.getByText("x")).fontFamily).toBe("Menlo");
@@ -565,6 +590,58 @@ describe("RichText", () => {
     expect(lists[1]!.firstElementChild!.firstElementChild!.textContent).toBe("•");
     expect(styleOf(lists[0]!.firstElementChild!)).toMatchObject({ flexDirection: "row" });
     expect(styleOf(screen.getByText("let x"))).toMatchObject({ fontFamily: "Menlo" });
+  });
+
+  it("a divider, an ordered list from its start, and blocks with their own alignment", () => {
+    const content = {
+      blocks: [
+        { type: "heading", level: 2, align: "center", content: [{ text: "Head" }] },
+        { type: "divider" },
+        { type: "paragraph", align: "end", content: [{ text: "Right" }] },
+        { type: "quote", align: "center", content: [{ text: "Q" }] },
+        { type: "paragraph", content: [{ text: "Plain" }] },
+        {
+          type: "list",
+          ordered: true,
+          start: 4,
+          items: [[{ type: "paragraph", content: [{ text: "four" }] }], [{ type: "paragraph", content: [{ text: "five" }] }]],
+        },
+      ],
+    };
+    const { container } = render(view({ type: "RichText", id: "r", props: { content: json(content) } }));
+    expect(styleOf(screen.getByText("Head").parentElement!).textAlign).toBe("center");
+    expect(styleOf(screen.getByText("Right").parentElement!).textAlign).toBe("right");
+    expect(styleOf(screen.getByText("Q").parentElement!).textAlign).toBe("center");
+    expect(styleOf(screen.getByText("Plain").parentElement!).textAlign).toBeUndefined();
+    const rule = container.querySelector("[data-style*='\"height\":1']")!;
+    expect(styleOf(rule)).toMatchObject({ height: 1, backgroundColor: "#d4d4d8", alignSelf: "stretch" });
+    const list = container.querySelector("[data-role=list]")!;
+    expect(Array.from(list.children).map((r) => r.firstElementChild!.textContent)).toEqual(["4.", "5."]);
+  });
+
+  it("align and font props, like a Text's: headings keep their sizes, take its tone and family; code and markers keep their own", () => {
+    const content = {
+      blocks: [
+        { type: "heading", level: 2, content: [{ text: "Head" }] },
+        { type: "paragraph", content: [{ text: "Body" }] },
+        { type: "list", items: [[{ type: "paragraph", content: [{ text: "item" }] }]] },
+        { type: "code", content: [{ text: "x = 1" }] },
+      ],
+    };
+    const props = json({ content, tone: "muted", align: "center", fontFamily: "Brand", fontSize: 18, letterSpacing: 1 });
+    const { container } = render(view({ type: "RichText", id: "r", props: props as never }));
+    expect(styleOf(screen.getByText("Body").parentElement!)).toMatchObject({
+      fontSize: 18,
+      lineHeight: 27,
+      fontFamily: "Brand",
+      letterSpacing: 1,
+      color: "#71717a",
+      textAlign: "center",
+    });
+    expect(styleOf(screen.getByText("Head").parentElement!)).toMatchObject({ fontSize: 32, color: "#71717a", fontFamily: "Brand", textAlign: "center" });
+    expect(styleOf(screen.getByText("x = 1"))).toMatchObject({ fontFamily: "Menlo", color: "#71717a", textAlign: "auto" });
+    const marker = container.querySelector("[data-role=list]")!.firstElementChild!.firstElementChild!;
+    expect(styleOf(marker).textAlign).toBeUndefined();
   });
 
   it("a link dispatches the Viewdat action it carries", async () => {

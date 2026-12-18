@@ -9,6 +9,7 @@ const {
   Stack,
   Card,
   Text,
+  RichText,
   Button,
   TextField,
   Select,
@@ -639,9 +640,54 @@ app.view("/std", {
               { text: ", on one line however narrow the screen is." },
             ]}
           />
+          <Text
+            id="runs-styled"
+            tone="muted"
+            text={[
+              { text: "Sale", tone: "danger", textStyle: "subheading" },
+              { text: " ends " },
+              { text: "tonight", highlight: "warning", marks: ["bold"] },
+              { text: ": use " },
+              { text: "SAVE10", marks: ["code"] },
+              { text: " at checkout, or read the " },
+              { text: "terms", tone: "neutral", link: navigate("/size-guide") },
+              { text: "." },
+            ]}
+          />
           <Stack id="runs-card" padding="md" background="sunken" radius="md" a11yLabel="Back to the shop" onPress={navigate("/")}>
             <Text text={[{ text: "A pressable card, with a " }, { text: "link of its own", link: navigate("/size-guide") }, { text: " inside." }]} />
           </Stack>
+
+          {/* Rich text: the same runs, in blocks; a heading of its own alignment, a divider, and a list continued from 3. */}
+          <Text text="Rich text" textStyle="heading" heading={2} />
+          <RichText
+            id="rich"
+            tone="neutral"
+            content={{
+              blocks: [
+                { type: "heading", level: 3, align: "center", content: [{ text: "Release notes" }] },
+                {
+                  type: "paragraph",
+                  content: [
+                    { text: "Runs carry their own " },
+                    { text: "tone", tone: "primary" },
+                    { text: ", a " },
+                    { text: "highlight", highlight: "success" },
+                    { text: ", and a " },
+                    { text: "text style", textStyle: "label", marks: ["italic"] },
+                    { text: "." },
+                  ],
+                },
+                { type: "divider" },
+                {
+                  type: "list",
+                  ordered: true,
+                  start: 3,
+                  items: [[{ type: "paragraph", content: [{ text: "Third, after a break" }] }], [{ type: "paragraph", content: [{ text: "Fourth" }] }]],
+                },
+              ],
+            }}
+          />
 
           {/* Layers: the photo sets the size and the caption covers it, from md up; below md the caption is under it. */}
           <Text text="Layers" textStyle="heading" heading={2} />

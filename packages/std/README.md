@@ -80,8 +80,8 @@ export const catalog = defineCatalog({
 | --- | --- | --- |
 | `space` | wherever a `space` token goes: padding, gaps, `Spacer.size` | a number of px: `{ "padding": 37 }` |
 | `radius` | wherever a `radius` token goes, the corners too | a number of px |
-| `color` | wherever a `surface` or `tone` token goes: `background`, borders, text and icon tones, `Button.tone` | a hex color (`"#1a2b3c"`, `#rgb`, `#rrggbbaa`), or `{ "light": "#...", "dark": "#..." }` |
-| `font` | `Text` only: `fontFamily`, `fontSize`, `fontWeight` (`"100"` to `"900"`), `lineHeight`, `letterSpacing` | over the text's `textStyle`, field by field |
+| `color` | wherever a `surface` or `tone` token goes: `background`, borders, text and icon tones, `Button.tone`, a text run's `tone` and `highlight` | a hex color (`"#1a2b3c"`, `#rgb`, `#rrggbbaa`), or `{ "light": "#...", "dark": "#..." }` |
+| `font` | `Text` and `RichText`: `fontFamily`, `fontSize`, `fontWeight` (`"100"` to `"900"`), `lineHeight`, `letterSpacing`; a text run: the same but `lineHeight` | over the text's `textStyle`, field by field |
 
 Each takes breakpoint maps where the token does (`{ "base": 12, "md": "lg" }` mixes them). A raw `Button.tone` gets black or white text, whichever contrasts more. A `fontSize` without a `lineHeight` keeps the text style's proportion. A `fontFamily` names a family the theme loads (its `fonts`), or `monospace`, which works on every platform; a name the device doesn't have falls back to its default font.
 
@@ -129,7 +129,7 @@ Custom components can take the same props: spread `sizeProps` into a `z.object`,
 
 `Text` takes `textStyle` and `tone` tokens, `align`, `lines` (truncation), and `heading` (1 to 6: a real heading element on the web, the header role on native). `textStyle`, `tone`, and `align` take breakpoint maps, so a heading can be smaller on a phone: `{ "base": "title", "md": "display" }`.
 
-A `Text`'s `text` is a string, or inline runs, the same as rich text's (below), for a line with some words bold, italic, or linked. The runs are styled by the `Text` as a whole, with its `align`, `heading`, `lines`, and font props (where the catalog takes [raw](#raw-values) `font` values, as below):
+A `Text`'s `text` is a string, or inline runs, the same as rich text's (below), for a line with some words bold, italic, colored, or linked. The runs are styled by the `Text` as a whole, with its `align`, `heading`, `lines`, and font props (where the catalog takes [raw](#raw-values) `font` values, as below):
 
 ```jsonc
 { "type": "Text", "props": { "textStyle": "display", "align": "center", "heading": 1, "fontFamily": "Brand", "text": [
@@ -140,13 +140,31 @@ A `Text`'s `text` is a string, or inline runs, the same as rich text's (below), 
 ] } }
 ```
 
-- `Text` is a line or paragraph styled as a unit; `RichText` is flowing content (paragraphs, lists, quotes, headings of their own). Both render runs the same way.
+- `Text` is a line or paragraph styled as a unit; `RichText` is flowing content (paragraphs, lists, quotes, headings of their own). Both render runs the same way, and take the same `textStyle`, `tone`, `align`, and font props, so a `Text` that needs a list becomes a `RichText` without losing its look.
+- A line break (`\n`) in the text, or in a run, starts a new line, and spaces are kept as written, on both platforms. A `Text` of a few short lines needs no `RichText`; a list does.
 - Bold is heavier than the text around it, whatever its weight (CSS's `bolder`: 400 becomes 700, 600 becomes 900), on both platforms.
 - Links work as in rich text: inside a pressable `Stack` too, where they stay links of their own. A screen reader reaches each one on its own, except inside a pressable `Stack` on React Native, which it reads as one element unless the `Stack` has an `a11yLabel` (as with buttons in a card), and in a `Text` with an `a11yLabel`, which replaces its words, links included. On React Native, links aren't focusable from a keyboard.
 - Screen readers don't announce bold, italic, or strikethrough. If a mark means something (an old price, struck through), say it in the words too.
 - With `lines`, a link cut off by the truncation can still be reached with the Tab key on the web. Keep links where they won't be cut off.
 - Runs don't take breakpoint maps: they are content. For different words per breakpoint, render a variant per breakpoint.
-- `inlineText()` from `@viewdat/std` is the schema of `text`, for a custom component's prop.
+- `inlineText()` from `@viewdat/std` is the schema of `text`, for a custom component's prop. Pass the app's raw groups (`inlineText({ raw: ["color"] })`) for runs that take raw values where the app's `Text` does; `richText()` takes them too.
+
+A run can also look different from the words around it, in `Text` and `RichText` alike:
+
+```jsonc
+[
+  { "text": "Sale", "tone": "danger", "textStyle": "subheading" },
+  { "text": " ends " },
+  { "text": "tonight", "highlight": "warning", "marks": ["bold"] }
+]
+```
+
+- `tone` colors the words, as a `Text`'s `tone` does. A link takes it too, in place of `primary`.
+- `highlight` puts a tone's tint (its `subtle` value) behind the words, which keep their color. On the web it is a `<mark>`. It replaces the background of the `code` mark.
+- `textStyle` sets the words' size, weight, family, and letter spacing from a text style. The line height stays the paragraph's, on both platforms: a run much larger than its paragraph needs a paragraph `textStyle` tall enough for it. The `code` mark keeps its family over it.
+- With [raw](#raw-values) `color`, `tone` and `highlight` take hex colors (a hex highlight is the color itself, not a tint). With raw `font`, a run takes `fontFamily`, `fontSize`, `fontWeight`, and `letterSpacing`, over its `textStyle`.
+- Runs are plain values, not breakpoint maps; vary the `Text`'s own props by breakpoint instead. A client on an older std shows the words in their paragraph's look.
+- Mind contrast as with any color, and don't let color alone carry meaning: screen readers don't announce it.
 
 `RichText` renders its `content`, `{ blocks }`, on both platforms:
 
@@ -159,11 +177,14 @@ A `Text`'s `text` is a string, or inline runs, the same as rich text's (below), 
   ] },
   { "type": "list", "ordered": true, "items": [[{ "type": "paragraph", "content": [{ "text": "First" }] }]] },
   { "type": "quote", "content": [{ "text": "..." }] },
+  { "type": "divider" },
   { "type": "code", "language": "ts", "content": [{ "text": "const x = 1" }] }
 ] }
 ```
 
-Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` (`ordered`, `items`: a list of block lists; lists nest three levels). Inline runs have `text`, `marks` (`bold`, `italic`, `underline`, `strike`, `code`), and an optional `link`: any Viewdat action, dispatched on the view when the link is activated. Headings use the `display`, `title`, `heading`, `subheading`, and `label` text styles by level. On the web, blocks are semantic elements, and a link that goes to a URL or path is a real `<a href>`.
+Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, `list` (`ordered`, `items`: a list of block lists; lists nest three levels; an ordered list counts from `start`, default 1, for a list continued after a break), and `divider` (a rule between blocks, `<hr>` on the web). A paragraph, heading, or quote can take its own `align` (`start`, `center`, `end`) over the `RichText`'s. Inline runs have `text`, `marks` (`bold`, `italic`, `underline`, `strike`, `code`), an optional `link` (any Viewdat action, dispatched on the view when the link is activated), and their own `tone`, `highlight`, and `textStyle` (above). Headings use the `display`, `title`, `heading`, `subheading`, and `label` text styles by level.
+
+`RichText`'s `textStyle` and font props set the body text (paragraphs, quotes, lists); headings keep their level's size, weight, and line height, and take the `RichText`'s `fontFamily`, `letterSpacing`, `tone`, and `align`. Code blocks keep the code style's family and stay aligned to the start. On the web, blocks are semantic elements, and a link that goes to a URL or path is a real `<a href>`.
 
 ## Images
 

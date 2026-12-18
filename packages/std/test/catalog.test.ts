@@ -187,6 +187,44 @@ describe("schemas", () => {
     expect(inlineText().safeParse([{ text: "a", link: { do: "openUrl", url: "https://x.test" } }]).success).toBe(true);
   });
 
+  it("a run takes a tone, a highlight, and a text style: tokens, and raw values only where the catalog takes them", () => {
+    const run = (r: object) => ({ text: [{ text: "x", ...r }] });
+    const tokens = std.components.Text.props as z.ZodObject;
+    const raw = defineStd({ raw: ["color", "font"] }).components.Text.props as z.ZodObject;
+    for (const r of [{ tone: "danger" }, { highlight: "warning" }, { textStyle: "label" }, { tone: "muted", highlight: "primary", textStyle: "caption" }]) {
+      expect(tokens.safeParse(run(r)).success).toBe(true);
+      expect(raw.safeParse(run(r)).success).toBe(true);
+    }
+    for (const r of [
+      { tone: "#ff0000" },
+      { highlight: { light: "#fff", dark: "#000" } },
+      { fontSize: 20 },
+      { fontFamily: "Brand" },
+      { fontWeight: "800" },
+      { letterSpacing: 1 },
+    ]) {
+      expect(raw.safeParse(run(r)).success).toBe(true);
+      // Without raw values, the fields are tokens only, and raw font fields aren't the run's: they are left out.
+      const parsed = tokens.safeParse(run(r));
+      if (parsed.success) expect((parsed.data as { text: object[] }).text[0]).toEqual({ text: "x" });
+    }
+    expect(tokens.safeParse(run({ tone: "#ff0000" })).success).toBe(false);
+    for (const r of [{ tone: "#nope" }, { textStyle: 3 }, { fontSize: -1 }, { fontWeight: "450" }, { fontFamily: "a;b" }])
+      expect(raw.safeParse(run(r)).success).toBe(false);
+    // A run's line height is its paragraph's.
+    expect((raw.parse(run({ lineHeight: 30 })) as { text: object[] }).text[0]).toEqual({ text: "x" });
+    // The same schemas for custom components, by raw groups.
+    expect(inlineText({ raw: ["color"] }).safeParse([{ text: "a", tone: "#123456" }]).success).toBe(true);
+    expect(inlineText().safeParse([{ text: "a", tone: "#123456" }]).success).toBe(false);
+    expect(richText({ raw: ["color"] }).safeParse({ blocks: [{ type: "paragraph", content: [{ text: "a", highlight: "#ffee00" }] }] }).success).toBe(true);
+    expect(inlineText({ raw: ["color", "space"] })).toBe(inlineText({ raw: ["color"] }));
+    const exported = exportCatalog(defineStd({ raw: ["color"] })) as any;
+    const props = exported.components.Text.props.properties.text.anyOf[1].items.properties;
+    expect(props.tone.anyOf[0]).toEqual({ $ref: "#/$defs/tokens.tone" });
+    expect(props.textStyle).toEqual({ $ref: "#/$defs/tokens.textStyle" });
+    expect(JSON.stringify(exported.components.RichText.props.properties.content)).toContain('"highlight"');
+  });
+
   it("bold is CSS's bolder over the text's weight", () => {
     expect(["100", "300", "400", "500", 600, "700", "900", undefined, "normal", "bold"].map(bolder)).toEqual([
       "400",
@@ -231,6 +269,22 @@ describe("schemas", () => {
     expect(richText().safeParse({ blocks: [{ type: "heading", level: 9 }] }).success).toBe(false);
     expect(richText().safeParse({ blocks: [{ type: "paragraph", content: [{ text: "x", marks: ["blink"] }] }] }).success).toBe(false);
     expect(richText().safeParse({ blocks: [{ type: "paragraph", content: [{ text: "x", link: { to: "/" } }] }] }).success).toBe(false);
+  });
+
+  it("rich text has dividers, ordered lists that count from a start, and blocks with their own alignment", () => {
+    const ok = richText().safeParse({
+      blocks: [
+        { type: "heading", level: 1, align: "center", content: [{ text: "T" }] },
+        { type: "divider" },
+        { type: "paragraph", align: "end" },
+        { type: "quote", align: "start" },
+        { type: "list", ordered: true, start: 0, items: [[{ type: "divider" }]] },
+      ],
+    });
+    expect(ok.success).toBe(true);
+    expect(richText().safeParse({ blocks: [{ type: "paragraph", align: "justify" }] }).success).toBe(false);
+    expect(richText().safeParse({ blocks: [{ type: "list", start: -1, items: [] }] }).success).toBe(false);
+    expect(richText().safeParse({ blocks: [{ type: "list", start: 1.5, items: [] }] }).success).toBe(false);
   });
 
   it("media requires its size and alt, and validates focal and placeholder", () => {

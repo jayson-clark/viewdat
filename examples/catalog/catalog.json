@@ -3069,6 +3069,7 @@
     },
     "RichText": {
       "since": 1,
+      "description": "Flowing content: paragraphs, headings, quotes, code, and lists, of inline runs (as in Text). `textStyle`, `tone`, `align`, and the font props style the content as a whole, as on Text; headings keep their own sizes.",
       "props": {
         "type": "object",
         "properties": {
@@ -3118,12 +3119,29 @@
                                   "do"
                                 ],
                                 "additionalProperties": {}
+                              },
+                              "tone": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "highlight": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "textStyle": {
+                                "$ref": "#/$defs/tokens.textStyle"
                               }
                             },
                             "required": [
                               "text"
                             ]
                           }
+                        },
+                        "align": {
+                          "type": "string",
+                          "enum": [
+                            "start",
+                            "center",
+                            "end"
+                          ]
                         }
                       },
                       "required": [
@@ -3174,12 +3192,29 @@
                                   "do"
                                 ],
                                 "additionalProperties": {}
+                              },
+                              "tone": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "highlight": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "textStyle": {
+                                "$ref": "#/$defs/tokens.textStyle"
                               }
                             },
                             "required": [
                               "text"
                             ]
                           }
+                        },
+                        "align": {
+                          "type": "string",
+                          "enum": [
+                            "start",
+                            "center",
+                            "end"
+                          ]
                         }
                       },
                       "required": [
@@ -3226,12 +3261,29 @@
                                   "do"
                                 ],
                                 "additionalProperties": {}
+                              },
+                              "tone": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "highlight": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "textStyle": {
+                                "$ref": "#/$defs/tokens.textStyle"
                               }
                             },
                             "required": [
                               "text"
                             ]
                           }
+                        },
+                        "align": {
+                          "type": "string",
+                          "enum": [
+                            "start",
+                            "center",
+                            "end"
+                          ]
                         }
                       },
                       "required": [
@@ -3280,6 +3332,15 @@
                                   "do"
                                 ],
                                 "additionalProperties": {}
+                              },
+                              "tone": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "highlight": {
+                                "$ref": "#/$defs/tokens.tone"
+                              },
+                              "textStyle": {
+                                "$ref": "#/$defs/tokens.textStyle"
                               }
                             },
                             "required": [
@@ -3297,10 +3358,26 @@
                       "properties": {
                         "type": {
                           "type": "string",
+                          "const": "divider"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
                           "const": "list"
                         },
                         "ordered": {
                           "type": "boolean"
+                        },
+                        "start": {
+                          "type": "integer",
+                          "minimum": 0
                         },
                         "items": {
                           "type": "array",
@@ -3347,12 +3424,29 @@
                                               "do"
                                             ],
                                             "additionalProperties": {}
+                                          },
+                                          "tone": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "highlight": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "textStyle": {
+                                            "$ref": "#/$defs/tokens.textStyle"
                                           }
                                         },
                                         "required": [
                                           "text"
                                         ]
                                       }
+                                    },
+                                    "align": {
+                                      "type": "string",
+                                      "enum": [
+                                        "start",
+                                        "center",
+                                        "end"
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -3403,12 +3497,29 @@
                                               "do"
                                             ],
                                             "additionalProperties": {}
+                                          },
+                                          "tone": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "highlight": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "textStyle": {
+                                            "$ref": "#/$defs/tokens.textStyle"
                                           }
                                         },
                                         "required": [
                                           "text"
                                         ]
                                       }
+                                    },
+                                    "align": {
+                                      "type": "string",
+                                      "enum": [
+                                        "start",
+                                        "center",
+                                        "end"
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -3455,12 +3566,29 @@
                                               "do"
                                             ],
                                             "additionalProperties": {}
+                                          },
+                                          "tone": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "highlight": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "textStyle": {
+                                            "$ref": "#/$defs/tokens.textStyle"
                                           }
                                         },
                                         "required": [
                                           "text"
                                         ]
                                       }
+                                    },
+                                    "align": {
+                                      "type": "string",
+                                      "enum": [
+                                        "start",
+                                        "center",
+                                        "end"
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -3509,6 +3637,15 @@
                                               "do"
                                             ],
                                             "additionalProperties": {}
+                                          },
+                                          "tone": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "highlight": {
+                                            "$ref": "#/$defs/tokens.tone"
+                                          },
+                                          "textStyle": {
+                                            "$ref": "#/$defs/tokens.textStyle"
                                           }
                                         },
                                         "required": [
@@ -3526,10 +3663,26 @@
                                   "properties": {
                                     "type": {
                                       "type": "string",
+                                      "const": "divider"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
                                       "const": "list"
                                     },
                                     "ordered": {
                                       "type": "boolean"
+                                    },
+                                    "start": {
+                                      "type": "integer",
+                                      "minimum": 0
                                     },
                                     "items": {
                                       "type": "array",
@@ -3576,12 +3729,29 @@
                                                           "do"
                                                         ],
                                                         "additionalProperties": {}
+                                                      },
+                                                      "tone": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "highlight": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "textStyle": {
+                                                        "$ref": "#/$defs/tokens.textStyle"
                                                       }
                                                     },
                                                     "required": [
                                                       "text"
                                                     ]
                                                   }
+                                                },
+                                                "align": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "start",
+                                                    "center",
+                                                    "end"
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -3632,12 +3802,29 @@
                                                           "do"
                                                         ],
                                                         "additionalProperties": {}
+                                                      },
+                                                      "tone": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "highlight": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "textStyle": {
+                                                        "$ref": "#/$defs/tokens.textStyle"
                                                       }
                                                     },
                                                     "required": [
                                                       "text"
                                                     ]
                                                   }
+                                                },
+                                                "align": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "start",
+                                                    "center",
+                                                    "end"
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -3684,12 +3871,29 @@
                                                           "do"
                                                         ],
                                                         "additionalProperties": {}
+                                                      },
+                                                      "tone": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "highlight": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "textStyle": {
+                                                        "$ref": "#/$defs/tokens.textStyle"
                                                       }
                                                     },
                                                     "required": [
                                                       "text"
                                                     ]
                                                   }
+                                                },
+                                                "align": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "start",
+                                                    "center",
+                                                    "end"
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -3738,6 +3942,15 @@
                                                           "do"
                                                         ],
                                                         "additionalProperties": {}
+                                                      },
+                                                      "tone": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "highlight": {
+                                                        "$ref": "#/$defs/tokens.tone"
+                                                      },
+                                                      "textStyle": {
+                                                        "$ref": "#/$defs/tokens.textStyle"
                                                       }
                                                     },
                                                     "required": [
@@ -3755,10 +3968,26 @@
                                               "properties": {
                                                 "type": {
                                                   "type": "string",
+                                                  "const": "divider"
+                                                }
+                                              },
+                                              "required": [
+                                                "type"
+                                              ]
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "type": {
+                                                  "type": "string",
                                                   "const": "list"
                                                 },
                                                 "ordered": {
                                                   "type": "boolean"
+                                                },
+                                                "start": {
+                                                  "type": "integer",
+                                                  "minimum": 0
                                                 },
                                                 "items": {
                                                   "type": "array",
@@ -3805,12 +4034,29 @@
                                                                       "do"
                                                                     ],
                                                                     "additionalProperties": {}
+                                                                  },
+                                                                  "tone": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "highlight": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "textStyle": {
+                                                                    "$ref": "#/$defs/tokens.textStyle"
                                                                   }
                                                                 },
                                                                 "required": [
                                                                   "text"
                                                                 ]
                                                               }
+                                                            },
+                                                            "align": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "start",
+                                                                "center",
+                                                                "end"
+                                                              ]
                                                             }
                                                           },
                                                           "required": [
@@ -3861,12 +4107,29 @@
                                                                       "do"
                                                                     ],
                                                                     "additionalProperties": {}
+                                                                  },
+                                                                  "tone": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "highlight": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "textStyle": {
+                                                                    "$ref": "#/$defs/tokens.textStyle"
                                                                   }
                                                                 },
                                                                 "required": [
                                                                   "text"
                                                                 ]
                                                               }
+                                                            },
+                                                            "align": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "start",
+                                                                "center",
+                                                                "end"
+                                                              ]
                                                             }
                                                           },
                                                           "required": [
@@ -3913,12 +4176,29 @@
                                                                       "do"
                                                                     ],
                                                                     "additionalProperties": {}
+                                                                  },
+                                                                  "tone": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "highlight": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "textStyle": {
+                                                                    "$ref": "#/$defs/tokens.textStyle"
                                                                   }
                                                                 },
                                                                 "required": [
                                                                   "text"
                                                                 ]
                                                               }
+                                                            },
+                                                            "align": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "start",
+                                                                "center",
+                                                                "end"
+                                                              ]
                                                             }
                                                           },
                                                           "required": [
@@ -3967,12 +4247,33 @@
                                                                       "do"
                                                                     ],
                                                                     "additionalProperties": {}
+                                                                  },
+                                                                  "tone": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "highlight": {
+                                                                    "$ref": "#/$defs/tokens.tone"
+                                                                  },
+                                                                  "textStyle": {
+                                                                    "$ref": "#/$defs/tokens.textStyle"
                                                                   }
                                                                 },
                                                                 "required": [
                                                                   "text"
                                                                 ]
                                                               }
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "type"
+                                                          ]
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "type": {
+                                                              "type": "string",
+                                                              "const": "divider"
                                                             }
                                                           },
                                                           "required": [
@@ -4077,6 +4378,53 @@
                 },
                 "additionalProperties": {
                   "$ref": "#/$defs/tokens.tone"
+                }
+              }
+            ]
+          },
+          "align": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "center",
+                  "end"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "string",
+                    "enum": [
+                      "start",
+                      "center",
+                      "end"
+                    ]
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "start",
+                    "center",
+                    "end"
+                  ]
                 }
               }
             ]
@@ -7633,7 +7981,7 @@
     },
     "Text": {
       "since": 1,
-      "description": "A line or paragraph of text, styled as a unit. `text` is a string, or inline runs (`{ text, marks?, link? }`, as in RichText) to make some words bold, italic, or a link. `heading` (1 to 6) makes it a heading; `lines` truncates it.",
+      "description": "A line or paragraph of text, styled as a unit. `text` is a string, or inline runs (`{ text, marks?, link?, tone?, highlight?, textStyle? }`, as in RichText) to make some words bold, italic, colored, highlighted, larger, or a link. `heading` (1 to 6) makes it a heading; `lines` truncates it.",
       "props": {
         "type": "object",
         "properties": {
@@ -7674,6 +8022,15 @@
                         "do"
                       ],
                       "additionalProperties": {}
+                    },
+                    "tone": {
+                      "$ref": "#/$defs/tokens.tone"
+                    },
+                    "highlight": {
+                      "$ref": "#/$defs/tokens.tone"
+                    },
+                    "textStyle": {
+                      "$ref": "#/$defs/tokens.textStyle"
                     }
                   },
                   "required": [
