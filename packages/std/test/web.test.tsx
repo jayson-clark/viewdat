@@ -355,6 +355,29 @@ describe("RichText", () => {
     expect(link.getAttribute("href")).toBe("/docs");
   });
 
+  it("a divider, an ordered list from its start, and blocks with their own alignment", () => {
+    const content = {
+      blocks: [
+        { type: "heading", level: 2, align: "center", content: [{ text: "Head" }] },
+        { type: "divider" },
+        { type: "paragraph", align: "end", content: [{ text: "Right" }] },
+        { type: "quote", align: "center", content: [{ text: "Q" }] },
+        { type: "paragraph", content: [{ text: "Plain" }] },
+        { type: "list", ordered: true, start: 4, items: [[{ type: "paragraph", content: [{ text: "four" }] }]] },
+        { type: "list", ordered: true, items: [[{ type: "paragraph", content: [{ text: "one" }] }]] },
+      ],
+    };
+    const { container } = render(view({ type: "RichText", id: "r", props: { content: json(content), align: "start" } }));
+    expect(screen.getByRole("heading").style.textAlign).toBe("center");
+    expect(screen.getByText("Right").closest("p")!.style.textAlign).toBe("end");
+    expect(container.querySelector("blockquote")!.style.textAlign).toBe("center");
+    expect(screen.getByText("Plain").closest("p")!.style.textAlign).toBe("");
+    const hr = container.querySelector("hr")!;
+    expect([hr.style.height, hr.style.background]).toEqual(["1px", "rgb(212, 212, 216)"]);
+    const [from4, plain] = container.querySelectorAll("ol");
+    expect([from4!.getAttribute("start"), plain!.getAttribute("start")]).toEqual(["4", null]);
+  });
+
   it("a link dispatches the Viewdat action it carries (plain clicks only)", async () => {
     const navigate = vi.fn();
     const openUrl = vi.fn();

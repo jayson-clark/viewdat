@@ -93,26 +93,43 @@ export interface Inline {
   fontWeight?: FontWeight;
   letterSpacing?: number;
 }
-/** A rich text block: a paragraph, quote, heading (level 1 to 6), code block, or list (each item a list of blocks). */
+/** Where a block's lines go, over its `RichText`'s `align`. */
+export type BlockAlign = "start" | "center" | "end";
+/**
+ * A rich text block: a paragraph, quote, heading (level 1 to 6), code block, list (each item a list of blocks; an
+ * ordered list counts from `start`, default 1), or divider (a rule between blocks). Paragraphs, headings, and quotes
+ * take their own `align`.
+ */
 export type Block =
-  | { type: "paragraph" | "quote"; content?: Inline[] }
-  | { type: "heading"; level: number; content?: Inline[] }
+  | { type: "paragraph" | "quote"; content?: Inline[]; align?: BlockAlign }
+  | { type: "heading"; level: number; content?: Inline[]; align?: BlockAlign }
   | { type: "code"; language?: string; content?: Inline[] }
-  | { type: "list"; ordered?: boolean; items: Block[][] };
+  | { type: "list"; ordered?: boolean; start?: number; items: Block[][] }
+  | { type: "divider" };
 /** The rich text value: blocks of inline runs. */
 export interface RichText {
   blocks: Block[];
 }
 
 /** Block schemas nest lists `depth` levels deep (the schema must be finite to export as JSON Schema). */
+const align = z.enum(["start", "center", "end"]).optional();
 function block(depth: number, content: z.ZodType): z.ZodType<Block> {
   const options: z.ZodType[] = [
-    z.object({ type: z.literal("paragraph"), content }),
-    z.object({ type: z.literal("heading"), level: z.number().int().min(1).max(6), content }),
-    z.object({ type: z.literal("quote"), content }),
+    z.object({ type: z.literal("paragraph"), content, align }),
+    z.object({ type: z.literal("heading"), level: z.number().int().min(1).max(6), content, align }),
+    z.object({ type: z.literal("quote"), content, align }),
     z.object({ type: z.literal("code"), language: z.string().optional(), content }),
+    z.object({ type: z.literal("divider") }),
   ];
-  if (depth > 0) options.push(z.object({ type: z.literal("list"), ordered: z.boolean().optional(), items: z.array(z.array(block(depth - 1, content))) }));
+  if (depth > 0)
+    options.push(
+      z.object({
+        type: z.literal("list"),
+        ordered: z.boolean().optional(),
+        start: z.number().int().min(0).optional(),
+        items: z.array(z.array(block(depth - 1, content))),
+      }),
+    );
   return z.discriminatedUnion("type", options as never) as unknown as z.ZodType<Block>;
 }
 

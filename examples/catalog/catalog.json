@@ -3134,6 +3134,14 @@
                               "text"
                             ]
                           }
+                        },
+                        "align": {
+                          "type": "string",
+                          "enum": [
+                            "start",
+                            "center",
+                            "end"
+                          ]
                         }
                       },
                       "required": [
@@ -3199,6 +3207,14 @@
                               "text"
                             ]
                           }
+                        },
+                        "align": {
+                          "type": "string",
+                          "enum": [
+                            "start",
+                            "center",
+                            "end"
+                          ]
                         }
                       },
                       "required": [
@@ -3260,6 +3276,14 @@
                               "text"
                             ]
                           }
+                        },
+                        "align": {
+                          "type": "string",
+                          "enum": [
+                            "start",
+                            "center",
+                            "end"
+                          ]
                         }
                       },
                       "required": [
@@ -3334,10 +3358,26 @@
                       "properties": {
                         "type": {
                           "type": "string",
+                          "const": "divider"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
                           "const": "list"
                         },
                         "ordered": {
                           "type": "boolean"
+                        },
+                        "start": {
+                          "type": "integer",
+                          "minimum": 0
                         },
                         "items": {
                           "type": "array",
@@ -3399,6 +3439,14 @@
                                           "text"
                                         ]
                                       }
+                                    },
+                                    "align": {
+                                      "type": "string",
+                                      "enum": [
+                                        "start",
+                                        "center",
+                                        "end"
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -3464,6 +3512,14 @@
                                           "text"
                                         ]
                                       }
+                                    },
+                                    "align": {
+                                      "type": "string",
+                                      "enum": [
+                                        "start",
+                                        "center",
+                                        "end"
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -3525,6 +3581,14 @@
                                           "text"
                                         ]
                                       }
+                                    },
+                                    "align": {
+                                      "type": "string",
+                                      "enum": [
+                                        "start",
+                                        "center",
+                                        "end"
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -3599,10 +3663,26 @@
                                   "properties": {
                                     "type": {
                                       "type": "string",
+                                      "const": "divider"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ]
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
                                       "const": "list"
                                     },
                                     "ordered": {
                                       "type": "boolean"
+                                    },
+                                    "start": {
+                                      "type": "integer",
+                                      "minimum": 0
                                     },
                                     "items": {
                                       "type": "array",
@@ -3664,6 +3744,14 @@
                                                       "text"
                                                     ]
                                                   }
+                                                },
+                                                "align": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "start",
+                                                    "center",
+                                                    "end"
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -3729,6 +3817,14 @@
                                                       "text"
                                                     ]
                                                   }
+                                                },
+                                                "align": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "start",
+                                                    "center",
+                                                    "end"
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -3790,6 +3886,14 @@
                                                       "text"
                                                     ]
                                                   }
+                                                },
+                                                "align": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "start",
+                                                    "center",
+                                                    "end"
+                                                  ]
                                                 }
                                               },
                                               "required": [
@@ -3864,10 +3968,26 @@
                                               "properties": {
                                                 "type": {
                                                   "type": "string",
+                                                  "const": "divider"
+                                                }
+                                              },
+                                              "required": [
+                                                "type"
+                                              ]
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "type": {
+                                                  "type": "string",
                                                   "const": "list"
                                                 },
                                                 "ordered": {
                                                   "type": "boolean"
+                                                },
+                                                "start": {
+                                                  "type": "integer",
+                                                  "minimum": 0
                                                 },
                                                 "items": {
                                                   "type": "array",
@@ -3929,6 +4049,14 @@
                                                                   "text"
                                                                 ]
                                                               }
+                                                            },
+                                                            "align": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "start",
+                                                                "center",
+                                                                "end"
+                                                              ]
                                                             }
                                                           },
                                                           "required": [
@@ -3994,6 +4122,14 @@
                                                                   "text"
                                                                 ]
                                                               }
+                                                            },
+                                                            "align": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "start",
+                                                                "center",
+                                                                "end"
+                                                              ]
                                                             }
                                                           },
                                                           "required": [
@@ -4055,6 +4191,14 @@
                                                                   "text"
                                                                 ]
                                                               }
+                                                            },
+                                                            "align": {
+                                                              "type": "string",
+                                                              "enum": [
+                                                                "start",
+                                                                "center",
+                                                                "end"
+                                                              ]
                                                             }
                                                           },
                                                           "required": [
@@ -4118,6 +4262,18 @@
                                                                   "text"
                                                                 ]
                                                               }
+                                                            }
+                                                          },
+                                                          "required": [
+                                                            "type"
+                                                          ]
+                                                        },
+                                                        {
+                                                          "type": "object",
+                                                          "properties": {
+                                                            "type": {
+                                                              "type": "string",
+                                                              "const": "divider"
                                                             }
                                                           },
                                                           "required": [

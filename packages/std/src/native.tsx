@@ -62,7 +62,7 @@ import { embedAllowed, useEmbedAllowed } from "./embed.js";
 import { datePickerModule, videoModule, webViewModule, type VideoModule } from "./optional.js";
 import { focalCrop, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { useLinkDispatch } from "./link.js";
-import { HEADING_STYLES, bolder, hasMark, runLook } from "./rich.js";
+import { HEADING_STYLES, blockAlign, bolder, hasMark, listStart, runLook } from "./rich.js";
 import { levelOf } from "@viewdat/catalog/runtime";
 import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
@@ -437,19 +437,27 @@ function headingStyle(theme: ThemeValues, level: number, ownFamily: boolean): Te
   return ownFamily || fontFamily === undefined ? rest : { ...rest, fontFamily };
 }
 
+/** A block's style with its own alignment over its `RichText`'s. */
+function aligned(style: TextStyle, block: Block): TextStyle {
+  const align = blockAlign(block);
+  return align ? { ...style, textAlign: ALIGN[align] } : style;
+}
+
 function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: ThemeValues; base: TextStyle; ownFamily: boolean }): ReactNode {
   const gap = spacing(theme, "sm");
   return blocks.map((block, i) => {
     const key = i;
     switch (block.type) {
-      case "paragraph":
+      case "paragraph": {
+        const style = aligned(base, block);
         return (
-          <RNText key={key} style={base}>
-            <Runs runs={block.content} theme={theme} base={base} />
+          <RNText key={key} style={style}>
+            <Runs runs={block.content} theme={theme} base={style} />
           </RNText>
         );
+      }
       case "heading": {
-        const style = { ...base, ...headingStyle(theme, block.level, ownFamily) };
+        const style = aligned({ ...base, ...headingStyle(theme, block.level, ownFamily) }, block);
         return (
           <RNText key={key} accessibilityRole="header" style={style}>
             <Runs runs={block.content} theme={theme} base={style} />
@@ -459,10 +467,19 @@ function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: Th
       case "quote":
         return (
           <View key={key} style={{ paddingLeft: spacing(theme, "md"), borderLeftWidth: 3, borderLeftColor: surfaceOf(theme, "border") }}>
-            <RNText style={base}>
+            <RNText style={aligned(base, block)}>
               <Runs runs={block.content} theme={theme} base={base} />
             </RNText>
           </View>
+        );
+      case "divider":
+        return (
+          <View
+            key={key}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={{ alignSelf: "stretch", flexShrink: 0, height: 1, backgroundColor: surfaceOf(theme, "border") }}
+          />
         );
       case "code": {
         const { color: _, ...code } = typography(theme, "code");
@@ -475,12 +492,13 @@ function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: Th
       }
       case "list": {
         const { textAlign: _, ...marker } = base;
+        const start = listStart(block);
         return (
           <View key={key} accessibilityRole="list" style={{ gap }}>
             {block.items.map((item, j) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: list items have no identity.
               <View key={j} style={{ flexDirection: "row", gap }}>
-                <RNText style={[marker, { minWidth: spacing(theme, "md") }]}>{block.ordered ? `${j + 1}.` : "•"}</RNText>
+                <RNText style={[marker, { minWidth: spacing(theme, "md") }]}>{block.ordered ? `${start + j}.` : "•"}</RNText>
                 <View style={{ flex: 1, gap }}>
                   <Blocks blocks={item} theme={theme} base={base} ownFamily={ownFamily} />
                 </View>

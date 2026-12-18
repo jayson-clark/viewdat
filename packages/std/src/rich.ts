@@ -8,7 +8,7 @@ export const HEADING_STYLES = ["display", "title", "heading", "subheading", "lab
 export const hasMark = (run: Inline, mark: Mark): boolean => run.marks?.includes(mark) ?? false;
 
 /** The text of a block's inline runs, for an accessible label. */
-export const plainText = (block: Block): string => (block.type === "list" ? "" : (block.content?.map((r) => r.text).join("") ?? ""));
+export const plainText = (block: Block): string => ("content" in block ? (block.content?.map((r) => r.text).join("") ?? "") : "");
 
 /**
  * The weight of bold text over text of `weight` (`400` when unknown): CSS's `bolder`, so bold in a text that is
@@ -57,4 +57,16 @@ export function runLook(theme: ThemeValues, run: Inline): RunLook {
   if (typeof run.letterSpacing === "number" && Number.isFinite(run.letterSpacing)) look.letterSpacing = run.letterSpacing;
   for (const k of Object.keys(look) as (keyof RunLook)[]) if (look[k] === undefined) delete look[k];
   return look;
+}
+
+/** A block's own alignment, when it has a valid one (props aren't validated in production). */
+export function blockAlign(block: Block): "start" | "center" | "end" | undefined {
+  const a = (block as { align?: unknown }).align;
+  return a === "start" || a === "center" || a === "end" ? a : undefined;
+}
+
+/** The number an ordered list counts from: its `start` (a whole number, 0 or more), else 1. */
+export function listStart(block: Block): number {
+  const s = (block as { start?: unknown }).start;
+  return typeof s === "number" && Number.isInteger(s) && s >= 0 ? s : 1;
 }

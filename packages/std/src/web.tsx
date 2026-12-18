@@ -59,7 +59,7 @@ import { focalPosition, pickSource, placeholderColor, placeholderImage } from ".
 import { NestedView, ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
-import { HEADING_STYLES, hasMark, runLook } from "./rich.js";
+import { HEADING_STYLES, blockAlign, hasMark, listStart, runLook } from "./rich.js";
 import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
 
@@ -422,30 +422,38 @@ function headingStyle(theme: ThemeValues, level: number, ownFamily: boolean): CS
   return ownFamily || fontFamily === undefined ? rest : { ...rest, fontFamily };
 }
 
+/** A block's style with its own alignment over its `RichText`'s. */
+function aligned(style: CSSProperties, block: Block): CSSProperties {
+  const align = blockAlign(block);
+  return align ? { ...style, textAlign: align } : style;
+}
+
 function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: ThemeValues; base: CSSProperties; ownFamily: boolean }) {
   return blocks.map((block, i) => {
     const key = i;
     switch (block.type) {
       case "paragraph":
         return (
-          <p key={key} style={base}>
+          <p key={key} style={aligned(base, block)}>
             <Runs runs={block.content} theme={theme} />
           </p>
         );
       case "heading": {
         const Tag = `h${block.level}` as "h1";
         return (
-          <Tag key={key} style={{ ...base, ...headingStyle(theme, block.level, ownFamily) }}>
+          <Tag key={key} style={aligned({ ...base, ...headingStyle(theme, block.level, ownFamily) }, block)}>
             <Runs runs={block.content} theme={theme} />
           </Tag>
         );
       }
       case "quote":
         return (
-          <blockquote key={key} style={{ ...base, paddingLeft: spacing(theme, "md"), borderLeft: `3px solid ${surfaceOf(theme, "border")}` }}>
+          <blockquote key={key} style={aligned({ ...base, paddingLeft: spacing(theme, "md"), borderLeft: `3px solid ${surfaceOf(theme, "border")}` }, block)}>
             <Runs runs={block.content} theme={theme} />
           </blockquote>
         );
+      case "divider":
+        return <hr key={key} style={{ alignSelf: "stretch", flexShrink: 0, margin: 0, border: 0, height: 1, background: surfaceOf(theme, "border") }} />;
       case "code":
         return (
           <pre
@@ -467,8 +475,9 @@ function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: Th
         );
       case "list": {
         const Tag = block.ordered ? "ol" : "ul";
+        const start = block.ordered ? listStart(block) : 1;
         return (
-          <Tag key={key} style={{ ...base, margin: 0, paddingLeft: spacing(theme, "lg") }}>
+          <Tag key={key} {...(start !== 1 && { start })} style={{ ...base, margin: 0, paddingLeft: spacing(theme, "lg") }}>
             {block.items.map((item, j) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: list items have no identity.
               <li key={j}>

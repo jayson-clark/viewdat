@@ -176,11 +176,12 @@ A run can also look different from the words around it, in `Text` and `RichText`
   ] },
   { "type": "list", "ordered": true, "items": [[{ "type": "paragraph", "content": [{ "text": "First" }] }]] },
   { "type": "quote", "content": [{ "text": "..." }] },
+  { "type": "divider" },
   { "type": "code", "language": "ts", "content": [{ "text": "const x = 1" }] }
 ] }
 ```
 
-Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` (`ordered`, `items`: a list of block lists; lists nest three levels). Inline runs have `text`, `marks` (`bold`, `italic`, `underline`, `strike`, `code`), an optional `link` (any Viewdat action, dispatched on the view when the link is activated), and their own `tone`, `highlight`, and `textStyle` (above). Headings use the `display`, `title`, `heading`, `subheading`, and `label` text styles by level.
+Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, `list` (`ordered`, `items`: a list of block lists; lists nest three levels; an ordered list counts from `start`, default 1, for a list continued after a break), and `divider` (a rule between blocks, `<hr>` on the web). A paragraph, heading, or quote can take its own `align` (`start`, `center`, `end`) over the `RichText`'s. Inline runs have `text`, `marks` (`bold`, `italic`, `underline`, `strike`, `code`), an optional `link` (any Viewdat action, dispatched on the view when the link is activated), and their own `tone`, `highlight`, and `textStyle` (above). Headings use the `display`, `title`, `heading`, `subheading`, and `label` text styles by level.
 
 `RichText`'s `textStyle` and font props set the body text (paragraphs, quotes, lists); headings keep their level's size, weight, and line height, and take the `RichText`'s `fontFamily`, `letterSpacing`, `tone`, and `align`. Code blocks keep the code style's family and stay aligned to the start. On the web, blocks are semantic elements, and a link that goes to a URL or path is a real `<a href>`.
 

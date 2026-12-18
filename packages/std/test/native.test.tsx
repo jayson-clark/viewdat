@@ -592,6 +592,33 @@ describe("RichText", () => {
     expect(styleOf(screen.getByText("let x"))).toMatchObject({ fontFamily: "Menlo" });
   });
 
+  it("a divider, an ordered list from its start, and blocks with their own alignment", () => {
+    const content = {
+      blocks: [
+        { type: "heading", level: 2, align: "center", content: [{ text: "Head" }] },
+        { type: "divider" },
+        { type: "paragraph", align: "end", content: [{ text: "Right" }] },
+        { type: "quote", align: "center", content: [{ text: "Q" }] },
+        { type: "paragraph", content: [{ text: "Plain" }] },
+        {
+          type: "list",
+          ordered: true,
+          start: 4,
+          items: [[{ type: "paragraph", content: [{ text: "four" }] }], [{ type: "paragraph", content: [{ text: "five" }] }]],
+        },
+      ],
+    };
+    const { container } = render(view({ type: "RichText", id: "r", props: { content: json(content) } }));
+    expect(styleOf(screen.getByText("Head").parentElement!).textAlign).toBe("center");
+    expect(styleOf(screen.getByText("Right").parentElement!).textAlign).toBe("right");
+    expect(styleOf(screen.getByText("Q").parentElement!).textAlign).toBe("center");
+    expect(styleOf(screen.getByText("Plain").parentElement!).textAlign).toBeUndefined();
+    const rule = container.querySelector("[data-style*='\"height\":1']")!;
+    expect(styleOf(rule)).toMatchObject({ height: 1, backgroundColor: "#d4d4d8", alignSelf: "stretch" });
+    const list = container.querySelector("[data-role=list]")!;
+    expect(Array.from(list.children).map((r) => r.firstElementChild!.textContent)).toEqual(["4.", "5."]);
+  });
+
   it("align and font props, like a Text's: headings keep their sizes, take its tone and family; code and markers keep their own", () => {
     const content = {
       blocks: [

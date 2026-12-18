@@ -271,6 +271,22 @@ describe("schemas", () => {
     expect(richText().safeParse({ blocks: [{ type: "paragraph", content: [{ text: "x", link: { to: "/" } }] }] }).success).toBe(false);
   });
 
+  it("rich text has dividers, ordered lists that count from a start, and blocks with their own alignment", () => {
+    const ok = richText().safeParse({
+      blocks: [
+        { type: "heading", level: 1, align: "center", content: [{ text: "T" }] },
+        { type: "divider" },
+        { type: "paragraph", align: "end" },
+        { type: "quote", align: "start" },
+        { type: "list", ordered: true, start: 0, items: [[{ type: "divider" }]] },
+      ],
+    });
+    expect(ok.success).toBe(true);
+    expect(richText().safeParse({ blocks: [{ type: "paragraph", align: "justify" }] }).success).toBe(false);
+    expect(richText().safeParse({ blocks: [{ type: "list", start: -1, items: [] }] }).success).toBe(false);
+    expect(richText().safeParse({ blocks: [{ type: "list", start: 1.5, items: [] }] }).success).toBe(false);
+  });
+
   it("media requires its size and alt, and validates focal and placeholder", () => {
     const m = { src: "a.jpg", width: 100, height: 50, alt: "" };
     expect(media().safeParse(m).success).toBe(true);
