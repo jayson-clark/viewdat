@@ -592,6 +592,31 @@ describe("RichText", () => {
     expect(styleOf(screen.getByText("let x"))).toMatchObject({ fontFamily: "Menlo" });
   });
 
+  it("align and font props, like a Text's: headings keep their sizes, take its tone and family; code and markers keep their own", () => {
+    const content = {
+      blocks: [
+        { type: "heading", level: 2, content: [{ text: "Head" }] },
+        { type: "paragraph", content: [{ text: "Body" }] },
+        { type: "list", items: [[{ type: "paragraph", content: [{ text: "item" }] }]] },
+        { type: "code", content: [{ text: "x = 1" }] },
+      ],
+    };
+    const props = json({ content, tone: "muted", align: "center", fontFamily: "Brand", fontSize: 18, letterSpacing: 1 });
+    const { container } = render(view({ type: "RichText", id: "r", props: props as never }));
+    expect(styleOf(screen.getByText("Body").parentElement!)).toMatchObject({
+      fontSize: 18,
+      lineHeight: 27,
+      fontFamily: "Brand",
+      letterSpacing: 1,
+      color: "#71717a",
+      textAlign: "center",
+    });
+    expect(styleOf(screen.getByText("Head").parentElement!)).toMatchObject({ fontSize: 32, color: "#71717a", fontFamily: "Brand", textAlign: "center" });
+    expect(styleOf(screen.getByText("x = 1"))).toMatchObject({ fontFamily: "Menlo", color: "#71717a", textAlign: "auto" });
+    const marker = container.querySelector("[data-role=list]")!.firstElementChild!.firstElementChild!;
+    expect(styleOf(marker).textAlign).toBeUndefined();
+  });
+
   it("a link dispatches the Viewdat action it carries", async () => {
     const navigate = vi.fn();
     const { createClient } = await import("@viewdat/react-native");

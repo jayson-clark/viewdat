@@ -428,7 +428,16 @@ function Runs({ runs, theme, base }: { runs: Inline[] | undefined; theme: ThemeV
   });
 }
 
-function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; base: TextStyle }): ReactNode {
+/**
+ * A heading's style in rich text: its level's text style in the content's color, and in the content's family when the
+ * `RichText` sets one (`ownFamily`).
+ */
+function headingStyle(theme: ThemeValues, level: number, ownFamily: boolean): TextStyle {
+  const { color: _, fontFamily, ...rest } = typography(theme, HEADING_STYLES[level - 1]);
+  return ownFamily || fontFamily === undefined ? rest : { ...rest, fontFamily };
+}
+
+function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: ThemeValues; base: TextStyle; ownFamily: boolean }): ReactNode {
   const gap = spacing(theme, "sm");
   return blocks.map((block, i) => {
     const key = i;
@@ -440,9 +449,9 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
           </RNText>
         );
       case "heading": {
-        const style = typography(theme, HEADING_STYLES[block.level - 1]);
+        const style = { ...base, ...headingStyle(theme, block.level, ownFamily) };
         return (
-          <RNText key={key} accessibilityRole="header" style={{ ...base, ...style }}>
+          <RNText key={key} accessibilityRole="header" style={style}>
             <Runs runs={block.content} theme={theme} base={style} />
           </RNText>
         );
@@ -456,27 +465,30 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
           </View>
         );
       case "code": {
-        const style = { ...base, ...typography(theme, "code") };
+        const { color: _, ...code } = typography(theme, "code");
+        const style = { ...base, ...code, textAlign: "auto" as const };
         return (
           <View key={key} style={{ padding: gap, borderRadius: radiusOf(theme, "md"), backgroundColor: surfaceOf(theme, "sunken") }}>
             <RNText style={style}>{block.content?.map((r) => r.text).join("")}</RNText>
           </View>
         );
       }
-      case "list":
+      case "list": {
+        const { textAlign: _, ...marker } = base;
         return (
           <View key={key} accessibilityRole="list" style={{ gap }}>
             {block.items.map((item, j) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: list items have no identity.
               <View key={j} style={{ flexDirection: "row", gap }}>
-                <RNText style={[base, { minWidth: spacing(theme, "md") }]}>{block.ordered ? `${j + 1}.` : "•"}</RNText>
+                <RNText style={[marker, { minWidth: spacing(theme, "md") }]}>{block.ordered ? `${j + 1}.` : "•"}</RNText>
                 <View style={{ flex: 1, gap }}>
-                  <Blocks blocks={item} theme={theme} base={base} />
+                  <Blocks blocks={item} theme={theme} base={base} ownFamily={ownFamily} />
                 </View>
               </View>
             ))}
           </View>
         );
+      }
     }
   });
 }
@@ -486,10 +498,15 @@ function RichText({ props }: { props: Props }) {
   const parent = useParent(props);
   const level = useLevel(props, parent);
   useOrder(props, parent, level);
+  const align = at<keyof typeof ALIGN>(props.align, level);
+  const base = {
+    ...typography(theme, at(props.textStyle, level), at(props.tone, level), { props, level }),
+    ...(align && { textAlign: ALIGN[align] }),
+  };
   const style = { gap: spacing(theme, "sm") ?? 0, ...sizeStyle(props, parent, theme, level) };
   return (
     <View style={style as ViewStyle} {...a11yProps(props)}>
-      <Blocks blocks={props.content.blocks} theme={theme} base={typography(theme, at(props.textStyle, level), at(props.tone, level))} />
+      <Blocks blocks={props.content.blocks} theme={theme} base={base} ownFamily={props.fontFamily !== undefined} />
     </View>
   );
 }

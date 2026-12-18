@@ -960,6 +960,28 @@ describe("style props take breakpoint maps", () => {
     expect(screen.getByText("Body").closest("p")!.getAttribute("style")).toBe("margin: 0px;");
   });
 
+  it("a RichText's align and font props, like a Text's: headings keep their sizes, take its tone and family; code keeps its own", () => {
+    const content = {
+      blocks: [
+        { type: "heading", level: 2, content: [{ text: "Head" }] },
+        { type: "paragraph", content: [{ text: "Body" }] },
+        { type: "code", content: [{ text: "x = 1" }] },
+      ],
+    };
+    const props = json({ content, tone: "muted", align: { base: "start", md: "center" }, fontFamily: "Brand", fontSize: 18, letterSpacing: 1 });
+    const { container } = render(view({ type: "RichText", id: "r", props: props as never }));
+    const css = cssOf();
+    const rich = container.querySelector("div[class]")!;
+    expect(css).toContain(
+      `.${rich.className}{margin:0;font-size:18px;line-height:27px;font-weight:400;font-family:Brand;letter-spacing:1px;color:#71717a;text-align:start;`,
+    );
+    expect(css).toContain(`@media(min-width:768px){.${rich.className}{text-align:center}}`);
+    const head = screen.getByRole("heading", { level: 2 });
+    expect([head.style.fontSize, head.style.color, head.style.fontFamily]).toEqual(["32px", "", ""]);
+    const pre = container.querySelector("pre")!;
+    expect([pre.style.fontFamily, pre.style.color, pre.style.textAlign]).toEqual(["monospace", "", "start"]);
+  });
+
   it("an Image's fit, aspect, and radius", () => {
     const media = { src: "a.jpg", width: 400, height: 200, alt: "A" };
     const props = json({ media, fit: { base: "cover", md: "contain" }, aspect: { base: 1, md: 2 }, radius: { base: "none", md: "md" } });

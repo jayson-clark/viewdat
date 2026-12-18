@@ -3069,6 +3069,7 @@
     },
     "RichText": {
       "since": 1,
+      "description": "Flowing content: paragraphs, headings, quotes, code, and lists, of inline runs (as in Text). `textStyle`, `tone`, `align`, and the font props style the content as a whole, as on Text; headings keep their own sizes.",
       "props": {
         "type": "object",
         "properties": {
@@ -4221,6 +4222,53 @@
                 },
                 "additionalProperties": {
                   "$ref": "#/$defs/tokens.tone"
+                }
+              }
+            ]
+          },
+          "align": {
+            "x-viewdat-breakpoints": true,
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "start",
+                  "center",
+                  "end"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "base": {
+                    "type": "string",
+                    "enum": [
+                      "start",
+                      "center",
+                      "end"
+                    ]
+                  }
+                },
+                "required": [
+                  "base"
+                ],
+                "propertyNames": {
+                  "anyOf": [
+                    {
+                      "const": "base"
+                    },
+                    {
+                      "$ref": "#/$defs/tokens.breakpoint"
+                    }
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "start",
+                    "center",
+                    "end"
+                  ]
                 }
               }
             ]

@@ -142,10 +142,14 @@ function stdCatalog<R extends RawGroup>(raw: ReadonlySet<RawGroup>) {
         a11y: true,
       }),
       RichText: component({
+        description:
+          "Flowing content: paragraphs, headings, quotes, code, and lists, of inline runs (as in Text). `textStyle`, `tone`, `align`, and the font props style the content as a whole, as on Text; headings keep their own sizes.",
         props: z.object({
           content: text.rich,
           textStyle: breakpointMap(token("textStyle")).optional(),
           tone,
+          align: breakpointMap(z.enum(["start", "center", "end"])).optional(),
+          ...font,
           ...sizeProps,
         }),
         a11y: true,

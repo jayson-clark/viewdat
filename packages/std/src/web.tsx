@@ -413,7 +413,16 @@ function Runs({ runs, theme }: { runs: Inline[] | undefined; theme: ThemeValues 
   });
 }
 
-function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; base: CSSProperties }) {
+/**
+ * A heading's style in rich text: its level's text style in the content's color, and in the content's family when the
+ * `RichText` sets one (`ownFamily`), which it inherits.
+ */
+function headingStyle(theme: ThemeValues, level: number, ownFamily: boolean): CSSProperties {
+  const { color: _, fontFamily, ...rest } = typography(theme, HEADING_STYLES[level - 1]);
+  return ownFamily || fontFamily === undefined ? rest : { ...rest, fontFamily };
+}
+
+function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: ThemeValues; base: CSSProperties; ownFamily: boolean }) {
   return blocks.map((block, i) => {
     const key = i;
     switch (block.type) {
@@ -426,7 +435,7 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
       case "heading": {
         const Tag = `h${block.level}` as "h1";
         return (
-          <Tag key={key} style={{ ...base, ...typography(theme, HEADING_STYLES[block.level - 1]) }}>
+          <Tag key={key} style={{ ...base, ...headingStyle(theme, block.level, ownFamily) }}>
             <Runs runs={block.content} theme={theme} />
           </Tag>
         );
@@ -445,7 +454,8 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
             tabIndex={0}
             style={{
               ...base,
-              ...typography(theme, "code"),
+              ...withoutColor(typography(theme, "code")),
+              textAlign: "start",
               padding: spacing(theme, "sm"),
               background: surfaceOf(theme, "sunken"),
               borderRadius: radiusOf(theme, "md"),
@@ -462,7 +472,7 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
             {block.items.map((item, j) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: list items have no identity.
               <li key={j}>
-                <Blocks blocks={item} theme={theme} base={{ ...base, margin: 0 }} />
+                <Blocks blocks={item} theme={theme} base={{ ...base, margin: 0 }} ownFamily={ownFamily} />
               </li>
             ))}
           </Tag>
@@ -477,20 +487,24 @@ const BLOCK: CSSProperties = { margin: 0 };
 function RichText({ props }: { props: Props }) {
   const theme = useLook();
   const parent = useContext(ParentContext);
-  // Paragraph-level typography, on the container: the blocks inherit it (headings and code have their own), and
-  // add their own margins through its gap.
-  const box = useBox(props, parent, (l) => ({
-    ...(typography(theme, at(props.textStyle, l), at(props.tone, l)) as Style),
-    display: "flex",
-    flexDirection: "column",
-    gap: spacing(theme, "sm") ?? 0,
-    ...sizeStyle(props, parent, theme, l),
-  }));
+  // Paragraph-level typography, with the node's own font props, on the container: the blocks inherit it (headings
+  // and code have their own sizes), and add their own margins through its gap.
+  const box = useBox(props, parent, (l) => {
+    const align = at<string>(props.align, l);
+    return {
+      ...(typography(theme, at(props.textStyle, l), at(props.tone, l), { props, level: l }) as Style),
+      ...(align && { textAlign: align }),
+      display: "flex",
+      flexDirection: "column",
+      gap: spacing(theme, "sm") ?? 0,
+      ...sizeStyle(props, parent, theme, l),
+    };
+  });
   return (
     <>
       {box.sheet}
       <div className={box.className} style={box.style} {...a11yProps(props)}>
-        <Blocks blocks={props.content.blocks} theme={theme} base={BLOCK} />
+        <Blocks blocks={props.content.blocks} theme={theme} base={BLOCK} ownFamily={props.fontFamily !== undefined} />
       </div>
     </>
   );

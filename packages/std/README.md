@@ -81,7 +81,7 @@ export const catalog = defineCatalog({
 | `space` | wherever a `space` token goes: padding, gaps, `Spacer.size` | a number of px: `{ "padding": 37 }` |
 | `radius` | wherever a `radius` token goes, the corners too | a number of px |
 | `color` | wherever a `surface` or `tone` token goes: `background`, borders, text and icon tones, `Button.tone`, a text run's `tone` and `highlight` | a hex color (`"#1a2b3c"`, `#rgb`, `#rrggbbaa`), or `{ "light": "#...", "dark": "#..." }` |
-| `font` | `Text`: `fontFamily`, `fontSize`, `fontWeight` (`"100"` to `"900"`), `lineHeight`, `letterSpacing`; a text run: the same but `lineHeight` | over the text's `textStyle`, field by field |
+| `font` | `Text` and `RichText`: `fontFamily`, `fontSize`, `fontWeight` (`"100"` to `"900"`), `lineHeight`, `letterSpacing`; a text run: the same but `lineHeight` | over the text's `textStyle`, field by field |
 
 Each takes breakpoint maps where the token does (`{ "base": 12, "md": "lg" }` mixes them). A raw `Button.tone` gets black or white text, whichever contrasts more. A `fontSize` without a `lineHeight` keeps the text style's proportion. A `fontFamily` names a family the theme loads (its `fonts`), or `monospace`, which works on every platform; a name the device doesn't have falls back to its default font.
 
@@ -140,7 +140,7 @@ A `Text`'s `text` is a string, or inline runs, the same as rich text's (below), 
 ] } }
 ```
 
-- `Text` is a line or paragraph styled as a unit; `RichText` is flowing content (paragraphs, lists, quotes, headings of their own). Both render runs the same way.
+- `Text` is a line or paragraph styled as a unit; `RichText` is flowing content (paragraphs, lists, quotes, headings of their own). Both render runs the same way, and take the same `textStyle`, `tone`, `align`, and font props, so a `Text` that needs a list becomes a `RichText` without losing its look.
 - Bold is heavier than the text around it, whatever its weight (CSS's `bolder`: 400 becomes 700, 600 becomes 900), on both platforms.
 - Links work as in rich text: inside a pressable `Stack` too, where they stay links of their own. A screen reader reaches each one on its own, except inside a pressable `Stack` on React Native, which it reads as one element unless the `Stack` has an `a11yLabel` (as with buttons in a card), and in a `Text` with an `a11yLabel`, which replaces its words, links included. On React Native, links aren't focusable from a keyboard.
 - Screen readers don't announce bold, italic, or strikethrough. If a mark means something (an old price, struck through), say it in the words too.
@@ -180,7 +180,9 @@ A run can also look different from the words around it, in `Text` and `RichText`
 ] }
 ```
 
-Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` (`ordered`, `items`: a list of block lists; lists nest three levels). Inline runs have `text`, `marks` (`bold`, `italic`, `underline`, `strike`, `code`), an optional `link` (any Viewdat action, dispatched on the view when the link is activated), and their own `tone`, `highlight`, and `textStyle` (above). Headings use the `display`, `title`, `heading`, `subheading`, and `label` text styles by level. On the web, blocks are semantic elements, and a link that goes to a URL or path is a real `<a href>`.
+Blocks are `paragraph`, `heading` (`level` 1 to 6), `quote`, `code`, and `list` (`ordered`, `items`: a list of block lists; lists nest three levels). Inline runs have `text`, `marks` (`bold`, `italic`, `underline`, `strike`, `code`), an optional `link` (any Viewdat action, dispatched on the view when the link is activated), and their own `tone`, `highlight`, and `textStyle` (above). Headings use the `display`, `title`, `heading`, `subheading`, and `label` text styles by level.
+
+`RichText`'s `textStyle` and font props set the body text (paragraphs, quotes, lists); headings keep their level's size, weight, and line height, and take the `RichText`'s `fontFamily`, `letterSpacing`, `tone`, and `align`. Code blocks keep the code style's family and stay aligned to the start. On the web, blocks are semantic elements, and a link that goes to a URL or path is a real `<a href>`.
 
 ## Images
 
