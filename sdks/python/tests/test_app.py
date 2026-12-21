@@ -203,6 +203,24 @@ def test_serves_a_canonical_document_with_protocol_cache_and_etag_headers() -> N
     }
 
 
+def test_treats_a_catalog_version_newer_than_the_servers_as_the_servers() -> None:
+    app = App(SHOP_CATALOG, mode="production")
+    seen: list[int] = []
+
+    @app.route("/").view(varies=["catalog"])
+    def view(ctx):
+        seen.append(ctx.client.catalog.version)
+        return Document(root=Stack())
+
+    async def main() -> None:
+        for sent in (1, app.info.version + 5, 999_999_999):
+            req = Request("GET", "/", headers={"viewdat-catalog": f"shop@{sent}"})
+            assert (await app.handle(req)).status == 200
+
+    asyncio.run(main())
+    assert seen == [1, app.info.version, app.info.version]
+
+
 def test_answers_304_from_a_version_function_before_rendering() -> None:
     app, renders = make_app()
     first = get(app, "/cart")
