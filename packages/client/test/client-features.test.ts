@@ -541,6 +541,113 @@ describe("offline persistence", () => {
     expect(b.getSnapshot().status).toBe("error");
   });
 
+  describe("with a view on screen while the user changes", () => {
+    const mounted = async () => {
+      const persistence = memoryPersistence();
+      const state = { user: "u1", gate: null as Promise<void> | null };
+      const e = env(
+        async () => {
+          const text = `of ${state.user}`;
+          await state.gate;
+          return json(offlineDoc("/o", text));
+        },
+        { persistence, identity: () => state.user },
+      );
+      await e.client.persister;
+      const view = e.client.openView("/o", host());
+      const saved = async () => {
+        await e.advance(500);
+        const out: Record<string, string> = {};
+        for (const k of await persistence.keys()) out[k] = JSON.parse((await persistence.get(k))!).document.root.children[0].props.text;
+        return out;
+      };
+      return { ...e, state, view, saved };
+    };
+
+    it("never saves one user's view as another's, and saves the new user's", async () => {
+      const { client, state, view, saved } = await mounted();
+      await view.load();
+      await flush(); // u1's write is waiting
+      state.user = "u2";
+      client.refreshAll("login");
+      await flush();
+      expect(await saved()).toEqual({ "viewdat:u2:en:/o": "of u2" });
+    });
+
+    it("a document requested before the change isn't saved as the new user's", async () => {
+      const { client, state, view, saved } = await mounted();
+      let release!: () => void;
+      state.gate = new Promise((r) => (release = r));
+      const loading = view.load();
+      await flush();
+      state.user = "u2";
+      release();
+      await loading;
+      await flush();
+      expect(await saved()).toEqual({});
+      client.refreshAll("login");
+      await flush();
+      expect(await saved()).toEqual({ "viewdat:u2:en:/o": "of u2" });
+    });
+
+    it("switching back while the other user's document is in flight saves neither's as the other's", async () => {
+      const { client, state, view, saved } = await mounted();
+      await view.load();
+      expect(await saved()).toEqual({ "viewdat:u1:en:/o": "of u1" });
+      let release!: () => void;
+      state.gate = new Promise((r) => (release = r));
+      state.user = "u2";
+      client.refreshAll("login");
+      await flush();
+      state.user = "u1";
+      release();
+      await flush();
+      view.dispose();
+      expect(await saved()).toEqual({ "viewdat:u1:en:/o": "of u1" });
+    });
+
+    it("clearPersisted before the change sticks: the view isn't written back until it loads again", async () => {
+      const { client, state, view, saved } = await mounted();
+      await view.load();
+      await saved();
+      await client.clearPersisted();
+      view.getSnapshot().store!.writeState("n", 5);
+      expect(await saved()).toEqual({});
+      state.user = "u2";
+      client.refreshAll("login");
+      await flush();
+      expect(await saved()).toEqual({ "viewdat:u2:en:/o": "of u2" });
+    });
+
+    it("a 304 for the new user makes the copy theirs", async () => {
+      const persistence = memoryPersistence();
+      let user = "u1";
+      const { client, advance } = env(
+        (c) => (c.headers["If-None-Match"] ? new Response(null, { status: 304 }) : json(offlineDoc(), { headers: { ETag: '"a"' } })),
+        {
+          persistence,
+          identity: () => user,
+        },
+      );
+      await client.persister;
+      const view = client.openView("/o", host());
+      await view.load();
+      await advance(500);
+      user = "u2";
+      client.refreshAll("login");
+      await flush();
+      await advance(500);
+      expect([...(await persistence.keys())].sort()).toEqual(["viewdat:u1:en:/o", "viewdat:u2:en:/o"]);
+    });
+
+    it("a document prefetched for one user isn't opened for another", async () => {
+      const { client, state } = await mounted();
+      await client.prefetch("/o");
+      state.user = "u2";
+      expect(client.peek("/o")).toBeUndefined();
+    });
+  });
+
   it("storage errors don't throw", async () => {
     const failing: Persistence = {
       get: async () => {

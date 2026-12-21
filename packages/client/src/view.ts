@@ -138,6 +138,9 @@ export class View {
   private requestedAt = 0;
   /** When the last document request was sent. */
   private sentAt = 0;
+  /** The client's scope when the shown document was requested, and when the last request was sent: whose document it is. */
+  private owner = "";
+  private sentScope = "";
   /** Batches applied while a refresh is in flight: its document may be older than they are. */
   private during: (readonly Op[])[] | null = null;
   /** Recoveries in a row, each within `RECOVERY_STREAK_MS` of the one before. */
@@ -227,6 +230,7 @@ export class View {
       this.op = null;
     }
     // A prefetched document installs at once, then revalidates (If-None-Match).
+    const scope = this.client.scope();
     const hit = (this.cached = this.client.peek(this.path));
     if (hit) {
       const ctl = new AbortController();
@@ -239,13 +243,14 @@ export class View {
       } else this.op = null;
       // Revalidated at once, so nothing published before now can be missed.
       this.requestedAt = Date.now();
+      this.owner = scope;
       this.install(hit.document ?? emptyDocument(this.path), hit.etag);
       if (this.snapshot.store) void this.performRefresh({ keep: null, recovery: "revalidate" });
       return;
     }
     // `options.offline: "first"`: the saved (or bundled) copy opens at once, online too, then revalidates (protocol §10).
     // Read once: an offline load falls back to the same copy.
-    const savedCopy = this.client.persister || this.client.options.seed ? this.savedCopy() : null;
+    const savedCopy = this.client.persister || this.client.options.seed ? this.savedCopy(scope) : null;
     if (savedCopy) {
       const ctl = new AbortController();
       this.op = ctl;
@@ -258,6 +263,7 @@ export class View {
       if (this.disposed || ctl.signal.aborted) return;
       if (first) {
         this.requestedAt = Date.now();
+        this.owner = scope;
         this.install(first, saved?.etag);
         if (this.snapshot.store) void this.performRefresh({ keep: null, recovery: "revalidate" });
         return;
@@ -276,6 +282,7 @@ export class View {
       if (this.disposed || ctl.signal.aborted) return;
       if (!copy) return this.fail(r.error);
       // A copy saved unchanged keeps its ETag, so the next load can be answered `304`.
+      this.owner = scope;
       this.install(copy.document ?? emptyDocument(this.path), copy.etag);
       if (this.snapshot.store) {
         this.set({ stale: true });
@@ -289,6 +296,7 @@ export class View {
       if (this.disposed || ctl.signal.aborted) return;
     }
     this.requestedAt = this.sentAt;
+    this.owner = this.sentScope;
     this.install(r.document, r.etag, r.rest !== undefined);
     if (r.rest) void this.consumeStream(r.rest, r.controller);
   }
@@ -297,9 +305,9 @@ export class View {
    * The persisted copy of this view, else its bundled snapshot (`options.seed`). A snapshot's theme goes into the
    * theme cache, so the view opens with it.
    */
-  private async savedCopy(): Promise<Snapshot | null> {
+  private async savedCopy(scope: string): Promise<Snapshot | null> {
     const p = this.client.persister ? await this.client.persister : null;
-    const copy = (p ? await p.load(this.path) : null) ?? this.client.seeded(this.path) ?? null;
+    const copy = (p ? await p.load(this.path, scope) : null) ?? this.client.seeded(this.path) ?? null;
     const id = copy?.document?.theme;
     if (copy?.theme && isThemeId(id) && !this.client.themes.get(id)) this.client.themes.ready.set(id, copy.theme);
     return copy;
@@ -334,6 +342,7 @@ export class View {
   setDocument(doc: Document, etag?: string): void {
     // Rendered with the page: at the earliest when the page was requested.
     this.requestedAt = globalThis.performance?.timeOrigin ?? 0;
+    this.owner = this.client.scope();
     this.install(doc, etag);
   }
 
@@ -495,9 +504,14 @@ export class View {
     const bare = isBareEmpty(doc);
     void this.client.persister?.then((p) => {
       if (!p || this.snapshot.store !== store) return;
-      if (bare) return p.saveEmpty(this.path, etag);
+      if (bare) return p.saveEmpty(this.path, this.owner, etag);
       // The served ETag goes with the copy only while the store holds exactly what was served (HTTP §3.1).
-      const off = p.watch(store, this.path, () => (this.snapshot.store === store && this.pristine(store) ? this.etag : undefined));
+      const off = p.watch(
+        store,
+        this.path,
+        () => this.owner,
+        () => (this.snapshot.store === store && this.pristine(store) ? this.etag : undefined),
+      );
       if (!this.disposed) this.persistOff = off;
       else off(); // closed before the chunk loaded: writes what it had
     });
@@ -608,6 +622,7 @@ export class View {
     const signal = ctl.signal;
     for (let attempt = 0; ; attempt++) {
       this.sentAt = Date.now();
+      this.sentScope = this.client.scope();
       const res = await this.client.transport.loadDocument(this.currentPath, progressive ? { etag, signal, progressive } : { etag, signal });
       if (this.disposed || signal.aborted) {
         ctl.abort();
@@ -801,7 +816,10 @@ export class View {
     if (this.op === ctl) this.op = null;
     // Aborted: disposed, or a load() replaced this refresh (and reset `refreshing` itself).
     if (this.disposed || result.kind === "aborted") return;
+    const before = this.owner;
+    const moved = this.sentScope !== before;
     if (result.kind === "document") {
+      this.owner = this.sentScope; // first: the store tells the persister about the new document at once
       this.client.schemaCheck("document", result.document, result.document?.path);
       let failure: ViewError | null = null;
       try {
@@ -810,6 +828,7 @@ export class View {
         failure = { kind: "invalid_document", message: (e as Error).message, ...codeOf(e) };
       }
       if (failure) {
+        this.owner = before;
         result.controller.abort();
         this.refreshFailed(req, failure);
         if (wasStreaming) this.finishStream();
@@ -826,8 +845,9 @@ export class View {
         this.failedRefresh = null;
         this.offOnline?.();
         this.offOnline = null;
-        // A watch already running follows the store; an empty view with nothing else is saved again with its new ETag.
-        if (isBareEmpty(result.document) || !this.persistOff) this.watchPersist(store, result.document, result.etag);
+        // A watch already running follows the store while the document is the same user's; an empty view with nothing
+        // else is saved again with its new ETag.
+        if (moved || isBareEmpty(result.document) || !this.persistOff) this.watchPersist(store, result.document, result.etag);
         this.set({
           status: statusOf(store),
           error: null,
@@ -842,6 +862,9 @@ export class View {
       }
     } else if (result.kind === "not_modified") {
       this.requestedAt = this.sentAt;
+      // The server answered this scope with the document shown (sent only for an unchanged store), so it is this scope's.
+      this.owner = this.sentScope;
+      if (moved) this.watchPersist(store, store.toDocument(), this.etag);
       this.failedRefresh = null;
       this.set({ stale: false, refreshError: null });
     } else if (result.kind === "error") {

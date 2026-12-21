@@ -433,7 +433,7 @@ createClient({
 });
 ```
 
-- **An app with users must set `identity`** to the user's id. Saved views are separated by it, so without it the next person to log in can see the previous user's views. Also call `client.clearPersisted()` on logout, which deletes every saved view.
+- **An app with users must set `identity`** to the user's id. Saved views are separated by it, so without it the next person to log in can see the previous user's views. On logout, change the user first, then call `client.clearPersisted()`, which deletes every saved view, and `client.refreshAll("logout")`. A view on screen is saved again only once it has loaded for the new user.
 - **A view opened offline** is `ready` with `stale: true`, so you can show a banner.
 - **`offline: "first"`** opens the saved copy whenever there is one, online too, so the view shows with no wait. It then loads again at once (a `304` when nothing changed: a copy keeps the ETag it was served with until local state changes it), and a changed document replaces the copy the way a refresh does (bound input and scroll positions are kept). The server chooses it per view (below): it suits views that are the same for everyone or change slowly, such as a home screen or a menu.
 - **Reconnecting** refreshes the view. React Native has no `online` event, so call `client.refreshAll("online")` from your connectivity listener.

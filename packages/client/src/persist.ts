@@ -39,10 +39,11 @@ type Browser = {
 
 /**
  * Reads and writes offline documents. Entries are namespaced by the app's `identity()` (e.g. the
- * user id) and the locale, the way the in-memory document cache is.
+ * user id) and the locale, the way the in-memory document cache is. A document is written only while the
+ * scope it was requested in (`ClientRuntime.scope`) is still the current one.
  */
 export class Persister {
-  private pending = new Map<string, { timer: unknown; path: string; locale: string; doc: () => Entry }>();
+  private pending = new Map<string, { timer: unknown; path: string; locale: string; doc: () => Entry | null }>();
   private waiters = new Set<() => void>();
   private inflight = new Set<Promise<void>>();
   /** Keys whose last write failed and was reported: no repeat report until one succeeds. */
@@ -54,7 +55,7 @@ export class Persister {
 
   constructor(
     private readonly store: Persistence,
-    private readonly identity: () => string,
+    private readonly scope: () => string,
     private readonly locale: () => string,
     private readonly catalogId: string,
     private readonly sched: Scheduler,
@@ -62,13 +63,14 @@ export class Persister {
     private readonly onPersist?: (snapshot: Snapshot) => void | Promise<void>,
   ) {}
 
-  private scope(): string {
-    return `${PREFIX}${encodeURIComponent(this.identity())}:${encodeURIComponent(this.locale())}:`;
+  /** The key of `path` in `scope`, without the scope's leading count of clears. */
+  private key(scope: string, path: string): string {
+    return PREFIX + scope.slice(scope.indexOf(":") + 1) + path;
   }
 
   /** The persisted snapshot of `path` (protocol §10.1): entries are snapshots without their theme, which is stored once by id. */
-  async load(path: string): Promise<Snapshot | null> {
-    const key = this.scope() + path;
+  async load(path: string, scope: string): Promise<Snapshot | null> {
+    const key = this.key(scope, path);
     try {
       const raw = await this.store.get(key);
       const e: unknown = raw ? JSON.parse(raw) : null;
@@ -84,23 +86,25 @@ export class Persister {
   /**
    * Keeps `path` persisted while `store`'s document has `options.offline`: saves after every change
    * (debounced), and drops the entry when the document isn't (or stops being) offline: a stale entry
-   * from an earlier version of the view is deleted once, when watching starts. The identity and locale are
-   * captured now: once either changes, this view no longer writes (its entry belongs to the old
-   * one). `etag` is read at each write: the served ETag while the store is unchanged since it was served, else
+   * from an earlier version of the view is deleted once, when watching starts. `owner` returns the
+   * scope the store's document was requested in: nothing is written once that or the current scope is another
+   * one (the user or locale changed, or saved copies were cleared). `etag` is read at each write: the served ETag while the store is unchanged since it was served, else
    * undefined. The returned function stops watching and writes what is pending.
    */
-  watch(store: ViewStore, path: string, etag: () => string | undefined = () => undefined): () => void {
-    const scope = this.scope();
-    const key = scope + path;
+  watch(store: ViewStore, path: string, owner: () => string, etag: () => string | undefined): () => void {
+    const scope = owner();
+    const key = this.key(scope, path);
+    const current = () => owner() === scope && this.scope() === scope;
     // An entry may exist from before: the first check that finds the document not offline deletes it.
     let saved = true;
     const save = () => {
-      if (this.scope() !== scope) return;
+      if (!current()) return;
       if (store.getOptions()?.offline) {
         // A copy holds only what the server confirmed: wait for pending previews to end (protocol §7.3.2).
         if (store.hasPreviews()) return;
         saved = true;
         this.schedule(key, path, () => {
+          if (!current()) return null;
           const tag = etag();
           return tag ? { document: store.toDocument(), etag: tag } : { document: store.toDocument() };
         });
@@ -118,8 +122,9 @@ export class Persister {
   }
 
   /** Persists an empty view with its ETag (protocol §2.1): opening it offline shows nothing, and a later load can be answered `304`. */
-  saveEmpty(path: string, etag: string | undefined): void {
-    this.schedule(this.scope() + path, path, () => ({ document: null, ...(etag ? { etag } : {}) }));
+  saveEmpty(path: string, scope: string, etag: string | undefined): void {
+    const entry: Entry = { document: null, ...(etag ? { etag } : {}) };
+    if (this.scope() === scope) this.schedule(this.key(scope, path), path, () => (this.scope() === scope ? entry : null));
   }
 
   /** A persisted theme (ids are immutable, so there is nothing to revalidate). */
@@ -177,7 +182,7 @@ export class Persister {
     }
   }
 
-  private schedule(key: string, path: string, doc: () => Entry): void {
+  private schedule(key: string, path: string, doc: () => Entry | null): void {
     this.listenForUnload();
     const prev = this.pending.get(key);
     if (prev) this.sched.clearTimeout(prev.timer);
@@ -206,8 +211,9 @@ export class Persister {
     const gen = this.cleared;
     this.run(
       async () => {
-        if (gen !== this.cleared) return;
-        const snapshot: Snapshot = { path: p.path, ...p.doc(), catalog: this.catalogId, locale: p.locale };
+        const entry = p.doc();
+        if (!entry) return;
+        const snapshot: Snapshot = { path: p.path, ...entry, catalog: this.catalogId, locale: p.locale };
         await this.store.set(key, JSON.stringify(snapshot));
         this.failing.delete(key);
         // Not awaited: the app's work (downloading images, say) mustn't hold up `flushAll` on page hide, or `clear`.
@@ -251,12 +257,12 @@ export class Persister {
   }
 }
 
-/** The client's persister: namespaced by `identity()` and `locale`, versioned by the catalog. */
+/** The client's persister: namespaced by the client's scope, versioned by the catalog. */
 export function createPersister(client: ClientRuntime, locale: () => string): Persister {
   const { options } = client;
   return new Persister(
     options.persistence!,
-    options.identity ?? (() => "default"),
+    client.scope,
     locale,
     client.catalogId,
     client.scheduler,

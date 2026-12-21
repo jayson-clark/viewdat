@@ -114,7 +114,7 @@ export interface ClientOptions {
    */
   seed?: readonly Snapshot[];
   /**
-   * Namespaces persisted entries. Default: a constant, which is only right for an app without users.
+   * Namespaces persisted entries and prefetched documents. Default: a constant, which is only right for an app without users.
    * An app with users must return the signed-in user's id, so that a logout never shows another
    * user's view (and should call `client.clearPersisted()` on logout).
    */
@@ -267,7 +267,10 @@ export interface ViewdatClient {
    * a failure is a `prefetch_failed` diagnostic. A no-op when `cache.size` is 0 or the document is cached.
    */
   prefetch(path: string): Promise<void>;
-  /** Removes every persisted document (all identities). Call it on logout. A no-op without `persistence`. */
+  /**
+   * Removes every persisted document (all identities). Call it on logout. Views on screen are saved again only once
+   * they load a document requested after the call. A no-op without `persistence`.
+   */
   clearPersisted(): Promise<void>;
   /**
    * Writes pending offline documents now (they are debounced) and resolves when the writes settle.
@@ -311,6 +314,11 @@ export interface ClientRuntime extends ViewdatClient {
   peek(path: string): CacheEntry | undefined;
   /** The prefetch of `path` still in flight, if any (a view opening meanwhile waits for it). */
   prefetching(path: string): Promise<void> | undefined;
+  /**
+   * Whose documents are requested now: the count of `clearPersisted` calls, the identity, and the locale. A document
+   * requested in another scope is not saved, nor served from the prefetch cache.
+   */
+  scope(): string;
   /** The bundled snapshot of `path` (`options.seed`) for this catalog and locale, if any. */
   seeded(path: string): Snapshot | undefined;
   /** Offline persistence (loaded on demand), or null when `persistence` is unset. */
@@ -386,7 +394,10 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
   const cache = cacheSize > 0 ? new DocCache(cacheSize) : null;
   const inflight = new Map<string, Promise<void>>();
   let generation = 0;
-  const cacheKey = (path: string) => `${path}\0${locale()}\0${catalogId}`;
+  const identity = options.identity ?? (() => "default");
+  let clears = 0;
+  const scope = () => `${clears}:${encodeURIComponent(identity())}:${encodeURIComponent(locale())}:`;
+  const cacheKey = (path: string) => scope() + path;
   const mode = options.validate ?? "dev";
   const wantValidate = mode === "always" || (mode === "dev" && devBuild);
   const devLoad = wantValidate ? loadDevValidator() : null;
@@ -485,11 +496,15 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       return p;
     },
     caching: cache !== null,
+    scope,
     peek: (path) => cache?.get(cacheKey(path)),
     seeded: (path) => options.seed?.find((s) => s.path === path && snapshotFits(s, catalogId, locale())),
     prefetching: (path) => inflight.get(cacheKey(path)),
     persister,
-    clearPersisted: async () => void (await (await persister)?.clear()),
+    clearPersisted: async () => {
+      clears++; // at once: what is shown now must not be saved again
+      await (await persister)?.clear();
+    },
     flushPersisted: async () => void (await (await persister)?.flushAll()),
     observe(fn) {
       observers.add(fn);
