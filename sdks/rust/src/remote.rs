@@ -39,7 +39,8 @@ fn valid_namespace(ns: &str) -> bool {
 // ── Rewriting (sections §8.2) ───────────────────────────────────────────────
 
 /// Rewrites platform output (JSON) into namespace `ns`, for actions that post to platform path `path`
-/// (sections §8.2). It rewrites the values it is given in place: the platform's answer is read once.
+/// (sections §8.2). It rewrites the values it is given in place: the platform's answer is read once. What isn't
+/// shaped like the protocol's output is kept as it is, for `Node::from_json` and `Op::from_json` to refuse.
 #[derive(Debug, Clone)]
 pub struct Rewriter {
     ns: String,
@@ -115,13 +116,14 @@ impl Rewriter {
         }
     }
 
-    /// A list of nodes, without what isn't one; anything but a list is an empty one.
+    /// A list of nodes, without what isn't one.
     fn nodes(&self, v: &mut Value) {
-        let list = match v.take() {
-            Value::Array(a) => a.into_iter().filter_map(|n| self.node(n)).collect(),
-            _ => Vec::new(),
-        };
-        *v = Value::Array(list);
+        if let Value::Array(a) = v {
+            *a = std::mem::take(a)
+                .into_iter()
+                .filter_map(|n| self.node(n))
+                .collect();
+        }
     }
 
     /// A node: its id, props, `visible`, handlers, children, slots, and fallback; `$src` removed. `None` for
@@ -179,6 +181,9 @@ impl Rewriter {
             self.action_field(kind.as_deref(), k, v);
         }
         if kind.as_deref() == Some("server") {
+            // `seal` asks the server that writes an action to seal it: on the wire it means nothing, and here it
+            // would be the host's key.
+            m.remove("seal");
             let sid = match m.get("sectionId") {
                 Some(Value::String(s)) => format!("{}#{s}", self.path),
                 _ => self.path.clone(),
@@ -489,8 +494,9 @@ impl SinkRef {
         }
     }
 
-    /// Folds a platform answer's caching in: no more shareable than the platform's answer.
-    fn note_caching(&self, headers: &HeaderMap) {
+    /// Folds a platform answer's caching in: no more shareable than the platform's answer to the
+    /// headers `sent`.
+    fn note_caching(&self, headers: &HeaderMap, sent: &HeaderMap) {
         let cc = headers
             .get(CACHE_CONTROL)
             .and_then(|v| v.to_str().ok())
@@ -523,12 +529,21 @@ impl SinkRef {
         s.max_age = Some(s.max_age.map_or(age, |m| m.min(age)));
         for v in headers.get_all(VARY) {
             for h in v.to_str().unwrap_or_default().split(',') {
-                let d = match h.trim().to_ascii_lowercase().as_str() {
+                let h = h.trim().to_ascii_lowercase();
+                let d = match h.as_str() {
                     "viewdat-locale" => Dimension::Locale,
                     "viewdat-timezone" => Dimension::Timezone,
                     "viewdat-platform" => Dimension::Platform,
                     "viewdat-catalog" => Dimension::Catalog,
                     "authorization" | "cookie" => Dimension::User,
+                    // Nothing the host could name covers it.
+                    "*" => {
+                        s.no_store = true;
+                        continue;
+                    }
+                    // Every response of the host's varies on the protocol itself.
+                    "viewdat-protocol" => continue,
+                    name if sent.contains_key(name) => Dimension::User,
                     _ => continue,
                 };
                 dims.push(d);
@@ -826,6 +841,7 @@ impl Remote {
         let Some(mut headers) = self.request_headers(ctx).await? else {
             return Ok(None);
         };
+        let sent = headers.clone();
         headers.insert(ACCEPT, HeaderValue::from_static(crate::http::CONTENT_TYPE));
         let res = self
             .request(Method::GET, path, headers, Bytes::new())
@@ -835,8 +851,8 @@ impl Remote {
         if status != 200 && status != 204 {
             return Err(failed(format!("GET {path} answered {status}")));
         }
-        sink.note_caching(res.headers());
         if status == 204 {
+            sink.note_caching(res.headers(), &sent);
             return Ok(None);
         }
         let mut doc: Value = serde_json::from_slice(res.body())
@@ -871,6 +887,7 @@ impl Remote {
                 )));
             }
         };
+        sink.note_caching(res.headers(), &sent);
         sink.add(d.state, d.channels);
         Ok(root)
     }
@@ -1402,7 +1419,7 @@ mod tests {
             VARY,
             HeaderValue::from_static("Viewdat-Locale, Authorization, Accept"),
         );
-        sink.note_caching(&h);
+        sink.note_caching(&h, &HeaderMap::new());
         {
             let s = sink.lock();
             assert_eq!(s.max_age, Some(60));
@@ -1415,11 +1432,11 @@ mod tests {
             CACHE_CONTROL,
             HeaderValue::from_static("private=\"set-cookie\", max-age=60"),
         );
-        sink.note_caching(&h);
+        sink.note_caching(&h, &HeaderMap::new());
         assert_eq!(sink.lock().varies, vec![Dimension::User]);
         let sink = SinkRef::default();
         h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        sink.note_caching(&h);
+        sink.note_caching(&h, &HeaderMap::new());
         assert_eq!(
             sink.varies_bits(),
             crate::expand::dimension_bit(Dimension::User)
@@ -1459,7 +1476,7 @@ mod tests {
             rw.node(json!({
                 "type": "A", "$src": {}, "fallback": { "defer": "d" },
                 "children": [{ "section": "s" }, { "type": "B", "id": "b" }],
-                "slots": { "x": "not a list" }
+                "slots": { "x": [{ "defer": "d" }] }
             })),
             Some(json!({
                 "type": "A", "children": [{ "type": "B", "id": "acme/b" }], "slots": { "x": [] }

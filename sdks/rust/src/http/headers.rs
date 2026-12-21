@@ -8,12 +8,12 @@ use http::HeaderValue;
 /// Responses larger than this are compressed (http.md §8).
 pub const COMPRESS_THRESHOLD: usize = 1024;
 /// Responses at least this large are compressed on tokio's blocking pool
-/// (`spawn_blocking`) instead of on the async worker: brotli at quality 4
-/// takes about 0.5 ms for 64 KiB of JSON.
+/// (`spawn_blocking`) instead of on the async worker: brotli takes
+/// 0.1 to 0.4 ms for 64 KiB of JSON.
 pub const BLOCKING_COMPRESS_BYTES: usize = 64 * 1024;
 /// Compressed responses smaller than this use gzip when the client accepts it:
 /// on a few KB, brotli's fixed setup costs about twice gzip's CPU for about the
-/// same size (a 3 KB view: 26 µs and 813 bytes at quality 4, 12 µs and 815 with gzip).
+/// same size (a 3 KB view: 19 µs and 919 bytes, 17 µs and 894 with gzip).
 pub const BROTLI_MIN_BYTES: usize = 4096;
 
 // ── ETags (http.md §3.1) ────────────────────────────────────────────────────
@@ -183,8 +183,8 @@ pub(crate) fn accepts_gzip(accept_encoding: Option<&str>) -> bool {
     accept_encoding.is_some_and(|ae| accepted(ae).1)
 }
 
-/// Compresses with brotli (quality 4: dynamic responses can't afford 11, and
-/// 4–6 already gets most of the ratio on repetitive JSON) or gzip (level 6).
+/// Compresses with brotli (quality 3: dynamic responses can't afford 11, and
+/// 3 already gets most of the ratio on repetitive JSON) or gzip (level 6).
 #[cfg(feature = "compression")]
 pub(crate) fn compress(body: &[u8], encoding: &str) -> Vec<u8> {
     if encoding == "br" {

@@ -231,6 +231,11 @@ impl Catalog {
 
     /// Builds the lookup tables from a parsed catalog.json.
     pub fn from_value(json: Value) -> Result<Catalog, CatalogError> {
+        if json.get("client") == Some(&Value::Bool(true)) {
+            return Err(err(
+                "this is a client catalog (viewdat export --client), which has no schemas: pass the full catalog.json",
+            ));
+        }
         let name = json
             .get("name")
             .and_then(Value::as_str)

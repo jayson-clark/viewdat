@@ -67,12 +67,16 @@ from .data import (
 # The generated module carries the catalog's version tables; a path to catalog.json works too.
 
 
+# Every handler here only computes, so it is `async def`: a plain `def` runs in a worker thread, which is right
+# for blocking code (a synchronous database driver) and costs a small handler up to a fifth more.
+
+
 @dataclass
 class User:
     id: str
 
 
-def auth(request: Request) -> User:
+async def auth(request: Request) -> User:
     """Demo auth: "Authorization: Bearer <user>", defaulting to one shared demo user."""
     token = re.sub(r"^Bearer\s+", "", request.headers.get("authorization") or "")
     return User(token or "demo")
@@ -106,7 +110,7 @@ SHOP_THEME = {
 
 
 @app.themes
-def themes(ctx, id: str):
+async def themes(ctx, id: str):
     """`GET /_viewdat/themes/{id}`: public and cached forever, so it answers from the id alone.
     The clients decide what may be overridden (tone, radius, fonts)."""
     return SHOP_THEME if id == THEME else None
@@ -183,7 +187,7 @@ def recommendations(ctx):
 
 
 @app.route("/").view(varies=["locale", "catalog"])
-def home(ctx):
+async def home(ctx):
     locale = ctx.client.locale
     return Document(
         root=Screen(
@@ -321,7 +325,7 @@ def home(ctx):
 
 
 @app.route("/regions/promo").view(varies=["catalog", "user"])
-def promo_region(ctx):
+async def promo_region(ctx):
     if user_data(ctx.user.id).promo:
         return None
     return Document(
@@ -352,7 +356,7 @@ def promo_region(ctx):
 
 
 @app.route("/product/:sku").view(varies=["locale", "catalog"])
-def product_view(ctx, sku: str):
+async def product_view(ctx, sku: str):
     p = next((x for x in PRODUCTS if x.sku == sku), None)
     if p is None:
         raise ViewdatError("not_found", f"no product {sku}", status=404)
@@ -465,7 +469,7 @@ def cart_channel(user: str) -> str:
 
 
 @app.channel("cart/:user")
-def can_watch_cart(ctx, user: str) -> bool:
+async def can_watch_cart(ctx, user: str) -> bool:
     return ctx.user.id == user
 
 
@@ -474,17 +478,17 @@ class CartParams(BaseModel):
 
 
 @app.section("cart.items", varies=["locale", "catalog"])
-def cart_items_section(ctx, params: CartParams):
+async def cart_items_section(ctx, params: CartParams):
     return cart_items(cart_of(params.user), ctx.client.locale)
 
 
 @app.section("cart.total", varies=["locale", "catalog"])
-def cart_total_section(ctx, params: CartParams):
+async def cart_total_section(ctx, params: CartParams):
     return cart_total(cart_of(params.user), ctx.client.locale)
 
 
 @app.section("cart.badge", varies=["catalog"])
-def cart_badge_section(ctx, params: CartParams):
+async def cart_badge_section(ctx, params: CartParams):
     return cart_badge(cart_of(params.user))
 
 
@@ -509,7 +513,7 @@ cart = app.route("/cart")
 
 
 @cart.view
-def cart_view(ctx):
+async def cart_view(ctx):
     cart = cart_of(ctx.user.id)
     locale = ctx.client.locale
     apply_promo = server("cart.applyPromo", send=["promo"], pending="applying", concurrency="drop")
@@ -632,7 +636,7 @@ async def reset(ctx):
 
 
 @app.route("/size-guide").view
-def size_guide(ctx):
+async def size_guide(ctx):
     rows = ["S — 34-36", "M — 38-40", "L — 42-44", "XL — 46-48"]
     return Document(
         root=Screen(
@@ -677,19 +681,19 @@ presses_route = app.route("/regions/presses")
 
 
 @presses_route.view
-def presses_view(ctx):
+async def presses_view(ctx):
     return Document(root=presses_row(), meta={"head": {"robots": "noindex"}})
 
 
 @presses_route.event("presses.add")
-def add_press(ctx):
+async def add_press(ctx):
     global presses
     presses += 1
     return [ops.replace(presses_row())]
 
 
 @app.route("/region").view
-def region_page(ctx):
+async def region_page(ctx):
     return Document(
         root=Screen(
             id="root",
@@ -720,7 +724,7 @@ signup = app.route("/signup")
 
 
 @signup.view
-def signup_view(ctx):
+async def signup_view(ctx):
     return Document(
         root=Screen(
             id="root",
@@ -801,7 +805,7 @@ async def do_signup(ctx):
 
 
 @app.route("/welcome").view
-def welcome(ctx):
+async def welcome(ctx):
     return Document(
         root=Screen(
             id="root",
@@ -895,7 +899,7 @@ feed = app.route("/feed")
 
 
 @feed.view
-def feed_view(ctx):
+async def feed_view(ctx):
     likes = user_data(ctx.user.id).likes
     return Document(
         root=Screen(
@@ -921,7 +925,7 @@ class PageArgs(BaseModel):
 
 
 @feed.event("feed.more")
-def feed_more(ctx, args: PageArgs):
+async def feed_more(ctx, args: PageArgs):
     n = args.page
     likes = user_data(ctx.user.id).likes
     return [
@@ -940,7 +944,7 @@ def feed_more(ctx, args: PageArgs):
 
 
 @feed.event("feed.page")
-def feed_page_event(ctx, args: PageArgs):
+async def feed_page_event(ctx, args: PageArgs):
     n = args.page
     likes = user_data(ctx.user.id).likes
     return [

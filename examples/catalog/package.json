@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "exports": { ".": "./src/catalog.ts", "./client": "./src/client.ts", "./theme": "./src/theme.ts" },
-  "scripts": { "export": "viewdat export src/catalog.ts --out catalog.json" },
+  "scripts": { "export": "viewdat export src/catalog.ts --out catalog.json && viewdat export src/catalog.ts --client --out catalog.client.json" },
   "dependencies": { "@viewdat/catalog": "workspace:*", "@viewdat/std": "workspace:*", "zod": "^4.6.7" },
   "devDependencies": { "@viewdat/cli": "workspace:*" }
 }

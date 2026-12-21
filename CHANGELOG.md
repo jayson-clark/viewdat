@@ -4,6 +4,38 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Security
+
+- **Remote sections (TypeScript):** a platform could answer with a `__proto__` member or a list-like object that skipped rewriting, naming an event of the host's own and having the host seal it with its key. Malformed platform output is now refused in all three SDKs (sections §8.2), and a platform's `seal` is dropped. Upgrade if you use `app.remote` with a platform you don't control.
+- **Offline copies stay with their user:** a view on screen while the signed-in user changed could be saved under the other user's `identity`, and one still mounted after `clearPersisted()` was saved again. A document is now saved only for the user it was requested for, and after `clearPersisted()` only once it has loaded again. Prefetched documents are kept per `identity` too.
+- **URL allowlists on React Native:** `allowUrls` and std's `embeds` trusted React Native's own `URL`, which reads the host of `https://evil.com/@www.example.com` as `www.example.com` and leaves `..` in paths. Entries are now compared by a parser that reads a URL the way browsers do, and an allowlist function isn't asked about an `https:`/`http:` URL that `URL` misreads. Apps that install a full `URL` polyfill, and Expo apps, weren't affected.
+- **View paths** with control characters are refused (browsers read `/<tab>/evil.com` as another host), in links, app menus, and React Native routes. With `baseUrl` `""` or `"/"`, a page path such as `//evil.com/x` can no longer choose the server the client loads from.
+- **Long replays:** a reconnect rendered every batch it had missed at once (up to 1,000), even after it closed. All three SDKs now render 8 at a time, stop when the connection closes, and stop once the replay is too long to send.
+- **`Viewdat-Catalog`:** a version newer than the server's is now treated as the server's (as http §2 says) and at most 9 digits are accepted, so made-up versions can't each cause a render of their own.
+- **After a change of user**, a view whose refresh fails (a `401` after a logout) no longer keeps the previous user's content on screen: it fails, with nothing shown. Needs `identity`; for the same user, a failed refresh still keeps the view.
+- **Remote section caching:** a platform's `Vary: *` makes the host's response `no-store`, and a `Vary` on another header the host sent makes it `private` (sections §8.1). A view that shows nothing because its remote section is empty follows the platform's caching too (TypeScript, Python).
+- **Streams the server ended** (age limit, shutdown) are cut off after 10 seconds if the client doesn't read the rest, so such a client can't hold a socket outside the connection limits (TypeScript, Python).
+- **`viewdat gen --lang rust`** keeps names and values with line breaks inside their comments, and checking a theme's font URLs takes linear time.
+- **Remote sections (TypeScript):** at most 16 MiB of a platform's answer is read, as in Python and Rust.
+
+### Added
+
+- **std text runs** take their own `tone`, `highlight` (the tone's tint behind the words) and `textStyle`, and with `raw`, hex colors and font props. A link takes its run's tone.
+- **std `RichText`:** `align` and the raw font props of `Text`, a `divider` block (clients without it show nothing there), `start` on ordered lists, and `align` on paragraphs, headings and quotes.
+
+### Changed
+
+- **std `RichText`:** headings and code blocks take the `tone` of the `RichText` (they were always neutral), and on native the `code` mark sets only the family and background, as on the web.
+- **std on the web:** `\n` in `Text` and `RichText` starts a new line, as on React Native. Repeated spaces are kept too.
+- **A smaller catalog for client bundles:** `viewdat export --client` (`clientCatalog()` in `@viewdat/catalog`) writes only what a client reads, without the prop schemas: 0.5 KB gzipped instead of 4.9 for the example, and a hydration script with std is 40 KB instead of 45. `catalogFromJson` takes either file; servers and the other commands refuse the client one. std's own client catalog is this form too.
+- **Brotli** runs at quality 3 instead of 4 in all three SDKs: about a quarter less time per compressed response, for 0 to 3% more bytes. Rust also uses a window that fits the body.
+- **Python:** the default remote transport has a thread pool per server, so a slow platform can't hold up the others.
+- **Node adapter:** a request's `signal` aborts only when the client went away before the response was sent, not after every response. Small requests are about 30% faster.
+
+### Fixed
+
+- **Remote sections:** malformed platform output (or `seal: true` on a host without seal keys) shows the section's `fallback` instead of failing the host's page, and an answer that isn't shown no longer changes the host's caching.
+
 ## [0.1.0-rc.4] - 2026-12-17
 
 ### Added

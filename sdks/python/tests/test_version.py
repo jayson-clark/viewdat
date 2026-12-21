@@ -7,6 +7,7 @@ from conftest import SHOP_CATALOG, Lines
 from shop_components import Badge, Button, Carousel, List, Stack, Text, haptics_impact, toast_show
 
 from viewdat import ViewdatError, action, ops, sequence, server, state
+from viewdat._catalog import load_catalog
 from viewdat._encode import Encoder
 
 
@@ -221,3 +222,8 @@ def test_part_version_reads_the_parts_table() -> None:
     assert cat.part_version("acme-menu", 13) == 5
     assert cat.part_version("acme-menu", 11) is None
     assert cat.part_version("std") is None
+
+
+def test_a_client_catalog_is_refused():
+    with pytest.raises(ValueError, match="client catalog"):
+        load_catalog({"name": "shop", "version": 1, "client": True, "components": {}})

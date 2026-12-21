@@ -1,6 +1,6 @@
 import type { Json } from "@viewdat/protocol";
 import { Remote, takesChannel, type ForwardTarget, type RemoteOptions } from "./remote.js";
-import { infoOf, type Catalog } from "@viewdat/catalog";
+import { infoOf, isClientCatalog, type Catalog } from "@viewdat/catalog";
 import type { z } from "zod";
 import type { ChannelBackend } from "./memory-backend.js";
 import type { ClientInfo } from "./client.js";
@@ -272,6 +272,8 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
     const { catalog, logger, mode, basePath, maxBodyBytes, deferTimeout } = this;
     const dev = mode === "development";
     const info = infoOf(catalog);
+    if (isClientCatalog(info.json))
+      throw new Error("createApp: this is a client catalog (`viewdat export --client`), which has no schemas: pass the full catalog");
     this.registry = {
       opts,
       catalog,

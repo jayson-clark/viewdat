@@ -123,13 +123,13 @@ async def test_product_view_and_unknown_product(viewdat) -> None:
     assert (e.value.code, e.value.status) == ("not_found", 404)
 
 
-def test_the_theme_resolver_serves_shop_1_only() -> None:
+async def test_the_theme_resolver_serves_shop_1_only() -> None:
     from app.ui import themes
 
-    theme = themes(None, "shop@1")
+    theme = await themes(None, "shop@1")
     assert theme["tokens"]["tone"]["primary"]["color"] == "#7c3aed"
     assert theme["dark"]["tone"]["primary"]["color"] == "#a78bfa"
-    assert themes(None, "shop@2") is None
+    assert await themes(None, "shop@2") is None
 
 
 async def test_cart_changes_reach_the_users_other_devices(viewdat) -> None:

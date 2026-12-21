@@ -11,6 +11,10 @@ import { isSectionRef, type Source, type SourceOp, type SourceNode } from "./typ
 
 /** Concurrent `authorize` calls per connect request; the rest wait (streaming §2.8). */
 const AUTHORIZE_CONCURRENCY = 16;
+/** How long a client has to read the rest of a stream the server ended. */
+const CLOSE_GRACE_MS = 10_000;
+/** How many batches of a replay render at once for one connection. */
+const REPLAY_CONCURRENCY = 8;
 /** In development, one publish rendering more variants than this on an instance is warned about (sections §2.1). */
 const RENDER_WARNING = 50;
 
@@ -446,7 +450,7 @@ export class StreamHub<C> {
   }
 
   private async initial(conn: Connection<C>, channels: string[], last: Map<string, number>) {
-    type Init = { ch: string; error: string } | { ch: string; sub: Sub; seq: number; age?: number; replay?: Promise<Uint8Array>[]; through?: number };
+    type Init = { ch: string; error: string } | { ch: string; sub: Sub; seq: number; age?: number; replay?: PublishedBatch[] };
     const run = limiter(AUTHORIZE_CONCURRENCY);
     const inits = await Promise.all(
       channels.map(async (ch, i): Promise<Init> => {
@@ -460,7 +464,7 @@ export class StreamHub<C> {
           const batches = await this.host.backend.replay(ch, after, this.maxReplay);
           if (batches && batches.length <= this.maxReplay) {
             this.counters.replayHits++;
-            return { ch, sub, seq: after, replay: batches.map((b) => this.messageFor(conn, b)), through: batches.at(-1)?.seq ?? after };
+            return { ch, sub, seq: after, replay: batches };
           }
           this.counters.replayMisses++;
         }
@@ -470,7 +474,7 @@ export class StreamHub<C> {
         return { ch, sub, seq, ...(age !== undefined ? { age } : {}) };
       }),
     );
-    let replayed = 0;
+    const replayed = { bytes: 0 };
     for (const init of inits) {
       if (conn.closed) return;
       if ("error" in init) {
@@ -478,12 +482,12 @@ export class StreamHub<C> {
         continue;
       }
       if (init.replay) {
-        const msgs = await Promise.all(init.replay);
-        replayed += msgs.reduce((n, m) => n + m.length, 0);
-        // A replay that would pass the buffer limit, and be cut off again after every reconnect, becomes a gap.
-        if (msgs.length > 1 && replayed > this.maxBuffered / 2) this.write(conn, sseFrame(JSON.stringify({ channel: init.ch, seq: init.through, ops: [] })));
-        else for (const msg of msgs) this.write(conn, msg);
-        init.sub.baseline = init.through!;
+        const through = init.replay.at(-1)?.seq ?? init.seq;
+        const msgs = await this.replayMessages(conn, init.replay, replayed);
+        if (conn.closed) return;
+        if (msgs) for (const msg of msgs) this.write(conn, msg);
+        else this.write(conn, sseFrame(JSON.stringify({ channel: init.ch, seq: through, ops: [] })));
+        init.sub.baseline = through;
       } else {
         const state = this.channels.get(init.ch);
         let initial = state?.initial;
@@ -497,6 +501,23 @@ export class StreamHub<C> {
     }
     // Live batches that arrived meanwhile, after every initial message.
     for (const init of inits) if (!("error" in init)) await this.drain(conn, init.ch, init.sub);
+  }
+
+  /**
+   * The messages of a replay, rendered a few at a time, so that one reconnect doesn't start a render for every batch it
+   * missed, and none once it has closed. Null when the replay would pass the buffer limit, and be cut off again after
+   * every reconnect: the client gets a gap instead. `sent` counts across the connection's channels.
+   */
+  private async replayMessages(conn: Connection<C>, batches: readonly PublishedBatch[], sent: { bytes: number }): Promise<Uint8Array[] | null> {
+    const out: Uint8Array[] = [];
+    for (let i = 0; i < batches.length && !conn.closed; i += REPLAY_CONCURRENCY) {
+      if (batches.length > 1 && sent.bytes > this.maxBuffered / 2) return null;
+      for (const msg of await Promise.all(batches.slice(i, i + REPLAY_CONCURRENCY).map((b) => this.messageFor(conn, b)))) {
+        sent.bytes += msg.length;
+        out.push(msg);
+      }
+    }
+    return batches.length > 1 && sent.bytes > this.maxBuffered / 2 ? null : out;
   }
 
   private async allowed(conn: Connection<C>, ch: string): Promise<boolean> {
@@ -848,7 +869,10 @@ export class StreamHub<C> {
       this.host.logger.error(`stream ${conn.id}: cleanup failed`, e);
     }
     if (abort) conn.writer.abort();
-    else conn.writer.close();
+    else {
+      conn.writer.close();
+      (setTimeout(() => conn.writer.expire(), CLOSE_GRACE_MS) as { unref?: () => void }).unref?.();
+    }
     this.conns.delete(conn);
     if (conn.user !== "") {
       const n = (this.perUser.get(conn.user) ?? 1) - 1;

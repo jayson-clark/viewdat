@@ -33,19 +33,22 @@ export function pickEncoding(acceptEncoding: string | null, bytes: number): "br"
  * libuv's threadpool and hold each call's native encoder state (several MB for
  * brotli) until V8 collects the handle: under load that cost ~40% more CPU per
  * request and doubled RSS. A sync call frees its state when it returns, and blocks
- * the event loop for well under 1 ms at this size (64 KiB of JSON at quality 4).
+ * the event loop for well under 1 ms at this size (64 KiB of JSON).
  */
 export const SYNC_COMPRESS_MAX = 64 * 1024;
 
+/** Brotli's quality for responses (see `compress`). */
+export const BROTLI_QUALITY = 3;
+
 /**
  * Compresses with node:zlib (Node, Bun, Deno, and Workers with nodejs_compat).
- * Brotli runs at quality 4: dynamic responses can't afford the default (11), and
- * on Viewdat JSON q4 is ~30% cheaper than q5 for ~6% more bytes.
+ * Brotli runs at quality 3 (`BROTLI_QUALITY`): dynamic responses can't afford the default (11), and
+ * on view bodies 3 is a quarter cheaper than 4 for 0 to 3% more bytes.
  */
 export async function compress(input: Uint8Array, encoding: "br" | "gzip"): Promise<Uint8Array> {
   const sync = input.byteLength <= SYNC_COMPRESS_MAX;
   if (encoding === "br") {
-    const opts = { params: { [zlib.BROTLI_PARAM_QUALITY]: 4, [zlib.BROTLI_PARAM_SIZE_HINT]: input.byteLength } };
+    const opts = { params: { [zlib.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY, [zlib.BROTLI_PARAM_SIZE_HINT]: input.byteLength } };
     return sync ? brotliCompressSync(input, opts) : br(input, opts);
   }
   return sync ? gzipSync(input, { level: 6 }) : gz(input, { level: 6 });

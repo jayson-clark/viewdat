@@ -88,6 +88,27 @@ describe("toNodeListener", () => {
     expect(res.headers.getSetCookie()).toEqual(["a=1; Path=/", "b=2, c; Path=/"]);
   });
 
+  it("aborts the request's signal when the client goes away, and not after a whole response", async () => {
+    const signals: AbortSignal[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const base = await listen(async (r) => {
+      signals.push(r.signal);
+      if (r.url.endsWith("/slow")) await held;
+      return new Response("ok");
+    });
+    expect(await (await fetch(`${base}/`, { headers: { Connection: "close" } })).text()).toBe("ok");
+    const ac = new AbortController();
+    const slow = fetch(`${base}/slow`, { signal: ac.signal }).catch(() => "gone");
+    while (signals.length < 2) await new Promise((r) => setTimeout(r, 5));
+    const aborted = new Promise((r) => signals[1]!.addEventListener("abort", r));
+    ac.abort();
+    expect(await slow).toBe("gone");
+    await aborted; // while the handler still runs
+    release();
+    expect(signals[0]!.aborted).toBe(false);
+  });
+
   it("answers 500 when the handler throws", async () => {
     const base = await listen(
       async () => {

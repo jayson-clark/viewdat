@@ -12,6 +12,7 @@ viewdat gen ./src/catalog.ts --lang rust --export shopCatalog   # to stdout; --l
 viewdat check ./src/catalog.ts                                  # one catalog on its own
 viewdat compat old/catalog.json catalog.json                    # is the new version compatible?
 viewdat export ./src/catalog.ts --out catalog.json              # TypeScript catalog → catalog.json
+viewdat export ./src/catalog.ts --client --out catalog.client.json   # only what clients read, for their bundle
 viewdat sections export --app ./src/app.ts > sections.json      # the app's sections manifest
 viewdat devtools [--port 7357]                                  # the devtools web app
 viewdat snapshot --base-url $API --catalog catalog.json --locale en /home   # snapshots to bundle (createClient({ seed }))

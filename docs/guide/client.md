@@ -9,13 +9,13 @@ npm install @viewdat/react @viewdat/react-dom           # web
 npx expo install @viewdat/react @viewdat/react-native   # React Native
 ```
 
-Client code takes the catalog as `catalog.json`, typed by the TypeScript catalog. The TypeScript catalog itself brings zod into the bundle, which roughly triples what a web page downloads ([bundle size](#bundle-size)):
+Client code takes the catalog as JSON, typed by the TypeScript catalog: the client's part of `catalog.json`, which `viewdat export src/catalog.ts --client --out catalog.client.json` writes. It leaves out the prop schemas, which only servers and tools read. The TypeScript catalog itself brings zod into the bundle, which roughly triples what a web page downloads ([bundle size](#bundle-size)):
 
 ```ts
 // viewdat/catalog.ts
 import type { catalog as shop } from "@shop/ui-catalog"; // types only
 import { catalogFromJson } from "@viewdat/catalog/runtime";
-import json from "@shop/ui-catalog/catalog.json";
+import json from "@shop/ui-catalog/catalog.client.json";
 
 export const catalog = catalogFromJson<typeof shop>(json); // for createClient, createRegistry, defineActions, defineTheme
 ```
@@ -59,7 +59,7 @@ The registry implements the catalog's components ([catalogs](catalogs.md#impleme
 | Option | Default | |
 | --- | --- | --- |
 | `baseUrl` | required | Where the server's views are mounted. |
-| `catalog` | required | The TypeScript catalog or its `catalog.json` ([bundle size](#bundle-size)). |
+| `catalog` | required | The TypeScript catalog, its `catalog.client.json`, or its `catalog.json` ([bundle size](#bundle-size)). |
 | `headers` | none | Headers for every request. May be async. |
 | `appVersion` | none | Sent as `Viewdat-App-Version`. |
 | `platform` | set by the platform package | Sent as `Viewdat-Platform`. |
@@ -86,13 +86,13 @@ What a web page downloads to run Viewdat, minified and gzipped, without React an
 
 | Setup | gzip |
 | --- | --- |
-| `@viewdat/client` alone, with `catalog.json` | 18 KB |
-| A page that hydrates: `@viewdat/react-dom`, std's components and theme, `catalog.json` | 42 KB |
+| `@viewdat/client` alone, with `catalog.client.json` | 19 KB |
+| A page that hydrates: `@viewdat/react-dom`, std's components and theme, `catalog.client.json` | 40 KB |
 | The same page with the TypeScript catalog | 136 KB, almost all of it zod |
 
 Live channels, offline persistence, server themes, and `observe()` are separate chunks that load only when used (about 10 KB more in all). The first two rows are budgets that CI enforces ([performance](performance.md#budgets)).
 
-[Packages](packages.md) says which entry points belong in client code. So import the TypeScript catalog in client code only for its types, and pass `catalog.json` through `catalogFromJson` ([setup](#setup)). In a development build, `createClient` from `@viewdat/react-dom` warns in the browser console when it gets the TypeScript catalog. The client then also skips the zod check of app action params, which only development builds make.
+[Packages](packages.md) says which entry points belong in client code. So import the TypeScript catalog in client code only for its types, and pass `catalog.client.json` (or the full `catalog.json`, about 4 KB more for a catalog with std) through `catalogFromJson` ([setup](#setup)). In a development build, `createClient` from `@viewdat/react-dom` warns in the browser console when it gets the TypeScript catalog. The client then also skips the zod check of app action params, which only development builds make.
 
 ## Views
 
@@ -219,7 +219,7 @@ export default async function Page({ params }: { params: Promise<{ viewdat?: str
 import { ViewdatProvider, ViewdatView, createClient } from "@viewdat/react-dom";
 import { useNextAdapter } from "@viewdat/react-dom/next";
 import type { Document } from "@viewdat/protocol";
-import { catalog } from "@/viewdat/catalog";   // catalog.json, as in Setup
+import { catalog } from "@/viewdat/catalog";   // catalog.client.json, as in Setup
 import { registry } from "@/viewdat/registry";   // importable on the server: no browser-only code at module level
 
 const client = createClient({ baseUrl: process.env.NEXT_PUBLIC_VIEWDAT_URL!, catalog });
@@ -433,7 +433,7 @@ createClient({
 });
 ```
 
-- **An app with users must set `identity`** to the user's id. Saved views are separated by it, so without it the next person to log in can see the previous user's views. Also call `client.clearPersisted()` on logout, which deletes every saved view.
+- **An app with users must set `identity`** to the user's id. Saved views are separated by it, so without it the next person to log in can see the previous user's views. On logout, change the user first, then call `client.clearPersisted()`, which deletes every saved view, and `client.refreshAll("logout")`. A view on screen is saved again only once it has loaded for the new user.
 - **A view opened offline** is `ready` with `stale: true`, so you can show a banner.
 - **`offline: "first"`** opens the saved copy whenever there is one, online too, so the view shows with no wait. It then loads again at once (a `304` when nothing changed: a copy keeps the ETag it was served with until local state changes it), and a changed document replaces the copy the way a refresh does (bound input and scroll positions are kept). The server chooses it per view (below): it suits views that are the same for everyone or change slowly, such as a home screen or a menu.
 - **Reconnecting** refreshes the view. React Native has no `online` event, so call `client.refreshAll("online")` from your connectivity listener.

@@ -85,7 +85,8 @@ def parse_client(headers: Mapping[str, str], info: CatalogInfo) -> ClientInfo:
                 f'this server serves catalog "{info.name}"; the client sent "{cm.group(1)}"',
                 status=400,
             )
-        version = int(cm.group(2))
+        # Nothing is newer than the server's own version, and each version is a render variant.
+        version = min(int(cm.group(2)), info.version)
     return ClientInfo(
         protocol=protocol,
         catalog=CatalogRef(info.name, version),

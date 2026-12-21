@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import threading
 from dataclasses import dataclass, field
 
 
@@ -63,23 +62,12 @@ class UserData:
     accounts: set[str] = field(default_factory=lambda: {"taken@example.com"})
 
 
-# Shared mutable state. Sync views and sections run in worker threads
-# (sync_handlers="thread"), so: every write happens in an async event handler (on the event
-# loop) and replaces a value (`u.cart = [...]`, `u.likes = u.likes | {id}`) instead of mutating
-# it in place, so a thread reading it always sees a consistent value; creating a user's entry
-# takes the lock.
+# Shared mutable state, read and written only on the event loop (every handler is `async def`).
 _users: dict[str, UserData] = {}
-_users_lock = threading.Lock()
 
 
 def user_data(id: str) -> UserData:
-    u = _users.get(id)
-    if u is None:
-        with _users_lock:
-            u = _users.get(id)
-            if u is None:
-                u = _users[id] = UserData()
-    return u
+    return _users.setdefault(id, UserData())
 
 
 @dataclass(frozen=True)

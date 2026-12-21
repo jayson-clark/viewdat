@@ -5,6 +5,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { RemoteViewProps } from "./view.js";
 
+export { urlMatches } from "@viewdat/client/internal";
 export { CoreProvider } from "./provider.js";
 export { useViewSelector, useActionHref, useDiagnostic } from "./view.js";
 export { metaTitle } from "./meta.js";

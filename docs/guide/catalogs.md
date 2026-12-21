@@ -130,7 +130,7 @@ Most apps talk to one server, whatever they include. Parts matter when a server 
 ```tsx
 // apps/web/viewdat/registry.tsx
 import { createRegistry } from "@viewdat/react";
-import { catalog } from "./catalog"; // catalog.json through catalogFromJson, so the bundle has no zod (client guide: Setup)
+import { catalog } from "./catalog"; // catalog.client.json through catalogFromJson, so the bundle has no zod (client guide: Setup)
 
 export const registry = createRegistry(catalog, {
   Stack: ({ props, children }) => <div className={stack(props)}>{children}</div>,
@@ -220,7 +220,7 @@ components: {
 
 1. Bump `version`, and add the component or prop with that version as its `since`.
 2. Implement it on every platform. The registry types enforce this.
-3. CI: `viewdat export src/catalog.ts --out catalog.json`, then `viewdat compat catalog.prev.json catalog.json`.
+3. CI: `viewdat export src/catalog.ts --out catalog.json`, then `viewdat compat catalog.prev.json catalog.json`. Export the clients' part too: `viewdat export src/catalog.ts --client --out catalog.client.json` ([client guide](client.md#setup)).
 4. Ship the app. New builds send `Viewdat-Catalog: shop@2`.
 5. Servers use the new thing for clients at version 2 or later, and either branch or provide a `fallback` for older ones:
 

@@ -58,7 +58,7 @@ export type SealContext = { mode: "off" } | { mode: "preview" } | { mode: "seal"
 const OFF: SealContext = { mode: "off" };
 
 /** The op kinds a `server` action's `optimistic` may hold (protocol §7.3.2). */
-const OPTIMISTIC = new Set<string>(["replace", "update", "insert", "remove", "move", "root", "setState"]);
+export const OPTIMISTIC: ReadonlySet<string> = new Set<string>(["replace", "update", "insert", "remove", "move", "root", "setState"]);
 
 const BUILTINS = new Set<string>(BUILTIN_ACTIONS);
 

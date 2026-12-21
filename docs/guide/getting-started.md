@@ -24,10 +24,10 @@ Open <http://localhost:5173>. The TypeScript server runs on `:8787` and the web 
 Chip: component({ props: z.object({ label: z.string(), tone: token("tone").optional() }), events: ["press"] }),
 ```
 
-Implement it in the web registry ([`examples/web/src/registry.tsx`](../../examples/web/src/registry.tsx)); the types fail until you do. Then export `catalog.json` and use the component in a view as `<Chip label="New" />`:
+Implement it in the web registry ([`examples/web/src/registry.tsx`](../../examples/web/src/registry.tsx)); the types fail until you do. Then export the catalog and use the component in a view as `<Chip label="New" />`:
 
 ```sh
-pnpm --filter @example/catalog export       # viewdat export src/catalog.ts --out catalog.json
+pnpm --filter @example/catalog export       # viewdat export: catalog.json for servers, catalog.client.json for clients
 ```
 
 **Generate builders for Python or Rust** (the TypeScript SDK imports the catalog directly):

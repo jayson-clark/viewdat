@@ -16,7 +16,7 @@ export interface ThemeLoader {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const FONT_KEY = /^[1-9]00(italic)?$/;
-const HTTPS_URL = /^https:\/\/[^\s/?#]+\S*$/;
+const HTTPS_URL = /^https:\/\/[^\s/?#]\S*$/;
 
 function tokenMap(v: unknown): boolean {
   return v === undefined || (isObj(v) && Object.values(v).every(isObj));

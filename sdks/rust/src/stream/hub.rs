@@ -338,7 +338,7 @@ impl Hub {
     ) {
         enum Init {
             Error(String, &'static str),
-            Replay(Arc<str>, Vec<Bytes>, u64),
+            Replay(Arc<str>, Vec<PublishedBatch>, u64),
             Baseline(Arc<str>, u64, Option<u64>),
         }
         let gate = tokio::sync::Semaphore::new(super::AUTHORIZE_CONCURRENCY);
@@ -362,10 +362,7 @@ impl Hub {
                         Ok(Some(batches)) => {
                             inc(&self.counters.replay_hits);
                             let through = batches.last().map_or(after, |b| b.seq);
-                            let msgs =
-                                join_all(batches.into_iter().map(|b| self.message_for(conn, b)))
-                                    .await;
-                            return Init::Replay(name, msgs, through);
+                            return Init::Replay(name, batches, through);
                         }
                         Ok(None) => inc(&self.counters.replay_misses),
                         Err(e) => {
@@ -404,12 +401,13 @@ impl Hub {
                     );
                     self.write(conn, &sse_frame(&msg), false);
                 }
-                Init::Replay(ch, mut msgs, through) => {
-                    replayed += msgs.iter().map(|m| m.len()).sum::<usize>();
-                    // A replay that would pass the buffer limit, and be cut off again after every
-                    // reconnect, becomes a gap.
-                    if msgs.len() > 1 && replayed > self.opts.max_buffered_bytes / 2 {
-                        msgs = vec![sse_frame(&baseline_message(&ch, through, None))];
+                Init::Replay(ch, batches, through) => {
+                    let msgs = self
+                        .replay_messages(conn, batches, &mut replayed)
+                        .await
+                        .unwrap_or_else(|| vec![sse_frame(&baseline_message(&ch, through, None))]);
+                    if conn.is_closed() {
+                        return;
                     }
                     for m in &msgs {
                         self.write(conn, m, false);
@@ -429,6 +427,35 @@ impl Hub {
         for ch in live {
             self.drain(conn, &ch).await;
         }
+    }
+
+    /// The messages of a replay, rendered a few at a time, so that one reconnect doesn't start a
+    /// render for every batch it missed, and none once it has closed. `None` when the replay would
+    /// pass the buffer limit, and be cut off again after every reconnect: the client gets a gap
+    /// instead. `sent` counts bytes across the connection's channels.
+    async fn replay_messages(
+        self: &Arc<Self>,
+        conn: &Arc<Conn>,
+        batches: Vec<PublishedBatch>,
+        sent: &mut usize,
+    ) -> Option<Vec<Bytes>> {
+        let limit = match batches.len() {
+            0 | 1 => usize::MAX,
+            _ => self.opts.max_buffered_bytes / 2,
+        };
+        let mut out = Vec::with_capacity(batches.len());
+        let mut batches = batches.into_iter();
+        while !conn.is_closed() && *sent <= limit {
+            let part: Vec<_> = batches.by_ref().take(super::REPLAY_CONCURRENCY).collect();
+            if part.is_empty() {
+                break;
+            }
+            for m in join_all(part.into_iter().map(|b| self.message_for(conn, b))).await {
+                *sent += m.len();
+                out.push(m);
+            }
+        }
+        (*sent <= limit).then_some(out)
     }
 
     pub(super) async fn backend_seq(&self, ch: &str) -> u64 {

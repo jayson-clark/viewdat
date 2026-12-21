@@ -55,7 +55,7 @@ export function hasDarkValues(theme: object): boolean {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-const httpsUrl = (v: unknown): boolean => typeof v === "string" && /^https:\/\/[^\s/?#]+\S*$/.test(v);
+const httpsUrl = (v: unknown): boolean => typeof v === "string" && /^https:\/\/[^\s/?#]\S*$/.test(v);
 
 function validFont(f: unknown): f is ThemeFont {
   return isObject(f) && typeof f.family === "string" && isObject(f.files) && Object.values(f.files).every(httpsUrl);

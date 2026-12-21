@@ -74,6 +74,24 @@ const tricky: CatalogJson = {
 };
 
 describe("viewdat gen --lang rust", () => {
+  it("keeps a name or value with a line break inside its doc comment", () => {
+    const evil = "a\npub fn injected() {}\n";
+    const out = generateRust(
+      {
+        name: "x",
+        version: 1,
+        minProtocol: "1.0",
+        tokens: { space: { [evil]: 1 } },
+        components: {
+          Box: { since: 1, description: "One\ntwo", props: { type: "object", properties: { [evil]: { type: "string" }, kind: { enum: [evil, "b"] } } } },
+        },
+      } as never,
+      {},
+    );
+    expect(out).not.toMatch(/^\s*pub fn injected/m);
+    expect(out).toContain("/// One\n/// two");
+  });
+
   it("generates the committed example components (stable output)", () => {
     expect(generateRust(example, {})).toBe(read("examples/server-rust/src/components.rs"));
   });

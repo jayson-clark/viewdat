@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Document } from "@viewdat/protocol";
-import type { ClientOptions, Diagnostic, LoadResult, ViewHost, Transport } from "@viewdat/client";
+import type { ClientOptions, Diagnostic, LoadResult, UrlAllowList, ViewHost, Transport } from "@viewdat/client";
 import {
   DEFAULT_LIMITS,
   Dispatcher,
@@ -8,8 +8,10 @@ import {
   type RuntimeOptions,
   ViewStore,
   isExternalUrl,
+  isViewPath,
   ndjsonLines,
   parseRetryAfter,
+  urlMatches,
   utf8Length,
 } from "@viewdat/client/internal";
 
@@ -643,6 +645,93 @@ describe("URL allowlist", () => {
       expect(client.allowsUrl("/help")).toBe(true);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  describe("React Native's URL", () => {
+    /** The getters of React Native's own `URL` (Libraries/Blob/URL.js), which keeps the string as it is. */
+    class NativeURL {
+      constructor(readonly href: string) {
+        if (!/^[a-z][a-z0-9+.-]*:/i.test(href)) throw new TypeError("Invalid URL");
+      }
+      get protocol() {
+        return `${/^([a-zA-Z][a-zA-Z\d+\-.]*):/.exec(this.href)?.[1] ?? ""}:`;
+      }
+      get hostname() {
+        return /^https?:\/\/(?:[^@]+@)?([^:/?#]+)/.exec(this.href)?.[1] ?? "";
+      }
+      get port() {
+        return /:(\d+)(?=[/?#]|$)/.exec(this.href)?.[1] ?? "";
+      }
+      get pathname() {
+        return /https?:\/\/[^/]+(\/[^?#]*)?/.exec(this.href)?.[1] || "/";
+      }
+    }
+    const matches = (raw: string, allow: UrlAllowList) =>
+      [URL, NativeURL].map((U) => {
+        vi.stubGlobal("URL", U);
+        try {
+          return urlMatches(new URL(raw), allow);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+
+    it("can't be made to read another host, port or path than the browser that opens the URL", () => {
+      const site = ["https://www.example.com/docs", "https://api.example.com:8443"];
+      for (const u of [
+        "https://evil.test/@www.example.com/docs",
+        "https://evil.test/docs?@www.example.com/docs",
+        "https://evil.test#@www.example.com/docs",
+        "https://evil.test\\@www.example.com/docs",
+        "https://www.example.com@evil.test/docs",
+        "https://www.example.com:x@evil.test/docs",
+        "https://www.example.com/docs/../admin",
+        "https://www.example.com/docs/%2e%2E/admin",
+        "https://www.example.com?/docs",
+        "https://api.example.com/x:8443",
+        "http://www.example.com/docs",
+      ]) {
+        expect(matches(u, site), u).toEqual([false, false]);
+      }
+      const byHost = (u: URL) => u.hostname === "www.example.com" || u.hostname.endsWith(".example.com");
+      for (const u of ["https://evil.test/@www.example.com/", "https://evil.test\\@www.example.com/", "https://evil.test?@a.example.com"])
+        expect(matches(u, byHost), u).toEqual([false, false]);
+      expect(matches("https://www.example.com?/docs/", (u) => u.pathname.startsWith("/docs/"))).toEqual([false, false]);
+    });
+
+    it("still allows what the list names", () => {
+      const allow = ["https://www.example.com/docs", "https://api.example.com:8443", "myapp:", "other://settings/a"];
+      for (const u of [
+        "https://www.example.com/docs",
+        "https://WWW.example.com:443/docs/a?next=/../x#@y",
+        "https://api.example.com:8443",
+        "https://api.example.com:8443/a@b",
+        "myapp://open",
+        "other://settings/a/b",
+      ]) {
+        expect(matches(u, allow), u).toEqual([true, true]);
+      }
+      expect(matches("other://elsewhere/a", allow)).toEqual([false, false]);
+      expect(matches("https://www.example.com/a", (u) => u.hostname === "www.example.com")).toEqual([true, true]);
+      expect(matches("https://www.example.com", (u) => u.hostname === "www.example.com")).toEqual([true, true]);
+      expect(matches("mailto:a@b.test", (u) => u.protocol === "mailto:")).toEqual([true, true]);
+    });
+  });
+
+  it("isViewPath refuses what browsers read as another host", () => {
+    for (const p of ["/", "/a?b=//c", "/a//b", "/a\\b"]) expect(isViewPath(p), p).toBe(true);
+    for (const p of ["//x", "/\\x", "/\t/x", "/\n\\x", "/a\u0000", "", "a", 1]) expect(isViewPath(p), String(p)).toBe(false);
+  });
+
+  it("with no baseUrl, a path never names another server", async () => {
+    for (const baseUrl of ["", "/"]) {
+      const t = createRuntime({ baseUrl, catalog: catalogJson }).transport as unknown as { url(path: string): string };
+      expect(t.url("/a")).toBe("/a");
+      for (const p of ["//evil.test/x", "/\\evil.test/x", "/\t/evil.test/x"]) {
+        const u = new URL(t.url(p), "https://shop.test/page");
+        expect([u.origin, u.pathname], p).toEqual(["https://shop.test", "//evil.test/x"]);
+      }
     }
   });
 
