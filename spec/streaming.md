@@ -221,7 +221,7 @@ A stream connection holds server resources for hours, so servers MUST bound them
 | Connections per user identity, per instance | `maxConnectionsPerUser` | 10 | A new connect gets `429 too_many_connections`. Anonymous connections count only toward the per-process limit. |
 | Connections per instance | `maxConnections` | 10,000 | A new connect gets `503 overloaded` with `Retry-After: 5`. |
 | Concurrent `authorize` calls per request | (fixed) | 16 | Later calls wait their turn. |
-| Batches replayed per channel on a reconnect | `maxReplay` | 1,000 | A channel that missed more gets its baseline instead (§2.3), and the client recovers. |
+| Batches replayed per channel on a reconnect | `maxReplay` | 1,000 | A channel that missed more gets its baseline instead (§2.3), and the client recovers. A replay's batches are rendered a few at a time, and not after the connection closes. |
 | Connection age | `maxConnectionAge` | 1 h | The connection is closed after its age times a random factor between 0.9 and 1, so connections opened together don't all close together. The client reconnects with `Last-Event-ID`, which runs authentication and channel authorization again, so a revoked session stops streaming. |
 | Unread bytes per connection | `maxBufferedBytes` | 1 MiB | The connection is closed at once (§2.2, slow clients). |
 

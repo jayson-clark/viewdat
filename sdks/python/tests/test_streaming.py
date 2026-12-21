@@ -84,6 +84,49 @@ def test_parse_last_event_id() -> None:
     assert got == {"x:y": 1, "a,b": 2, "d": 4}
 
 
+def test_renders_a_long_replay_a_few_batches_at_a_time_and_stops_early() -> None:
+    async def connected(
+        on_eighth: Any = None, **opts: Any
+    ) -> tuple[App, SseReader, dict[str, int]]:
+        app = stream_app(**opts)
+        seen = {"renders": 0, "now": 0, "most": 0}
+
+        @app.section("slow", varies=[])
+        async def slow(ctx: Any, params: dict) -> Any:
+            seen["renders"] += 1
+            seen["now"] += 1
+            seen["most"] = max(seen["most"], seen["now"])
+            await asyncio.sleep(0.001)
+            seen["now"] -= 1
+            if seen["renders"] == 8 and on_eighth is not None:
+                on_eighth(app)
+            return Text(text=f"row {params['n']}")
+
+        for n in range(1, 101):
+            await app.publish("order/1", [ops.replace("s", section("slow", {"n": n}, id="s"))])
+        return app, await connect(app, "order%2F1", last_event_id="order%2F1:0"), seen
+
+    async def main() -> None:
+        _, s, seen = await connected()
+        assert [m["seq"] for m in (await s.take(101, 5.0))[1:]] == list(range(1, 101))
+        assert (seen["renders"], seen["most"]) == (100, 8)
+        s.ex.disconnect()
+
+        # Past half the buffer limit the replay is a gap: the rest isn't rendered.
+        _, s, seen = await connected(max_buffered_bytes=4000)
+        assert (await s.take(2))[1:] == [{"channel": "order/1", "seq": 100, "ops": []}]
+        assert seen["renders"] < 50
+        s.ex.disconnect()
+
+        # Closed while it renders: nothing more is started.
+        app, s, seen = await connected(lambda app: app.drain_streams())
+        await until(lambda: seen["renders"] >= 8 and seen["now"] == 0)
+        await asyncio.sleep(0.02)
+        assert seen["renders"] <= 16
+
+    run(main())
+
+
 # ── GET /_viewdat/stream ─────────────────────────────────────────────────────
 
 

@@ -55,6 +55,8 @@ fn inc(c: &AtomicU64) {
 
 /// Concurrent `authorize` calls per connect request; the rest wait (streaming §2.8).
 const AUTHORIZE_CONCURRENCY: usize = 16;
+/// How many batches of a replay render at once for one connection.
+const REPLAY_CONCURRENCY: usize = 8;
 /// In development, one publish rendering more variants than this on an instance is warned about (sections §2.1).
 const RENDER_WARNING: u32 = 50;
 
