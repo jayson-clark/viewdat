@@ -14,6 +14,9 @@ for line in sys.stdin:
         out = {"id": req["id"], "error": {"message": "no document"}}
     elif doc["path"] == "/exit":
         sys.exit(3)
+    elif doc["path"] == "/close":
+        os.close(1)
+        time.sleep(60)
     elif doc["path"] == "/hang":
         time.sleep(60)
     elif doc["path"] == "/pid":
@@ -140,4 +143,24 @@ async fn a_slow_render_times_out_and_a_pool_spreads_renders() {
     let pids: std::collections::HashSet<_> = pages.into_iter().map(|p| p.unwrap().head).collect();
     assert_eq!(pids.len(), 3);
     pool.close().await;
+}
+
+/// A process closes its output a moment before the system reports that it exited. A render in between must start
+/// another process, not wait on the old one. Here that moment lasts until the process is killed.
+#[tokio::test]
+async fn restarts_a_worker_that_closed_its_output_but_has_not_exited() {
+    let Some(py) = python() else {
+        eprintln!("skipped: no python on PATH");
+        return;
+    };
+    let mut cmd = Command::new(py);
+    cmd.arg("-c").arg(FAKE);
+    let worker = RenderWorker::new(cmd);
+    let closed = worker
+        .render(&snap("/close"), RenderOptions::default())
+        .await;
+    assert!(closed.unwrap_err().0.contains("exited"));
+    let next = worker.render(&snap("/a"), RenderOptions::default()).await;
+    assert_eq!(next.unwrap().body, "<p>/a</p>");
+    worker.close().await;
 }

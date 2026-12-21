@@ -88,7 +88,15 @@ impl Drop for InFlight<'_> {
     }
 }
 
-type Pending = Arc<std::sync::Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
+/// The renders waiting on a process; `None` once it closed its output, when nothing sent to it is answered any more.
+type Pending = Arc<std::sync::Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
+
+/// Stops waiting for a render's answer.
+fn forget(pending: &Pending, id: u64) {
+    if let Some(waiting) = lock(pending).as_mut() {
+        waiting.remove(&id);
+    }
+}
 
 struct Running {
     child: Child,
@@ -201,9 +209,12 @@ impl RenderWorker {
         let (generation, pending) = {
             let mut running = slot.running.lock().await;
             let worker = self.ensure_started(slot, &mut running)?;
-            lock(&worker.pending).insert(id, tx);
+            // Closed since it was checked: `tx` is dropped, which fails this render as `exited`.
+            if let Some(waiting) = lock(&worker.pending).as_mut() {
+                waiting.insert(id, tx);
+            }
             if let Err(e) = worker.stdin.write_all(line).await {
-                lock(&worker.pending).remove(&id);
+                forget(&worker.pending, id);
                 *running = None;
                 return Err(RenderWorkerError(format!("write failed: {e}")));
             }
@@ -216,7 +227,7 @@ impl RenderWorker {
         match tokio::time::timeout(limit, rx).await {
             Ok(answer) => answer.map_err(exited),
             Err(_) => {
-                lock(&pending).remove(&id);
+                forget(&pending, id);
                 // A render that doesn't finish holds the process's only thread: stop it (dropping the child kills
                 // it), and let the next render start another.
                 let mut running = slot.running.lock().await;
@@ -236,7 +247,8 @@ impl RenderWorker {
         running: &'a mut Option<Running>,
     ) -> Result<&'a mut Running, RenderWorkerError> {
         let alive = match running {
-            Some(r) => r.child.try_wait().ok().flatten().is_none(),
+            // It closes its output a moment before it can be seen to have exited.
+            Some(r) => lock(&r.pending).is_some() && r.child.try_wait().ok().flatten().is_none(),
             None => false,
         };
         if !alive {
@@ -251,7 +263,7 @@ impl RenderWorker {
             };
             let stdin = child.stdin.take().expect("piped stdin");
             let stdout = child.stdout.take().expect("piped stdout");
-            let pending: Pending = Arc::default();
+            let pending: Pending = Arc::new(std::sync::Mutex::new(Some(HashMap::new())));
             let answers = pending.clone();
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stdout).lines();
@@ -262,12 +274,13 @@ impl RenderWorker {
                     let Some(id) = answer["id"].as_u64() else {
                         continue;
                     };
-                    if let Some(tx) = lock(&answers).remove(&id) {
+                    let tx = lock(&answers).as_mut().and_then(|w| w.remove(&id));
+                    if let Some(tx) = tx {
                         let _ = tx.send(answer);
                     }
                 }
-                // Exited: dropping the senders fails every render still waiting.
-                lock(&answers).clear();
+                // Exited: dropping the senders fails every render still waiting, and the next one starts another process.
+                *lock(&answers) = None;
             });
             *running = Some(Running {
                 child,
