@@ -1,5 +1,6 @@
 // Pure, platform-free logic (testable without React Native).
 import type { NavigateRequest } from "@viewdat/client";
+import { isViewPath } from "@viewdat/client/internal";
 
 export interface PresentationRoutes {
   /** Route presenting `modal` (registered with `presentation: "modal"`). */
@@ -38,11 +39,6 @@ export function expoNavigation(req: NavigateRequest, href: (to: string) => ExpoH
   return { method, href: href(req.to) };
 }
 
-/** A same-app Viewdat path: starts with one `/` (not `//host`). */
-function isAppPath(p: string): boolean {
-  return p.startsWith("/") && !p.startsWith("//");
-}
-
 /**
  * The Viewdat path for an Expo Router route's params. On a presentation route
  * (no catch-all `viewdat` segments) it is the `PATH_PARAM` param, when that is
@@ -53,7 +49,7 @@ function isAppPath(p: string): boolean {
 export function viewdatPathFromParams(params: Readonly<Record<string, string | string[] | undefined>>): string {
   const { viewdat, ...query } = params;
   const presented = query[PATH_PARAM];
-  if (viewdat === undefined && typeof presented === "string" && isAppPath(presented)) return presented;
+  if (viewdat === undefined && typeof presented === "string" && isViewPath(presented)) return presented;
   const segments = Array.isArray(viewdat) ? viewdat : viewdat ? [viewdat] : [];
   let path = `/${segments.map(encodeURIComponent).join("/")}`;
   const search = new URLSearchParams();

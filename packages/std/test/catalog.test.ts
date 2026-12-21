@@ -500,6 +500,8 @@ describe("embedAllowed", () => {
     expect(embedAllowed("https://player.example.com/x", allow.slice(0, 2))).toBe(false);
     expect(embedAllowed("https://player.example.com:8443/x", allow.slice(0, 2))).toBe(true);
     expect(embedAllowed("https://anything.example/", allow)).toBe(true);
+    expect(embedAllowed("https://www.google.com/maps/embed/../../search", allow.slice(0, 2))).toBe(false);
+    expect(embedAllowed("https://www.google.com@evil.test/maps/embed", allow.slice(0, 2))).toBe(false);
     // Only web pages, absolute, and only when the app names some.
     expect(embedAllowed("javascript:alert(1)", ["javascript:"])).toBe(false);
     expect(embedAllowed("/maps/embed", allow)).toBe(false);

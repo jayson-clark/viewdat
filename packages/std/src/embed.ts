@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useDiagnostic } from "@viewdat/react/internal";
+import { urlMatches, useDiagnostic } from "@viewdat/react/internal";
 import type { EmbedAllowList } from "./types.js";
 
 /**
@@ -15,29 +15,7 @@ export function embedAllowed(raw: unknown, allow: EmbedAllowList | undefined): b
     return false;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return false;
-  if (typeof allow === "function") {
-    try {
-      return allow(url) === true;
-    } catch {
-      return false;
-    }
-  }
-  for (const entry of allow) {
-    if (/^[a-z][a-z0-9+.-]*:$/i.test(entry)) {
-      if (url.protocol === entry.toLowerCase()) return true;
-      continue;
-    }
-    let e: URL;
-    try {
-      e = new URL(entry);
-    } catch {
-      continue;
-    }
-    if (e.protocol !== url.protocol || e.hostname !== url.hostname || (e.port && e.port !== url.port)) continue;
-    const base = e.pathname.endsWith("/") ? e.pathname : `${e.pathname}/`;
-    if (e.pathname === "/" || url.pathname === e.pathname || url.pathname.startsWith(base)) return true;
-  }
-  return false;
+  return urlMatches(url, allow);
 }
 
 /** Whether an `Embed` may show `url`; when it may not, reports `url_blocked` (once per URL) so the app can see why it is empty. */

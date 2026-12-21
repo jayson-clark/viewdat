@@ -8,6 +8,8 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 - **Remote sections (TypeScript):** a platform could answer with a `__proto__` member or a list-like object that skipped rewriting, naming an event of the host's own and having the host seal it with its key. Malformed platform output is now refused in all three SDKs (sections §8.2), and a platform's `seal` is dropped. Upgrade if you use `app.remote` with a platform you don't control.
 - **Offline copies stay with their user:** a view on screen while the signed-in user changed could be saved under the other user's `identity`, and one still mounted after `clearPersisted()` was saved again. A document is now saved only for the user it was requested for, and after `clearPersisted()` only once it has loaded again. Prefetched documents are kept per `identity` too.
+- **URL allowlists on React Native:** `allowUrls` and std's `embeds` trusted React Native's own `URL`, which reads the host of `https://evil.com/@www.example.com` as `www.example.com` and leaves `..` in paths. Entries are now compared by a parser that reads a URL the way browsers do, and an allowlist function isn't asked about an `https:`/`http:` URL that `URL` misreads. Apps that install a full `URL` polyfill, and Expo apps, weren't affected.
+- **View paths** with control characters are refused (browsers read `/<tab>/evil.com` as another host), in links, app menus, and React Native routes. With `baseUrl` `""` or `"/"`, a page path such as `//evil.com/x` can no longer choose the server the client loads from.
 
 ### Fixed
 
