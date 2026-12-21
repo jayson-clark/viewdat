@@ -109,7 +109,7 @@ Without ASGI, `await app.handle(Request(...))` serves one request.
 - **Path parameters** arrive by name: `app.route("/p/:slug")` with `def page(ctx, slug: str)`. Annotated ones are converted, and a value that doesn't convert is a `404`.
 - **Event args** are typed by the annotation of the second parameter: a pydantic model, or any type pydantic validates. For the view's state, pass `@route.event(name, state=Model)` and read `ctx.state`. Validation is strict, so `"3"` is not an `int`.
 - **Type hints must resolve** when the function is registered. A `TypeError` names the one that doesn't.
-- **Sync functions run in a worker thread**, so blocking code doesn't stall other requests. `App(sync_handlers="inline")` runs them on the event loop, for functions that never block.
+- **Plain `def` functions run in a worker thread**, so blocking code (a synchronous database driver, `requests`) doesn't stall other requests. The switch costs a small handler up to a fifth more time, so write `async def` for functions that await or only compute, `auth` above all: it runs on every request. `App(sync_handlers="inline")` runs plain functions on the event loop too, for an app where none of them block.
 - **Publishing from a sync handler** uses `app.publish_threadsafe(channel, ops)`, which returns a `concurrent.futures.Future`. Async handlers use `await app.publish(...)`.
 
 ## Redis
