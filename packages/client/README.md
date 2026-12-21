@@ -8,7 +8,7 @@ To build a client for another UI framework, start here:
 
 ```ts
 import { createClient, type ViewHost } from "@viewdat/client";
-import catalog from "./catalog.json";
+import catalog from "./catalog.client.json";
 
 declare const host: ViewHost; // your navigation and app actions
 

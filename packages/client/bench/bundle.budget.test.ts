@@ -72,7 +72,7 @@ it("std's components and theme bring no zod, and a registry from catalog.json ne
     import { catalogFromJson } from "@viewdat/catalog/runtime";
     import { stdComponents } from "@viewdat/std/web";
     import { stdTheme } from "@viewdat/std/client";
-    import json from "./examples/catalog/catalog.json";
+    import json from "./examples/catalog/catalog.client.json";
     export const registry = (own) => createRegistry(catalogFromJson(json), { ...stdComponents(), ...own });
     export { stdTheme };
   `,
@@ -85,23 +85,24 @@ it("std's components and theme bring no zod, and a registry from catalog.json ne
 });
 
 // The script a server-rendered page loads to hydrate (performance.md, Budgets): the web client, std's registry and
-// theme, and catalog.json; React itself is the app's and not counted. Measured 43,185 B on 2026-12-17 (the same page
+// theme, and catalog.client.json; React itself is the app's and not counted. Measured 43,185 B on 2026-12-17 (the same page
 // with the TypeScript catalog: 139,210 B, almost all zod), then 46,189 B after std's Region (and its schema in
-// catalog.json), prefetch hints, onPersist, and trees kept across refreshes. ~6% headroom.
-const HYDRATION_BUDGET_GZIP_BYTES = 48 * 1024;
+// catalog.json), prefetch hints, onPersist, and trees kept across refreshes, then
+// 40,548 B on 2026-12-21 with the client's part of the catalog (no schemas). ~6% headroom.
+const HYDRATION_BUDGET_GZIP_BYTES = 42 * 1024;
 
-it("a server-rendered page's hydration script, with std and catalog.json, has no zod and fits the budget", async () => {
+it("a server-rendered page's hydration script, with std and catalog.client.json, has no zod and fits the budget", async () => {
   const { main, inputs } = await bundle(`
     import { createClient, ViewdatProvider, ViewdatView, createRegistry, readDocumentScript } from "@viewdat/react-dom";
     import { catalogFromJson } from "@viewdat/catalog/runtime";
     import { stdComponents } from "@viewdat/std/web";
     import { stdTheme } from "@viewdat/std/client";
-    import json from "./examples/catalog/catalog.json";
+    import json from "./examples/catalog/catalog.client.json";
     const catalog = catalogFromJson(json);
     export const page = [createClient({ baseUrl: "https://api.example.com/ui", catalog }), ViewdatProvider, ViewdatView, readDocumentScript, createRegistry(catalog, stdComponents()), stdTheme];
   `);
   const gz = gzipSync(main).byteLength;
-  console.log(`hydration script (web client, std, catalog.json): ${gz} B gzip`);
+  console.log(`hydration script (web client, std, catalog.client.json): ${gz} B gzip`);
   expect(inputs.filter((p) => p.includes("zod"))).toEqual([]);
   // Development-only code (the hydration setup check, console warnings) is behind `devBuild`, which folds away.
   const text = new TextDecoder().decode(main);

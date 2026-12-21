@@ -1,5 +1,14 @@
 import type { Document, Json, Op, SideEffectOp } from "@viewdat/protocol";
-import { breakpointWidthErrors, infoOf, isCatalog, partVersion, type CatalogInfo, type CatalogJson, type PartTable } from "@viewdat/catalog/runtime";
+import {
+  breakpointWidthErrors,
+  infoOf,
+  isCatalog,
+  partVersion,
+  type CatalogInfo,
+  type CatalogJson,
+  type ClientCatalogJson,
+  type PartTable,
+} from "@viewdat/catalog/runtime";
 import type { Catalog } from "@viewdat/catalog";
 import { realScheduler, type BatchSource, type Scheduler } from "./dispatcher.js";
 import { View, type ViewHost } from "./view.js";
@@ -40,8 +49,8 @@ export interface IncompleteInfo {
 export interface ClientOptions {
   /** e.g. "https://api.example.com/ui". */
   baseUrl: string;
-  /** The compiled-in catalog: a TypeScript catalog or its catalog.json. */
-  catalog: Catalog<any, any, any> | CatalogJson;
+  /** The compiled-in catalog: a TypeScript catalog, its catalog.json, or the client's part of that (`viewdat export --client`). */
+  catalog: Catalog<any, any, any> | CatalogJson | ClientCatalogJson;
   /**
    * Talk to the server of one of the catalog's parts (catalog-format §4): the client announces that part, at the
    * version its catalog contains, instead of the whole catalog. For a vendor's views in another app's page.
@@ -644,7 +653,11 @@ class LazyChannels implements Channels {
 }
 
 /** The catalog a client announces: its own, or one of its parts at the version it contains (catalog-format §4). */
-function announcedCatalog(catalog: Catalog<any, any, any> | CatalogJson, info: CatalogInfo, part: string | undefined): { name: string; version: number } {
+function announcedCatalog(
+  catalog: Catalog<any, any, any> | CatalogJson | ClientCatalogJson,
+  info: CatalogInfo,
+  part: string | undefined,
+): { name: string; version: number } {
   if (part === undefined || part === info.name) return { name: info.name, version: info.version };
   const version = partVersion(catalog as { parts?: Record<string, PartTable> }, part, info.version);
   if (version === undefined) throw new Error(`createClient: catalog ${info.name}@${info.version} has no part "${part}"`);

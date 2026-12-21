@@ -1,4 +1,5 @@
 import type { Catalog } from "./define.js";
+import type { ClientCatalogJson } from "./client-catalog.js";
 import type { CatalogJson, JsonSchema } from "./json.js";
 import { CATALOG_JSON } from "./marks.js";
 
@@ -23,6 +24,7 @@ export {
   type ThemeValues,
 } from "./theme.js";
 export { checkCatalog, checkCatalogCompat, catalogJsonErrors } from "./compat.js";
+export { clientCatalog, type ClientCatalogJson } from "./client-catalog.js";
 export type { CatalogJson, ComponentJson, ActionJson, JsonSchema } from "./json.js";
 export { breakpointWidthErrors, isBreakpointMap, levelOf, levelsIn, valueAtLevel } from "./breakpoints.js";
 
@@ -155,27 +157,30 @@ export function isCatalogJson(v: unknown): v is CatalogJson {
 }
 
 /** catalog.json for a TypeScript catalog (through its marker; no zod import here) or a catalog.json itself. */
-export function catalogJsonOf(catalog: Catalog<any, any, any> | CatalogJson): CatalogJson {
+export function catalogJsonOf(catalog: Catalog<any, any, any> | CatalogJson | ClientCatalogJson): CatalogJson {
   if (isCatalog(catalog)) return (catalog as unknown as { [CATALOG_JSON]: () => CatalogJson })[CATALOG_JSON]();
-  if (isCatalogJson(catalog)) return catalog;
+  if (isCatalogJson(catalog)) return catalog; // a client catalog too: every reader of its tables takes missing schemas
   throw new TypeError(
     "@viewdat/catalog: not a catalog. Pass catalog.json, or a catalog from defineCatalog (a catalog defined with an older @viewdat/catalog has no markers; upgrade it).",
   );
 }
 
+/** Whether `json` is a client catalog (`viewdat export --client`): it has no schemas, so servers and tools can't use it. */
+export const isClientCatalog = (json: object): boolean => (json as { client?: unknown }).client === true;
+
 /**
- * A catalog.json with the types of the TypeScript catalog it was exported from, for client code that should
+ * A catalog.json, or its client part (`viewdat export --client`, much smaller), with the types of the TypeScript catalog it was exported from, for client code that should
  * not ship zod: `catalogFromJson<typeof catalog>(json)`, with `catalog` imported as a type. Pass the result to
  * `createClient`, `createRegistry`, `defineActions`, and `defineTheme`. It has no zod schemas, so it validates
  * no props or params in development.
  */
-export function catalogFromJson<Cat extends Catalog<any, any, any>>(json: CatalogJson): Cat {
+export function catalogFromJson<Cat extends Catalog<any, any, any>>(json: CatalogJson | ClientCatalogJson): Cat {
   return { ...json, tokens: json.tokens ?? {}, breakpoints: json.breakpoints ?? [], actions: json.actions ?? {}, parts: json.parts ?? {} } as unknown as Cat;
 }
 
 const infoCache = new WeakMap<object, CatalogInfo>();
 /** Cached CatalogInfo for a TypeScript catalog or a catalog.json. */
-export function infoOf(catalog: Catalog<any, any, any> | CatalogJson): CatalogInfo {
+export function infoOf(catalog: Catalog<any, any, any> | CatalogJson | ClientCatalogJson): CatalogInfo {
   let info = infoCache.get(catalog);
   if (!info) infoCache.set(catalog, (info = catalogInfo(catalogJsonOf(catalog))));
   return info;

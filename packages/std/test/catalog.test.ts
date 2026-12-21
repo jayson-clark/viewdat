@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewdat/catalog";
+import { clientCatalog, darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewdat/catalog";
 import { defineStd, inlineText, media, richText, std, type Media } from "@viewdat/std";
 import { focalCrop, pickSource, placeholderColor, placeholderImage, stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { decodeBlurhash } from "../src/blurhash.js";
@@ -74,7 +74,7 @@ describe("catalog", () => {
   });
 
   it("has an up-to-date exported copy for clients (pnpm --filter @viewdat/std gen)", () => {
-    expect(stdJson).toEqual(exportCatalog(std));
+    expect(stdJson).toEqual(clientCatalog(exportCatalog(std)));
   });
 
   it("an app composes it next to its own components", () => {

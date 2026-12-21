@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { extname, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 // The zod-free entry: a module catalog brings its own zod, and catalog.json needs none.
-import { catalogJsonErrors, catalogJsonOf, checkCatalog, checkCatalogCompat, isCatalog, type CatalogJson } from "@viewdat/catalog/runtime";
+import { catalogJsonErrors, clientCatalog, catalogJsonOf, checkCatalog, checkCatalogCompat, isCatalog, type CatalogJson } from "@viewdat/catalog/runtime";
 import { runDevtools } from "./devtools.js";
 import { generators } from "./gen/index.js";
 import { takeSnapshots } from "./snapshot.js";
@@ -96,8 +96,9 @@ const USAGE = `Usage:
       Check one catalog on its own: every since value and the $defs. Exits 1 on any violation.
   viewdat compat <old> <new> [--export <name>]
       Check that <new> evolves <old> compatibly (catalog-format §3). Exits 1 on any violation.
-  viewdat export <catalog.ts|.js> [--out <catalog.json>] [--export <name>]
-      Export a TypeScript catalog to catalog.json (stdout unless --out).
+  viewdat export <catalog.ts|.js> [--client] [--out <catalog.json>] [--export <name>]
+      Export a TypeScript catalog to catalog.json (stdout unless --out). --client writes only what clients read,
+      for their bundle (catalogFromJson takes it): no schemas, so servers and the other commands refuse it.
   viewdat sections export --app <module.ts|.js> [--export <name>]
       Print the app's sections manifest (app.sectionsManifest()), for checking into a repository. The app is
       the module's --export, else its default export, then \`app\`, then the first export that is an app.
@@ -122,7 +123,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   gen: ["lang", "out", "sdk", "export"],
   check: ["export"],
   compat: ["export"],
-  export: ["out", "export"],
+  export: ["out", "export", "client"],
   sections: ["app", "export"],
   devtools: ["port", "host", "allow-origin"],
   "render-worker": ["out", "registry", "export"],
@@ -130,7 +131,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
 };
 
 /** Flags that take no value. */
-const SWITCHES = new Set(["allow-private"]);
+const SWITCHES = new Set(["allow-private", "client"]);
 /** Flags that may repeat; their values are kept comma-joined (none of them can hold a comma). */
 const REPEATABLE = new Set(["allow-origin", "locale"]);
 
@@ -206,7 +207,8 @@ export async function main(argv: string[], io: CliIO = { out: (s) => process.std
           io.err(invalid(issues));
           return 1;
         }
-        const text = generate ? generate(json) : stringifyCatalog(json);
+        // The client's part goes into bundles, so it isn't indented.
+        const text = generate ? generate(json) : flags.has("client") ? `${JSON.stringify(clientCatalog(json))}\n` : stringifyCatalog(json);
         if (out) {
           await writeFile(out, text);
           io.err(`wrote ${out} (${lang ? `${lang}, ` : ""}${json.name}@${json.version})\n`);

@@ -20,6 +20,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Changed
 
+- **A smaller catalog for client bundles:** `viewdat export --client` (`clientCatalog()` in `@viewdat/catalog`) writes only what a client reads, without the prop schemas: 0.5 KB gzipped instead of 4.9 for the example, and a hydration script with std is 40 KB instead of 45. `catalogFromJson` takes either file; servers and the other commands refuse the client one. std's own client catalog is this form too.
 - **Brotli** runs at quality 3 instead of 4 in all three SDKs: about a quarter less time per compressed response, for 0 to 3% more bytes. Rust also uses a window that fits the body.
 - **Python:** the default remote transport has a thread pool per server, so a slow platform can't hold up the others.
 - **Node adapter:** a request's `signal` aborts only when the client went away before the response was sent, not after every response. Small requests are about 30% faster.

@@ -44,6 +44,25 @@ describe("viewdat export (built binary)", () => {
   });
 });
 
+describe("viewdat export --client", () => {
+  it("writes the client's part, which the other commands refuse", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "viewdat-cli-"));
+    const out = join(dir, "catalog.client.json");
+    expect((await run("export", join(import.meta.dirname, "fixtures/shop.catalog.ts"), "--client", "--out", out)).code).toBe(0);
+    const text = readFileSync(out, "utf8");
+    expect(JSON.parse(text)).toMatchObject({ name: "shop", version: 2, client: true, components: { Text: { since: 1 } } });
+    expect(text).not.toContain("props");
+    for (const args of [
+      ["check", out],
+      ["gen", out, "--lang", "python"],
+      ["compat", out, out],
+    ]) {
+      expect(await run(...args)).toMatchObject({ code: 1, err: expect.stringContaining("client catalog") });
+    }
+    rmSync(dir, { recursive: true });
+  });
+});
+
 describe("viewdat sections export", () => {
   const app = join(import.meta.dirname, "fixtures/app.ts");
   it("prints the manifest of the default export, an `app` export, or a named one", async () => {

@@ -301,3 +301,10 @@ fn part_version_reads_the_parts_table() {
     assert_eq!(cat.part_version("acme-menu", Some(11)), None);
     assert_eq!(cat.part_version("std", None), None);
 }
+
+#[test]
+fn a_client_catalog_is_refused() {
+    let json = r#"{"name":"shop","version":1,"client":true,"components":{}}"#;
+    let e = viewdat::Catalog::from_json(json).err().unwrap();
+    assert!(e.to_string().contains("client catalog"));
+}
