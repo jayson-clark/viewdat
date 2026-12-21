@@ -589,11 +589,42 @@ const failed = (message: string, cause?: unknown) => new ViewdatError("remote_fa
 
 /** A platform answer's JSON body, or `remote_failed`. */
 async function json(res: Response, what: string): Promise<unknown> {
+  const bytes = await body(res, what);
   try {
-    return await res.json();
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     throw failed(`${what} answered something that isn't JSON`);
   }
+}
+
+/** The largest platform answer read: 16 MiB, as in the other SDKs. */
+const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
+
+/** A platform answer's body, read only up to `MAX_ANSWER_BYTES` (after decompression). */
+async function body(res: Response, what: string): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body?.getReader();
+  try {
+    for (let r = await reader?.read(); r && !r.done; r = await reader!.read()) {
+      size += r.value.length;
+      if (size > MAX_ANSWER_BYTES) break;
+      chunks.push(r.value);
+    }
+  } catch {
+    throw failed(`${what}: the answer broke off`);
+  }
+  if (size > MAX_ANSWER_BYTES) {
+    void reader!.cancel().catch(() => {});
+    throw failed(`${what}: the answer is larger than ${MAX_ANSWER_BYTES} bytes`);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
 }
 
 // ── Signatures (sections §8.4) ──────────────────────────────────────────────

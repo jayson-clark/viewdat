@@ -438,6 +438,19 @@ describe("remote sections: malformed platform output", () => {
       expect(await shown(press)).toEqual({ child: { type: "Page", id: "fb" }, cache: "max-age=300" });
   });
 
+  it("reads at most 16 MiB of an answer", async () => {
+    let sent = 0;
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    const chunk = new Uint8Array(1024 * 1024).fill(32);
+    const endless = async () => new Response(new ReadableStream({ pull: (c) => (sent++, c.enqueue(chunk)) }));
+    const acme = app.remote("acme", { baseUrl: "https://menu.acme.test", part: "acme-menu", fetch: endless as typeof globalThis.fetch });
+    app.section("menu", { render: (ctx) => acme.view(ctx, "/m") });
+    app.view("/", { render: () => ({ root: { type: "Page", children: [{ section: "menu", fallback: { type: "Page", id: "fb" } }] } }) });
+    const res = await app.fetch(new Request("https://shop.test/", { headers: H }));
+    expect((await res.json()).root.children).toEqual([{ type: "Page", id: "fb" }]);
+    expect(sent).toBeLessThan(20);
+  });
+
   it("never seals for the platform, with or without seal keys", async () => {
     for (const keys of [undefined, []])
       expect((await shown('{"do":"server","event":"x","args":{"n":1},"seal":true}', keys)).child.on.press).toEqual({
