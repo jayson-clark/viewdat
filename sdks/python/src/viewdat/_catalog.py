@@ -165,6 +165,11 @@ class CatalogInfo:
     client at that version accepts, so a version check is a single pass of dict lookups."""
 
     def __init__(self, data: Mapping[str, Any]) -> None:
+        if data.get("client") is True:
+            raise ValueError(
+                "this is a client catalog (viewdat export --client), which has no schemas:"
+                " pass the full catalog.json"
+            )
         self.json: Mapping[str, Any] = data
         self.name: str = data["name"]
         self.version: int = data["version"]

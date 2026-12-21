@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Json } from "@viewdat/protocol";
 import type { Diagnostic, View } from "@viewdat/client";
+import { isViewPath } from "@viewdat/client/internal";
 import { useClientFor, useViewdatContext } from "./context.js";
 
 /*
@@ -57,7 +58,6 @@ export interface ParsedAppMenu {
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const isPath = (v: unknown): v is string => typeof v === "string" && v.startsWith("/") && !v.startsWith("//");
 
 /** Reads a view's `meta` as the app menu under the app's rules. Pure: for tests and non-React shells. */
 export function parseAppMenu(meta: Readonly<Record<string, Json>> | undefined, rules: AppMenuRules): ParsedAppMenu {
@@ -75,7 +75,7 @@ export function parseAppMenu(meta: Readonly<Record<string, Json>> | undefined, r
   if (!Array.isArray(nav.items)) ignored.push("menu.items");
   list.forEach((raw, i) => {
     const at = `menu.items[${i}]`;
-    if (!isObj(raw) || typeof raw.id !== "string" || !raw.id || ids.has(raw.id) || !isPath(raw.path) || typeof raw.label !== "string") {
+    if (!isObj(raw) || typeof raw.id !== "string" || !raw.id || ids.has(raw.id) || !isViewPath(raw.path) || typeof raw.label !== "string") {
       ignored.push(at);
       return;
     }
@@ -96,7 +96,7 @@ export function parseAppMenu(meta: Readonly<Record<string, Json>> | undefined, r
   if (!items.length) return { menu: null, ignored: [...ignored, "menu.items"] };
   let menu: AppMenu = { kind: nav.kind as AppMenuKind, items };
   if (nav.initial !== undefined) {
-    if (isPath(nav.initial)) menu = { ...menu, initial: nav.initial };
+    if (isViewPath(nav.initial)) menu = { ...menu, initial: nav.initial };
     else ignored.push("menu.initial");
   }
   return { menu, ignored };

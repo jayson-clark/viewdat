@@ -61,6 +61,7 @@ class Gates:
         self.waits: dict[int, asyncio.Event] = {}
         self.dones: dict[int, asyncio.Event] = {}
         self.orders: list[int] = []
+        self.names: dict[int, str] = {}
 
     def _ev(self, m: dict[int, asyncio.Event], k: int) -> asyncio.Event:
         return m.setdefault(k, asyncio.Event())
@@ -95,6 +96,7 @@ def converter(gates: Gates) -> Any:
             order = None if r.get("timeout") else v.get("order")
             if order is not None:
                 gates.orders.append(order)
+                gates.names[order] = v["defer"]
 
             async def render(r: dict[str, Any] = r, order: int | None = order) -> Any:
                 try:
@@ -160,10 +162,19 @@ async def run_progressive(fx: dict[str, Any]) -> dict[str, Any]:
         progressive = {"plain": True}
     else:
         # Release parts one by one in `order`, letting each one's line out before the next.
+        sent = [
+            {op["id"] for op in ln["ops"] if "id" in op}
+            for ln in fx["expect"]["progressive"].get("lines", ())[1:]
+        ]
+        released: set[str] = set()
         for k in sorted(gates.orders):
             gates.release(k)
             await gates.settled(k)
-            await asyncio.sleep(0.015)
+            released.add(gates.names[k])
+            # The document's line, and one for each part released so far that sends one.
+            lines = 1 + sum(1 for ids in sent if ids & released)
+            while b"".join(ex.chunks).count(b"\n") < lines and await ex.changed(1.0):
+                pass
         await ex.done()
         progressive = {"lines": [_json.loads(ln) for ln in ex.body().split(b"\n") if ln]}
 

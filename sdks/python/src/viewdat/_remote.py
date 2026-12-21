@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote_to_bytes
 
+from ._encode import OPTIMISTIC_OPS
 from ._errors import ViewdatError
 from ._types import Dimension, Op
 
@@ -22,6 +23,28 @@ if TYPE_CHECKING:
 
 def _obj(v: Any) -> bool:
     return isinstance(v, Mapping)
+
+
+#: The field an action of each built-in kind can't do without.
+_REQUIRED = {
+    "server": "event",
+    "setState": "values",
+    "toggleState": "key",
+    "navigate": "to",
+    "openUrl": "url",
+    "apply": "ops",
+    "sequence": "actions",
+}
+
+
+def _malformed(what: str, got: Any) -> ViewdatError:
+    return failed(f"the platform's output is malformed ({what}): {got!r:.200}")
+
+
+def _list(v: Any, what: str) -> list[Any]:
+    if not isinstance(v, list):
+        raise _malformed(what, v)
+    return v
 
 
 class Rewriter:
@@ -37,12 +60,20 @@ class Rewriter:
     def _key(self, k: str) -> str:
         return f"{self.ns}/{k}"
 
-    def _key_of(self, v: Any) -> Any:
-        """A name in the namespace; anything that isn't a string is left alone."""
-        return self._key(v) if isinstance(v, str) else v
+    def _name(self, v: Any, what: str) -> str:
+        """The platform's name for something of its own (an id, a key, an event, a channel), in
+        the namespace."""
+        if not isinstance(v, str):
+            raise _malformed(what, v)
+        return self._key(v)
 
-    def _keys(self, lst: list[Any]) -> list[Any]:
-        return [self._key_of(k) for k in lst]
+    def _keys(self, lst: Any, what: str) -> list[str]:
+        return [self._name(k, what) for k in _list(lst, what)]
+
+    def _props(self, v: Any) -> Any:
+        if not _obj(v):
+            raise _malformed("props", v)
+        return self.value(v)
 
     def value(self, v: Any) -> Any:
         """A Value: ``$state`` keys, recursively; ``$literal`` and ``$env`` untouched."""
@@ -58,7 +89,7 @@ class Rewriter:
 
     def _values(self, m: Any) -> Any:
         if not _obj(m):
-            return m
+            raise _malformed("values", m)
         return {self._key(k): self.value(v) for k, v in m.items()}
 
     def node(self, n: Any) -> dict[str, Any] | None:
@@ -71,15 +102,19 @@ class Rewriter:
         for k, v in n.items():
             if k == "$src":
                 continue
-            if k == "id" and isinstance(v, str):
-                out["id"] = self._key(v)
-            elif k == "props" or k == "visible":
-                out[k] = self.value(v)
+            if k == "id":
+                out["id"] = self._name(v, "id")
+            elif k == "props":
+                out["props"] = self._props(v)
+            elif k == "visible":
+                out["visible"] = self.value(v)
             elif k == "on":
                 out["on"] = self._handlers(v)
             elif k == "children":
                 out["children"] = self._nodes(v)
-            elif k == "slots" and _obj(v):
+            elif k == "slots":
+                if not _obj(v):
+                    raise _malformed("slots", v)
                 out["slots"] = {s: self._nodes(lst) for s, lst in v.items()}
             elif k == "fallback":
                 f = self.node(v)
@@ -90,22 +125,27 @@ class Rewriter:
         return out
 
     def _nodes(self, lst: Any) -> list[dict[str, Any]]:
-        if not isinstance(lst, list):
-            return []
-        return [r for r in (self.node(c) for c in lst) if r is not None]
+        nodes = (self.node(c) for c in _list(lst, "a list of nodes"))
+        return [r for r in nodes if r is not None]
 
     def _handlers(self, on: Any) -> Any:
         if not _obj(on):
-            return on
+            raise _malformed("on", on)
         return {e: None if a is None else self.action(a) for e, a in on.items()}
 
     def action(self, a: Any) -> Any:
         """An action and everything in it."""
-        if not _obj(a):
-            return a
-        kind = a.get("do")
+        if not _obj(a) or not isinstance(a.get("do"), str):
+            raise _malformed("an action", a)
+        kind = a["do"]
+        required = _REQUIRED.get(kind)
+        if required is not None and required not in a:
+            raise _malformed(f"a {kind} action without {required}", a)
         out = {k: self._action_field(kind, k, v) for k, v in a.items()}
         if kind == "server":
+            # ``seal`` asks the server that writes an action to seal it: on the wire it means
+            # nothing, and here it would be the host's key.
+            out.pop("seal", None)
             sid = a.get("sectionId")
             out["sectionId"] = f"{self.path}#{sid}" if isinstance(sid, str) else self.path
         return out
@@ -117,11 +157,14 @@ class Rewriter:
             return v
         if kind == "server":
             if k == "event" or k == "pending":
-                return self._key_of(v)
+                return self._name(v, k)
             if k == "send":
-                return self._keys(v) if isinstance(v, list) else v
+                return v if isinstance(v, str) else self._keys(v, k)
             if k == "optimistic":
-                return self.ops(v) if isinstance(v, list) else v
+                for o in _list(v, k):
+                    if not _obj(o) or o.get("op") not in OPTIMISTIC_OPS:
+                        raise _malformed("an optimistic op", o)
+                return self.ops(v)
             if k == "onError":
                 return self.action(v)
             if k in ("sealed", "concurrency", "concurrencyKey", "debounce", "sectionId"):
@@ -131,18 +174,18 @@ class Rewriter:
                 return self._values(v)
         elif kind == "toggleState":
             if k == "key":
-                return self._key_of(v)
+                return self._name(v, k)
         elif kind == "refresh":
             if k == "keep":
-                return self._keys(v) if isinstance(v, list) else v
+                return self._keys(v, k)
             if k == "within":
                 return v
         elif kind == "apply":
             if k == "ops":
-                return self.ops(v) if isinstance(v, list) else v
+                return self.ops(_list(v, k))
         elif kind == "sequence":
             if k == "actions":
-                return [self.action(x) for x in v] if isinstance(v, list) else v
+                return [self.action(x) for x in _list(v, k)]
         return self.value(v)
 
     def _at(self, at: Any) -> Any:
@@ -157,22 +200,23 @@ class Rewriter:
     def op(self, o: Any) -> Any:
         """One op; ``None`` for the ops the host owns (``meta``, ``theme``, ``root``) and for a
         ``replace`` whose node isn't one."""
-        if not _obj(o):
-            return o
+        if not _obj(o) or not isinstance(o.get("op"), str):
+            raise _malformed("an op", o)
         out = dict(o)
-        kind = o.get("op")
+        kind = o["op"]
         if kind in ("meta", "theme", "root"):
             return None
-        for name in _OP_NAMES.get(kind, ()):
-            if name in o:
-                out[name] = self._key_of(o[name])
+        if kind not in _OP_NAMES:
+            raise _malformed("an op", o)
+        for name in _OP_NAMES[kind]:
+            out[name] = self._name(o.get(name), name)
         if kind == "replace":
             out["node"] = self.node(o.get("node"))
             if out["node"] is None:
                 return None
         elif kind == "update":
             if "props" in o:
-                out["props"] = self.value(o["props"])
+                out["props"] = self._props(o["props"])
             if "visible" in o:
                 out["visible"] = self.value(o["visible"])
             if "on" in o:
@@ -180,8 +224,7 @@ class Rewriter:
         elif kind == "insert":
             if "at" in o:
                 out["at"] = self._at(o["at"])
-            if isinstance(o.get("nodes"), list):
-                out["nodes"] = self._nodes(o["nodes"])
+            out["nodes"] = self._nodes(o.get("nodes"))
         elif kind == "move":
             if "at" in o:
                 out["at"] = self._at(o["at"])
@@ -189,6 +232,8 @@ class Rewriter:
             out["values"] = self._values(o.get("values"))
         elif kind == "run":
             out["action"] = self.action(o.get("action"))
+            if out["action"]["do"] == "server":
+                raise _malformed("a run op with a server action", o)
         return out
 
     def ops(self, lst: Sequence[Any]) -> list[Any]:
@@ -206,7 +251,7 @@ class Rewriter:
         return {"root": self.node(doc.get("root")), "state": state, "channels": channels}
 
 
-#: The fields of each op that name an id or channel of the platform's.
+#: The ops of a platform the host keeps, with the fields of each that name an id or channel.
 _OP_NAMES: dict[Any, tuple[str, ...]] = {
     "replace": ("id",),
     "update": ("id",),
@@ -215,6 +260,8 @@ _OP_NAMES: dict[Any, tuple[str, ...]] = {
     "move": ("id", "parent"),
     "subscribe": ("channel",),
     "unsubscribe": ("channel",),
+    "setState": (),
+    "run": (),
 }
 
 
@@ -362,8 +409,9 @@ _MAX_AGE = re.compile(r"(?:^|,)\s*max-age=(\d+)")
 _AGES = re.compile(r"\b(s-maxage|max-age)=(\d+)", re.I)
 
 
-def note_caching(sink: RemoteSink, headers: Mapping[str, str]) -> None:
-    """Folds a platform answer's caching into the sink: no more shareable than the answer."""
+def note_caching(sink: RemoteSink, headers: Mapping[str, str], sent: Mapping[str, str]) -> None:
+    """Folds a platform answer's caching into the sink: no more shareable than the answer to the
+    headers ``sent``."""
     cc = (headers.get("cache-control") or "").lower()
     directives = [d.strip().partition("=")[0] for d in cc.split(",")]
     if "no-store" in directives:
@@ -373,8 +421,15 @@ def note_caching(sink: RemoteSink, headers: Mapping[str, str]) -> None:
     m = _MAX_AGE.search(cc)
     age = 0 if "no-cache" in directives or m is None else int(m.group(1))
     sink.max_age = age if sink.max_age is None else min(sink.max_age, age)
+    # Every response of the host's varies on the protocol itself.
+    custom = {k.lower() for k in sent} - {"viewdat-protocol", "accept"}
     for h in (headers.get("vary") or "").split(","):
-        d = _HEADER_DIMENSION.get(h.strip().lower())
+        name = h.strip().lower()
+        d = _HEADER_DIMENSION.get(name)
+        if name == "*":
+            sink.no_store = True  # nothing the host could name covers it
+        elif d is None and name in custom:
+            d = "user"
         if d is not None and d not in sink.varies:
             sink.varies.append(d)
 

@@ -28,6 +28,13 @@ def test_remote(name: str) -> None:
                 assert got == e["expect"], e["sectionId"]
         return
     rw = Rewriter(fx["namespace"], fx["path"])
+    if "refused" in fx:
+        for r in fx["refused"]:
+            ((kind, v),) = r.items()
+            with pytest.raises(ViewdatError) as info:
+                getattr(rw, kind)(v)
+            assert info.value.code == "remote_failed", r
+        return
     if "document" in fx:
         got = rw.document(fx["document"])
     elif "ops" in fx:

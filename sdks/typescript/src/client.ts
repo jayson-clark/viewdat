@@ -36,12 +36,13 @@ export function parseClient(headers: Headers, catalog: Catalog<any, any, any>, i
   let version = catalog.version;
   const cat = headers.get("viewdat-catalog")?.trim();
   if (cat) {
-    const m = /^([a-z][a-z0-9-]*)@(\d+)$/.exec(cat);
+    const m = /^([a-z][a-z0-9-]*)@(\d{1,9})$/.exec(cat);
     if (!m) throw new ViewdatError("invalid_request", { status: 400, message: `malformed Viewdat-Catalog "${cat}" (expected name@version)` });
     if (m[1] !== catalog.name) {
       throw new ViewdatError("catalog_mismatch", { status: 400, message: `this server serves catalog "${catalog.name}"; the client sent "${m[1]}"` });
     }
-    version = Number(m[2]);
+    // Nothing is newer than the server's own version, and each version is a render variant of its own.
+    version = Math.min(Number(m[2]), catalog.version);
   }
 
   const client: ClientInfo = {

@@ -86,6 +86,8 @@ Catalogs are usually written in TypeScript ([guide](../docs/guide/catalogs.md)) 
 | `actions` | Map of app action name (`namespace.name`: `^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$`) to action definition. Names without a `.` are reserved for built-ins. |
 | `parts` | The catalogs included in this one ([§4](#4-multiple-catalogs)): part name → `{ "partVersion": catalogVersion }`, the version of this catalog that adopted each part version. Absent when nothing is included. |
 
+A client needs neither the schemas nor `$defs`, so tools MAY write a reduced file for its bundle, marked `"client": true`. It isn't a catalog.json: servers and tools MUST refuse it.
+
 ### Component
 
 | Field | Notes |

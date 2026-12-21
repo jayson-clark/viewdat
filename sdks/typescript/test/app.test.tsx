@@ -119,6 +119,20 @@ const post = (app: ReturnType<typeof makeApp>["app"], path: string, body: unknow
   );
 
 describe("views over HTTP", () => {
+  it("treats a catalog version newer than the server's as the server's", async () => {
+    const app = createApp({ catalog: shop, mode: "production" });
+    let seen: number | undefined;
+    app.view("/", { varies: ["catalog"], render: (ctx) => ((seen = ctx.client.catalog.version), { root: <Stack /> }) });
+    for (const [sent, got] of [
+      [1, 1],
+      [shop.version + 5, shop.version],
+      [999_999_999, shop.version],
+    ]) {
+      expect((await app.fetch(new Request("http://x/", { headers: { "Viewdat-Catalog": `shop@${sent}` } }))).status).toBe(200);
+      expect(seen).toBe(got);
+    }
+  });
+
   it("serves a canonical document with protocol, cache, and ETag headers", async () => {
     const { app } = makeApp();
     const res = await get(app, "/cart", { "Viewdat-Locale": "fr-CA", "Viewdat-Timezone": "America/Toronto", "Viewdat-Platform": "ios" });

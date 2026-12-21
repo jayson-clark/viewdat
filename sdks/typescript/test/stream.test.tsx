@@ -366,6 +366,61 @@ describe("GET /_viewdat/stream", () => {
     expect(log.some((l) => l.includes("stopped reading"))).toBe(true);
   });
 
+  it("renders a long replay a few batches at a time, and stops when the connection closes or the replay is too long", async () => {
+    const run = async (stream: StreamOptions, during?: () => void) => {
+      const { app } = makeApp({ stream });
+      const seen = { renders: 0, now: 0, most: 0 };
+      app.section("slow", {
+        varies: [],
+        params: z.object({ n: z.number() }),
+        render: async (_ctx, { n }) => {
+          seen.renders++;
+          seen.most = Math.max(seen.most, ++seen.now);
+          await tick(1);
+          seen.now--;
+          if (seen.renders === 8) during?.();
+          return <Text text={`row ${n}`} />;
+        },
+      });
+      for (let n = 1; n <= 100; n++) await app.publish("order/1", [ops.replace({ section: "slow", params: { n }, id: "s" })]);
+      return { app, seen };
+    };
+    const whole = await run({});
+    const s = await testClient(whole.app).stream({ channels: ["order/1"], lastEventId: { "order/1": 0 }, ...user("u1") });
+    expect((await s.take(100)).map((m) => m.seq)).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
+    expect(whole.seen).toMatchObject({ renders: 100, most: 8 });
+    s.close();
+
+    // Past half the buffer limit the replay is a gap: the rest isn't rendered.
+    const long = await run({ maxBufferedBytes: 4000 });
+    const t = await testClient(long.app).stream({ channels: ["order/1"], lastEventId: { "order/1": 0 }, ...user("u1") });
+    expect(await t.next()).toEqual({ channel: "order/1", seq: 100, ops: [] });
+    expect(long.seen.renders).toBeLessThan(50);
+    t.close();
+
+    const ac = new AbortController();
+    const gone = await run({}, () => ac.abort());
+    await gone.app.fetch(new Request(sse("?channels=order%2F1", { "Last-Event-ID": "order%2F1:0" }), { signal: ac.signal }));
+    await until(() => gone.app.streamMetrics().connections === 0 && gone.seen.renders > 0 && gone.seen.now === 0);
+    await tick(20);
+    expect(gone.seen.renders).toBeLessThanOrEqual(16);
+  });
+
+  it("frees a connection it ended when the client never reads the rest", async () => {
+    const { app } = makeApp();
+    const res = await app.fetch(sse("?channels=order%2F1"));
+    await until(() => app.streamMetrics().connections === 1);
+    await tick(5);
+    vi.useFakeTimers();
+    try {
+      app.drainStreams();
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect(res.body!.getReader().read()).rejects.toThrow("stopped reading");
+  });
+
   it("closes every connection on drainStreams", async () => {
     const { app } = makeApp();
     const s = await testClient(app).stream({ channels: ["order/1"], ...user("u1") });

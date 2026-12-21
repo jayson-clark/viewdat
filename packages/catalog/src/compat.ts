@@ -227,6 +227,7 @@ export function checkCatalog(cat: CatalogJson): string[] {
 export function catalogJsonErrors(v: unknown): string[] {
   const out: string[] = [];
   if (!obj(v)) return ["catalog.json must be a JSON object"];
+  if (v.client === true) return ["it is a client catalog (`viewdat export --client`), which has no schemas: pass the full catalog.json"];
   const posInt = (x: unknown) => Number.isInteger(x) && (x as number) >= 1;
   const strings = (x: unknown) => Array.isArray(x) && x.every((s) => typeof s === "string");
   if (typeof v.name !== "string" || !/^[a-z][a-z0-9-]*$/.test(v.name)) out.push("`name` must be a lowercase name (a-z, 0-9, -)");

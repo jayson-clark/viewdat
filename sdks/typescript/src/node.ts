@@ -115,9 +115,12 @@ export function toNodeListener(
         if (logger) logger.error(what, e);
         else console.error(`[viewdat] ${what}`, e);
       });
-    // Aborts the request's signal when the client goes away (or the response ends), so streams are cleaned up.
+    // Aborts the request's signal when the client goes away, so streams are cleaned up. Not after a response that was
+    // sent whole: nothing is left to stop, and an abort costs about a quarter of a small request.
     const ac = new AbortController();
-    res.once("close", () => ac.abort());
+    res.once("close", () => {
+      if (!res.writableFinished) ac.abort();
+    });
     const headers = new Headers();
     // The adapter's own refusals carry the app's CORS headers too: `decorate` only reads the request's `Origin`.
     const refuse = (response: Response) => {
@@ -168,6 +171,9 @@ export function toNodeListener(
   };
 }
 
+/** How long a client has to take the end of a streamed response. */
+const CLOSE_GRACE_MS = 10_000;
+
 const isStreamed = (ct: string | null) => !!ct && (ct.startsWith("text/event-stream") || ct.startsWith(NDJSON_MEDIA_TYPE));
 
 /** Writes a streamed body chunk by chunk, honoring backpressure; cancels it if the client disconnects. */
@@ -185,7 +191,13 @@ async function pipe(body: ReadableStream<Uint8Array>, res: ServerResponse): Prom
     failed = true;
     res.destroy();
   };
-  reader.closed.then(undefined, onFail);
+  // Ended with the last chunks still in the socket: a client that doesn't read them can't hold it for long.
+  const ended = () => {
+    const t = setTimeout(() => res.destroy(), CLOSE_GRACE_MS);
+    t.unref();
+    res.once("close", () => clearTimeout(t));
+  };
+  reader.closed.then(ended, onFail);
   try {
     for (;;) {
       let chunk: ReadableStreamReadResult<Uint8Array>;

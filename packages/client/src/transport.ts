@@ -1,6 +1,7 @@
 import { MEDIA_TYPE, NDJSON_MEDIA_TYPE, PROTOCOL_VERSION, type Document, type EventRequest, type Op } from "@viewdat/protocol";
 import type { EventResult, EventSender } from "./dispatcher.js";
 import type { ThemeLoadResult, ThemeLoader } from "./themes.js";
+import { isViewPath } from "./url.js";
 
 export { MEDIA_TYPE };
 /** `Accept` for progressive loads (streaming §1.1). */
@@ -283,7 +284,10 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
   }
 
   url(path: string): string {
-    return this.opts.baseUrl.replace(/\/+$/, "") + (path.startsWith("/") ? path : `/${path}`);
+    const base = this.opts.baseUrl.replace(/\/+$/, "");
+    const p = path.startsWith("/") ? path : `/${path}`;
+    // With no base (the page's own origin), `//host` would name another server. `/.//host` is the same path here.
+    return base || isViewPath(p) ? base + p : `/.${p}`;
   }
 
   async headers(extra?: Record<string, string>): Promise<Record<string, string>> {

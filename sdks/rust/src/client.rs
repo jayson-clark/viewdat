@@ -79,7 +79,7 @@ impl ParsedClient {
                     && name
                         .bytes()
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-');
-                let v_ok = !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit());
+                let v_ok = matches!(v.len(), 1..=9) && v.bytes().all(|c| c.is_ascii_digit());
                 (name_ok && v_ok).then(|| (name, v.parse::<u32>().ok()))
             });
             let Some((name, Some(v))) = parsed else {
@@ -97,7 +97,8 @@ impl ParsedClient {
                     ),
                 ));
             }
-            version = v;
+            // Nothing is newer than the server's own version, and each version is a render variant.
+            version = v.min(catalog.version());
         }
 
         Ok(ParsedClient {
@@ -181,5 +182,30 @@ impl<'a> ClientInfo<'a> {
     pub fn supports(&self, name: &str) -> bool {
         self.read(Dimension::Catalog);
         self.info.supports(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_catalog_version_newer_than_the_servers_is_the_servers() {
+        let catalog = Catalog::from_json(
+            r#"{ "name": "shop", "version": 3, "minProtocol": "1.0", "components": {} }"#,
+        )
+        .unwrap();
+        let catalog = Arc::new(catalog);
+        let version = |sent: &str| {
+            let mut h = http::HeaderMap::new();
+            h.insert("viewdat-catalog", sent.parse().unwrap());
+            ParsedClient::from_headers(&h, &catalog)
+                .map(|c| c.catalog_version)
+                .ok()
+        };
+        assert_eq!(version("shop@2"), Some(2));
+        assert_eq!(version("shop@4"), Some(3));
+        assert_eq!(version("shop@999999999"), Some(3));
+        assert_eq!(version("shop@1000000000"), None);
     }
 }

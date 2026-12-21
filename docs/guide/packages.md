@@ -2,7 +2,7 @@
 
 Every package and entry point, what it's for, and where it runs. Each one has an [API reference](../reference/index.md) page listing everything it exports.
 
-**The rule that matters most for bundle size:** client code imports the catalog as `catalog.json`, through `catalogFromJson` from `@viewdat/catalog/runtime`, and never the TypeScript catalog or the `@viewdat/catalog` root, which bring zod with them ([bundle size](client.md#bundle-size)).
+**The rule that matters most for bundle size:** client code imports the catalog as `catalog.client.json` (`viewdat export --client`), through `catalogFromJson` from `@viewdat/catalog/runtime`, and never the TypeScript catalog or the `@viewdat/catalog` root, which bring zod with them ([bundle size](client.md#bundle-size)).
 
 ## Shared
 

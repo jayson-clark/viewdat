@@ -20,8 +20,20 @@ export {
   type TokenSchema,
   type TokenValuesOf,
 } from "./define.js";
+export { clientCatalog, type ClientCatalogJson } from "./client-catalog.js";
 export { exportCatalog, toJsonSchema, type ActionJson, type CatalogJson, type ComponentJson, type JsonSchema } from "./json.js";
-export { catalogFromJson, catalogInfo, catalogJsonOf, infoOf, isCatalog, isCatalogJson, partVersion, type CatalogInfo, type PartTable } from "./runtime.js";
+export {
+  catalogFromJson,
+  catalogInfo,
+  catalogJsonOf,
+  infoOf,
+  isCatalog,
+  isCatalogJson,
+  isClientCatalog,
+  partVersion,
+  type CatalogInfo,
+  type PartTable,
+} from "./runtime.js";
 export { checkCatalog, checkCatalogCompat, catalogJsonErrors } from "./compat.js";
 export {
   currentBreakpoint,

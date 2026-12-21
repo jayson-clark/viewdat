@@ -74,6 +74,20 @@ fn str_list(v: &Value, what: &str) -> R<Vec<String>> {
         .collect()
 }
 
+/// The items of the list `m.k`, each parsed with `item`; `None` without one.
+fn opt_list<T>(
+    m: &Map<String, Value>,
+    k: &str,
+    what: &str,
+    item: impl Fn(&Value) -> R<T>,
+) -> R<Option<Vec<T>>> {
+    match m.get(k) {
+        None => Ok(None),
+        Some(Value::Array(a)) => a.iter().map(item).collect::<R<_>>().map(Some),
+        Some(other) => perr(format!("{what}.{k}: expected an array, got {other}")),
+    }
+}
+
 fn nodes(v: &Value, what: &str) -> R<Vec<Node>> {
     let a = v
         .as_array()
@@ -138,6 +152,20 @@ impl Element {
     }
 }
 
+/// An op of a `server` action's `optimistic` (protocol §7.3.2).
+fn optimistic_op(v: &Value) -> R<Op> {
+    match Op::from_json(v)? {
+        op @ (Op::Replace { .. }
+        | Op::Update { .. }
+        | Op::Insert { .. }
+        | Op::Remove { .. }
+        | Op::Move { .. }
+        | Op::Root { .. }
+        | Op::SetState { .. }) => Ok(op),
+        _ => perr(format!("not allowed in optimistic (protocol §7.3.2): {v}")),
+    }
+}
+
 impl Action {
     /// Parses the wire JSON form (source output: section references and actions included).
     pub fn from_json(v: &Value) -> R<Action> {
@@ -181,11 +209,7 @@ impl Action {
                         .map(Action::from_json)
                         .transpose()?
                         .map(Box::new),
-                    optimistic: m
-                        .get("optimistic")
-                        .and_then(Value::as_array)
-                        .map(|a| a.iter().map(Op::from_json).collect::<R<Vec<_>>>())
-                        .transpose()?
+                    optimistic: opt_list(m, "optimistic", &what, optimistic_op)?
                         .unwrap_or_default(),
                     seal: opt_bool(m, "seal", &what)?,
                     sealed: opt_str(m, "sealed", &what)?,
@@ -215,26 +239,19 @@ impl Action {
                     .ok_or_else(|| ParseError(format!("{what}: missing url")))?,
             },
             "setState" => ActionKind::SetState {
-                values: opt_obj(m, "values", &what)?.unwrap_or_default(),
+                values: opt_obj(m, "values", &what)?
+                    .ok_or_else(|| ParseError(format!("{what}: missing values")))?,
             },
             "toggleState" => ActionKind::ToggleState {
                 key: req_str(m, "key", &what)?,
             },
             "apply" => ActionKind::Apply {
-                ops: m
-                    .get("ops")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().map(Op::from_json).collect::<R<Vec<_>>>())
-                    .transpose()?
-                    .unwrap_or_default(),
+                ops: opt_list(m, "ops", &what, Op::from_json)?
+                    .ok_or_else(|| ParseError(format!("{what}: missing ops")))?,
             },
             "sequence" => ActionKind::Sequence {
-                actions: m
-                    .get("actions")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().map(Action::from_json).collect::<R<Vec<_>>>())
-                    .transpose()?
-                    .unwrap_or_default(),
+                actions: opt_list(m, "actions", &what, Action::from_json)?
+                    .ok_or_else(|| ParseError(format!("{what}: missing actions")))?,
             },
             "refresh" => ActionKind::Refresh {
                 keep: m
@@ -361,17 +378,22 @@ impl Op {
                 if_exists: opt_bool(m, "ifExists", w)?,
             },
             "setState" => Op::SetState {
-                values: opt_obj(m, "values", w)?.unwrap_or_default(),
+                values: opt_obj(m, "values", w)?
+                    .ok_or_else(|| ParseError(format!("{w}: missing values")))?,
             },
             "meta" => Op::Meta {
                 values: opt_obj(m, "values", w)?.unwrap_or_default(),
             },
-            "run" => Op::Run {
-                action: Action::from_json(
+            "run" => {
+                let action = Action::from_json(
                     m.get("action")
                         .ok_or_else(|| ParseError(format!("{w}: missing action")))?,
-                )?,
-            },
+                )?;
+                if matches!(action.kind, ActionKind::Server(_)) {
+                    return perr("run can't dispatch a server action (protocol §6.9)");
+                }
+                Op::Run { action }
+            }
             "subscribe" => Op::Subscribe {
                 channel: req_str(m, "channel", w)?,
             },

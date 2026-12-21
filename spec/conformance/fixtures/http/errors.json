@@ -392,6 +392,33 @@
         }
       },
       {
+        "description": "a Viewdat-Catalog version of 10 digits",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Viewdat-Catalog": "fx@1000000000"
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "invalid_request"
+            }
+          }
+        }
+      },
+      {
+        "description": "a Viewdat-Catalog version newer than the server's is served as the server's",
+        "method": "GET",
+        "path": "/",
+        "headers": {
+          "Viewdat-Catalog": "fx@999999999"
+        },
+        "expect": {
+          "status": 200
+        }
+      },
+      {
         "description": "an event with another major version",
         "method": "POST",
         "path": "/",

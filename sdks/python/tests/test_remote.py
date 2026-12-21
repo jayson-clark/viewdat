@@ -358,6 +358,77 @@ async def test_a_failing_platform_is_remote_failed_and_the_fallback_applies() ->
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("press", "shown"),
+    [
+        (5, None),
+        ({}, None),
+        ({"do": "sequence", "actions": {"length": 1, "0": {"do": "back"}}}, None),
+        # Never sealed for the platform (this host has no seal keys, which would fail the page).
+        (
+            {"do": "server", "event": "x", "args": {"n": 1}, "seal": True},
+            {"do": "server", "event": "acme/x", "args": {"n": 1}, "sectionId": "/menu/5"},
+        ),
+    ],
+)
+async def test_malformed_output_uses_the_fallback_and_leaves_the_hosts_caching_alone(
+    press: Any, shown: Any
+) -> None:
+    p = Platform()
+
+    async def answer(*_: Any) -> RemoteResponse:
+        doc = {"root": {"type": "MenuItem", "id": "i1", "on": {"press": press}}}
+        return RemoteResponse(200, {"cache-control": "no-store"}, _json.dumps(doc))
+
+    p.transport = answer
+    res, doc = await get(host_with(p))
+    assert res.status == 200
+    (child,) = doc["root"]["children"]
+    if shown is None:
+        assert child == {"type": "Page", "id": "menu"}
+        assert res.header("cache-control") == "max-age=300"
+    else:
+        assert child["on"]["press"] == shown
+        assert res.header("cache-control") == "no-store"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("status", "cache", "vary", "expected"),
+    [
+        (200, "max-age=60", "*", "no-store"),
+        (200, "max-age=60", "Accept, x-tier", "private, max-age=60"),
+        (200, "max-age=60", "Accept, Viewdat-Protocol, Accept-Encoding", "public, max-age=60"),
+        (204, "no-store", "", "no-store"),
+        (204, "max-age=60", "", "public, max-age=60"),
+    ],
+)
+async def test_the_response_is_no_more_shareable_than_the_platforms(
+    status: int, cache: str, vary: str, expected: str
+) -> None:
+    async def answer(*_: Any) -> RemoteResponse:
+        body = _json.dumps({"root": {"type": "MenuItem", "id": "i"}}) if status == 200 else b""
+        return RemoteResponse(status, {"cache-control": cache, "vary": vary}, body)
+
+    app = App(SHOP_CATALOG, mode="production")
+    acme = app.remote(
+        "acme",
+        base_url="https://menu.acme.test",
+        part="acme-menu",
+        headers=lambda ctx: {"X-Tier": "gold"},
+        transport=answer,
+    )
+
+    @app.route("/").view(varies=["catalog"], cache="public, max-age=300")
+    async def view(ctx: Any) -> Any:
+        root = await acme.view(ctx, "/m")
+        return root and {"root": root}
+
+    res = await app.handle(Request("GET", "/", headers=H))
+    assert (res.status, res.header("cache-control")) == (status, expected)
+
+
+@pytest.mark.anyio
 async def test_publishes_a_platforms_signed_batches_on_the_hosts_channel_rewritten() -> None:
     h = host(Platform())
     calls: list[tuple[str, Any]] = []

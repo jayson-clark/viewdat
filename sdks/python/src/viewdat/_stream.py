@@ -41,6 +41,10 @@ class DeliveryInfo:
 
 #: Concurrent ``authorize`` calls per connect request; the rest wait (streaming §2.8).
 AUTHORIZE_CONCURRENCY = 16
+#: Seconds a client has to read the rest of a stream the server ended.
+CLOSE_GRACE = 10.0
+#: How many batches of a replay render at once for one connection.
+REPLAY_CONCURRENCY = 8
 #: In development, one publish rendering more variants than this on an instance is warned
 #: about (sections §2.1).
 RENDER_WARNING = 50
@@ -438,12 +442,12 @@ class StreamHub:
         gate = self._gate(len(channels))
         max_replay = self.opts.max_replay
 
-        # (channel, subscription, seq, replay, the replay's last seq, age)
+        # (channel, subscription, seq, replay, age)
         async def init(
             ch: str,
-        ) -> tuple[str, _Sub | None, int, list[Frame] | None, int, int | None]:
+        ) -> tuple[str, _Sub | None, int, Sequence[PublishedBatch] | None, int | None]:
             if not await self._allowed(conn, ch, gate) or conn.closed:
-                return ch, None, 0, None, 0, None
+                return ch, None, 0, None, None
             sub = self._attach(conn, ch)
             await self._ready(ch)
             after = last.get(ch)
@@ -456,33 +460,32 @@ class StreamHub:
                 )
                 if batches is not None:
                     self.m.replay_hits += 1
-                    # One at a time: a long replay shouldn't start every render at once.
-                    msgs = [await self._message_for(conn, b) for b in batches]
-                    return ch, sub, after, msgs, batches[-1].seq if batches else after, None
+                    return ch, sub, after, batches, None
                 self.m.replay_misses += 1
-                return ch, sub, current, None, 0, None
+                return ch, sub, current, None, None
             # The age is read after the seq: a batch published in between makes the channel look
             # fresher, never older.
             seq = await self.backend.seq(ch)
-            return ch, sub, seq, None, 0, baseline_age(await self.backend.age(ch))
+            return ch, sub, seq, None, baseline_age(await self.backend.age(ch))
 
         inits = await gather(*(init(ch) for ch in channels))
         replayed = 0
         for i in inits:
             if conn.closed:
                 return
-            ch, sub, seq, replay, through, age = i
+            ch, sub, seq, replay, age = i
             if sub is None:
                 self._write(conn, _error_message(ch, "forbidden"))
                 continue
             if replay is not None:
-                replayed += sum(len(m.data) for m in replay)
-                if len(replay) > 1 and replayed > self.max_buffered // 2:
-                    # It would pass the buffer limit, and be cut off again after every reconnect:
-                    # a gap instead.
+                through = replay[-1].seq if replay else seq
+                msgs, replayed = await self._replay_messages(conn, replay, replayed)
+                if conn.closed:
+                    return
+                if msgs is None:
                     gap = _json.dumps({"channel": ch, "seq": through, "ops": []})
-                    replay = [Frame(sse_frame(gap))]
-                for msg in replay:
+                    msgs = [Frame(sse_frame(gap))]
+                for msg in msgs:
                     self._write(conn, msg)
                 sub.baseline = through
             else:
@@ -503,6 +506,24 @@ class StreamHub:
         for i in inits:
             if i[1] is not None:
                 await self._drain(conn, i[0], i[1])
+
+    async def _replay_messages(
+        self, conn: Connection, batches: Sequence[PublishedBatch], sent: int
+    ) -> tuple[list[Frame] | None, int]:
+        """The messages of a replay, rendered a few at a time, so that one reconnect doesn't start
+        a render for every batch it missed, and none once it has closed. ``None`` when the replay
+        would pass the buffer limit, and be cut off again after every reconnect: the client gets a
+        gap instead. ``sent`` counts bytes across the connection's channels."""
+        limit = self.max_buffered // 2 if len(batches) > 1 else float("inf")
+        out: list[Frame] = []
+        for i in range(0, len(batches), REPLAY_CONCURRENCY):
+            if conn.closed or sent > limit:
+                break
+            part = batches[i : i + REPLAY_CONCURRENCY]
+            for m in await gather(*(self._message_for(conn, b) for b in part)):
+                sent += len(m.data)
+                out.append(m)
+        return (None if sent > limit else out), sent
 
     def _gate(self, n: int) -> asyncio.Semaphore | None:
         """The authorize limiter for ``n`` channels; one needs none."""
@@ -922,6 +943,8 @@ class StreamHub:
             conn.writer.abort()
         else:
             conn.writer.close()
+            # A client that doesn't read the rest can't hold the socket for long.
+            asyncio.get_running_loop().call_later(CLOSE_GRACE, conn.writer.abort)
         self._conns.discard(conn)
         if not self._conns:
             self._stop_pinger()

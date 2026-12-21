@@ -203,6 +203,24 @@ def test_serves_a_canonical_document_with_protocol_cache_and_etag_headers() -> N
     }
 
 
+def test_treats_a_catalog_version_newer_than_the_servers_as_the_servers() -> None:
+    app = App(SHOP_CATALOG, mode="production")
+    seen: list[int] = []
+
+    @app.route("/").view(varies=["catalog"])
+    def view(ctx):
+        seen.append(ctx.client.catalog.version)
+        return Document(root=Stack())
+
+    async def main() -> None:
+        for sent in (1, app.info.version + 5, 999_999_999):
+            req = Request("GET", "/", headers={"viewdat-catalog": f"shop@{sent}"})
+            assert (await app.handle(req)).status == 200
+
+    asyncio.run(main())
+    assert seen == [1, app.info.version, app.info.version]
+
+
 def test_answers_304_from_a_version_function_before_rendering() -> None:
     app, renders = make_app()
     first = get(app, "/cart")
@@ -297,12 +315,12 @@ def test_prefers_gzip_under_4_kib_and_brotli_from_4_kib(size, accept, encoding) 
     assert decode(r.body) == plain.body
 
 
-def test_compresses_brotli_at_quality_4() -> None:
+def test_compresses_brotli_at_quality_3() -> None:
     from viewdat._http import BROTLI_MIN_BYTES, BROTLI_QUALITY, compress
 
-    assert (BROTLI_QUALITY, BROTLI_MIN_BYTES) == (4, 4096)
+    assert (BROTLI_QUALITY, BROTLI_MIN_BYTES) == (3, 4096)
     body = json.dumps([{"row": i, "text": f"row {i} with some text"} for i in range(300)]).encode()
-    assert compress(body, "br") == brotli.compress(body, quality=4)
+    assert compress(body, "br") == brotli.compress(body, quality=3)
 
 
 @pytest.mark.parametrize(

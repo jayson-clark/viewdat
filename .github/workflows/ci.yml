@@ -63,6 +63,7 @@ jobs:
         run: |
           node packages/cli/dist/bin.js export examples/catalog/src/catalog.ts > "$RUNNER_TEMP/catalog.json"
           diff "$RUNNER_TEMP/catalog.json" examples/catalog/catalog.json
+          node packages/cli/dist/bin.js export examples/catalog/src/catalog.ts --client | diff - examples/catalog/catalog.client.json
           node packages/cli/dist/bin.js check examples/catalog/catalog.json
       - name: Share the build with later jobs
         if: matrix.node == 24

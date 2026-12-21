@@ -30,8 +30,12 @@ export function isExternalUrl(to: string): boolean {
   return SCHEME_PREFIX.test(t) || /^[\\/]{2}/.test(t);
 }
 
-/** True for a path of a view of this app: one that starts with a single `/` (not `//` or `/\\`, which leave it). */
-export const isViewPath = (p: unknown): p is string => typeof p === "string" && /^\/(?![\\/])/.test(p);
+/**
+ * True for a path of a view of this app: one that starts with a single `/` (not `//` or `/\\`, which leave it) and has
+ * no control characters (browsers drop tabs and newlines, so `/<tab>/host` is `//host`).
+ */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: refusing them is the point
+export const isViewPath = (p: unknown): p is string => typeof p === "string" && /^\/(?![\\/])[^\0-\x1f\x7f]*$/.test(p);
 
 /** True for a URL a web page can link to as is: `https:`, `http:`, `mailto:`, `tel:` (before the allowlist is asked). */
 export const isLinkUrl = (u: unknown): u is string => typeof u === "string" && /^(https?:|mailto:|tel:)/i.test(u);
@@ -57,32 +61,53 @@ function resolveUrl(raw: string, baseUrl: string): URL | null {
   }
 }
 
-/** Whether `allow` lets `raw` (relative URLs resolve against `baseUrl`) be opened. */
-export function urlAllowed(raw: string, baseUrl: string, allow: UrlAllowList = defaultAllowedUrls): boolean {
-  const url = resolveUrl(raw, baseUrl);
-  if (!url) return false;
+const DEFAULT_PORT: Readonly<Record<string, string>> = { "https:": "443", "http:": "80" };
+
+/**
+ * The parts of an absolute URL the allowlists compare, read here and not from `URL`: React Native's own `URL` takes
+ * `www.example.com` for the host of `https://evil.com/@www.example.com`, and resolves no `..`. Null when a browser
+ * could read the URL another way (a backslash, a space or control character, a dot segment left in the path).
+ */
+function partsOf(href: string): { protocol: string; host: string; port: string; path: string } | null {
+  const [, scheme, authority = "", path] = /^([a-z][a-z0-9+.-]*:)(?:\/\/([^\\/?#]*))?([^?#]*)/i.exec(href) ?? [];
+  const site = /^(?:[^@]*@)?(\[[^@[\]]*\]|[^:@[\]]*)(?::(\d*))?$/.exec(authority);
+  if (!scheme || !site || /[\0-\x20\x7f\\]/.test(authority + path) || /(^|\/)(\.|%2e){1,2}(\/|$)/i.test(path!)) return null;
+  const protocol = scheme.toLowerCase();
+  const port = site[2] ?? "";
+  return { protocol, host: site[1]!.toLowerCase(), port: port === DEFAULT_PORT[protocol] ? "" : port, path: path || "/" };
+}
+
+/** Whether `allow` lets the absolute `url` through. */
+export function urlMatches(url: URL, allow: UrlAllowList): boolean {
+  const u = partsOf(url.href);
   if (typeof allow === "function") {
     try {
-      return allow(url) === true;
+      // The function reads `url`: it must say what the browser will.
+      if (u && u.protocol in DEFAULT_PORT && (url.hostname.toLowerCase() !== u.host || url.pathname !== u.path)) return false;
+      return (u !== null || !(url.protocol in DEFAULT_PORT)) && allow(url) === true;
     } catch {
       return false;
     }
   }
   for (const entry of allow) {
     if (SCHEME.test(entry)) {
-      if (url.protocol === entry.toLowerCase()) return true;
+      if (url.protocol.toLowerCase() === entry.toLowerCase()) return true;
       continue;
     }
-    let e: URL;
+    let e: ReturnType<typeof partsOf>;
     try {
-      e = new URL(entry);
+      e = partsOf(new URL(entry).href);
     } catch {
       continue;
     }
-    if (e.protocol !== url.protocol || e.hostname !== url.hostname) continue;
-    if (e.port && e.port !== url.port) continue;
-    const base = e.pathname.endsWith("/") ? e.pathname : `${e.pathname}/`;
-    if (e.pathname === "/" || url.pathname === e.pathname || url.pathname.startsWith(base)) return true;
+    if (!u || !e || e.protocol !== u.protocol || e.host !== u.host || (e.port && e.port !== u.port)) continue;
+    if (e.path === "/" || u.path === e.path || u.path.startsWith(e.path.endsWith("/") ? e.path : `${e.path}/`)) return true;
   }
   return false;
+}
+
+/** Whether `allow` lets `raw` (relative URLs resolve against `baseUrl`) be opened. */
+export function urlAllowed(raw: string, baseUrl: string, allow: UrlAllowList = defaultAllowedUrls): boolean {
+  const url = resolveUrl(raw, baseUrl);
+  return url !== null && urlMatches(url, allow);
 }

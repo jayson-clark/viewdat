@@ -10,6 +10,7 @@ import {
   catalogFromJson,
   catalogJsonErrors,
   checkCatalogCompat,
+  clientCatalog,
   component,
   currentBreakpoint,
   defineCatalog,
@@ -255,6 +256,28 @@ describe("catalogJsonErrors", () => {
       "components.A.since must be a positive integer",
       "components.A.events.e.since must be a positive integer",
     ]);
+  });
+});
+
+describe("clientCatalog", () => {
+  const full = exportCatalog(shop);
+  const client = clientCatalog(full);
+
+  it("answers what a client asks as the full catalog does, without schemas", () => {
+    const a = infoOf(full);
+    const b = infoOf(catalogFromJson(client));
+    for (const [type, c] of Object.entries(full.components)) {
+      expect([type, b.has(type), b.bindable(type)]).toEqual([type, a.has(type), a.bindable(type)]);
+      for (const slot of ["children", "nope", ...Object.keys(c.slots ?? {})])
+        expect([type, slot, b.hasSlot(type, slot)]).toEqual([type, slot, a.hasSlot(type, slot)]);
+    }
+    for (const name of Object.keys(full.actions ?? {})) expect(b.hasAction(name)).toBe(true);
+    expect([b.name, b.version, b.breakpoints, b.json.tokens, client.parts]).toEqual([a.name, a.version, a.breakpoints, full.tokens, full.parts]);
+    expect(JSON.stringify(client)).not.toContain('"props"');
+  });
+
+  it("is refused by the tools, which need the schemas", () => {
+    expect(catalogJsonErrors(client)).toEqual([expect.stringContaining("client catalog")]);
   });
 });
 

@@ -657,8 +657,6 @@ class Pipeline:
             result = await maybe(d.call(d.fn, rctx))
         if rctx is not ctx:
             check(rctx, d.varies, f'view "{rel}"')  # type: ignore[arg-type]
-        if result is None:
-            return _empty_view(version_tag, inm, headers)
         sink = ctx._remote_sink
 
         def final() -> dict[str, str]:
@@ -672,6 +670,8 @@ class Pipeline:
             fv, fc = cache_headers(v, merged_cache(d.cache, sink))
             return {"Vary": fv, "Cache-Control": fc}
 
+        if result is None:
+            return _empty_view(version_tag, inm, final())
         source = as_source_document(result)
         if not source.get("path"):
             source["path"] = ctx.path

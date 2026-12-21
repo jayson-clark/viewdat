@@ -817,6 +817,76 @@ async fn replays_from_last_event_id_and_counts_hits_and_misses() {
     assert_eq!((m.reconnects, m.replay_hits, m.replay_misses), (1, 1, 1));
 }
 
+#[tokio::test]
+async fn renders_a_long_replay_a_few_batches_at_a_time_and_stops_early() {
+    // (renders, running now, most at once)
+    type Seen = Arc<(AtomicUsize, AtomicUsize, AtomicUsize)>;
+    async fn published(options: StreamOptions) -> (AppHandle, Seen) {
+        let seen = Seen::default();
+        let s = seen.clone();
+        let (app, _, _) = stream_app(options);
+        let app = app
+            .section(
+                "slow",
+                SectionDef::new(move |_: Ctx| {
+                    let s = s.clone();
+                    async move {
+                        s.0.fetch_add(1, Ordering::SeqCst);
+                        s.2.fetch_max(s.1.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                        s.1.fetch_sub(1, Ordering::SeqCst);
+                        Ok::<_, Error>(text("a row"))
+                    }
+                })
+                .varies([]),
+            )
+            .build();
+        for _ in 0..100 {
+            app.publish(
+                "order/1",
+                vec![ops::replace(section("slow", ()).with_id("s"))],
+            )
+            .await
+            .unwrap();
+        }
+        (app, seen)
+    }
+    let replay = [("Last-Event-ID", "order%2F1:0")];
+
+    let (app, seen) = published(StreamOptions::new()).await;
+    let mut body = connect(&app, "?channels=order%2F1", &replay)
+        .await
+        .into_body();
+    read_blocks(&mut body, &mut String::new(), 101).await;
+    assert_eq!(seen.0.load(Ordering::SeqCst), 100);
+    assert_eq!(seen.2.load(Ordering::SeqCst), 8);
+
+    // Past half the buffer limit the replay is a gap: the rest isn't rendered.
+    let (app, seen) = published(StreamOptions::new().max_buffered_bytes(4000)).await;
+    let mut body = connect(&app, "?channels=order%2F1", &replay)
+        .await
+        .into_body();
+    let mut out = String::new();
+    read_blocks(&mut body, &mut out, 2).await;
+    assert!(
+        out.contains(r#"{"channel":"order/1","seq":100,"ops":[]}"#),
+        "{out}"
+    );
+    assert!(seen.0.load(Ordering::SeqCst) < 50);
+
+    // Closed while it renders: nothing more is started.
+    let (app, seen) = published(StreamOptions::new()).await;
+    let body = connect(&app, "?channels=order%2F1", &replay)
+        .await
+        .into_body();
+    while seen.0.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    drop(body);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(seen.0.load(Ordering::SeqCst) < 100);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_hung_section_holds_its_channel_up_only_so_long() {
     let (app, _, _) = stream_app(StreamOptions::new());
