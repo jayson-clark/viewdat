@@ -60,4 +60,10 @@ Would a binary encoding beat compressed JSON? CBOR and MessagePack were measured
 - **Decoding:** about the same as `JSON.parse` in Node, up to 1.7× slower in Chrome, and 6 to 10× slower without a JIT.
 - **Encoding:** 2.5 to 4.4× slower.
 
+A custom format did better on size. Built around the app's catalog, with its own compression, it made pages about half the size of today's compressed JSON, and events under a third. It still wasn't worth it:
+
+- **Users wouldn't notice:** typical pages already arrive in the first network round trip.
+- **Decoding costs more:** about 1 ms for a page in Node, and over 20 ms without a JIT.
+- **Upkeep:** every SDK and client would have to implement the format exactly.
+
 So the protocol uses [JSON](design.md#json-on-the-wire-with-negotiable-encodings).
