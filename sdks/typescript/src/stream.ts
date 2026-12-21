@@ -11,6 +11,8 @@ import { isSectionRef, type Source, type SourceOp, type SourceNode } from "./typ
 
 /** Concurrent `authorize` calls per connect request; the rest wait (streaming §2.8). */
 const AUTHORIZE_CONCURRENCY = 16;
+/** How long a client has to read the rest of a stream the server ended. */
+const CLOSE_GRACE_MS = 10_000;
 /** How many batches of a replay render at once for one connection. */
 const REPLAY_CONCURRENCY = 8;
 /** In development, one publish rendering more variants than this on an instance is warned about (sections §2.1). */
@@ -867,7 +869,10 @@ export class StreamHub<C> {
       this.host.logger.error(`stream ${conn.id}: cleanup failed`, e);
     }
     if (abort) conn.writer.abort();
-    else conn.writer.close();
+    else {
+      conn.writer.close();
+      (setTimeout(() => conn.writer.expire(), CLOSE_GRACE_MS) as { unref?: () => void }).unref?.();
+    }
     this.conns.delete(conn);
     if (conn.user !== "") {
       const n = (this.perUser.get(conn.user) ?? 1) - 1;

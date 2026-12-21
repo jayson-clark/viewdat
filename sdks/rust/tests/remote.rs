@@ -719,6 +719,20 @@ async fn falls_back_when_the_platform_document_isnt_one_the_host_can_show() {
 }
 
 #[tokio::test]
+async fn a_vary_the_host_cant_name_makes_its_response_unshareable() {
+    let item = json!({ "root": { "type": "MenuItem", "id": "i1" } });
+    for (vary, expected) in [("*", true), ("Accept, Origin", false)] {
+        let h = host_answered(
+            200,
+            &[("cache-control", "max-age=60"), ("vary", vary)],
+            item.clone(),
+        );
+        let res = h.handle_bytes(get("/home", "shop@5")).await;
+        assert_eq!(header(&res, "cache-control").contains("no-store"), expected);
+    }
+}
+
+#[tokio::test]
 async fn malformed_output_uses_the_fallback_and_the_host_never_seals_for_the_platform() {
     let item = |press: Value| json!({ "root": { "type": "MenuItem", "id": "i1", "on": { "press": press } } });
     for press in [

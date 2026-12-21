@@ -84,6 +84,40 @@ def test_parse_last_event_id() -> None:
     assert got == {"x:y": 1, "a,b": 2, "d": 4}
 
 
+def test_frees_a_connection_it_ended_when_the_client_never_reads_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("viewdat._stream.CLOSE_GRACE", 0.01)
+
+    async def main() -> None:
+        app = stream_app()
+        blocked = asyncio.Event()
+
+        async def send(message: Any) -> None:
+            if message["type"] == "http.response.body":
+                blocked.set()
+                await asyncio.Event().wait()  # a client that doesn't read
+
+        async def receive() -> Any:
+            await asyncio.Event().wait()
+
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/_viewdat/stream",
+            "raw_path": b"/_viewdat/stream",
+            "query_string": b"channels=order%2F1",
+            "root_path": "",
+            "headers": [(b"accept", b"text/event-stream")],
+        }
+        task = asyncio.ensure_future(app.asgi()(scope, receive, send))
+        await blocked.wait()
+        app.drain_streams()
+        await asyncio.wait_for(task, 5)
+
+    run(main())
+
+
 def test_renders_a_long_replay_a_few_batches_at_a_time_and_stops_early() -> None:
     async def connected(
         on_eighth: Any = None, **opts: Any

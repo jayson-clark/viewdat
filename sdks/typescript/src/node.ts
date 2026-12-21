@@ -171,6 +171,9 @@ export function toNodeListener(
   };
 }
 
+/** How long a client has to take the end of a streamed response. */
+const CLOSE_GRACE_MS = 10_000;
+
 const isStreamed = (ct: string | null) => !!ct && (ct.startsWith("text/event-stream") || ct.startsWith(NDJSON_MEDIA_TYPE));
 
 /** Writes a streamed body chunk by chunk, honoring backpressure; cancels it if the client disconnects. */
@@ -188,7 +191,13 @@ async function pipe(body: ReadableStream<Uint8Array>, res: ServerResponse): Prom
     failed = true;
     res.destroy();
   };
-  reader.closed.then(undefined, onFail);
+  // Ended with the last chunks still in the socket: a client that doesn't read them can't hold it for long.
+  const ended = () => {
+    const t = setTimeout(() => res.destroy(), CLOSE_GRACE_MS);
+    t.unref();
+    res.once("close", () => clearTimeout(t));
+  };
+  reader.closed.then(ended, onFail);
   try {
     for (;;) {
       let chunk: ReadableStreamReadResult<Uint8Array>;

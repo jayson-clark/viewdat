@@ -385,6 +385,43 @@ describe("remote sections: nothing to show, failures, and varies", () => {
   });
 });
 
+describe("remote sections: the host's response is no more shareable than the platform's", () => {
+  const caching = async (status: number, headers: Record<string, string>) => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    const body = status === 204 ? null : JSON.stringify({ root: { type: "MenuItem", id: "i" } });
+    const acme = app.remote("acme", {
+      baseUrl: "https://menu.acme.test",
+      part: "acme-menu",
+      headers: () => ({ "X-Tier": "gold" }),
+      fetch: (async () => new Response(body, { status, headers })) as typeof fetch,
+    });
+    app.view("/", {
+      varies: ["catalog"],
+      cache: "public, max-age=300",
+      render: async (ctx) => {
+        const root = await acme.view(ctx, "/m");
+        return root && { root };
+      },
+    });
+    const res = await app.fetch(new Request("https://shop.test/", { headers: H }));
+    expect(res.status).toBe(status);
+    return res.headers.get("cache-control");
+  };
+  const cc = { "Cache-Control": "max-age=60" };
+
+  it("when it varies on something the host can't name", async () => {
+    expect(await caching(200, { ...cc, Vary: "*" })).toBe("no-store");
+    expect(await caching(200, { ...cc, Vary: "Accept, x-tier" })).toBe("private, max-age=60");
+    expect(await caching(200, { ...cc, Vary: "Viewdat-App-Version" })).toBe("public, max-age=60"); // this visitor's app sent none
+    expect(await caching(200, { ...cc, Vary: "Accept, Viewdat-Protocol, Accept-Encoding, Origin" })).toBe("public, max-age=60");
+  });
+
+  it("when the view has nothing to show", async () => {
+    expect(await caching(204, { "Cache-Control": "no-store" })).toBe("no-store");
+    expect(await caching(204, cc)).toBe("public, max-age=60");
+  });
+});
+
 describe("a section with nothing to show", () => {
   it("is decided per expansion: a shared reference that showed nothing once still fails as a failure", async () => {
     const app = createApp({ catalog: shop, mode: "production", logger: quiet });

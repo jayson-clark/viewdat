@@ -406,6 +406,21 @@ describe("GET /_viewdat/stream", () => {
     expect(gone.seen.renders).toBeLessThanOrEqual(16);
   });
 
+  it("frees a connection it ended when the client never reads the rest", async () => {
+    const { app } = makeApp();
+    const res = await app.fetch(sse("?channels=order%2F1"));
+    await until(() => app.streamMetrics().connections === 1);
+    await tick(5);
+    vi.useFakeTimers();
+    try {
+      app.drainStreams();
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect(res.body!.getReader().read()).rejects.toThrow("stopped reading");
+  });
+
   it("closes every connection on drainStreams", async () => {
     const { app } = makeApp();
     const s = await testClient(app).stream({ channels: ["order/1"], ...user("u1") });

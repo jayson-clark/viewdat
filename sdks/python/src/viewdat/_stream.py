@@ -41,6 +41,8 @@ class DeliveryInfo:
 
 #: Concurrent ``authorize`` calls per connect request; the rest wait (streaming §2.8).
 AUTHORIZE_CONCURRENCY = 16
+#: Seconds a client has to read the rest of a stream the server ended.
+CLOSE_GRACE = 10.0
 #: How many batches of a replay render at once for one connection.
 REPLAY_CONCURRENCY = 8
 #: In development, one publish rendering more variants than this on an instance is warned
@@ -941,6 +943,8 @@ class StreamHub:
             conn.writer.abort()
         else:
             conn.writer.close()
+            # A client that doesn't read the rest can't hold the socket for long.
+            asyncio.get_running_loop().call_later(CLOSE_GRACE, conn.writer.abort)
         self._conns.discard(conn)
         if not self._conns:
             self._stop_pinger()

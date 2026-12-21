@@ -275,6 +275,15 @@ export class StreamWriter {
     else this.finish();
   }
 
+  /** After `close`: fails the body if the consumer still hasn't read it all, so an adapter frees the socket. */
+  expire(): void {
+    try {
+      this.controller.error(new Error("viewdat: stream closed (the client stopped reading)"));
+    } catch {
+      /* read to its end, or cancelled */
+    }
+  }
+
   private enqueue(bytes: Uint8Array) {
     try {
       this.controller.enqueue(bytes);

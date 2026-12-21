@@ -640,6 +640,27 @@ describe("offline persistence", () => {
       expect([...(await persistence.keys())].sort()).toEqual(["viewdat:u1:en:/o", "viewdat:u2:en:/o"]);
     });
 
+    it("a failed refresh for the new user doesn't leave the old one's view on screen", async () => {
+      let user = "u1";
+      let status = 200;
+      const { client } = env(() => (status === 200 ? json(doc("/o", `of ${user}`)) : new Response("{}", { status })), { identity: () => user });
+      const view = client.openView("/o", host());
+      await view.load();
+      status = 401;
+      client.refreshAll("session"); // the same user: the view stays, stale
+      await flush();
+      expect(view.getSnapshot()).toMatchObject({ status: "ready", stale: true, refreshError: { status: 401 } });
+      user = "anonymous";
+      client.refreshAll("logout");
+      await flush();
+      expect(view.getSnapshot()).toMatchObject({ status: "error", store: null, stale: false, refreshing: false, error: { status: 401 } });
+      status = 200;
+      user = "u2";
+      await view.retry();
+      expect(view.getSnapshot()).toMatchObject({ status: "ready", error: null });
+      expect(view.getSnapshot().store!.toDocument().root).toMatchObject({ children: [{ props: { text: "of u2" } }] });
+    });
+
     it("a document prefetched for one user isn't opened for another", async () => {
       const { client, state } = await mounted();
       await client.prefetch("/o");

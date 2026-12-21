@@ -506,7 +506,7 @@ export class Pipeline {
       const etag = versionTag ?? EMPTY_ETAG;
       return !versionTag && matchesEtag(inm, etag) ? ({ status: 304, etag, headers } as const) : ({ status: 204, etag, headers } as const);
     };
-    if (result === null) return empty();
+    if (result === null) return { ...empty(), headers: final() };
     if (!result) throw new ViewdatError("not_found", { status: 404, message: `no view at ${rel}` });
     const source: SourceDocument = { ...result, path: result.path ?? ctx.path };
     let document: Document;

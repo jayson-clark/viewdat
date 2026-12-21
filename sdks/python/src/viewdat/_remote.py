@@ -409,8 +409,9 @@ _MAX_AGE = re.compile(r"(?:^|,)\s*max-age=(\d+)")
 _AGES = re.compile(r"\b(s-maxage|max-age)=(\d+)", re.I)
 
 
-def note_caching(sink: RemoteSink, headers: Mapping[str, str]) -> None:
-    """Folds a platform answer's caching into the sink: no more shareable than the answer."""
+def note_caching(sink: RemoteSink, headers: Mapping[str, str], sent: Mapping[str, str]) -> None:
+    """Folds a platform answer's caching into the sink: no more shareable than the answer to the
+    headers ``sent``."""
     cc = (headers.get("cache-control") or "").lower()
     directives = [d.strip().partition("=")[0] for d in cc.split(",")]
     if "no-store" in directives:
@@ -420,8 +421,15 @@ def note_caching(sink: RemoteSink, headers: Mapping[str, str]) -> None:
     m = _MAX_AGE.search(cc)
     age = 0 if "no-cache" in directives or m is None else int(m.group(1))
     sink.max_age = age if sink.max_age is None else min(sink.max_age, age)
+    # Every response of the host's varies on the protocol itself.
+    custom = {k.lower() for k in sent} - {"viewdat-protocol", "accept"}
     for h in (headers.get("vary") or "").split(","):
-        d = _HEADER_DIMENSION.get(h.strip().lower())
+        name = h.strip().lower()
+        d = _HEADER_DIMENSION.get(name)
+        if name == "*":
+            sink.no_store = True  # nothing the host could name covers it
+        elif d is None and name in custom:
+            d = "user"
         if d is not None and d not in sink.varies:
             sink.varies.append(d)
 

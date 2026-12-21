@@ -830,7 +830,7 @@ export class View {
       if (failure) {
         this.owner = before;
         result.controller.abort();
-        this.refreshFailed(req, failure);
+        this.refreshFailed(req, failure, before);
         if (wasStreaming) this.finishStream();
       } else {
         this.etag = result.etag;
@@ -868,7 +868,7 @@ export class View {
       this.failedRefresh = null;
       this.set({ stale: false, refreshError: null });
     } else if (result.kind === "error") {
-      this.refreshFailed(req, result.error);
+      this.refreshFailed(req, result.error, before);
       if (wasStreaming) this.finishStream();
     }
     this.set({ refreshing: false });
@@ -895,9 +895,16 @@ export class View {
   /**
    * A refresh of a ready view failed (protocol §6.10 is recovery, not replacement): the
    * view and its input stay, `refreshError` says why, and `stale` makes the next
-   * visibility change (or `retry()`) run the same refresh again.
+   * visibility change (or `retry()`) run the same refresh again. Not when the signed-in user has changed since the
+   * shown document was requested (in scope `shown`): that one isn't the new user's to see, so the view fails instead.
    */
-  private refreshFailed(req: PendingRefresh, error: ViewError) {
+  private refreshFailed(req: PendingRefresh, error: ViewError, shown: string) {
+    if (userOf(shown) !== userOf(this.sentScope)) {
+      this.dropStore();
+      this.failedRefresh = null;
+      this.set({ store: null, stale: false, refreshError: null, theme: null, deferred: EMPTY_IDS, incomplete: false });
+      return this.fail(error);
+    }
     this.failedRefresh = this.failedRefresh ? mergeRefresh(this.failedRefresh, req) : req;
     this.client.diagnostic({ code: "refresh_failed", message: `${this.currentPath}: refresh failed: ${error.message}`, detail: error }, this.currentPath);
     this.set({ refreshError: error, stale: true });
@@ -955,6 +962,9 @@ export class View {
     this.onDispose();
   }
 }
+
+/** The identity in a `ClientRuntime.scope`. */
+const userOf = (scope: string): string | undefined => scope.split(":")[1];
 
 /** How long after a view is shown its prefetch hints wait, so its own images and requests go first. */
 const PREFETCH_HINT_DELAY_MS = 1000;

@@ -39,6 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.client import HTTPResponse
 from typing import TYPE_CHECKING, Any, NamedTuple
+from urllib.parse import urlsplit
 
 from . import _json
 from ._errors import ViewdatError
@@ -102,21 +103,21 @@ def default_transport(timeout: float = DEFAULT_TIMEOUT) -> Transport:
     """The default ``Transport``: the standard library's ``urllib``, with ``timeout`` seconds per
     request. Redirects aren't followed (a ``3xx`` is the answer: the visitor's credentials stay
     with the platform), and an answer over 16 MiB fails. It runs in a bounded pool of worker
-    threads of its own (so slow platforms can't hold up the threads of the rest of the app) and
+    threads per server (so a slow one can't hold up the others, or the rest of the app) and
     opens a connection per request: in production, pass a ``Transport`` with a connection pool."""
 
     async def send(
         method: str, url: str, headers: Mapping[str, str], body: bytes | None
     ) -> RemoteResponse:
         call = functools.partial(_urlopen, method, url, dict(headers), body, timeout)
-        return await asyncio.get_running_loop().run_in_executor(_pool(), call)
+        return await asyncio.get_running_loop().run_in_executor(_pool(urlsplit(url).netloc), call)
 
     return send
 
 
 @functools.cache
-def _pool() -> ThreadPoolExecutor:
-    """The default transport's threads: requests past these wait for one."""
+def _pool(server: str) -> ThreadPoolExecutor:
+    """The default transport's threads for one server: requests past these wait for one."""
     return ThreadPoolExecutor(max_workers=16, thread_name_prefix="viewdat-remote")
 
 
@@ -260,7 +261,7 @@ class Remote:
         sink: RemoteSink | None = ctx._remote_sink
         if res.status == 204:
             if sink is not None:
-                note_caching(sink, res.headers)
+                note_caching(sink, res.headers, headers)
             return None
         doc = _answer_json(res, f"GET {path}")
         if not isinstance(doc, dict) or "root" not in doc:
@@ -274,7 +275,7 @@ class Remote:
         if doc["root"] is not None and rewritten["root"] is None:
             raise failed(f"GET {path} answered a document whose root isn't a node")
         if sink is not None:
-            note_caching(sink, res.headers)
+            note_caching(sink, res.headers, headers)
             for k, v in rewritten["state"].items():
                 sink.state.setdefault(k, v)
             for ch in rewritten["channels"]:

@@ -149,7 +149,8 @@ class RustGen {
   }
 
   private emit(...l: string[]) {
-    this.lines.push(...l);
+    // A name or value with a line break must not leave its doc comment.
+    this.lines.push(...l.map((s) => (/^\s*\/\/\//.test(s) ? s.replace(/[\r\n]+/g, " ") : s)));
   }
 
   private fnHead(indent: string, head: string, params: string[], ret: string) {

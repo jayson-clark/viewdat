@@ -385,8 +385,11 @@ const HEADER_DIMENSION: Record<string, Dimension> = {
   cookie: "user",
 };
 
-/** Folds a platform answer's caching into the sink: no more shareable than the platform's answer. */
-function noteCaching(sink: RemoteSink, headers: Headers): void {
+/** Folds a platform answer's caching into the sink: no more shareable than the platform's answer to the headers `sent`. */
+function noteCaching(sink: RemoteSink, headers: Headers, sent: Record<string, string>): void {
+  const custom = new Set(Object.keys(sent).map((h) => h.toLowerCase()));
+  // Every response of the host's varies on the protocol itself.
+  custom.delete("viewdat-protocol");
   const cc = (headers.get("cache-control") ?? "").toLowerCase();
   const directives = cc.split(",").map((d) => d.trim().split("=")[0]);
   if (directives.includes("no-store")) sink.noStore = true;
@@ -395,8 +398,12 @@ function noteCaching(sink: RemoteSink, headers: Headers): void {
   const age = directives.includes("no-cache") || !m ? 0 : Number(m[1]);
   sink.maxAge = sink.maxAge === undefined ? age : Math.min(sink.maxAge, age);
   for (const h of (headers.get("vary") ?? "").split(",")) {
-    const d = HEADER_DIMENSION[h.trim().toLowerCase()];
+    const name = h.trim().toLowerCase();
+    const d = HEADER_DIMENSION[name];
     if (d) sink.varies.add(d);
+    // Nothing the host could name covers it: no cache may share the response.
+    else if (name === "*") sink.noStore = true;
+    else if (custom.has(name)) sink.varies.add("user");
   }
 }
 
@@ -451,7 +458,7 @@ export class Remote<C = any> {
     // Only an answer that is shown counts: a failure's fallback is the host's own.
     const sink = c[REMOTE_SINK];
     if (res.status === 204) {
-      if (sink) noteCaching(sink, res.headers);
+      if (sink) noteCaching(sink, res.headers, headers);
       return null;
     }
     const doc = await json(res, `GET ${path}`);
@@ -462,7 +469,7 @@ export class Remote<C = any> {
     const rewritten = new Rewriter(this.ns, at).document(doc);
     if (doc.root !== null && rewritten.root === null) throw failed(`GET ${path} answered a document whose root isn't a node`);
     if (sink) {
-      noteCaching(sink, res.headers);
+      noteCaching(sink, res.headers, headers);
       for (const k in rewritten.state) if (!(k in sink.state)) sink.state[k] = rewritten.state[k]!;
       for (const ch of rewritten.channels) if (!sink.channels.includes(ch)) sink.channels.push(ch);
     }

@@ -12,10 +12,15 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **View paths** with control characters are refused (browsers read `/<tab>/evil.com` as another host), in links, app menus, and React Native routes. With `baseUrl` `""` or `"/"`, a page path such as `//evil.com/x` can no longer choose the server the client loads from.
 - **Long replays:** a reconnect rendered every batch it had missed at once (up to 1,000), even after it closed. All three SDKs now render 8 at a time, stop when the connection closes, and stop once the replay is too long to send.
 - **`Viewdat-Catalog`:** a version newer than the server's is now treated as the server's (as http §2 says) and at most 9 digits are accepted, so made-up versions can't each cause a render of their own.
+- **After a change of user**, a view whose refresh fails (a `401` after a logout) no longer keeps the previous user's content on screen: it fails, with nothing shown. Needs `identity`; for the same user, a failed refresh still keeps the view.
+- **Remote section caching:** a platform's `Vary: *` makes the host's response `no-store`, and a `Vary` on another header the host sent makes it `private` (sections §8.1). A view that shows nothing because its remote section is empty follows the platform's caching too (TypeScript, Python).
+- **Streams the server ended** (age limit, shutdown) are cut off after 10 seconds if the client doesn't read the rest, so such a client can't hold a socket outside the connection limits (TypeScript, Python).
+- **`viewdat gen --lang rust`** keeps names and values with line breaks inside their comments, and checking a theme's font URLs takes linear time.
 - **Remote sections (TypeScript):** at most 16 MiB of a platform's answer is read, as in Python and Rust.
 
 ### Changed
 
+- **Python:** the default remote transport has a thread pool per server, so a slow platform can't hold up the others.
 - **Node adapter:** a request's `signal` aborts only when the client went away before the response was sent, not after every response. Small requests are about 30% faster.
 
 ### Fixed
