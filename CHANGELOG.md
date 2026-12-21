@@ -4,6 +4,14 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Security
+
+- **Remote sections (TypeScript):** a platform could answer with a `__proto__` member or a list-like object that skipped rewriting, naming an event of the host's own and having the host seal it with its key. Malformed platform output is now refused in all three SDKs (sections §8.2), and a platform's `seal` is dropped. Upgrade if you use `app.remote` with a platform you don't control.
+
+### Fixed
+
+- **Remote sections:** malformed platform output (or `seal: true` on a host without seal keys) shows the section's `fallback` instead of failing the host's page, and an answer that isn't shown no longer changes the host's caching.
+
 ## [0.1.0-rc.4] - 2026-12-17
 
 ### Added

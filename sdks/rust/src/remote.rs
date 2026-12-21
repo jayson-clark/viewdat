@@ -39,7 +39,8 @@ fn valid_namespace(ns: &str) -> bool {
 // ── Rewriting (sections §8.2) ───────────────────────────────────────────────
 
 /// Rewrites platform output (JSON) into namespace `ns`, for actions that post to platform path `path`
-/// (sections §8.2). It rewrites the values it is given in place: the platform's answer is read once.
+/// (sections §8.2). It rewrites the values it is given in place: the platform's answer is read once. What isn't
+/// shaped like the protocol's output is kept as it is, for `Node::from_json` and `Op::from_json` to refuse.
 #[derive(Debug, Clone)]
 pub struct Rewriter {
     ns: String,
@@ -115,13 +116,14 @@ impl Rewriter {
         }
     }
 
-    /// A list of nodes, without what isn't one; anything but a list is an empty one.
+    /// A list of nodes, without what isn't one.
     fn nodes(&self, v: &mut Value) {
-        let list = match v.take() {
-            Value::Array(a) => a.into_iter().filter_map(|n| self.node(n)).collect(),
-            _ => Vec::new(),
-        };
-        *v = Value::Array(list);
+        if let Value::Array(a) = v {
+            *a = std::mem::take(a)
+                .into_iter()
+                .filter_map(|n| self.node(n))
+                .collect();
+        }
     }
 
     /// A node: its id, props, `visible`, handlers, children, slots, and fallback; `$src` removed. `None` for
@@ -179,6 +181,9 @@ impl Rewriter {
             self.action_field(kind.as_deref(), k, v);
         }
         if kind.as_deref() == Some("server") {
+            // `seal` asks the server that writes an action to seal it: on the wire it means nothing, and here it
+            // would be the host's key.
+            m.remove("seal");
             let sid = match m.get("sectionId") {
                 Some(Value::String(s)) => format!("{}#{s}", self.path),
                 _ => self.path.clone(),
@@ -835,8 +840,8 @@ impl Remote {
         if status != 200 && status != 204 {
             return Err(failed(format!("GET {path} answered {status}")));
         }
-        sink.note_caching(res.headers());
         if status == 204 {
+            sink.note_caching(res.headers());
             return Ok(None);
         }
         let mut doc: Value = serde_json::from_slice(res.body())
@@ -871,6 +876,7 @@ impl Remote {
                 )));
             }
         };
+        sink.note_caching(res.headers());
         sink.add(d.state, d.channels);
         Ok(root)
     }
@@ -1459,7 +1465,7 @@ mod tests {
             rw.node(json!({
                 "type": "A", "$src": {}, "fallback": { "defer": "d" },
                 "children": [{ "section": "s" }, { "type": "B", "id": "b" }],
-                "slots": { "x": "not a list" }
+                "slots": { "x": [{ "defer": "d" }] }
             })),
             Some(json!({
                 "type": "A", "children": [{ "type": "B", "id": "acme/b" }], "slots": { "x": [] }

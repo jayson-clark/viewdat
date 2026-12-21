@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import functools
 import hashlib
 import hmac
@@ -257,9 +258,9 @@ class Remote:
             raise failed(f"GET {path} answered {res.status}")
         # Only an answer that is shown counts: a failure's fallback is the host's own.
         sink: RemoteSink | None = ctx._remote_sink
-        if sink is not None:
-            note_caching(sink, res.headers)
         if res.status == 204:
+            if sink is not None:
+                note_caching(sink, res.headers)
             return None
         doc = _answer_json(res, f"GET {path}")
         if not isinstance(doc, dict) or "root" not in doc:
@@ -273,6 +274,7 @@ class Remote:
         if doc["root"] is not None and rewritten["root"] is None:
             raise failed(f"GET {path} answered a document whose root isn't a node")
         if sink is not None:
+            note_caching(sink, res.headers)
             for k, v in rewritten["state"].items():
                 sink.state.setdefault(k, v)
             for ch in rewritten["channels"]:
@@ -349,15 +351,19 @@ class Remote:
         if 300 <= res.status < 400:
             raise failed(f"POST {path} answered a redirect ({res.status}), which isn't followed")
         answer = _answer_json(res, f"POST {path} ({res.status})")
-        ops = (
-            Rewriter(self.ns, path).ops(answer["ops"])
-            if isinstance(answer, dict) and isinstance(answer.get("ops"), list)
-            else None
-        )
+        rw = Rewriter(self.ns, path)
+        lst = answer.get("ops") if isinstance(answer, dict) else None
         if 200 <= res.status < 300:
-            if ops is None:
+            if not isinstance(lst, list):
                 raise failed(f"POST {path} answered without ops")
-            return ops
+            return rw.ops(lst)
+        # The platform's error is answered as it is: malformed ops of it are left out.
+        ops: list[Op] | None = None
+        if isinstance(lst, list):
+            ops = []
+            for o in lst:
+                with contextlib.suppress(ViewdatError):
+                    ops += rw.ops([o])
         error = answer.get("error") if isinstance(answer, dict) else None
         error = error if isinstance(error, dict) else {}
         code = error.get("code")
@@ -394,7 +400,10 @@ class Remote:
         path = batch["path"] if isinstance(batch.get("path"), str) else "/"
         if not is_platform_path(path):
             raise invalid(f'"{path}" isn\'t a platform path (sections §8.3)')
-        return channel, Rewriter(self.ns, path).ops(batch["ops"])
+        try:
+            return channel, Rewriter(self.ns, path).ops(batch["ops"])
+        except ViewdatError as e:
+            raise invalid(f"the batch's ops: {e.message}") from None
 
     def __repr__(self) -> str:
         return f"<Remote {self.ns} {self.base_url}>"

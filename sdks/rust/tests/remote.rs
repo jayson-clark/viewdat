@@ -15,8 +15,8 @@ use std::time::{Duration, SystemTime};
 use support::{HandleBytes, Lines, fixtures};
 use viewdat::__private::{Rewriter, is_platform_path, jcs, split_section_id};
 use viewdat::{
-    App, AppHandle, Catalog, Ctx, Dimension, Document, Error, ForwardTarget, Mode, Op,
-    PublishedBatch, Remote, Route, SectionDef, node, ops, sealed, section, server, sign_batch,
+    Action, App, AppHandle, Catalog, Ctx, Dimension, Document, Error, ForwardTarget, Mode, Node,
+    Op, PublishedBatch, Remote, Route, SectionDef, node, ops, sealed, section, server, sign_batch,
     state, verify_signature,
 };
 
@@ -719,6 +719,32 @@ async fn falls_back_when_the_platform_document_isnt_one_the_host_can_show() {
 }
 
 #[tokio::test]
+async fn malformed_output_uses_the_fallback_and_the_host_never_seals_for_the_platform() {
+    let item = |press: Value| json!({ "root": { "type": "MenuItem", "id": "i1", "on": { "press": press } } });
+    for press in [
+        json!(5),
+        json!({}),
+        json!({ "do": "sequence", "actions": { "length": 1, "0": { "do": "back" } } }),
+    ] {
+        let h = host_answered(200, &[("cache-control", "no-store")], item(press));
+        let res = h.handle_bytes(get("/home", "shop@5")).await;
+        assert_eq!(res.status(), 200);
+        assert_ne!(header(&res, "cache-control"), "no-store");
+        assert_eq!(
+            json_of(&res)["root"]["children"][0],
+            json!({ "type": "Page", "id": "fb" })
+        );
+    }
+    // This host has no seal keys, so sealing would fail the page.
+    let press = json!({ "do": "server", "event": "x", "args": { "n": 1 }, "seal": true });
+    let h = host_answered(200, &[], item(press));
+    assert_eq!(
+        shown(&h, "/home").await["on"]["press"],
+        json!({ "do": "server", "event": "acme/x", "args": { "n": 1 }, "sectionId": "/menu/5" })
+    );
+}
+
+#[tokio::test]
 async fn a_remote_not_registered_with_the_app_fails_its_section() {
     let stray = Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
         |_req: http::Request<Bytes>| async {
@@ -966,6 +992,23 @@ fn remote_conformance_fixtures() {
             fx["namespace"].as_str().unwrap(),
             fx["path"].as_str().unwrap(),
         );
+        if let Some(list) = fx["refused"].as_array() {
+            for r in list {
+                // What rewriting keeps malformed, reading it refuses (as `remote_failed`).
+                let ok = if let Some(n) = r.get("node") {
+                    rw.node(n.clone())
+                        .is_some_and(|n| Node::from_json(&n).is_ok())
+                } else if let Some(o) = r.get("op") {
+                    rw.op(o.clone()).is_some_and(|o| Op::from_json(&o).is_ok())
+                } else {
+                    let mut a = r["action"].clone();
+                    rw.action(&mut a);
+                    Action::from_json(&a).is_ok()
+                };
+                assert!(!ok, "{name}: {r} was accepted");
+            }
+            continue;
+        }
         let got = if fx.get("document").is_some() {
             let d = rw.document(fx["document"].clone());
             json!({ "root": d.root, "state": d.state, "channels": d.channels })
@@ -986,6 +1029,6 @@ fn remote_conformance_fixtures() {
         );
     }
     if support::has_spec() {
-        assert_eq!(all.len(), 4, "the remote fixtures");
+        assert_eq!(all.len(), 5, "the remote fixtures");
     }
 }

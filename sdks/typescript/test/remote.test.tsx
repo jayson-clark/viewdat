@@ -326,6 +326,13 @@ describe("remote conformance fixtures (spec/conformance/fixtures/remote)", () =>
         return;
       }
       const rw = new Rewriter(fx.namespace, fx.path);
+      if (fx.refused) {
+        for (const r of fx.refused)
+          expect(() => ("node" in r ? rw.node(r.node) : "op" in r ? rw.op(r.op) : rw.action(r.action)), JSON.stringify(r)).toThrow(
+            expect.objectContaining({ code: "remote_failed" }),
+          );
+        return;
+      }
       const got = fx.document ? rw.document(fx.document) : fx.ops ? rw.ops(fx.ops) : fx.actions.map((a: unknown) => rw.action(a));
       expect(jcs(got)).toBe(jcs(fx.expect));
     });
@@ -394,6 +401,51 @@ describe("a section with nothing to show", () => {
     expect((await get()).status).toBe(204);
     fail = true;
     expect((await get()).status).toBe(500);
+  });
+});
+
+describe("remote sections: malformed platform output", () => {
+  const refund = '"event":"orders.refund","args":{"amount":9999},"seal":true';
+  /** A host with a sealed handler of its own, showing a platform button whose action is `press` (raw JSON). */
+  const shown = async (press: string, sealKeys = [{ kid: "h1", secret: SECRET }]) => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet, ...(sealKeys.length ? { sealKeys } : {}) });
+    const body = `{"path":"/m","root":{"type":"MenuItem","id":"i1","on":{"press":${press}}}}`;
+    const fetch = async () => new Response(body, { headers: { "Cache-Control": "no-store" } });
+    const acme = app.remote("acme", { baseUrl: "https://menu.acme.test", part: "acme-menu", fetch: fetch as typeof globalThis.fetch });
+    app.section("menu", { render: (ctx) => acme.view(ctx, "/m") });
+    app.view("/home", {
+      varies: ["catalog"],
+      cache: "max-age=300",
+      render: () => ({ root: { type: "Page", children: [{ section: "menu", fallback: { type: "Page", id: "fb" } }] } }),
+    });
+    const res = await app.fetch(new Request("https://shop.test/home", { headers: H }));
+    expect(res.status).toBe(200);
+    return { child: (await res.json()).root.children[0], cache: res.headers.get("cache-control") };
+  };
+
+  it("can't name a host event through __proto__, nor have the host seal it", async () => {
+    for (const press of [`{"do":"server","event":"x","__proto__":{${refund}}}`, `{"do":"server","event":"x","args":{"a":{"__proto__":{${refund}}}}}`]) {
+      const { child } = await shown(press);
+      expect(child.on.press).toMatchObject({ do: "server", event: "acme/x", sectionId: "/m" });
+      expect(JSON.stringify(child)).not.toMatch(/refund|sealed/);
+    }
+    // Without an event of its own, the action is malformed.
+    expect((await shown(`{"do":"server","__proto__":{${refund}}}`)).child).toEqual({ type: "Page", id: "fb" });
+  });
+
+  it("shows the fallback for list-like objects and other wrong shapes, with the host's own caching", async () => {
+    for (const press of [`{"do":"sequence","actions":{"length":1,"0":{"do":"server",${refund}}}}`, "5", "{}"])
+      expect(await shown(press)).toEqual({ child: { type: "Page", id: "fb" }, cache: "max-age=300" });
+  });
+
+  it("never seals for the platform, with or without seal keys", async () => {
+    for (const keys of [undefined, []])
+      expect((await shown('{"do":"server","event":"x","args":{"n":1},"seal":true}', keys)).child.on.press).toEqual({
+        do: "server",
+        event: "acme/x",
+        args: { n: 1 },
+        sectionId: "/m",
+      });
   });
 });
 

@@ -32,7 +32,7 @@ BUILTIN_ACTIONS = frozenset(
 )
 
 #: The ops a server action's ``optimistic`` may hold: those the client can take back (§7.3.2).
-_OPTIMISTIC_OPS = frozenset(("replace", "update", "insert", "remove", "move", "root", "setState"))
+OPTIMISTIC_OPS = frozenset(("replace", "update", "insert", "remove", "move", "root", "setState"))
 
 #: A theme id (protocol §2).
 _THEME_ID = re.compile(r"[A-Za-z0-9._@-]{1,128}")
@@ -436,7 +436,7 @@ class Encoder:
                 for i, o in enumerate(v):
                     self._path.append(("optimistic", i))
                     kind = o.get("op") if isinstance(o, Mapping) else None
-                    if kind not in _OPTIMISTIC_OPS:
+                    if kind not in OPTIMISTIC_OPS:
                         raise self._fail(
                             "invalid_output", f"op {kind!r} is not allowed in optimistic (§7.3.2)"
                         )

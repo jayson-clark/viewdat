@@ -5,6 +5,7 @@
  */
 import type { Json } from "@viewdat/protocol";
 import { partVersion } from "@viewdat/catalog/runtime";
+import { OPTIMISTIC } from "./encode.js";
 import { ViewdatError } from "./errors.js";
 import { CONTENT_TYPE } from "./http.js";
 import { validChannel } from "./stream.js";
@@ -73,12 +74,12 @@ export class Rewriter {
     if ("$literal" in v || "$env" in v) return v;
     if (typeof v.$state === "string") return { ...v, $state: this.key(v.$state) };
     const out: Obj = {};
-    for (const k in v) out[k] = this.value(v[k]);
+    for (const k of keysOf(v)) out[k] = this.value(v[k]);
     return out;
   }
 
   private values(m: unknown): unknown {
-    if (!isObj(m)) return m;
+    if (!isObj(m)) throw malformed("values", m);
     const out: Obj = {};
     for (const k in m) out[this.key(k)] = this.value(m[k]);
     return out;
@@ -91,16 +92,18 @@ export class Rewriter {
   node(n: unknown): SourceNode | null {
     if (!isObj(n) || typeof n.type !== "string") return null;
     const out: Obj = {};
-    for (const k in n) {
+    for (const k of keysOf(n)) {
       const v = n[k];
       if (k === "$src") continue;
-      else if (k === "id" && typeof v === "string") out.id = this.key(v);
-      else if (k === "props" || k === "visible") out[k] = this.value(v);
+      else if (k === "id") out.id = this.name(v, "id");
+      else if (k === "props") out.props = this.props(v);
+      else if (k === "visible") out.visible = this.value(v);
       else if (k === "on") out.on = this.handlers(v);
       else if (k === "children") out.children = this.nodes(v);
-      else if (k === "slots" && isObj(v)) {
+      else if (k === "slots") {
+        if (!isObj(v)) throw malformed("slots", v);
         const slots: Obj = {};
-        for (const s in v) slots[s] = this.nodes(v[s]);
+        for (const s of keysOf(v)) slots[s] = this.nodes(v[s]);
         out.slots = slots;
       } else if (k === "fallback") {
         const f = this.node(v);
@@ -111,24 +114,43 @@ export class Rewriter {
   }
 
   private nodes(list: unknown): SourceNode[] {
-    return Array.isArray(list) ? list.map((c) => this.node(c)).filter((c): c is SourceNode => c !== null) : [];
+    return listOf(list, "a list of nodes")
+      .map((c) => this.node(c))
+      .filter((c): c is SourceNode => c !== null);
   }
 
-  private keys(list: unknown[]): unknown[] {
-    return list.map((k) => (typeof k === "string" ? this.key(k) : k));
+  /** The platform's name for something of its own (an id, a key, an event, a channel), in the namespace. */
+  private name(v: unknown, what: string): string {
+    if (typeof v !== "string") throw malformed(what, v);
+    return this.key(v);
+  }
+
+  private keys(list: unknown, what: string): string[] {
+    return listOf(list, what).map((k) => this.name(k, what));
+  }
+
+  private props(v: unknown): unknown {
+    if (!isObj(v)) throw malformed("props", v);
+    return this.value(v);
   }
 
   private handlers(on: unknown): unknown {
-    if (!isObj(on)) return on;
+    if (!isObj(on)) throw malformed("on", on);
     const out: Obj = {};
-    for (const e in on) out[e] = on[e] === null ? null : this.action(on[e]);
+    for (const e of keysOf(on)) out[e] = on[e] === null ? null : this.action(on[e]);
     return out;
   }
 
   action(a: unknown): unknown {
-    if (!isObj(a)) return a;
+    if (!isObj(a) || typeof a.do !== "string") throw malformed("an action", a);
+    const required = REQUIRED[a.do];
+    if (required !== undefined && !Object.hasOwn(a, required)) throw malformed(`a ${a.do} action without ${required}`, a);
     const out: Obj = {};
-    for (const k in a) out[k] = this.actionField(a.do, k, a[k]);
+    for (const k of keysOf(a)) {
+      // `seal` asks the server that writes an action to seal it: on the wire it means nothing, and here it would be the host's key.
+      if (a.do === "server" && k === "seal") continue;
+      out[k] = this.actionField(a.do, k, a[k]);
+    }
     if (a.do === "server") out.sectionId = typeof a.sectionId === "string" ? `${this.path}#${a.sectionId}` : this.path;
     return out;
   }
@@ -138,9 +160,9 @@ export class Rewriter {
     if (k === "do" || k === "once") return v;
     switch (kind) {
       case "server":
-        if (k === "event" || k === "pending") return typeof v === "string" ? this.key(v) : v;
-        if (k === "send") return Array.isArray(v) ? this.keys(v) : v;
-        if (k === "optimistic") return Array.isArray(v) ? this.ops(v) : v;
+        if (k === "event" || k === "pending") return this.name(v, k);
+        if (k === "send") return typeof v === "string" ? v : this.keys(v, k);
+        if (k === "optimistic") return this.optimistic(v);
         if (k === "onError") return this.action(v);
         if (k === "sealed" || k === "concurrency" || k === "concurrencyKey" || k === "debounce" || k === "sectionId") return v;
         break;
@@ -148,20 +170,26 @@ export class Rewriter {
         if (k === "values") return this.values(v);
         break;
       case "toggleState":
-        if (k === "key") return typeof v === "string" ? this.key(v) : v;
+        if (k === "key") return this.name(v, k);
         break;
       case "refresh":
-        if (k === "keep") return Array.isArray(v) ? this.keys(v) : v;
+        if (k === "keep") return this.keys(v, k);
         if (k === "within") return v;
         break;
       case "apply":
-        if (k === "ops") return Array.isArray(v) ? this.ops(v) : v;
+        if (k === "ops") return this.ops(listOf(v, k));
         break;
       case "sequence":
-        if (k === "actions") return Array.isArray(v) ? v.map((x) => this.action(x)) : v;
+        if (k === "actions") return listOf(v, k).map((x) => this.action(x));
         break;
     }
     return this.value(v);
+  }
+
+  private optimistic(v: unknown): SourceOp[] {
+    const list = listOf(v, "optimistic");
+    for (const o of list) if (!isObj(o) || !OPTIMISTIC.has(o.op as string)) throw malformed("an optimistic op", o);
+    return this.ops(list);
   }
 
   private at(at: unknown): unknown {
@@ -173,35 +201,36 @@ export class Rewriter {
 
   /** One op; `null` for the ops the host owns (`meta`, `theme`, `root`) and for a `replace` whose node isn't one. */
   op(o: unknown): SourceOp | null {
-    if (!isObj(o)) return o as unknown as SourceOp;
-    const out: Obj = { ...o };
+    if (!isObj(o)) throw malformed("an op", o);
+    const out: Obj = {};
+    for (const k of keysOf(o)) out[k] = o[k];
     switch (o.op) {
       case "meta":
       case "theme":
       case "root":
         return null;
       case "replace":
-        out.id = this.key(String(o.id));
+        out.id = this.name(o.id, "id");
         out.node = this.node(o.node);
         if (!out.node) return null;
         break;
       case "update":
-        out.id = this.key(String(o.id));
-        if ("props" in o) out.props = this.value(o.props);
+        out.id = this.name(o.id, "id");
+        if ("props" in o) out.props = this.props(o.props);
         if ("visible" in o) out.visible = this.value(o.visible);
         if ("on" in o) out.on = this.handlers(o.on);
         break;
       case "insert":
-        out.parent = this.key(String(o.parent));
+        out.parent = this.name(o.parent, "parent");
         if ("at" in o) out.at = this.at(o.at);
-        if (Array.isArray(o.nodes)) out.nodes = this.nodes(o.nodes);
+        out.nodes = this.nodes(o.nodes);
         break;
       case "remove":
-        out.id = this.key(String(o.id));
+        out.id = this.name(o.id, "id");
         break;
       case "move":
-        out.id = this.key(String(o.id));
-        out.parent = this.key(String(o.parent));
+        out.id = this.name(o.id, "id");
+        out.parent = this.name(o.parent, "parent");
         if ("at" in o) out.at = this.at(o.at);
         break;
       case "setState":
@@ -209,11 +238,14 @@ export class Rewriter {
         break;
       case "run":
         out.action = this.action(o.action);
+        if ((out.action as Obj).do === "server") throw malformed("a run op with a server action", o);
         break;
       case "subscribe":
       case "unsubscribe":
-        out.channel = this.key(String(o.channel));
+        out.channel = this.name(o.channel, "channel");
         break;
+      default:
+        throw malformed("an op", o);
     }
     return out as unknown as SourceOp;
   }
@@ -229,6 +261,31 @@ export class Rewriter {
     return { root: this.node(doc.root), state, channels };
   }
 }
+
+/** The field an action of each built-in kind can't do without. */
+const REQUIRED: Record<string, string | undefined> = {
+  server: "event",
+  setState: "values",
+  toggleState: "key",
+  navigate: "to",
+  openUrl: "url",
+  apply: "ops",
+  sequence: "actions",
+};
+
+/**
+ * An object's keys, without `__proto__`: JSON may hold it as an ordinary member, but assigning it to a copy would set the
+ * copy's prototype, and whatever reads the copy would see fields that were never rewritten.
+ */
+const keysOf = (o: Obj): string[] => Object.keys(o).filter((k) => k !== "__proto__");
+
+/** `v` as a list. Anything else (an object with a `length`, say) is refused, not kept: it would go out without being rewritten. */
+function listOf(v: unknown, what: string): unknown[] {
+  if (!Array.isArray(v)) throw malformed(what, v);
+  return v;
+}
+
+const malformed = (what: string, got: unknown) => failed(`the platform's output is malformed (${what}): ${JSON.stringify(got)?.slice(0, 200)}`);
 
 /**
  * Whether `path` is a platform path (sections §8.3): it starts with a single `/`, holds no `#`, `\\`, or control
@@ -393,8 +450,10 @@ export class Remote<C = any> {
     }
     // Only an answer that is shown counts: a failure's fallback is the host's own.
     const sink = c[REMOTE_SINK];
-    if (sink) noteCaching(sink, res.headers);
-    if (res.status === 204) return null;
+    if (res.status === 204) {
+      if (sink) noteCaching(sink, res.headers);
+      return null;
+    }
     const doc = await json(res, `GET ${path}`);
     if (!isObj(doc) || !("root" in doc)) throw failed(`GET ${path} answered something that isn't a document`);
     // Events post to the path the platform says the view is at, which must be a platform path too.
@@ -403,6 +462,7 @@ export class Remote<C = any> {
     const rewritten = new Rewriter(this.ns, at).document(doc);
     if (doc.root !== null && rewritten.root === null) throw failed(`GET ${path} answered a document whose root isn't a node`);
     if (sink) {
+      noteCaching(sink, res.headers);
       for (const k in rewritten.state) if (!(k in sink.state)) sink.state[k] = rewritten.state[k]!;
       for (const ch of rewritten.channels) if (!sink.channels.includes(ch)) sink.channels.push(ch);
     }
@@ -473,11 +533,20 @@ export class Remote<C = any> {
       throw failed(`POST ${where.path}: the platform refused the host's credentials (401)`);
     }
     const answer = await json(res, `POST ${where.path} (${res.status})`);
-    const ops = isObj(answer) && Array.isArray(answer.ops) ? new Rewriter(this.ns, where.path).ops(answer.ops) : undefined;
+    const list = isObj(answer) && Array.isArray(answer.ops) ? answer.ops : undefined;
+    const rw = new Rewriter(this.ns, where.path);
     if (res.ok) {
-      if (!ops) throw failed(`POST ${where.path} answered without ops`);
-      return ops;
+      if (!list) throw failed(`POST ${where.path} answered without ops`);
+      return rw.ops(list);
     }
+    // The platform's error is answered as it is: malformed ops of it are left out.
+    const ops = list?.flatMap((o) => {
+      try {
+        return rw.ops([o]);
+      } catch {
+        return [];
+      }
+    });
     const error = isObj(answer) && isObj(answer.error) ? answer.error : {};
     throw new ViewdatError(typeof error.code === "string" ? error.code : `http_${res.status}`, {
       status: res.status,
@@ -505,7 +574,11 @@ export class Remote<C = any> {
     if (!validChannel(channel)) throw invalid(`the channel "${channel}" is longer than 256 characters`);
     const path = typeof batch.path === "string" ? batch.path : "/";
     if (!isPlatformPath(path)) throw invalid(`"${path}" isn't a platform path (sections §8.3)`);
-    return { channel, ops: new Rewriter(this.ns, path).ops(batch.ops) };
+    try {
+      return { channel, ops: new Rewriter(this.ns, path).ops(batch.ops) };
+    } catch (e) {
+      throw invalid(`the batch's ops: ${(e as Error).message}`);
+    }
   }
 }
 
