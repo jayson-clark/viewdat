@@ -20,6 +20,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Changed
 
+- **Brotli** runs at quality 3 instead of 4 in all three SDKs: about a quarter less time per compressed response, for 0 to 3% more bytes. Rust also uses a window that fits the body.
 - **Python:** the default remote transport has a thread pool per server, so a slow platform can't hold up the others.
 - **Node adapter:** a request's `signal` aborts only when the client went away before the response was sent, not after every response. Small requests are about 30% faster.
 

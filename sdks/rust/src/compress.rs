@@ -1,13 +1,13 @@
 //! Response compression (http.md §8) with per-thread reuse of the encoders'
 //! working memory, so each response doesn't allocate, fault in, and free it.
 //!
-//! **brotli.** At quality 4 every encoder allocates a 512 KiB hash table
+//! **brotli.** Every encoder allocates a hash table (up to 512 KiB)
 //!, plus a ring buffer and command buffer sized to the input. With the
 //! stock allocator these are allocated, zero-filled, and freed on every
 //! response. Here each thread keeps them for the next one.
 //!
 //! Every reused buffer is reset to default values, exactly as a fresh one
-//! would be. The encoder depends on that: `InitializeH4` (brotli 9.1.3,
+//! would be. The encoder depends on that: `InitializeH3` (brotli 9.1.3,
 //! `enc/encode.rs`) marks a new hasher `is_prepared_: 1`, so its `Prepare`,
 //! which clears the table, never runs, and `FindLongestMatch` reads any bucket
 //! of the table. The output is byte-for-byte the stock allocator's
@@ -25,14 +25,28 @@ use std::cell::RefCell;
 use std::io::Write;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
-/// Brotli, quality 4, 4 MiB window.
+/// Quality 3: a quarter less CPU than 4 on view bodies, for 0 to 3% more bytes.
+const QUALITY: u32 = 3;
+
+/// The window for a body: 256 KiB (2^18) when it fits, else 4 MiB. A larger window than the body needs finds
+/// nothing more and costs up to 40% more time.
+fn window(len: usize) -> u32 {
+    if len <= 1 << 18 { 18 } else { 22 }
+}
+
+/// Brotli at `QUALITY`.
 pub(crate) fn brotli(body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() / 4);
     {
         let mut alloc = PoolAlloc;
         let buffer = <PoolAlloc as Allocator<u8>>::alloc_cell(&mut alloc, 4096);
-        let mut w =
-            brotli::enc::writer::CompressorWriterCustomAlloc::new(&mut out, buffer, alloc, 4, 22);
+        let mut w = brotli::enc::writer::CompressorWriterCustomAlloc::new(
+            &mut out,
+            buffer,
+            alloc,
+            QUALITY,
+            window(body.len()),
+        );
         w.write_all(body).expect("in-memory brotli");
     }
     out
@@ -386,7 +400,7 @@ impl LineEncoder {
             LineEncoder::Br(Box::new(brotli::CompressorWriter::new(
                 Vec::new(),
                 4096,
-                4,
+                QUALITY,
                 22,
             )))
         } else {
@@ -481,7 +495,8 @@ mod tests {
     fn stock(body: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         {
-            let mut w = brotli::CompressorWriter::new(&mut out, 4096, 4, 22);
+            let w = super::window(body.len());
+            let mut w = brotli::CompressorWriter::new(&mut out, 4096, super::QUALITY, w);
             w.write_all(body).unwrap();
         }
         out

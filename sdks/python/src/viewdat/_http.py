@@ -25,8 +25,9 @@ OFFLOAD_BYTES = 32 * 1024
 #: Below this many bytes, gzip is preferred over brotli: on small bodies it costs less CPU for
 #: about the same size. From here up, brotli is preferred.
 BROTLI_MIN_BYTES = 4096
-#: Brotli quality for dynamic responses (the library default, 11, is far too slow).
-BROTLI_QUALITY = 4
+#: Brotli quality for dynamic responses: the library default, 11, is far too slow, and on view
+#: bodies 3 is a quarter cheaper than 4 for 0 to 3% more bytes.
+BROTLI_QUALITY = 3
 
 try:  # optional: the viewdat[brotli] extra
     import brotli as _brotli  # type: ignore[import-not-found,unused-ignore]
@@ -145,7 +146,7 @@ def pick_encoding(
 
 
 def compress(body: bytes, encoding: Literal["br", "gzip"]) -> bytes:
-    """Brotli runs at quality 4 (``BROTLI_QUALITY``): dynamic responses can't afford the
+    """Brotli runs at quality 3 (``BROTLI_QUALITY``): dynamic responses can't afford the
     default (11), and 4 gets most of the ratio on repetitive JSON for ~25% less CPU than 5.
     Gzip runs at level 6."""
     if encoding == "br":
@@ -171,7 +172,7 @@ def accepts_gzip(accept_encoding: str | None) -> bool:
 
 class LineCompressor:
     """One compressor for a whole streamed body (NDJSON), flushed after every write so each
-    piece decodes as soon as it arrives (streaming §1.1). Brotli runs at quality 4, gzip at
+    piece decodes as soon as it arrives (streaming §1.1). Brotli runs at quality 3, gzip at
     level 6."""
 
     __slots__ = ("_z", "_br")

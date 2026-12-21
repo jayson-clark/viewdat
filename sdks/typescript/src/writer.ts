@@ -1,5 +1,6 @@
 /** Streamed response bodies: NDJSON (progressive documents) and SSE (channels). */
 import * as nodeZlib from "node:zlib";
+import { BROTLI_QUALITY } from "./compress.js";
 import { constants as zlib, createBrotliCompress, createGzip, type BrotliCompress, type Gzip } from "node:zlib";
 
 /**
@@ -206,7 +207,7 @@ export class StreamWriter {
       );
     else if (encoding === "gzip") this.z = createGzip({ flush: zlib.Z_SYNC_FLUSH });
     else if (encoding === "br") {
-      this.z = createBrotliCompress({ flush: zlib.BROTLI_OPERATION_FLUSH, params: { [zlib.BROTLI_PARAM_QUALITY]: 4 } });
+      this.z = createBrotliCompress({ flush: zlib.BROTLI_OPERATION_FLUSH, params: { [zlib.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY } });
     }
     if (this.z && !(this.z instanceof SseGzip)) {
       this.z.on("data", (chunk: Uint8Array) => this.enqueue(chunk));
