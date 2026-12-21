@@ -7,3 +7,6 @@ allowBuilds:
   esbuild: false
   cbor-extract: false
   msgpackr-extract: false
+overrides:
+  # Expo's build tools (xcode > simple-plist) ask for plist 3, which has GHSA-rwwr-mcmf-whxp. Remove once simple-plist takes 5.
+  "simple-plist>plist": "^5.2.2"
