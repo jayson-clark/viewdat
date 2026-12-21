@@ -115,9 +115,12 @@ export function toNodeListener(
         if (logger) logger.error(what, e);
         else console.error(`[viewdat] ${what}`, e);
       });
-    // Aborts the request's signal when the client goes away (or the response ends), so streams are cleaned up.
+    // Aborts the request's signal when the client goes away, so streams are cleaned up. Not after a response that was
+    // sent whole: nothing is left to stop, and an abort costs about a quarter of a small request.
     const ac = new AbortController();
-    res.once("close", () => ac.abort());
+    res.once("close", () => {
+      if (!res.writableFinished) ac.abort();
+    });
     const headers = new Headers();
     // The adapter's own refusals carry the app's CORS headers too: `decorate` only reads the request's `Origin`.
     const refuse = (response: Response) => {

@@ -10,6 +10,13 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **Offline copies stay with their user:** a view on screen while the signed-in user changed could be saved under the other user's `identity`, and one still mounted after `clearPersisted()` was saved again. A document is now saved only for the user it was requested for, and after `clearPersisted()` only once it has loaded again. Prefetched documents are kept per `identity` too.
 - **URL allowlists on React Native:** `allowUrls` and std's `embeds` trusted React Native's own `URL`, which reads the host of `https://evil.com/@www.example.com` as `www.example.com` and leaves `..` in paths. Entries are now compared by a parser that reads a URL the way browsers do, and an allowlist function isn't asked about an `https:`/`http:` URL that `URL` misreads. Apps that install a full `URL` polyfill, and Expo apps, weren't affected.
 - **View paths** with control characters are refused (browsers read `/<tab>/evil.com` as another host), in links, app menus, and React Native routes. With `baseUrl` `""` or `"/"`, a page path such as `//evil.com/x` can no longer choose the server the client loads from.
+- **Long replays:** a reconnect rendered every batch it had missed at once (up to 1,000), even after it closed. All three SDKs now render 8 at a time, stop when the connection closes, and stop once the replay is too long to send.
+- **`Viewdat-Catalog`:** a version newer than the server's is now treated as the server's (as http §2 says) and at most 9 digits are accepted, so made-up versions can't each cause a render of their own.
+- **Remote sections (TypeScript):** at most 16 MiB of a platform's answer is read, as in Python and Rust.
+
+### Changed
+
+- **Node adapter:** a request's `signal` aborts only when the client went away before the response was sent, not after every response. Small requests are about 30% faster.
 
 ### Fixed
 
