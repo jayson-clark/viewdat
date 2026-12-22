@@ -54,11 +54,6 @@ export class CorsPolicy {
     this.allowHeaders = [...ALLOW_HEADERS, ...(opts.headers ?? [])].join(", ");
   }
 
-  /** Whether `origin` (as a browser sends it) is one of the allowed origins. */
-  allows(origin: string): boolean {
-    return this.origins.has(origin);
-  }
-
   /** The preflight response for an allowed origin's `OPTIONS` with `Access-Control-Request-Method`, else undefined (the app answers). */
   preflight(request: Request): Response | undefined {
     if (request.method !== "OPTIONS") return undefined;

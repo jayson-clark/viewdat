@@ -17,7 +17,7 @@ import { verifySignature, type RemoteKey } from "./signature.js";
 import { REMOTE_SINK, addDocument, noteCaching, type RemoteSink } from "./sink.js";
 
 /** A remote's namespace: `acme` puts the platform's ids, state keys, events, and channels under `acme/`. */
-export const REMOTE_NAMESPACE = /^[a-z][a-z0-9-]*$/;
+const REMOTE_NAMESPACE = /^[a-z][a-z0-9-]*$/;
 
 /** Options for `app.remote(ns, options)`. */
 export interface RemoteOptions<C = any> {

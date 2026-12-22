@@ -1,7 +1,7 @@
 /** Progressive documents (streaming §1): placeholders in the first NDJSON line, one `replace` line per deferred part. */
 import type { Document, Node, Op } from "@viewdat/protocol";
 import { NDJSON_MEDIA_TYPE, PROTOCOL_VERSION } from "@viewdat/protocol";
-import { qValues } from "./accept.js";
+import { acceptsType } from "./accept.js";
 import { pickEncoding } from "./compress.js";
 import type { RequestScope } from "./pipeline.js";
 import { withSink, withSinkOps } from "./remote/sink.js";
@@ -16,7 +16,7 @@ const utf8 = new TextEncoder();
 
 /** Whether an Accept header takes progressive documents (streaming §1.1). */
 export function acceptsNdjson(accept: string | null): boolean {
-  return !!accept?.includes("ndjson") && (qValues(accept).get(NDJSON_MEDIA_TYPE) ?? 0) > 0;
+  return !!accept?.includes("ndjson") && acceptsType(accept, NDJSON_MEDIA_TYPE);
 }
 
 /**

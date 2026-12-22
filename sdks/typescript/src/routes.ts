@@ -19,7 +19,7 @@ const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\
 /** A rest segment: `:name*`, the last segment of a pattern. */
 const REST = /^:([^/]+)\*$/;
 
-export function compile<T>(pattern: string, value: T): Route<T> {
+function compile<T>(pattern: string, value: T): Route<T> {
   if (!pattern.startsWith("/")) throw new Error(`route "${pattern}" must start with "/"`);
   const keys: string[] = [];
   const rank: number[] = [];
