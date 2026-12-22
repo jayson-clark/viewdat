@@ -45,6 +45,8 @@ async function resolveDefers(host: PublishHost, ops: SourceOp[]): Promise<Source
     ops.map(async (o): Promise<SourceOp | null> => {
       if (o.op === "replace" || (o.op === "root" && o.node !== null)) {
         const node = await tree(o.node!);
+        // A defer's own id gives way to the one of the node it replaces.
+        if (node !== null && o.op === "replace" && isDeferRef(o.node)) return { ...o, node: { ...node, id: o.id } as Source };
         return node === null ? null : node === o.node ? o : { ...o, node };
       }
       if (o.op === "insert") {

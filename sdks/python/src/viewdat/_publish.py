@@ -67,6 +67,9 @@ async def resolve_defers(app: App, lst: list[Any]) -> list[Any]:
         kind = o.get("op")
         if kind == "replace" or (kind == "root" and o.get("node") is not None):
             node = await tree(o["node"])
+            if node is not None and kind == "replace" and is_defer(o["node"]):
+                # A defer's own id gives way to the one of the node it replaces.
+                node = {**node, "id": o["id"]}
             return None if node is None else o if node is o["node"] else {**o, "node": node}
         if o.get("op") == "insert":
             nodes = [n for n in await gather(*(tree(n) for n in o["nodes"])) if n]

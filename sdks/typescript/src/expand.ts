@@ -108,14 +108,8 @@ export async function expandDocument<D extends SourceDocument>(doc: D, env: Expa
 
 /** Expands references in `replace.node`, `root.node`, and `insert.nodes`. Ops left empty are dropped (a `root` op's `null` is kept). */
 export async function expandOps(list: OpList, env: ExpandEnv): Promise<SourceOp[]> {
-  const { ids } = env;
-  let ops = toOps(list);
-  if (ids)
-    ops = ops.map((o) => {
-      if (o.op === "insert") return { ...o, nodes: o.nodes.map((n) => ids.own(n)) };
-      if (o.op === "replace") return { ...o, node: ids.own(o.node, o.id) };
-      return o.op === "root" && o.node !== null ? { ...o, node: ids.own(o.node) } : o;
-    });
+  const source = toOps(list);
+  const ops = env.ids ? env.ids.ownOps(source) : source;
   const out = await Promise.all(
     ops.map((o): Maybe<SourceOp | null> => {
       if (o.op === "replace" || (o.op === "root" && o.node !== null)) {
@@ -123,7 +117,7 @@ export async function expandOps(list: OpList, env: ExpandEnv): Promise<SourceOp[
         const done = (node: Expanded): SourceOp | null => {
           if (node === null) return null; // failed and removed (production)
           if (node !== NOTHING) {
-            if (o.op === "replace" && isSectionRef(o.node)) node = named(node, o.id, env);
+            if (o.op === "replace" && !isNode(o.node)) node = named(node, o.id, env);
             return node === o.node ? o : { ...o, node };
           }
           // A section with nothing to show now takes away what it showed (sections §2).
@@ -227,6 +221,7 @@ export async function resolveDefer(d: DeferRef, depth: number, sid: string | und
     if (out === null || typeof out !== "object") throw deferError(d, "returned no node");
     if (isNode(out)) out = named(out, d.defer, env);
     await inline.ids?.ready();
+    if (inline.defer?.signal?.aborted) throw deferError(d, "was cancelled"); // its placeholder isn't in the document
     release = inline.ids?.claim(out);
     const node = await expandSource(out, depth, sid, inline, undefined, d.defer);
     if (!node) throw deferError(d, "rendered a section that failed and has no fallback");
@@ -257,11 +252,11 @@ async function awaitDefer(d: DeferRef, depth: number, sid: string | undefined, e
 
 /**
  * What is put in place of the node `id`, by a `replace` or a deferred part, has that id, whatever its output calls it: a
- * client refuses the whole batch otherwise.
+ * client refuses the whole batch otherwise. One without an id gets it here only when it counts as a remote id.
  */
 function named(node: SourceNode, id: string, env: ExpandEnv): SourceNode {
-  if (node.id === undefined || node.id === id) return node;
-  if (env.dev) env.logger.warn(`the node put in place of "${id}" has the id "${node.id}", which was replaced`);
+  if (node.id === id || (node.id === undefined && !env.ids?.isRemote(id))) return node;
+  if (env.dev && node.id !== undefined) env.logger.warn(`the node put in place of "${id}" has the id "${node.id}", which was replaced`);
   return { ...node, id };
 }
 
@@ -389,7 +384,10 @@ async function expandRef(
     if (out === null || typeof out !== "object") throw sectionError("render_failed", ref, "returned no node");
     if (env.noSeal && holdsSeal(out))
       throw sectionError("render_failed", ref, "seals an action, which a published batch can't: it has no view path to bind (protocol §7.3.1)");
-    if (as !== undefined && isNode(out)) out = named(out, as, env);
+    if (as === undefined) {
+      // The id it inherits below counts too.
+      if (!isDeferRef(out) && out.id === undefined && env.ids?.isRemote(ref.id)) out = { ...out, id: ref.id };
+    } else if (isNode(out)) out = named(out, as, env);
     release = env.ids?.claim(out);
     node = await expandOrNothing(out, depth, sid, env, path === undefined ? undefined : "", as);
   } catch (e) {

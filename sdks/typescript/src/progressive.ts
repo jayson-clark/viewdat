@@ -129,15 +129,18 @@ async function renderPart(
   } catch (e) {
     error = e;
   }
+  env.ids?.dropped();
   if (signal.aborted) return null;
   const msg = (error as Error)?.message ?? String(error);
   if (d.fallback !== undefined) {
     host.logger.error(`${msg}; using its fallback`, (error as ViewdatError)?.cause ?? error);
     try {
       await env.ids?.ready();
+      if (signal.aborted) return null;
       const fb = await expandDeferFallback(d, depth, sid, inlineEnv(env));
       if (fb) return line(fb);
     } catch (e) {
+      env.ids?.dropped();
       host.logger.error(`defer "${d.defer}": its fallback failed too; the id stays deferred`, e);
       return null;
     }

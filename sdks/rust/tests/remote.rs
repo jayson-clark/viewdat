@@ -1021,6 +1021,10 @@ fn host_of(children: Vec<viewdat::SectionRef>) -> AppHandle {
         ("/big", items(7000)),
         ("/huge", items(10_000)),
         (
+            "/plain",
+            json!({ "root": { "type": "Page", "children": [{ "type": "MenuList", "id": "list" }] } }),
+        ),
+        (
             "/nested",
             json!({ "root": { "type": "Page", "id": "r", "children": [{ "type": "MenuList", "id": "list" }] } }),
         ),
@@ -1076,6 +1080,27 @@ fn host_of(children: Vec<viewdat::SectionRef>) -> AppHandle {
                     ops::set_state(json!({ "a": 1 })),
                 ])
             })
+            .event("again", |ctx: Ctx| async move {
+                let page = |n| node("Page").with_child(n);
+                let (a, b) = (direct(&ctx, "menu").await?, direct(&ctx, "other").await?);
+                Ok::<Vec<viewdat::Op>, Error>(vec![
+                    ops::replace_with("host", page(a)).into(),
+                    ops::replace_with("host", page(b)).into(),
+                    ops::remove("host").into(),
+                    ops::insert("page", vec![direct(&ctx, "menu").await?]).into(),
+                ])
+            })
+            .event("swapDefer", |_ctx: Ctx| async {
+                let d = viewdat::defer("d", node("Page"), async { Ok(node("Page")) });
+                vec![ops::replace_with("host", d)]
+            })
+            .event("swapChild", |_ctx: Ctx| async {
+                vec![ops::replace_with("acme/list", part("menu", "/plain"))]
+            })
+            .event("swapChildDirectly", |ctx: Ctx| async move {
+                let shown = ctx.section("menu", json!({ "path": "/plain" })).await?;
+                Ok::<_, Error>(vec![ops::replace_with("acme/list", shown.expect("a node"))])
+            })
             .event("swapDirectly", |ctx: Ctx| async move {
                 Ok::<_, Error>(vec![ops::replace_with("host", direct(&ctx, "menu").await?)])
             })
@@ -1103,6 +1128,31 @@ fn host_of(children: Vec<viewdat::SectionRef>) -> AppHandle {
             Route::new(|ctx: Ctx| async move {
                 let two = [direct(&ctx, "menu").await?, direct(&ctx, "other").await?];
                 Ok::<_, Error>(Document::new(node("Page").with_children(two)))
+            }),
+        )
+        .view(
+            "/dropped",
+            Route::new(|_ctx: Ctx| async {
+                let gone =
+                    viewdat::defer("x1", node("Page"), async { Ok(part("menu", "/nested")) });
+                let kept = viewdat::defer("x2", node("Page"), async {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    Ok(part("other", "/nested"))
+                });
+                Document::new(
+                    node("Page")
+                        .with_child(node("Nope").with_child(gone))
+                        .with_child(kept),
+                )
+            }),
+        )
+        .view(
+            "/unencodable",
+            Route::new(|_ctx: Ctx| async {
+                let shown = async { Ok(node("Nope").with_child(part("menu", "/nested"))) };
+                let d = viewdat::defer("u", node("Page"), shown)
+                    .with_fallback(part("other", "/nested"));
+                Document::new(node("Page").with_child(d))
             }),
         )
         .view(
@@ -1138,6 +1188,26 @@ fn host_of(children: Vec<viewdat::SectionRef>) -> AppHandle {
 async fn direct(ctx: &Ctx, name: &'static str) -> Result<viewdat::Node, Error> {
     let shown = ctx.section(name, json!({ "path": "/list" })).await?;
     Ok(shown.expect("a node"))
+}
+
+/// The lines of a progressive answer.
+async fn lines(path: &str) -> Vec<Value> {
+    let mut req = get(path, "shop@5");
+    let ndjson = http::HeaderValue::from_static("application/vnd.viewdat+ndjson");
+    req.headers_mut().insert("accept", ndjson);
+    let res = host_of(vec![]).handle_bytes(req).await;
+    let body = std::str::from_utf8(res.body()).unwrap();
+    body.lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn nested(id: &str) -> Value {
+    json!({ "type": "Page", "id": id, "children": [{ "type": "MenuList", "id": "acme/list" }] })
+}
+
+fn replaced(node: Value) -> Value {
+    json!([{ "op": "replace", "id": node["id"], "node": node }])
 }
 
 /// The ops `/home` answers `event` with.
@@ -1196,15 +1266,62 @@ async fn a_sections_output_takes_the_id_it_replaces_and_an_events_sections_stay_
 async fn a_replaced_nodes_id_counts_as_the_one_it_is_given() {
     // Its own child has the id already.
     let fallback = json!({ "type": "Page", "id": "acme/list" });
-    assert_eq!(
-        sent("swapNested").await,
-        json!([{ "op": "replace", "id": "acme/list", "node": fallback }])
-    );
+    assert_eq!(sent("swapNested").await, replaced(fallback.clone()));
     // The only id of both is their root's, which they lose.
     let list =
         |id: &str| json!({ "op": "replace", "id": id, "node": { "type": "MenuList", "id": id } });
     assert_eq!(sent("swapTwo").await, json!([list("a"), list("b")]));
     assert_eq!(sent("swapDirectly").await, json!([list("host")]));
+    // An output without an id gets it too.
+    assert_eq!(sent("swapChild").await, replaced(fallback));
+    let node = json!({ "type": "Page", "id": "acme/list", "children": [{ "type": "MenuList" }] });
+    assert_eq!(sent("swapChildDirectly").await, replaced(node));
+}
+
+#[tokio::test]
+async fn a_deferred_node_put_in_place_of_another_gets_its_id() {
+    let shown = json!({ "type": "Page", "id": "host" });
+    assert_eq!(sent("swapDefer").await, replaced(shown));
+}
+
+#[tokio::test]
+async fn an_id_is_free_again_when_a_later_op_takes_its_node_away() {
+    let ops = sent("again").await;
+    let list = json!({ "type": "MenuList", "id": "acme/list" });
+    assert_eq!(ops[0]["node"]["children"][0], list);
+    assert_eq!(ops[1]["node"]["children"][0], list);
+    assert_eq!(ops[3]["nodes"][0], list);
+}
+
+#[tokio::test]
+async fn a_part_that_isnt_shown_gives_its_ids_back() {
+    // The placeholder of `x1` is in a node this app version doesn't have, and what `u` renders is such a node, so its
+    // fallback is shown.
+    for (path, id) in [("/dropped", "x2"), ("/unencodable", "u")] {
+        let lines = lines(path).await;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[1]["ops"], replaced(nested(id)));
+    }
+}
+
+#[tokio::test]
+async fn a_published_batch_with_an_id_twice_is_sent() {
+    let list = || node("MenuList").with_id("acme/list");
+    let batch = vec![ops::insert("page", vec![list(), list()])];
+    host_of(vec![]).publish("page", batch).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_published_defer_gets_the_id_it_replaces() {
+    let h = remote_views(always(json!({})), |a| a);
+    let s = h.test().stream().channels(["page"]).await.unwrap();
+    s.next().await;
+    let d = viewdat::defer("d", node("Page"), async { Ok(node("Page")) });
+    h.publish("page", vec![ops::replace_with("host", d)])
+        .await
+        .unwrap();
+    let shown = json!({ "type": "Page", "id": "host" });
+    assert_eq!(s.next().await["ops"], replaced(shown));
 }
 
 #[tokio::test]
@@ -1221,22 +1338,12 @@ async fn an_id_a_view_or_a_handler_repeats_is_sent_once() {
 
 #[tokio::test]
 async fn a_deferred_part_may_have_its_placeholders_ids_and_no_others() {
-    let mut req = get("/deferred", "shop@5");
-    let ndjson = http::HeaderValue::from_static("application/vnd.viewdat+ndjson");
-    req.headers_mut().insert("accept", ndjson);
-    let res = host_of(vec![]).handle_bytes(req).await;
-    let lines: Vec<Value> = std::str::from_utf8(res.body())
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
-    let nested = |id: &str| json!({ "type": "Page", "id": id, "children": [{ "type": "MenuList", "id": "acme/list" }] });
+    let lines = lines("/deferred").await;
     assert_eq!(lines[0]["root"]["children"][0], nested("d1"));
     // The part after its own placeholder has the ids; the others don't: one shows its section's fallback, one stays as
     // it is.
     let mut parts: Vec<Value> = lines[1..].iter().map(|l| l["ops"].clone()).collect();
     parts.sort_by_key(|ops| ops[0]["id"].to_string());
-    let replaced = |node: Value| json!([{ "op": "replace", "id": node["id"], "node": node }]);
     assert_eq!(
         parts,
         [

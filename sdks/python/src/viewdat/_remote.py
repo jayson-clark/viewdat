@@ -174,7 +174,7 @@ class RemoteIds:
     """The remote ids (``ns/...``) one response shows (sections §8.2): a client refuses a whole
     page, or an answer's ops, that has one twice."""
 
-    __slots__ = ("_remotes", "_logger", "_shown", "_free", "_placeholder")
+    __slots__ = ("_remotes", "_logger", "_shown", "_free", "_mine", "_placeholder")
 
     def __init__(
         self,
@@ -186,8 +186,10 @@ class RemoteIds:
         self._remotes = remotes
         self._logger = logger
         self._shown: set[str] = set() if shown is None else shown
-        #: For a deferred part: ids that are shown, but by the placeholder it replaces.
+        #: For a deferred part: the ids of the placeholder it replaces, which it may use too.
         self._free: set[str] = set()
+        #: The ids this document, answer, or part has taken.
+        self._mine: set[str] = set()
         self._placeholder = placeholder
 
     def over(self, placeholder: Callable[[], Awaitable[list[str]]]) -> RemoteIds:
@@ -205,21 +207,34 @@ class RemoteIds:
 
     def replaced(self) -> None:
         """The part is sent: what only its placeholder showed is gone."""
-        self._shown -= self._free
+        self._shown -= self._free - self._mine
         self._free.clear()
 
-    def _remote(self, nid: Any) -> TypeGuard[str]:
+    def dropped(self) -> None:
+        """What the part rendered isn't shown after all: its placeholder still is, or its
+        fallback comes next."""
+        self._release(set(self._mine))
+
+    def _take(self, ids: Collection[str]) -> None:
+        self._shown.update(ids)
+        self._mine.update(ids)
+
+    def _release(self, ids: set[str]) -> None:
+        self._mine -= ids
+        self._shown -= ids - self._free
+
+    def remote(self, nid: Any) -> TypeGuard[str]:
         return isinstance(nid, str) and "/" in nid and nid.partition("/")[0] in self._remotes
 
     def _taken(self, nid: str) -> bool:
-        return nid in self._shown and nid not in self._free
+        return nid in self._shown and (nid in self._mine or nid not in self._free)
 
     def within(self, out: Any) -> list[str]:
         """The remote ids in ``out``. What a section reference or a defer in it shows isn't
         there yet."""
         if not isinstance(out, Mapping) or "type" not in out:
             return []
-        ids = [out["id"]] if self._remote(out.get("id")) else []
+        ids = [out["id"]] if self.remote(out.get("id")) else []
         for c in out.get("children") or ():
             ids += self.within(c)
         for lst in (out.get("slots") or {}).values():
@@ -236,15 +251,8 @@ class RemoteIds:
             if nid in ids or self._taken(nid):
                 raise failed(f'another remote section of this response already has the id "{nid}"')
             ids.add(nid)
-        freed = ids & self._free
-        self._free -= freed
-        self._shown |= ids
-
-        def release() -> None:
-            self._shown.difference_update(ids - freed)
-            self._free.update(freed)
-
-        return release
+        self._take(ids)
+        return lambda: self._release(ids)
 
     def own(self, n: Any, name: str | None = None) -> Any:
         """Takes the ids in nodes the host wrote itself, with what ``ctx.section()`` or
@@ -255,10 +263,10 @@ class RemoteIds:
             return n
         out: Any = n
         nid = n.get("id")
-        if name is not None and nid != name and self._remote(nid):
+        if name is not None and nid != name and self.remote(name if nid is None else nid):
             out = {**n, "id": name}
             nid = name
-        if self._remote(nid):
+        if self.remote(nid):
             if self._taken(nid):
                 self._logger.error(
                     f'two nodes of one response have the remote id "{nid}": the second is sent '
@@ -266,8 +274,7 @@ class RemoteIds:
                 )
                 out = {k: v for k, v in out.items() if k != "id"}
             else:
-                self._free.discard(nid)
-                self._shown.add(nid)
+                self._take((nid,))
         if n.get("children") and (c := self._own_all(n["children"])) is not n["children"]:
             out = {**out, "children": c}
         if slots := n.get("slots"):
@@ -276,6 +283,66 @@ class RemoteIds:
                 out = {**out, "slots": owned}
         if (fb := n.get("fallback")) and (f := self.own(fb)) is not fb:
             out = {**out, "fallback": f}
+        return out
+
+    def own_ops(self, ops: Sequence[Any]) -> list[Any]:
+        """``own`` for the ops of a batch, in their order: an id is free again once an op took
+        away the node that had it."""
+        # Of each id the batch puts in the page, the id around it, and the other way round.
+        around: dict[str, str | None] = {}
+        inside: dict[str | None, list[str]] = {}
+
+        def put(nid: str, parent: str | None) -> None:
+            around[nid] = parent
+            inside.setdefault(parent, []).append(nid)
+
+        def place(n: Any, parent: str | None) -> None:
+            if not isinstance(n, Mapping) or "type" not in n:
+                return
+            if (nid := n.get("id")) is not None:
+                put(nid, parent)
+                parent = nid
+            for c in n.get("children") or ():
+                place(c, parent)
+            for lst in (n.get("slots") or {}).values():
+                for c in lst or ():
+                    place(c, parent)
+            place(n.get("fallback"), parent)
+
+        def gone(ids: list[str]) -> None:
+            while ids:
+                nid = ids.pop()
+                lst = inside.pop(nid, ())
+                around.pop(nid, None)
+                self._release({nid})
+                ids += [c for c in lst if c in around and around[c] == nid]
+
+        out: list[Any] = []
+        for o in ops:
+            kind, target = o.get("op"), o.get("id")
+            if kind == "insert":
+                o = {**o, "nodes": [self.own(n) for n in o["nodes"]]}
+                for n in o["nodes"]:
+                    place(n, o.get("parent"))
+            elif kind == "replace":
+                parent = around.get(target) if target is not None else None
+                if target is not None:
+                    gone([target])
+                node = self.own(o["node"], target)
+                o = {**o, "node": node}
+                if target is not None and isinstance(node, Mapping) and "type" in node:
+                    node = {**node, "id": target}
+                place(node, parent)
+            elif kind == "root":
+                gone(list(around))
+                if o.get("node") is not None:
+                    o = {**o, "node": self.own(o["node"])}
+                    place(o["node"], None)
+            elif kind == "remove" and target is not None:
+                gone([target])
+            elif kind == "move" and target in around:
+                put(target, o.get("parent"))
+            out.append(o)
         return out
 
     def _own_all(self, lst: Any) -> Any:

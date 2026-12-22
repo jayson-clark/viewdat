@@ -712,6 +712,7 @@ describe("remote sections: ids, limits, and statuses", () => {
     "/huge": items(10_000),
     "/small": items(1),
     "/nested": { root: { type: "Page", id: "r", children: [list] } },
+    "/plain": { root: { type: "Page", children: [list] } },
   };
   const part = (name: string, path = "/list") => ({ section: name, params: { path }, fallback: { type: "Page", id: `fb-${name}` } });
 
@@ -750,9 +751,44 @@ describe("remote sections: ids, limits, and statuses", () => {
         },
       }),
     });
+    const nope = (child: unknown) => ({ type: "Nope", children: [child] });
+    app.view("/dropped", {
+      render: () => ({
+        root: {
+          type: "Page",
+          children: [
+            nope(defer("x1", { type: "Page" }, () => part("menu", "/nested") as never)) as never,
+            defer("x2", { type: "Page" }, async () => {
+              await new Promise((r) => setTimeout(r, 20));
+              return part("other", "/nested") as never;
+            }),
+          ],
+        },
+      }),
+    });
+    app.view("/unencodable", {
+      render: () => ({
+        root: {
+          type: "Page",
+          children: [defer("u", { type: "Page" }, () => nope(part("menu", "/nested")) as never, { fallback: part("other", "/nested") as never })],
+        },
+      }),
+    });
+    const page = (child: unknown) => ({ type: "Page", children: [child] }) as never;
     app.view("/home", {
       render: () => ({ root: { type: "Page", children: children as never } }),
       events: {
+        again: event({
+          handler: async (ctx) => [
+            ops.replace("host", page(await direct(ctx))),
+            ops.replace("host", page(await direct(ctx, "other"))),
+            ops.remove("host"),
+            ops.insert("page", await direct(ctx)),
+          ],
+        }),
+        swapDefer: event({ handler: () => [ops.replace("host", defer("d", { type: "Page" }, () => ({ type: "Page" })) as never)] }),
+        swapChild: event({ handler: () => [ops.replace("acme/list", part("menu", "/plain") as never)] }),
+        swapChildDirectly: event({ handler: async (ctx) => [ops.replace("acme/list", await direct(ctx, "menu", "/plain"))] }),
         directly: event({
           handler: async (ctx) => [ops.insert("page", await direct(ctx)), ops.insert("page", await direct(ctx, "other")), ops.setState({ a: 1 })],
         }),
@@ -791,6 +827,20 @@ describe("remote sections: ids, limits, and statuses", () => {
     // The only id of both is their root's, which they lose.
     expect((await send("swapTwo")).ops.map((o: any) => o.node)).toEqual(["a", "b"].map((id) => ({ type: "MenuList", id })));
     expect((await send("swapDirectly")).ops).toEqual([{ op: "replace", id: "host", node: { type: "MenuList", id: "host" } }]);
+    // An output without an id gets it too.
+    expect((await send("swapChild")).ops).toEqual([{ op: "replace", id: "acme/list", node: { type: "Page", id: "acme/list" } }]);
+    const node = { type: "Page", id: "acme/list", children: [{ type: "MenuList" }] };
+    expect((await send("swapChildDirectly")).ops).toEqual([{ op: "replace", id: "acme/list", node }]);
+  });
+
+  it("gives a deferred node put in place of another that node's id", async () => {
+    expect((await send("swapDefer")).ops).toEqual([{ op: "replace", id: "host", node: { type: "Page", id: "host" } }]);
+  });
+
+  it("frees an id when a later op of the batch takes its node away", async () => {
+    const { ops: sent } = await send("again");
+    const shown = [sent[0].node.children[0], sent[1].node.children[0], sent[3].nodes[0]];
+    expect(shown).toEqual(Array(3).fill({ type: "MenuList", id: "acme/list" }));
   });
 
   it("sends an id that a view or a handler repeats once, so the client takes the page", async () => {
@@ -800,19 +850,30 @@ describe("remote sections: ids, limits, and statuses", () => {
     expect(sent.map((o: any) => o.nodes?.[0] ?? o.values)).toEqual([{ type: "MenuList", id: "acme/list" }, { type: "MenuList" }, { a: 1 }]);
   });
 
-  it("lets a deferred part have its placeholder's ids, and no other part of the page's", async () => {
+  const lines = async (path: string) => {
     const headers = { ...H, Accept: "application/vnd.viewdat+ndjson" };
-    const text = await (await hostOf([]).fetch(new Request("https://shop.test/deferred", { headers }))).text();
-    const [page, ...parts] = text
+    const text = await (await hostOf([]).fetch(new Request(`https://shop.test${path}`, { headers }))).text();
+    return text
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l));
-    const nested = (id: string) => ({ type: "Page", id, children: [{ type: "MenuList", id: "acme/list" }] });
+  };
+  const nested = (id: string) => ({ type: "Page", id, children: [{ type: "MenuList", id: "acme/list" }] });
+  const replaced = (node: { id: string }) => ({ ops: [{ op: "replace", id: node.id, node }] });
+
+  it("lets a deferred part have its placeholder's ids, and no other part of the page's", async () => {
+    const [page, ...parts] = await lines("/deferred");
     expect(page.root.children[0]).toEqual(nested("d1"));
     // The part after its own placeholder has the ids; the others don't: one shows its section's fallback, one stays as it is.
-    const replaced = (node: { id: string }) => ({ ops: [{ op: "replace", id: node.id, node }] });
     expect(parts).toHaveLength(2);
     expect(parts).toEqual(expect.arrayContaining([replaced(nested("d1")), replaced({ type: "Page", id: "d2" } as never)]));
+  });
+
+  it("gives back the ids of a part that isn't shown", async () => {
+    // Its placeholder is in a node this app version doesn't have.
+    expect((await lines("/dropped")).slice(1)).toEqual([replaced(nested("x2"))]);
+    // It is such a node itself, so its fallback is shown.
+    expect((await lines("/unencodable")).slice(1)).toEqual([replaced(nested("u"))]);
   });
 
   it("keeps the ids of an event's sections apart", async () => {

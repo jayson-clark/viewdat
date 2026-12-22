@@ -23,7 +23,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **Streams the server ended** (age limit, shutdown) are cut off after 10 seconds if the client doesn't read the rest, so such a client can't hold a socket outside the connection limits (TypeScript, Python).
 - **`viewdat gen --lang rust`** keeps names and values with line breaks inside their comments, and checking a theme's font URLs takes linear time.
 - **Remote sections (TypeScript):** at most 16 MiB of a platform's answer is read, as in Python and Rust.
-- **Too many channels:** a platform of a remote section could stop a host page's own live updates, by adding more channels than one connection takes, or a name that made the client throw. The channels a document lists are now requested first, views and platforms take turns for the rest of the places, a name a URL can't hold is dropped, and when the list is too long for a request (`414`, `431`) the client asks for fewer instead of retrying for good.
+- **Too many channels:** a platform of a remote section could stop a host page's own live updates, by adding more channels than one connection takes, or a name that made the client throw. The channels that documents list and the ones added later, views, and platforms now take turns for the places, a name a URL can't hold is dropped, and when the list is too long for a request (`414`, `431`) the client asks for fewer instead of retrying for good.
 
 ### Added
 
@@ -56,7 +56,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **`run` ops** with a `server` action inside a `sequence` are refused, as ones with it directly are (protocol §6.9).
 - **Remote sections:** malformed platform output (or `seal: true` on a host without seal keys) shows the section's `fallback` instead of failing the host's page, and an answer that isn't shown no longer changes the host's caching.
 - **A component that throws** (on a prop of the wrong type, say) took the whole app down, in the browser and in server rendering, also when a state change caused it. Its node now shows its `fallback`, or nothing, with a `render_error` diagnostic, and is tried again when its props change.
-- **Remote sections put in a node of your own** (what `ctx.section()` or `view()` returned), and in deferred parts: an id a platform's view repeats is left out of the second node instead of making the client refuse the page, and a deferred part can have the ids its placeholder showed, however fast it is (sections §8.2).
+- **Remote sections put in a node of your own** (what `ctx.section()` or `view()` returned), and in deferred parts: an id a platform's view repeats is left out of the second node instead of making the client refuse the page, and a deferred part can have the ids its placeholder showed, however fast it is, and in Rust a `publish` with an id twice is sent (sections §8.2).
 - **Python:** `publish` counts the length of a channel name as the other SDKs do, so a name with emoji can't be accepted by one server and refused by another.
 
 ## [0.1.0-rc.4] - 2026-12-17

@@ -272,6 +272,8 @@ async def _render_part(
         error: Exception = r
     except Exception as e:  # noqa: BLE001 - becomes the fallback or a deferred id
         error = e
+    if env.ids is not None:
+        env.ids.dropped()
     msg = error.message if isinstance(error, ViewdatError) else str(error)
     cause = error.__cause__ or error
     if d.get("fallback") is not None:
@@ -285,6 +287,8 @@ async def _render_part(
             if fb:
                 return line(fb)
         except Exception as e:  # noqa: BLE001
+            if env.ids is not None:
+                env.ids.dropped()
             logger.error(
                 f'defer "{did}": its fallback failed too; the id stays deferred', exc_info=e
             )

@@ -1,10 +1,12 @@
 //! The remote ids (`ns/...`) one response shows (sections §8.2): a client refuses a whole page, or an answer's ops, that
 //! has one twice. Nothing here does anything in an app without remotes, or in a build without the `remote` feature.
 
+use crate::app::Inner;
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
 use crate::expand::log_error;
 use crate::node::{Element, Node};
+use crate::ops::Op;
 use crate::util::lock;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,8 +34,36 @@ pub(crate) struct Part {
     /// Known once the document is expanded.
     placeholders: watch::Receiver<Option<Arc<Placeholders>>>,
     ready: AtomicBool,
-    /// Ids that are shown, but by the placeholder.
-    free: Mutex<HashSet<String>>,
+    taken: Mutex<Taken>,
+}
+
+#[derive(Default)]
+struct Taken {
+    /// The ids of the placeholder.
+    free: HashSet<String>,
+    /// The ids the part has taken.
+    mine: HashSet<String>,
+}
+
+impl Taken {
+    /// Whether something else shows `id`, or this part already.
+    fn has(&self, shown: &HashSet<String>, id: &str) -> bool {
+        shown.contains(id) && (self.mine.contains(id) || !self.free.contains(id))
+    }
+
+    fn take(&mut self, shown: &mut HashSet<String>, id: String) {
+        shown.insert(id.clone());
+        self.mine.insert(id);
+    }
+
+    fn release(&mut self, shown: &mut HashSet<String>, ids: impl IntoIterator<Item = String>) {
+        for id in ids {
+            self.mine.remove(&id);
+            if !self.free.contains(&id) {
+                shown.remove(&id);
+            }
+        }
+    }
 }
 
 impl Part {
@@ -45,18 +75,13 @@ impl Part {
             id,
             placeholders,
             ready: AtomicBool::new(false),
-            free: Mutex::default(),
+            taken: Mutex::default(),
         })
     }
 }
 
 /// Ids an output took.
-#[derive(Default)]
-pub(crate) struct Claimed {
-    ids: HashSet<String>,
-    /// Those of `ids` that the placeholder of the part shows.
-    freed: HashSet<String>,
-}
+pub(crate) type Claimed = HashSet<String>;
 
 fn part(ctx: &Ctx) -> Option<&Arc<Part>> {
     match &ctx.env.as_deref()?.ids {
@@ -74,37 +99,39 @@ pub(crate) fn active(ctx: &Ctx) -> bool {
     remotes && !matches!(ctx.env.as_deref().map(|e| &e.ids), Some(Ids::Elsewhere))
 }
 
-/// Runs `f` with the ids that are shown and, of those, the ones that are free for this part.
-fn with<R: Default>(
-    ctx: &Ctx,
-    f: impl FnOnce(&mut HashSet<String>, &mut HashSet<String>) -> R,
-) -> R {
+/// Runs `f` with the ids that are shown, and what this part has of them (nothing outside a part).
+fn with<R: Default>(ctx: &Ctx, f: impl FnOnce(&mut HashSet<String>, &mut Taken) -> R) -> R {
     #[cfg(feature = "remote")]
     if active(ctx)
         && let Some(sink) = &ctx.remote
     {
         return match part(ctx) {
-            Some(p) => sink.with_ids(|shown| f(shown, &mut lock(&p.free))),
-            None => sink.with_ids(|shown| f(shown, &mut HashSet::new())),
+            Some(p) => sink.with_ids(|shown| f(shown, &mut lock(&p.taken))),
+            None => sink.with_ids(|shown| f(shown, &mut Taken::default())),
         };
     }
     let _ = (ctx, f);
     R::default()
 }
 
-fn is_remote(ctx: &Ctx, id: &str) -> bool {
+/// Whether `id` is one this module counts in `ctx`: in the namespace of a remote.
+pub(crate) fn counts(ctx: &Ctx, id: &str) -> bool {
+    active(ctx) && is_remote(&ctx.inner.app, id)
+}
+
+fn is_remote(app: &Inner, id: &str) -> bool {
     #[cfg(feature = "remote")]
     if let Some((ns, _)) = id.split_once('/') {
-        return ctx.inner.app.remotes.contains_key(ns);
+        return app.remotes.contains_key(ns);
     }
-    let _ = (ctx, id);
+    let _ = (app, id);
     false
 }
 
 /// The remote ids in `n`. What a section reference or a defer in it shows isn't there yet.
 pub(crate) fn within(ctx: &Ctx, n: &Node, ids: &mut Vec<String>) {
     let Node::Element(e) = n else { return };
-    if let Some(id) = e.id.as_deref().filter(|id| is_remote(ctx, id)) {
+    if let Some(id) = e.id.as_deref().filter(|id| is_remote(&ctx.inner.app, id)) {
         ids.push(id.to_owned());
     }
     let slots = e.slots.iter().flat_map(|(_, list)| list);
@@ -121,10 +148,10 @@ pub(crate) fn claim(ctx: &Ctx, out: &Node) -> Result<Claimed> {
     }
     let mut found = Vec::new();
     within(ctx, out, &mut found);
-    with(ctx, |shown, free| {
+    with(ctx, |shown, part| {
         let mut ids = HashSet::with_capacity(found.len());
         for id in found {
-            if ids.contains(&id) || (shown.contains(&id) && !free.contains(&id)) {
+            if ids.contains(&id) || part.has(shown, &id) {
                 return Some(Err(Error::new("remote_failed")
                     .with_status(502)
                     .with_message(format!(
@@ -133,19 +160,23 @@ pub(crate) fn claim(ctx: &Ctx, out: &Node) -> Result<Claimed> {
             }
             ids.insert(id);
         }
-        let freed: HashSet<String> = ids.iter().filter_map(|id| free.take(id)).collect();
-        shown.extend(ids.iter().cloned());
-        Some(Ok(Claimed { ids, freed }))
+        for id in &ids {
+            part.take(shown, id.clone());
+        }
+        Some(Ok(ids))
     })
     .unwrap_or_else(|| Ok(Claimed::default()))
 }
 
 pub(crate) fn release(ctx: &Ctx, claimed: Claimed) {
-    with(ctx, |shown, free| {
-        for id in claimed.ids.difference(&claimed.freed) {
-            shown.remove(id);
-        }
-        free.extend(claimed.freed);
+    with(ctx, |shown, part| part.release(shown, claimed));
+}
+
+/// What the part rendered isn't shown after all: its placeholder still is, or its fallback comes next.
+pub(crate) fn dropped(ctx: &Ctx) {
+    with(ctx, |shown, part| {
+        let mine = std::mem::take(&mut part.mine);
+        part.release(shown, mine);
     });
 }
 
@@ -161,30 +192,90 @@ pub(crate) fn own(ctx: &Ctx, n: &mut Node, name: Option<&str>) {
 }
 
 pub(crate) fn own_element(ctx: &Ctx, e: &mut Element, name: Option<&str>) {
-    if !active(ctx) {
-        return;
+    if active(ctx) {
+        own_in(&ctx.inner.app, e, name, &mut Response(ctx));
     }
-    if let Some(id) = e.id.as_mut().filter(|id| is_remote(ctx, id)) {
-        if let Some(name) = name.filter(|name| *name != id.as_str()) {
-            name.clone_into(id);
+}
+
+/// [`own`] for the ops of a batch, in their order: an id is free again once an op took away the node that had it.
+pub(crate) fn own_ops(ctx: &Ctx, ops: &mut [Op]) {
+    if active(ctx) {
+        own_batch(&ctx.inner.app, ops, &mut Response(ctx));
+    }
+}
+
+/// [`own_ops`] for a published batch, which is checked before any subscriber's response is made.
+pub(crate) fn own_published(app: &Inner, ops: &mut [Op]) {
+    #[cfg(feature = "remote")]
+    if !app.remotes.is_empty() {
+        own_batch(app, ops, &mut Published(app, HashSet::new()));
+    }
+    let _ = (app, ops);
+}
+
+/// What takes the ids in nodes the host wrote.
+trait Shown {
+    /// `false` when it is taken, which is logged.
+    fn take(&mut self, id: &str) -> bool;
+    fn release(&mut self, id: String);
+}
+
+struct Response<'a>(&'a Ctx);
+
+impl Shown for Response<'_> {
+    fn take(&mut self, id: &str) -> bool {
+        let new = with(self.0, |shown, part| {
+            let new = !part.has(shown, id);
+            if new {
+                part.take(shown, id.to_owned());
+            }
+            new
+        });
+        if !new {
+            log_error(self.0, &repeated(id));
         }
-        let id = id.clone();
-        let repeated = is_remote(ctx, &id)
-            && with(ctx, |shown, free| {
-                let taken = shown.contains(&id) && !free.contains(&id);
-                free.remove(&id);
-                shown.insert(id.clone());
-                taken
-            });
-        if repeated {
-            log_error(
-                ctx,
-                &format!(
-                    "two nodes of one response have the remote id {id:?}: the second is sent without it"
-                ),
-            );
-            e.id = None;
+        new
+    }
+
+    fn release(&mut self, id: String) {
+        with(self.0, |shown, part| part.release(shown, [id]));
+    }
+}
+
+#[cfg(feature = "remote")]
+struct Published<'a>(&'a Inner, HashSet<String>);
+
+#[cfg(feature = "remote")]
+impl Shown for Published<'_> {
+    fn take(&mut self, id: &str) -> bool {
+        let new = self.1.insert(id.to_owned());
+        if !new {
+            let msg = format!("publish: {}", repeated(id));
+            self.0.logger.error(&msg);
         }
+        new
+    }
+
+    fn release(&mut self, id: String) {
+        self.1.remove(&id);
+    }
+}
+
+fn repeated(id: &str) -> String {
+    format!("two nodes of one response have the remote id {id:?}: the second is sent without it")
+}
+
+fn own_in(app: &Inner, e: &mut Element, name: Option<&str>, shown: &mut dyn Shown) {
+    if let Some(name) = name
+        && e.id.as_deref() != Some(name)
+        && is_remote(app, e.id.as_deref().unwrap_or(name))
+    {
+        e.id = Some(name.to_owned());
+    }
+    if let Some(id) = e.id.as_deref().filter(|id| is_remote(app, id))
+        && !shown.take(id)
+    {
+        e.id = None;
     }
     let slots = e.slots.iter_mut().flat_map(|(_, list)| list);
     for c in e
@@ -193,7 +284,91 @@ pub(crate) fn own_element(ctx: &Ctx, e: &mut Element, name: Option<&str>) {
         .chain(slots)
         .chain(e.fallback.as_deref_mut())
     {
-        own(ctx, c, None);
+        if let Node::Element(c) = c {
+            own_in(app, c, None, shown);
+        }
+    }
+}
+
+/// The ids a batch puts in the page.
+#[derive(Default)]
+struct Batch {
+    /// Of each one, the id around it.
+    around: HashMap<String, Option<String>>,
+    /// The other way round.
+    inside: HashMap<String, Vec<String>>,
+}
+
+impl Batch {
+    fn put(&mut self, id: &str, parent: Option<&str>) {
+        self.around.insert(id.to_owned(), parent.map(str::to_owned));
+        if let Some(p) = parent {
+            self.inside
+                .entry(p.to_owned())
+                .or_default()
+                .push(id.to_owned());
+        }
+    }
+
+    fn place<'a>(&mut self, n: &'a Node, name: Option<&'a str>, mut parent: Option<&'a str>) {
+        let Node::Element(e) = n else { return };
+        if let Some(id) = name.or(e.id.as_deref()) {
+            self.put(id, parent);
+            parent = Some(id);
+        }
+        let slots = e.slots.iter().flat_map(|(_, list)| list);
+        for c in e.children.iter().chain(slots).chain(e.fallback.as_deref()) {
+            self.place(c, None, parent);
+        }
+    }
+
+    fn gone(&mut self, mut ids: Vec<String>, shown: &mut dyn Shown) {
+        while let Some(id) = ids.pop() {
+            self.around.remove(&id);
+            for c in self.inside.remove(&id).unwrap_or_default() {
+                if self.around.get(&c).is_some_and(|p| p.as_ref() == Some(&id)) {
+                    ids.push(c);
+                }
+            }
+            shown.release(id);
+        }
+    }
+}
+
+fn own_batch(app: &Inner, ops: &mut [Op], shown: &mut dyn Shown) {
+    let mut batch = Batch::default();
+    let own = |n: &mut Node, name: Option<&str>, shown: &mut dyn Shown| {
+        if let Node::Element(e) = n {
+            own_in(app, e, name, shown);
+        }
+    };
+    for o in ops {
+        match o {
+            Op::Insert { parent, nodes, .. } => {
+                for n in nodes.iter_mut() {
+                    own(n, None, shown);
+                    batch.place(n, None, Some(parent));
+                }
+            }
+            Op::Replace { id, node, .. } => {
+                let parent = batch.around.get(id).cloned().flatten();
+                batch.gone(vec![id.clone()], shown);
+                own(node, Some(id), shown);
+                batch.place(node, Some(id), parent.as_deref());
+            }
+            Op::Root { node, .. } => {
+                batch.gone(batch.around.keys().cloned().collect(), shown);
+                if let Some(node) = node {
+                    own(node, None, shown);
+                    batch.place(node, None, None);
+                }
+            }
+            Op::Remove { id, .. } => batch.gone(vec![id.clone()], shown),
+            Op::Move { id, parent, .. } if batch.around.contains_key(id) => {
+                batch.put(id, Some(parent));
+            }
+            _ => {}
+        }
     }
 }
 
@@ -203,20 +378,25 @@ pub(crate) async fn ready(ctx: &Ctx) {
         return;
     };
     let mut placeholders = p.placeholders.clone();
-    // An error: the document failed, and this part with it.
     let ids = match placeholders.wait_for(Option::is_some).await {
         Ok(known) => known.as_ref().and_then(|m| m.get(&p.id).cloned()),
         Err(_) => None,
     };
-    lock(&p.free).extend(ids.unwrap_or_default());
+    let Some(ids) = ids else {
+        // The document failed, or left the placeholder out: this part's task is being cancelled.
+        return std::future::pending().await;
+    };
+    lock(&p.taken).free.extend(ids);
     p.ready.store(true, Ordering::Release);
 }
 
 /// The part is sent: what only its placeholder showed is gone.
 pub(crate) fn replaced(ctx: &Ctx) {
-    with(ctx, |shown, free| {
-        for id in free.drain() {
-            shown.remove(&id);
+    with(ctx, |shown, part| {
+        for id in std::mem::take(&mut part.free) {
+            if !part.mine.contains(&id) {
+                shown.remove(&id);
+            }
         }
     });
 }

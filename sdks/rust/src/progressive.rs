@@ -122,7 +122,14 @@ impl Collect for Parts {
                 );
                 None
             });
+            let sent = line.is_some();
             let _ = tx.send((id, line));
+            // Only now: another part that takes the placeholder's ids has to come after this one.
+            if sent {
+                ids::replaced(&ctx);
+            } else {
+                ids::dropped(&ctx);
+            }
         });
         tasks.insert(id, task.abort_handle());
         Ok(())
@@ -164,7 +171,6 @@ async fn render_part(
                 d.id
             )));
         }
-        ids::replaced(ctx);
         Ok(format!("{{\"ops\":{ops}}}"))
     };
     let error = match resolve_defer(&d, depth, sid.clone(), ctx).await {
@@ -174,6 +180,7 @@ async fn render_part(
         },
         Err(e) => e,
     };
+    ids::dropped(ctx);
     let msg = error.message().to_owned();
     if d.fallback.is_some() {
         log_error(ctx, &format!("{msg}; using its fallback"));
@@ -265,13 +272,6 @@ pub(crate) async fn render(
     })));
     let doc = match expand_document(doc, &pctx, app.inner.mode == crate::Mode::Development).await {
         Ok(mut d) => {
-            if ids::active(ctx) {
-                let mut shown = Placeholders::new();
-                if let Some(root) = &d.root {
-                    placeholder_ids(ctx, root, &parts.ids(), &mut shown);
-                }
-                parts.placeholders.send_replace(Some(Arc::new(shown)));
-            }
             ctx.merge_remote(&mut d);
             d
         }
@@ -302,6 +302,13 @@ pub(crate) async fn render(
         if !deferred.contains(id) {
             parts.abort(id);
         }
+    }
+    if ids::active(ctx) {
+        let mut shown = Placeholders::new();
+        if let Some(root) = &doc.root {
+            placeholder_ids(ctx, root, &deferred, &mut shown);
+        }
+        parts.placeholders.send_replace(Some(Arc::new(shown)));
     }
     if deferred.is_empty() {
         return Ok((json, None));
@@ -334,8 +341,8 @@ pub(crate) async fn render(
     ))
 }
 
-/// The remote ids in each node of `n` that is a placeholder: one with an id of `defers`.
-fn placeholder_ids(ctx: &Ctx, n: &Node, defers: &HashSet<String>, out: &mut Placeholders) {
+/// The remote ids in each node of `n` that is a placeholder: one with an id of `defers`, the parts still to come.
+fn placeholder_ids(ctx: &Ctx, n: &Node, defers: &[String], out: &mut Placeholders) {
     let Node::Element(e) = n else { return };
     if let Some(id) = e.id.as_ref().filter(|id| defers.contains(*id)) {
         let ids = out.entry(id.clone()).or_default();

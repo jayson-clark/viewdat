@@ -112,7 +112,7 @@ export class Rewriter {
     const keys = keysOf(v);
     const reference = !literal && keys.some((k) => k.startsWith("$"));
     if (reference) {
-      if (!isReference(v, keys)) throw malformed("a reference", v);
+      if (!isReference(v, Object.keys(v))) throw malformed("a reference", v);
       if ("$literal" in v) return { $literal: this.walk(v.$literal, true, actions) };
     }
     if (actions && Object.hasOwn(v, "do")) {
@@ -505,8 +505,10 @@ function excerpt(v: unknown): string {
  * has one twice.
  */
 export class RemoteIds {
-  /** For a deferred part: ids that are shown, but by the placeholder it replaces. */
+  /** For a deferred part: the ids of the placeholder it replaces, which it may use too. */
   private readonly free = new Set<string>();
+  /** The ids this document, answer, or part has taken. */
+  private readonly mine = new Set<string>();
 
   constructor(
     private readonly remotes: { has(ns: string): boolean },
@@ -530,13 +532,30 @@ export class RemoteIds {
 
   /** The part is sent: what only its placeholder showed is gone. */
   replaced(): void {
-    for (const id of this.free) this.shown.delete(id);
+    for (const id of this.free) if (!this.mine.has(id)) this.shown.delete(id);
     this.free.clear();
   }
 
-  private taken = (id: string): boolean => this.shown.has(id) && !this.free.has(id);
+  /** What the part rendered isn't shown after all: its placeholder still is, or its fallback comes next. */
+  dropped(): void {
+    this.release(this.mine);
+  }
 
-  private isRemote(id: unknown): id is string {
+  private taken = (id: string): boolean => this.shown.has(id) && (this.mine.has(id) || !this.free.has(id));
+
+  private take(id: string): void {
+    this.shown.add(id);
+    this.mine.add(id);
+  }
+
+  private release(ids: Iterable<string>): void {
+    for (const id of ids) {
+      this.mine.delete(id);
+      if (!this.free.has(id)) this.shown.delete(id);
+    }
+  }
+
+  isRemote(id: unknown): id is string {
     const slash = typeof id === "string" ? id.indexOf("/") : -1;
     return slash > 0 && this.remotes.has((id as string).slice(0, slash));
   }
@@ -560,15 +579,8 @@ export class RemoteIds {
       if (this.taken(id) || ids.has(id)) throw failed(`another remote section of this response already has the id "${id}"`);
       ids.add(id);
     }
-    const freed = [...ids].filter((id) => this.free.delete(id));
-    for (const id of ids) this.shown.add(id);
-    return () => {
-      for (const id of ids) this.shown.delete(id);
-      for (const id of freed) {
-        this.shown.add(id);
-        this.free.add(id);
-      }
-    };
+    for (const id of ids) this.take(id);
+    return () => this.release(ids);
   }
 
   /**
@@ -579,18 +591,76 @@ export class RemoteIds {
   own<T extends Source>(out: T, as?: string): T {
     if (!isNode(out)) return out;
     let n: SourceNode = out;
-    if (as !== undefined && n.id !== as && this.isRemote(n.id)) n = { ...n, id: as };
+    if (as !== undefined && n.id !== as && this.isRemote(n.id ?? as)) n = { ...n, id: as };
     if (this.isRemote(n.id)) {
       if (this.taken(n.id)) {
         this.logger.error(`two nodes of one response have the remote id "${n.id}": the second is sent without it`);
         n = { ...n };
         delete n.id;
-      } else {
-        this.free.delete(n.id);
-        this.shown.add(n.id);
-      }
+      } else this.take(n.id);
     }
     return mapChildren(n, (c) => this.own(c)) as T;
+  }
+
+  /** `own` for the ops of a batch, in their order: an id is free again once an op took away the node that had it. */
+  ownOps(ops: SourceOp[]): SourceOp[] {
+    // Of each id the batch puts in the page, the id around it, and the other way round.
+    const around = new Map<string, string | undefined>();
+    const inside = new Map<string | undefined, string[]>();
+    const put = (id: string, parent: string | undefined): void => {
+      around.set(id, parent);
+      const list = inside.get(parent);
+      if (list) list.push(id);
+      else inside.set(parent, [id]);
+    };
+    const place = (n: Source | undefined, parent: string | undefined): void => {
+      if (!isNode(n)) return;
+      if (n.id !== undefined) put(n.id, parent);
+      const p = n.id ?? parent;
+      for (const c of n.children ?? []) place(c, p);
+      for (const s in n.slots) for (const c of n.slots[s]!) place(c, p);
+      place(n.fallback, p);
+    };
+    const gone = (ids: string[]): void => {
+      for (let id = ids.pop(); id !== undefined; id = ids.pop()) {
+        const list = inside.get(id);
+        inside.delete(id);
+        around.delete(id);
+        this.release([id]);
+        for (const c of list ?? []) if (around.get(c) === id) ids.push(c);
+      }
+    };
+    return ops.map((o) => {
+      switch (o.op) {
+        case "insert": {
+          const nodes = o.nodes.map((n) => this.own(n));
+          for (const n of nodes) place(n, o.parent);
+          return { ...o, nodes };
+        }
+        case "replace": {
+          const parent = o.id === undefined ? undefined : around.get(o.id);
+          if (o.id !== undefined) gone([o.id]);
+          const node = this.own(o.node, o.id);
+          place(o.id !== undefined && isNode(node) ? { ...node, id: o.id } : node, parent);
+          return { ...o, node };
+        }
+        case "root": {
+          gone([...around.keys()]);
+          if (o.node === null) return o;
+          const node = this.own(o.node);
+          place(node, undefined);
+          return { ...o, node };
+        }
+        case "remove":
+          gone([o.id]);
+          return o;
+        case "move":
+          if (around.has(o.id)) put(o.id, o.parent);
+          return o;
+        default:
+          return o;
+      }
+    });
   }
 }
 

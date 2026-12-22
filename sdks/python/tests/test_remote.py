@@ -1212,6 +1212,7 @@ ANSWERS: dict[str, Any] = {
     "/nested": {
         "root": {"type": "Page", "id": "r", "children": [{"type": "MenuList", "id": "list"}]}
     },
+    "/plain": {"root": {"type": "Page", "children": [{"type": "MenuList", "id": "list"}]}},
 }
 
 
@@ -1269,8 +1270,49 @@ def host_of(children: list[Any], status: int = 200, body: Any = None) -> App:
     def view(ctx: Any) -> Any:
         return {"root": node("Page", children=children)}
 
-    async def direct(ctx: Any, name: str = "menu") -> Any:
-        return await ctx.section(name, {"path": "/list"})
+    async def direct(ctx: Any, name: str = "menu", path: str = "/list") -> Any:
+        return await ctx.section(name, {"path": path})
+
+    @home.event("again")
+    async def again(ctx: Any) -> Any:
+        pages = [node("Page", children=[await direct(ctx, n)]) for n in ("menu", "other")]
+        return [
+            *({"op": "replace", "id": "host", "node": p} for p in pages),
+            {"op": "remove", "id": "host"},
+            {"op": "insert", "parent": "page", "nodes": [await direct(ctx)]},
+        ]
+
+    @home.event("swapDefer")
+    def swap_defer(ctx: Any) -> Any:
+        d = defer("d", node("Page"), lambda: node("Page"))
+        return [{"op": "replace", "id": "host", "node": d}]
+
+    @home.event("swapChild")
+    def swap_child(ctx: Any) -> Any:
+        return [{"op": "replace", "id": "acme/list", "node": part("menu", "/plain")}]
+
+    @home.event("swapChildDirectly")
+    async def swap_child_directly(ctx: Any) -> Any:
+        shown = await direct(ctx, "menu", "/plain")
+        return [{"op": "replace", "id": "acme/list", "node": shown}]
+
+    @app.route("/dropped").view()
+    def dropped(ctx: Any) -> Any:
+        async def later() -> Any:
+            await asyncio.sleep(0.02)
+            return part("other", "/nested")
+
+        gone = defer("x1", node("Page"), lambda: part("menu", "/nested"))
+        kept = defer("x2", node("Page"), later)
+        return {"root": node("Page", children=[node("Nope", children=[gone]), kept])}
+
+    @app.route("/unencodable").view()
+    def unencodable(ctx: Any) -> Any:
+        def shown() -> Any:
+            return node("Nope", children=[part("menu", "/nested")])
+
+        d = defer("u", node("Page"), shown, fallback=part("other", "/nested"))
+        return {"root": node("Page", children=[d])}
 
     @home.event("directly")
     async def directly(ctx: Any) -> Any:
@@ -1370,6 +1412,23 @@ async def test_a_replaced_nodes_id_counts_as_the_one_it_is_given() -> None:
     ]
     host = {"type": "MenuList", "id": "host"}
     assert await sent("swapDirectly") == [{"op": "replace", "id": "host", "node": host}]
+    # An output without an id gets it too.
+    assert await sent("swapChild") == [{"op": "replace", "id": "acme/list", "node": fallback}]
+    (op,) = await sent("swapChildDirectly")
+    assert op["node"] == {**fallback, "children": [{"type": "MenuList"}]}
+
+
+@pytest.mark.anyio
+async def test_a_deferred_node_put_in_place_of_another_gets_its_id() -> None:
+    shown = {"op": "replace", "id": "host", "node": {"type": "Page", "id": "host"}}
+    assert await sent("swapDefer") == [shown]
+
+
+@pytest.mark.anyio
+async def test_an_id_is_free_again_when_a_later_op_takes_its_node_away() -> None:
+    a, b, _, c = await sent("again")
+    shown = [a["node"]["children"][0], b["node"]["children"][0], c["nodes"][0]]
+    assert shown == [{"type": "MenuList", "id": "acme/list"}] * 3
 
 
 @pytest.mark.anyio
@@ -1382,20 +1441,33 @@ async def test_an_id_a_view_or_a_handler_repeats_is_sent_once() -> None:
     assert (a["nodes"], b["nodes"], state["values"]) == ([first], [second], {"a": 1})
 
 
+async def lines(path: str) -> list[Any]:
+    return (await TestClient(host_of([])).progressive(path, headers=H)).lines
+
+
+def nested(i: str) -> Any:
+    return {"type": "Page", "id": i, "children": [{"type": "MenuList", "id": "acme/list"}]}
+
+
 @pytest.mark.anyio
 async def test_a_deferred_part_may_have_its_placeholders_ids_and_no_others() -> None:
-    res = await TestClient(host_of([])).progressive("/deferred", headers=H)
-    page, *parts = res.lines
-
-    def nested(i: str) -> Any:
-        return {"type": "Page", "id": i, "children": [{"type": "MenuList", "id": "acme/list"}]}
-
+    page, *parts = await lines("/deferred")
     assert page["root"]["children"][0] == nested("d1")
     # The part after its own placeholder has the ids; the others don't: one shows its section's
     # fallback, one stays as it is.
     replaced = [nested("d1"), {"type": "Page", "id": "d2"}]
     ops = sorted((p["ops"] for p in parts), key=lambda ops: ops[0]["id"])
     assert ops == [[{"op": "replace", "id": n["id"], "node": n}] for n in replaced]
+
+
+@pytest.mark.anyio
+async def test_a_part_that_isnt_shown_gives_its_ids_back() -> None:
+    # The placeholder of `x1` is in a node this app version doesn't have, and what `u` renders is
+    # such a node, so its fallback is shown.
+    for path, shown in (("/dropped", nested("x2")), ("/unencodable", nested("u"))):
+        _, *parts = await lines(path)
+        op = {"op": "replace", "id": shown["id"], "node": shown}
+        assert [p["ops"] for p in parts] == [[op]]
 
 
 @pytest.mark.anyio

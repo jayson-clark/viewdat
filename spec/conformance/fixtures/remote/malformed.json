@@ -66,6 +66,8 @@
     {"document": {"root": null, "state": {"$literal": {"$state": "y"}}}},
     {"document": {"root": null, "state": {"__proto__": {"$state": "y"}}}},
     {"document": {"root": null, "state": {"x": {"__proto__": {"$state": "y"}}}}},
+    {"document": {"root": null, "state": {"x": {"$literal": {"$state": "y"}, "__proto__": 1}}}},
+    {"node": {"type": "A", "props": {"v": {"$state": "y", "__proto__": 1}}}},
     {"document": {"root": null, "channels": "menu"}},
     {"document": {"root": null, "channels": ["menu", 5]}},
     {"document": {"root": null, "channels": [""]}},

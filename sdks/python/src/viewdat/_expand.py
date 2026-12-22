@@ -151,14 +151,7 @@ async def expand_ops(lst: Sequence[Any], env: ExpandEnv) -> list[Op]:
     pending: list[tuple[int, Any]] = []
     ops = to_ops(lst)
     if (ids := env.ids) is not None:
-        ops = [
-            {**o, "nodes": [ids.own(n) for n in o["nodes"]]}
-            if o.get("op") == "insert"
-            else {**o, "node": ids.own(o["node"], o.get("id"))}
-            if o.get("op") in ("replace", "root")
-            else o
-            for o in ops
-        ]
+        ops = ids.own_ops(ops)
     for o in ops:
         kind = o.get("op")
         if kind == "replace" or (kind == "root" and o.get("node") is not None):
@@ -192,7 +185,7 @@ async def expand_ops(lst: Sequence[Any], env: ExpandEnv) -> list[Op]:
                 elif o.get("id") is not None:
                     out.append({"op": "remove", "id": o["id"], "ifExists": True})
                 continue
-            if o["op"] == "replace" and _is_ref(o["node"]):
+            if o["op"] == "replace" and "type" not in o["node"]:
                 r = _named(r, o.get("id"), env)
             out.append(o if r is o["node"] else {**o, "node": r})
         else:
@@ -258,10 +251,14 @@ def _expand_or_nothing(
 
 def _named(node: Any, name: str | None, env: ExpandEnv) -> Any:
     """What is put in place of the node ``name``, by a ``replace`` or a deferred part, has that
-    id, whatever its output calls it: a client refuses the whole batch otherwise."""
-    if name is None or node.get("id") in (None, name):
+    id, whatever its output calls it: a client refuses the whole batch otherwise. One without an
+    id gets it here only when it counts as a remote id."""
+    nid = node.get("id")
+    if name is None or nid == name:
         return node
-    if env.dev:
+    if nid is None and (env.ids is None or not env.ids.remote(name)):
+        return node
+    if env.dev and nid is not None:
         env.logger.warning(
             f'the node put in place of "{name}" has the id "{node["id"]}", which was replaced'
         )
@@ -578,6 +575,10 @@ async def _expand_ref(
         if name is not None and "type" in out:
             out = _named(out, name, env)
         if env.ids is not None:
+            if name is None and out.get("id") is None and not is_defer(out):
+                # The id it inherits below counts too.
+                if env.ids.remote(ref.get("id")):
+                    out = {**out, "id": ref["id"]}
             release = env.ids.claim(out)
         node = _expand_or_nothing(out, depth, sid, env, None if path is None else (), name)
         if type(node) is CoroutineType:

@@ -154,8 +154,11 @@ pub(crate) fn inline(ctx: &Ctx) -> Ctx {
 }
 
 /// What is put in place of the node `name`, by a `replace` or a deferred part, has that id, whatever its output calls it:
-/// a client refuses the whole batch otherwise.
+/// a client refuses the whole batch otherwise. One without an id gets it here only when it counts as a remote id.
 fn named(ctx: &Ctx, e: &mut Element, name: &str) {
+    if e.id.is_none() && ids::counts(ctx, name) {
+        e.id = Some(name.to_owned());
+    }
     if let Some(own) = e.id.as_mut().filter(|own| **own != name) {
         if ctx.inner.app.mode == Mode::Development {
             log_warn(
@@ -206,16 +209,7 @@ pub(crate) async fn expand_document(mut doc: Document, ctx: &Ctx, stamp: bool) -
 
 /// Expands references in `replace.node`, `root.node`, and `insert.nodes`. Ops left empty are dropped.
 pub(crate) async fn expand_ops(mut ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
-    for o in &mut ops {
-        match o {
-            Op::Replace { id, node, .. } => ids::own(ctx, node, Some(id)),
-            Op::Root {
-                node: Some(node), ..
-            } => ids::own(ctx, node, None),
-            Op::Insert { nodes, .. } => nodes.iter_mut().for_each(|n| ids::own(ctx, n, None)),
-            _ => {}
-        }
-    }
+    ids::own_ops(ctx, &mut ops);
     let needs = ops.iter().any(|o| match o {
         Op::Replace { node, .. } => node_has_refs(node),
         Op::Root {
@@ -239,13 +233,13 @@ pub(crate) async fn expand_ops(mut ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
                     animate,
                     if_exists,
                 } if node_has_refs(&node) => {
-                    let section = matches!(node, Node::Section(_));
+                    let written = matches!(node, Node::Element(_));
                     let ctx = ctx.clone();
                     let f = expand_shown(node, sid.clone(), ctx.clone(), Some(id.clone()));
                     async move {
                         Ok(match f.await? {
                             Shown::Node(mut e) => {
-                                if section {
+                                if !written {
                                     named(&ctx, &mut e, &id);
                                 }
                                 Some(Op::Replace {
@@ -689,8 +683,16 @@ pub(crate) fn expand_ref_shown(
                     "renders a sealed action, which a published batch can't carry (it has no view path to bind the seal to)".into(),
                 ));
             }
-            if let (Some(name), Node::Element(e)) = (&name, &mut out) {
-                named(&ctx, e, name);
+            match (&name, &r.id, &mut out) {
+                (Some(name), _, Node::Element(e)) => named(&ctx, e, name),
+                // The id it inherits below counts too.
+                (None, Some(id), Node::Element(Element { id: own, .. }))
+                | (None, Some(id), Node::Section(SectionRef { id: own, .. }))
+                    if own.is_none() && ids::counts(&ctx, id) =>
+                {
+                    *own = Some(id.clone());
+                }
+                _ => {}
             }
             claimed = ids::claim(&ctx, &out)?;
             let at = path.as_ref().map(|_| String::new());

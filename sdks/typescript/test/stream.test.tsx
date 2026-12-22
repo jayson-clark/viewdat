@@ -664,10 +664,15 @@ describe("publish", () => {
           { fallback: <Text text="fb" /> },
         ),
       ]),
+      ops.replace(
+        "z",
+        defer("own", <Text text="." />, () => <Text text="new" />),
+      ),
     ]);
     expect(JSON.parse((await backend.replay("order/1", 0))![0]!.ops)).toEqual([
       { op: "replace", id: "x", node: { type: "Stack", id: "x", children: [{ section: "s" }] } },
       { op: "insert", parent: "l", nodes: [{ type: "Text", id: "y", props: { text: "fb" } }] },
+      { op: "replace", id: "z", node: { type: "Text", id: "z", props: { text: "new" } } },
     ]);
   });
 
