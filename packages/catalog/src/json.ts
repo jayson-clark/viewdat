@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ActionDef, Catalog, ComponentDef, SlotSpec } from "./define.js";
 import { BREAKPOINTS_MARK, readMark } from "./marks.js";
-import { tokenGroupOf } from "./schema-info.js";
+import { WRAPPERS, defOf, tokenGroupOf } from "./schema-info.js";
 
 /** catalog.json (spec/catalog-format.md). */
 export interface CatalogJson {
@@ -71,7 +71,7 @@ export function toJsonSchema(schema: z.ZodType): JsonSchema {
         return;
       }
       const group = tokenGroupOf(zs);
-      if (group && !isWrapper(zs)) {
+      if (group && !WRAPPERS.has(defOf(zs)!.type)) {
         const since = js.since;
         for (const k of Object.keys(js)) delete js[k];
         js.$ref = `#/$defs/tokens.${group}`;
@@ -90,20 +90,14 @@ export function toJsonSchema(schema: z.ZodType): JsonSchema {
   return out;
 }
 
-function isWrapper(s: z.ZodType): boolean {
-  const t = (s as unknown as { _zod: { def: { type: string } } })._zod.def.type;
-  return t === "optional" || t === "nullable" || t === "default" || t === "prefault" || t === "readonly";
-}
-
 function slotJson(spec: SlotSpec) {
   return typeof spec === "number" ? { since: spec } : { since: spec.since ?? 1, ...(spec.types ? { types: spec.types } : {}) };
 }
 
 function componentJson(def: ComponentDef): ComponentJson {
-  const out: ComponentJson = { since: def.since, props: {} };
+  const out = { since: def.since } as ComponentJson;
   if (def.deprecated) out.deprecated = def.deprecated;
   if (def.description) out.description = def.description;
-  delete (out as Partial<ComponentJson>).props;
   out.props = toJsonSchema(def.props);
   if (def.bindable.length) out.bindable = [...def.bindable];
   if (Object.keys(def.events).length) {
