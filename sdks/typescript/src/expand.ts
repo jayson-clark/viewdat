@@ -80,10 +80,10 @@ export interface DeferEnv {
 export const DEFAULT_DEFER_TIMEOUT = 30_000;
 
 /** A reference in the source is depth 1; a reference in its output depth 2; ... (sections §3). */
-export const MAX_SECTION_DEPTH = 8;
+const MAX_SECTION_DEPTH = 8;
 
 type Maybe<T> = T | Promise<T>;
-const isPromise = (v: unknown): v is Promise<unknown> => typeof (v as Promise<unknown> | null)?.then === "function";
+const isPromise = <T>(v: Maybe<T>): v is Promise<T> => typeof (v as Promise<T> | null)?.then === "function";
 
 /**
  * Expands every section reference in a document (sections §3): siblings
@@ -193,7 +193,7 @@ export function inlineEnv(env: ExpandEnv): ExpandEnv {
 }
 
 /** The placeholder, carrying the defer id. */
-export function placeholderOf(d: DeferRef): Source {
+function placeholderOf(d: DeferRef): Source {
   const p = d.placeholder;
   if (isDeferRef(p)) throw new ViewdatError("invalid_output", { status: 500, message: `defer "${d.defer}": the placeholder can't itself be deferred` });
   return withId(p, d.defer);
@@ -203,7 +203,7 @@ function withId<T extends SourceNode | SectionRef>(n: T, id: string | undefined)
   return id !== undefined && n.id === undefined ? { ...n, id } : n;
 }
 
-export type DeferOutcome = { node: SourceNode } | { error: ViewdatError };
+type DeferOutcome = { node: SourceNode } | { error: ViewdatError };
 
 /**
  * Renders a deferred part with its timeout, then expands the output inline
@@ -214,7 +214,7 @@ export async function resolveDefer(d: DeferRef, depth: number, sid: string | und
   const inline = inlineEnv(env);
   let release: (() => void) | undefined;
   try {
-    let out = await runRender(d, inline.defer?.timeout ?? DEFAULT_DEFER_TIMEOUT, inline.defer?.signal);
+    let out = await renderDefer(d, inline.defer?.timeout ?? DEFAULT_DEFER_TIMEOUT, inline.defer?.signal);
     if (out === null || typeof out !== "object") throw deferError(d, "returned no node");
     if (isNode(out)) out = named(out, d.defer, env);
     await inline.ids?.ready();
@@ -259,10 +259,6 @@ function named(node: SourceNode, id: string, env: ExpandEnv): SourceNode {
 
 /** Runs a defer's render with its timeout; rejects with `render_failed` on a throw, timeout, or abort of `outer`. */
 export function renderDefer(d: DeferRef, defaultTimeout: number, outer?: AbortSignal): Promise<Source> {
-  return runRender(d, defaultTimeout, outer);
-}
-
-function runRender(d: DeferRef, defaultTimeout: number, outer: AbortSignal | undefined): Promise<Source> {
   const ac = new AbortController();
   const ms = d.timeout ?? defaultTimeout;
   return new Promise<Source>((resolve, reject) => {
@@ -410,8 +406,8 @@ async function expandRef(
 /** A section of a published batch may take this long: later batches of the channel wait for it (streaming §2.2.2). */
 const CHANNEL_SECTION_MS = 10_000;
 
-async function inTime<T>(rendered: T | Promise<T>): Promise<T> {
-  if (!(rendered instanceof Promise)) return rendered;
+async function inTime<T>(rendered: Maybe<T>): Promise<T> {
+  if (!isPromise(rendered)) return rendered;
   let timer: ReturnType<typeof setTimeout>;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`took longer than ${CHANNEL_SECTION_MS / 1000} s`)), CHANNEL_SECTION_MS);
