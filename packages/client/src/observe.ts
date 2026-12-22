@@ -1,11 +1,44 @@
 // Observation (`client.observe`, `client.inspect`), loaded on the first `observe()` so apps that never
 // attach devtools or analytics don't ship it. The main chunk keeps only the `obs` hook slot.
-import type { Op } from "@viewdat/protocol";
+import type { Document, Json, Op, SideEffectOp } from "@viewdat/protocol";
 import type { ApplyResult, Diagnostic } from "./store.js";
 import type { BatchSource } from "./dispatcher.js";
-import type { ChannelStatus, ClientEvent, ClientRuntime, ViewInspection } from "./client.js";
+import type { ClientRuntime } from "./client.js";
+import type { ChannelStatus } from "./stream/lazy-channels.js";
 import type { View } from "./view.js";
 import type { Transport } from "./transport.js";
+
+/**
+ * What `client.observe` listeners receive (devtools, analytics). Nothing is built while no listener is
+ * attached. A view's document and state are read with `client.inspect()`, not carried by events.
+ */
+export type ClientEvent =
+  | { type: "view"; viewId: number; path: string; phase: "open" | "ready" | "refresh" | "close" }
+  | {
+      type: "ops";
+      viewId: number;
+      path: string;
+      source: BatchSource;
+      ops: readonly Op[];
+      ok: boolean;
+      /** The side effects (navigate, refresh, ...) the batch asked for, when it applied. */
+      effects?: readonly SideEffectOp[];
+      error?: { code: string; message: string };
+    }
+  | { type: "state"; viewId: number; path: string; keys: readonly string[] }
+  | { type: "diagnostic"; path?: string; code: string; message: string; detail?: unknown }
+  | { type: "request"; id: number; method: "GET" | "POST"; url: string; status?: number; ms?: number; bytes?: number; error?: string; phase: "start" | "end" }
+  | { type: "channel"; channel: string; seq?: number; ops?: readonly Op[]; error?: { code: string } }
+  | { type: "channelStatus"; status: ChannelStatus };
+
+/** One mounted view as `client.inspect()` reports it. `status` is the view's `ViewSnapshot` status. */
+export interface ViewInspection {
+  viewId: number;
+  path: string;
+  document: Document | null;
+  state: Record<string, Json>;
+  status: string;
+}
 
 /** The event builders the client calls while observed (`client.obs`). Absent while nobody observes. */
 export interface ObserveHooks {

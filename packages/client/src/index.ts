@@ -1,19 +1,10 @@
 // The public API of @viewdat/client: what an app uses. Everything the sibling packages (react, react-dom, react-native,
 // devtools, conformance) and the SDK build on lives in `@viewdat/client/internal`, which has no stability promise.
 
-export {
-  createClient,
-  type ChannelState,
-  type ClientEvent,
-  type ChannelStatus,
-  type Channels,
-  type ClientOptions,
-  type IncompleteInfo,
-  type ViewdatClient,
-  type ViewInspection,
-  type StreamingOptions,
-  type ValidateMode,
-} from "./client.js";
+export { createClient, type ViewdatClient } from "./client.js";
+export type { ClientOptions, IncompleteInfo, StreamingOptions, ValidateMode } from "./options.js";
+export type { ChannelState, ChannelStatus, Channels } from "./stream/lazy-channels.js";
+export type { ClientEvent, ViewInspection } from "./observe.js";
 export type { View, ViewError, ViewHost, ViewSnapshot, ViewTheme } from "./view.js";
 export type { EnvStore } from "./environment.js";
 export type { Env, EnvKey } from "./values.js";
