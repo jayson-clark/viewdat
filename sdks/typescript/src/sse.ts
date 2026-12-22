@@ -3,6 +3,15 @@
 const enc = new TextEncoder();
 export const PING = enc.encode(": ping\n\n");
 
+/** What a client uses when the hello has no `recoveryWindow`, in ms (streaming §2.5). */
+export const DEFAULT_RECOVERY_WINDOW = 3000;
+
+/** The start of every stream: `retry:` and the hello, which leaves out a default `recoveryWindow`. */
+export function helloFrame(retry: number, recoveryWindow: number): Uint8Array {
+  const hello = recoveryWindow !== DEFAULT_RECOVERY_WINDOW ? { recoveryWindow } : {};
+  return enc.encode(`retry: ${retry}\ndata: ${JSON.stringify(hello)}\n\n`);
+}
+
 /** One SSE message: a single `data:` line of JSON and a blank line. */
 export function sseFrame(json: string): Uint8Array {
   return enc.encode(`data: ${json}\n\n`);
