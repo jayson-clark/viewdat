@@ -30,7 +30,6 @@ import functools
 import hashlib
 import hmac
 import http.client
-import inspect
 import re
 import socket
 import time
@@ -61,6 +60,7 @@ from ._remote import (
     split_section_id,
 )
 from ._sse import valid_channel
+from ._tasks import maybe
 from ._types import Op
 
 if TYPE_CHECKING:
@@ -384,9 +384,7 @@ class Remote:
         if client.timezone is not None:
             out["Viewdat-Timezone"] = client.timezone
         if self._headers is not None:
-            extra = self._headers(ctx)
-            if inspect.isawaitable(extra):
-                extra = await extra
+            extra = await maybe(self._headers(ctx))
             if extra:
                 out.update(extra)
         return out

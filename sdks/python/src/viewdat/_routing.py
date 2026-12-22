@@ -50,6 +50,11 @@ def _compile(pattern: str) -> tuple[re.Pattern[str], tuple[str, ...], bool]:
     return re.compile("^" + src + "/?\\Z"), tuple(keys), False
 
 
+def path_keys(pattern: str) -> tuple[str, ...]:
+    """The parameter names of a pattern."""
+    return _compile(pattern)[1]
+
+
 def _kind(seg: str) -> int:
     """0 for a literal segment, 1 for a parameter, 2 for a rest segment."""
     return 2 if REST.match(seg) else 1 if PARAM.match(seg) else 0
@@ -104,8 +109,8 @@ class Routes[T]:
     def __contains__(self, pattern: str) -> bool:
         return _shape(pattern) in self._patterns
 
-    def add(self, pattern: str, value: T) -> tuple[str, ...]:
-        """Registers a pattern and returns its parameter names. A pattern may be added once."""
+    def add(self, pattern: str, value: T) -> None:
+        """Registers a pattern. It may be added once."""
         if not pattern.startswith("/"):
             raise ValueError(f'route "{pattern}" must start with "/"')
         regex, keys, rest = _compile(pattern)
@@ -118,7 +123,6 @@ class Routes[T]:
             self._dynamic.sort(key=lambda r: r.rank)  # stable; equal ranks can't both match
         else:
             self._static[_key(pattern)] = value
-        return keys
 
     def match(self, path: str) -> tuple[T, dict[str, str]] | None:
         if "%" in path:

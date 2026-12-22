@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 import typing
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import pydantic
@@ -17,16 +17,6 @@ from ._types import Dimension
 
 #: "not given", for options whose value may be ``None`` or a type.
 UNSET: Any = object()
-
-
-def is_async(fn: Any) -> bool:
-    return inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(
-        type(fn).__call__ if callable(fn) else None
-    )
-
-
-async def maybe(v: Any) -> Any:
-    return await v if inspect.isawaitable(v) else v
 
 
 def adapter(tp: Any) -> pydantic.TypeAdapter[Any] | None:
@@ -157,13 +147,15 @@ class EventDef:
     #: Validates the request's ``args``; ``None`` when the handler takes none.
     parse_args: Callable[[Any], Any] | None
     parse_state: Callable[[Any], Any]
-    name: str
-    sync: bool = False
+    #: Whether ``fn`` runs in a worker thread.
+    thread: bool
     #: Opens ``sealed`` (protocol §7.3.1).
-    sealed: bool = False
+    sealed: bool
 
 
-def plan_event(name: str, fn: Callable[..., Any], state: Any, sealed: bool) -> EventDef:
+def plan_event(
+    name: str, fn: Callable[..., Any], state: Any, *, thread: bool, sealed: bool
+) -> EventDef:
     """``fn(ctx)`` or ``fn(ctx, args)``: the args parameter is the one that follows ``ctx``
     (any name), typed by its annotation. The state keys the action sent are ``ctx.state``,
     typed by ``state``. Parameters after the first two need defaults."""
@@ -187,8 +179,7 @@ def plan_event(name: str, fn: Callable[..., Any], state: Any, sealed: bool) -> E
         fn,
         parser(adapter(args_tp), "invalid_args", "args") if args_param else None,
         parser(adapter(None if state is UNSET else state), "invalid_state", "state"),
-        name,
-        not is_async(fn),
+        thread,
         sealed,
     )
 
@@ -198,22 +189,19 @@ def plan_event(name: str, fn: Callable[..., Any], state: Any, sealed: bool) -> E
 
 @dataclass(slots=True)
 class ViewDef:
-    fn: Callable[..., Any]
-    keys: tuple[str, ...]
-    version: Callable[..., Any] | None
+    render: Callable[[Context], Any]
+    version: Callable[[Context], Any] | None
     varies: list[Dimension] | None
     cache: str | None
-    sync: bool = False
-    sync_etag: bool = False
-    call: Callable[[Callable[..., Any], Context], Any] = field(default=lambda f, c: f(c))
-    call_version: Callable[[Callable[..., Any], Context], Any] = field(default=lambda f, c: f(c))
+    #: Whether ``render`` and ``version`` run in a worker thread.
+    render_thread: bool
+    version_thread: bool
 
 
-def plan_params(
-    fn: Callable[..., Any], keys: Sequence[str], what: str
-) -> Callable[[Callable[..., Any], Context], Any]:
-    """Calls ``fn(ctx, **path_params)``, passing only the parameters it declares (``params`` gets
-    the whole dict) and converting annotated ones with pydantic. A failed conversion is a 404."""
+def plan_params(fn: Callable[..., Any], keys: Sequence[str], what: str) -> Callable[[Context], Any]:
+    """``fn(ctx, **path_params)`` as a function of ``ctx``: it passes only the parameters ``fn``
+    declares (``params`` gets the whole dict) and converts annotated ones with pydantic. A failed
+    conversion is a 404."""
     params = list(inspect.signature(fn).parameters.values())[1:]
     resolved = hints(fn, (p.name for p in params if p.name in keys), what)
     plan: list[tuple[str, pydantic.TypeAdapter[Any] | None]] = []
@@ -234,9 +222,9 @@ def plan_params(
                 f"({', '.join(keys) or 'none'})"
             )
     if not plan and not var_kw:
-        return lambda f, c: f(c)
+        return fn
 
-    def call(f: Callable[..., Any], c: Context) -> Any:
+    def call(c: Context) -> Any:
         kw: dict[str, Any] = dict(c.params) if var_kw else {}
         for name, ad in plan:
             if name == "params":
@@ -249,6 +237,6 @@ def plan_params(
                 except pydantic.ValidationError:
                     raise ViewdatError("not_found", f"no view at {c.path}", status=404) from None
             kw[name] = v
-        return f(c, **kw)
+        return fn(c, **kw)
 
     return call

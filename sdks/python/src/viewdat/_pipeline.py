@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import inspect
 import random
 import re
 from collections.abc import Mapping, Sequence
@@ -37,25 +36,15 @@ from ._http import (
     matches_etag,
     pick_encoding,
 )
-from ._plan import (
-    UNSET,
-    EventDef,
-    is_async,
-    maybe,
-)
+from ._plan import UNSET, EventDef
 from ._probe import check, probe
 from ._progressive import ViewOut, accepts_ndjson, render_progressive
 from ._progressive import respond as respond_progressive
 from ._remote import RemoteIds, RemoteSink, merged_cache, send_request, with_sink, with_sink_ops
 from ._request import Context, Request, Response, too_large
 from ._seal import Sealing, open_request
-from ._sse import (
-    decode_component,
-    parse_channels,
-    parse_last_event_id,
-    raw_query_param,
-)
-from ._tasks import in_thread
+from ._sse import decode_component, parse_channels, parse_last_event_id, raw_query_param
+from ._tasks import call
 from ._types import DIMENSIONS, Dimension, Op, VariantKey, as_source_document
 from .remote import ForwardTarget, Remote, shared_transport, sign_batch
 
@@ -381,12 +370,7 @@ class Pipeline:
             )
         ctx, env = await self.context(request, rel, {}, UNSET, src)
         try:
-            if self.app._threaded and not is_async(cfg):
-                ok = await in_thread(cfg, ctx)
-            else:
-                ok = cfg(ctx)
-            if inspect.isawaitable(ok):
-                ok = await ok
+            ok = await call(cfg, ctx, thread=self.app._in_thread(cfg))
         except ViewdatError:
             raise
         except Exception as e:  # noqa: BLE001 - a failing authorize is not an allow
@@ -453,12 +437,7 @@ class Pipeline:
             self.app.mode,
             self.app.identity_of,
         )
-        if self.app._threaded and not is_async(fn):
-            theme = await in_thread(fn, ctx, tid)
-        else:
-            theme = fn(ctx, tid)
-        if inspect.isawaitable(theme):
-            theme = await theme
+        theme = await call(fn, ctx, tid, thread=self.app._in_thread(fn))
         if theme is None:
             raise ViewdatError("unknown_theme", "no such theme", status=404)
         if isinstance(theme, pydantic.BaseModel):
@@ -552,15 +531,9 @@ class Pipeline:
         client = parse_client(request.headers, self.app.info)
         if user is UNSET:
             auth = self.app._auth
-            if auth is None:
-                user = None
-            else:
-                if self.app._threaded and self.app._auth_sync:
-                    user = await in_thread(auth, request)
-                else:
-                    user = auth(request)
-                if inspect.isawaitable(user):
-                    user = await user
+            user = None
+            if auth is not None:
+                user = await call(auth, request, thread=self.app._in_thread(auth))
         qs = request.query_string
         ctx = Context(
             request,
@@ -627,10 +600,7 @@ class Pipeline:
 
         version_tag = None
         if d.version is not None:
-            if self.app._threaded and d.sync_etag:
-                v = await maybe(await in_thread(d.call_version, d.version, ctx))
-            else:
-                v = await maybe(d.call_version(d.version, ctx))
+            v = await call(d.version, ctx, thread=d.version_thread)
             if v is not None:
                 variant = [
                     client.locale
@@ -655,10 +625,7 @@ class Pipeline:
         sink = ctx._remote_sink
         # Development: a view that declares ``varies`` is checked against what it reads.
         rctx = probe(ctx) if self.app.dev and d.varies is not None else ctx
-        if self.app._threaded and d.sync:
-            result = await maybe(await in_thread(d.call, d.fn, rctx))
-        else:
-            result = await maybe(d.call(d.fn, rctx))
+        result = await call(d.render, rctx, thread=d.render_thread)
         if rctx is not ctx:
             check(rctx, d.varies, f'view "{rel}"')  # type: ignore[arg-type]
 
@@ -786,21 +753,15 @@ class Pipeline:
 
         async def execute() -> tuple[list[Op], bytes]:
             dedupe = self.app.dedupe
-            thread = self.app._threaded and self.app._dedupe_sync
             if dedupe is not None and idempotency_key:
-                if thread:
-                    cached = await maybe(await in_thread(dedupe.get, idempotency_key, ctx))
-                else:
-                    cached = await maybe(dedupe.get(idempotency_key, ctx))
+                in_thread = self.app._in_thread(dedupe.get)
+                cached = await call(dedupe.get, idempotency_key, ctx, thread=in_thread)
                 if cached is not None:
                     raw = cached.encode() if isinstance(cached, str) else bytes(cached)
                     return _json.loads(raw)["ops"], raw
             try:
                 extra = () if d.parse_args is None else (args,)
-                if self.app._threaded and d.sync:
-                    result = await maybe(await in_thread(d.fn, ctx, *extra))
-                else:
-                    result = await maybe(d.fn(ctx, *extra))
+                result = await call(d.fn, ctx, *extra, thread=d.thread)
             except ViewdatError as e:
                 # Encode recovery ops on an error in this client's context too.
                 # Never change e: an app may raise the same error for every client.
@@ -821,10 +782,8 @@ class Pipeline:
             body = dumps({"ops": ops})
             if dedupe is not None and idempotency_key:
                 try:
-                    if thread:
-                        await maybe(await in_thread(dedupe.set, idempotency_key, ctx, body))
-                    else:
-                        await maybe(dedupe.set(idempotency_key, ctx, body))
+                    in_thread = self.app._in_thread(dedupe.set)
+                    await call(dedupe.set, idempotency_key, ctx, body, thread=in_thread)
                 except Exception as e:  # noqa: BLE001
                     # The event ran: failing it now would invite the user to run it again.
                     self.app.logger.error(f'dedupe.set failed for event "{name}"', exc_info=e)
@@ -851,11 +810,7 @@ class Pipeline:
             c = ctx._copy(ctx.section_id)
             c.params = {k: m.group(i + 1) for i, k in enumerate(r.keys)}
             try:
-                if self.app._threaded and r.sync:
-                    v = await in_thread(r.call, r.fn, c)
-                else:
-                    v = r.call(r.fn, c)
-                return bool(await maybe(v))
+                return bool(await call(r.authorize, c, thread=r.thread))
             except ViewdatError as e:
                 if e.code == "not_found":  # a path parameter that didn't convert
                     return False

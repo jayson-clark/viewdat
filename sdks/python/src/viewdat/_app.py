@@ -10,6 +10,7 @@ import inspect
 import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal, Protocol, overload
 
 import pydantic
@@ -17,14 +18,8 @@ import pydantic
 from ._catalog import CatalogInfo, load_catalog
 from ._cors import Cors, _Rules
 from ._errors import Logger, ViewdatError, default_logger
-from ._expand import (
-    DEFAULT_DEFER_TIMEOUT,
-    SectionDef,
-    sealed_event,
-)
-from ._http import (
-    dumps,
-)
+from ._expand import DEFAULT_DEFER_TIMEOUT, SectionDef, sealed_event
+from ._http import dumps
 from ._identity import IdentityError, default_identity
 from ._nodes import to_ops
 from ._pipeline import Pipeline
@@ -34,7 +29,6 @@ from ._plan import (
     ViewDef,
     adapter,
     hints,
-    is_async,
     plan_event,
     plan_params,
     validate_json_strict,
@@ -42,12 +36,11 @@ from ._plan import (
 )
 from ._publish import resolve_defers, warn_inline
 from ._request import Context, Request, Response
-from ._routing import PARAM, Routes
+from ._routing import PARAM, Routes, path_keys
 from ._seal import SealKeys
-from ._sse import (
-    valid_channel,
-)
+from ._sse import valid_channel
 from ._stream import StreamHub, StreamMetrics, StreamOptions
+from ._tasks import is_async
 from ._types import Dimension, Mode
 from .channels import ChannelBackend, MemoryBackend
 from .remote import DEFAULT_TIMEOUT, ForwardTarget, Remote, RemoteKey, Transport
@@ -80,24 +73,14 @@ def _env_mode() -> Mode | None:
     raise ValueError(f'VIEWDAT_MODE must be "development" or "production", not {raw!r}')
 
 
+@dataclass(slots=True)
 class _ChannelRoute:
-    __slots__ = ("pattern", "regex", "keys", "fn", "call", "sync")
-
-    def __init__(
-        self,
-        pattern: str,
-        regex: re.Pattern[str],
-        keys: tuple[str, ...],
-        fn: Callable[..., Any],
-        call: Callable[[Callable[..., Any], Context], Any],
-        sync: bool,
-    ) -> None:
-        self.pattern = pattern
-        self.regex = regex
-        self.keys = keys
-        self.fn = fn
-        self.call = call
-        self.sync = sync
+    pattern: str
+    regex: re.Pattern[str]
+    keys: tuple[str, ...]
+    authorize: Callable[[Context], Any]
+    #: Whether ``authorize`` runs in a worker thread.
+    thread: bool
 
 
 class Route:
@@ -305,11 +288,7 @@ class App:
         self._theme_resolver: Callable[..., Any] | None = None
         self._stream_path = self.base_path + "/_viewdat/stream"
         self._auth = auth
-        self._auth_sync = auth is not None and not is_async(auth)
         self._identity = identity
-        self._dedupe_sync = dedupe is not None and not (
-            is_async(dedupe.get) and is_async(dedupe.set)
-        )
         #: Set by ``drain_streams()``: new stream connections are refused (503 shutting_down).
         self._closing = False
         #: The event loop serving requests, for ``publish_threadsafe``.
@@ -350,6 +329,10 @@ class App:
             )
         return v
 
+    def _in_thread(self, fn: Callable[..., Any]) -> bool:
+        """Whether a function of the app runs in a worker thread (``sync_handlers``)."""
+        return self._threaded and not is_async(fn)
+
     # ── Registration ──────────────────────────────────────────────────────
 
     def route(self, pattern: str) -> Route:
@@ -369,24 +352,21 @@ class App:
     ) -> None:
         if pattern in self._views:
             raise ValueError(f'view "{pattern}" is registered twice')
+        keys, what = path_keys(pattern), f'view "{pattern}"'
         d = ViewDef(
-            fn,
-            (),
-            version,
-            list(varies) if varies is not None else None,
-            cache,
-            not is_async(fn),
-            version is not None and not is_async(version),
+            render=plan_params(fn, keys, what),
+            version=plan_params(version, keys, f"{what} version") if version is not None else None,
+            varies=list(varies) if varies is not None else None,
+            cache=cache,
+            render_thread=self._in_thread(fn),
+            version_thread=version is not None and self._in_thread(version),
         )
-        d.keys = self._views.add(pattern, d)
-        d.call = plan_params(fn, d.keys, f'view "{pattern}"')
-        if version is not None:
-            d.call_version = plan_params(version, d.keys, f'view "{pattern}" version')
+        self._views.add(pattern, d)
 
     def _plan(self, name: str, fn: Callable[..., Any], state: Any, sealed: bool) -> EventDef:
         if sealed and self._keys is None:
             raise ValueError(f'event "{name}" is sealed, but the app has no seal_keys')
-        return plan_event(name, fn, state, sealed)
+        return plan_event(name, fn, state, thread=self._in_thread(fn), sealed=sealed)
 
     def _add_event(
         self, pattern: str, name: str, fn: Callable[..., Any], state: Any, sealed: bool
@@ -517,7 +497,7 @@ class App:
                 list(varies) if varies is not None else None,
                 dict(meta) if meta else None,
                 schema,
-                not is_async(fn),
+                self._in_thread(fn),
             )
             return fn
 
@@ -586,15 +566,13 @@ class App:
                     parts.append("(.+)")
                 else:
                     parts.append(re.escape(seg))
-            call = plan_params(fn, [k for k in keys if k != "*"], f'channel "{pattern}"')
             self._channel_routes.append(
                 _ChannelRoute(
                     pattern,
                     re.compile("^" + "/".join(parts) + "\\Z", re.S),
                     tuple(keys),
-                    fn,
-                    call,
-                    not is_async(fn),
+                    plan_params(fn, [k for k in keys if k != "*"], f'channel "{pattern}"'),
+                    self._in_thread(fn),
                 )
             )
             return fn

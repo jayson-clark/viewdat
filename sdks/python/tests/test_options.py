@@ -19,7 +19,7 @@ from conftest import SHOP_CATALOG, Lines
 from pydantic import BaseModel
 from shop_components import Stack, Text
 
-from viewdat import App, Document, Request, ViewdatError
+from viewdat import App, Document, Request, ViewdatError, section
 from viewdat._request import Response
 from viewdat.testing import TestClient
 
@@ -255,6 +255,18 @@ def test_sync_functions_run_in_a_thread_or_inline(mode: str) -> None:
     for k in ("view", "etag", "section", "event"):
         assert (seen[k] == seen["main"]) is on_loop, k
     assert seen["async_view"] == seen["main"]
+
+
+@pytest.mark.parametrize("mode", ["thread", "inline"])
+def test_a_sync_section_may_return_a_coroutine(mode: str) -> None:
+    app = App(SHOP_CATALOG, mode="development", logger=Lines(), sync_handlers=mode)  # type: ignore[arg-type]
+
+    async def render(ctx: Any) -> Any:
+        return Text(id="s", text="s")
+
+    app.section("s")(lambda ctx: render(ctx))
+    app.route("/").view(lambda ctx: Document(root=section("s")))
+    assert asyncio.run(TestClient(app).view("/")).find("s") is not None
 
 
 def test_a_blocking_sync_handler_does_not_block_a_concurrent_request_in_thread_mode() -> None:

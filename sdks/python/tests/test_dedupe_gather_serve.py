@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Any
 
 import pytest
@@ -11,7 +12,7 @@ from shop_components import Text
 
 from viewdat import App, Document, ViewdatError
 from viewdat._request import Request
-from viewdat._tasks import gather
+from viewdat._tasks import call, gather
 from viewdat.testing import TestClient
 
 
@@ -95,3 +96,22 @@ def test_gather_cancels_siblings_and_raises_the_first_error() -> None:
 
 def test_serve_is_a_method_and_the_extra_is_declared() -> None:
     assert callable(App.serve)
+
+
+def test_call_runs_a_function_sync_or_async_and_awaits_what_it_returns() -> None:
+    main = threading.get_ident()
+
+    def sync(x: int) -> tuple[int, bool]:
+        return x, threading.get_ident() == main
+
+    async def asynchronous(x: int) -> tuple[int, bool]:
+        return sync(x)
+
+    async def go() -> None:
+        assert await call(sync, 1, thread=False) == (1, True)
+        assert await call(sync, 1, thread=True) == (1, False)
+        assert await call(asynchronous, 1, thread=False) == (1, True)
+        # A sync function that returns a coroutine, such as a lambda around an async one.
+        assert await call(lambda x: asynchronous(x), 1, thread=True) == (1, True)
+
+    asyncio.run(go())

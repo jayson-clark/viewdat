@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from ._errors import Logger, ViewdatError
 from ._nodes import to_ops
 from ._probe import check, probe
-from ._tasks import gather, in_thread
+from ._tasks import call, gather, is_async, maybe
 from ._types import DIMENSIONS, Dimension, Node, Op, SrcMark
 
 if TYPE_CHECKING:
@@ -41,8 +41,8 @@ class SectionDef:
     varies: list[Dimension] | None = None
     meta: dict[str, Any] | None = None
     params_schema: dict[str, Any] | None = None
-    #: The render function isn't async (it runs in a worker thread unless the app is inline).
-    sync: bool = False
+    #: Whether ``render`` runs in a worker thread.
+    thread: bool = False
 
 
 @dataclass(slots=True)
@@ -53,7 +53,7 @@ class ExpandEnv:
     #: The render context for a section instance: the innermost reference id, and the depth its
     #: ``ctx.section`` continues from.
     ctx: Callable[[str | None, int], Any] = field(default=lambda _sid, _depth: None)
-    #: Run non-async section renders (and deferred renders) in a worker thread.
+    #: Run deferred renders that aren't async in a worker thread.
     threaded: bool = False
     #: Failures without a fallback are removed and logged even in development (channel
     #: expansion never fails a message, streaming §2.2.2).
@@ -321,25 +321,14 @@ async def run_defer(d: Mapping[str, Any], default_timeout: float, threaded: bool
     try:
         async with cm:
             if callable(r):
-                if threaded and not _is_async_callable(r):
-                    v = await in_thread(r)
-                else:
-                    v = r()
-            else:
-                v = r  # an awaitable (a coroutine object), awaited once
-            if inspect.isawaitable(v):
-                v = await v
-        return v
+                return await call(r, thread=threaded and not is_async(r))
+            return await maybe(r)  # a coroutine object, awaited once
     except TimeoutError as e:
         if cm.expired():
             raise _defer_error(d, f"timed out after {t:g} s") from None
         raise _defer_error(d, f"raised: {e!r}", e) from e
     except Exception as e:
         raise _defer_error(d, f"raised: {e}", e) from e
-
-
-def _is_async_callable(fn: Any) -> bool:
-    return inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(type(fn).__call__)
 
 
 def close_unstarted(d: Mapping[str, Any]) -> None:
@@ -415,7 +404,7 @@ def _expand_list(
     path: tuple[Any, ...] | None = None,
 ) -> Any:
     results = []
-    is_async = False
+    waiting = False
     changed = False
     for i, s in enumerate(lst):
         p = None if path is None else (*path, i)
@@ -425,11 +414,11 @@ def _expand_list(
         else:
             r = _expand_source(s, depth, sid, env, p)
         if type(r) is CoroutineType:
-            is_async = True
+            waiting = True
         elif r is not s:
             changed = True
         results.append(r)
-    if is_async:
+    if waiting:
         return _gather_list(results)
     if changed:
         return [n for n in results if n is not None]
@@ -550,14 +539,8 @@ async def _expand_ref(
             ctx = probe(ctx)
         limit = asyncio.timeout(CHANNEL_SECTION_TIMEOUT if env.lenient else None)
         try:
-            if env.threaded and d.sync:
-                async with limit:
-                    out = await in_thread(d.render, ctx, params)
-            else:
-                out = d.render(ctx, params)
-                if inspect.isawaitable(out):
-                    async with limit:
-                        out = await out
+            async with limit:
+                out = await call(d.render, ctx, params, thread=d.thread)
         except Exception as e:
             if limit.expired():
                 what = f"took longer than {CHANNEL_SECTION_TIMEOUT:g} s"
