@@ -120,7 +120,6 @@ pub(crate) struct Config {
     /// The theme resolver; `None`: there is no theme endpoint.
     pub(crate) themes: Option<ThemeFn>,
     /// Platforms whose views this app shows as remote sections (sections §8), by namespace.
-    #[cfg(feature = "remote")]
     pub(crate) remotes: HashMap<String, crate::remote::Remote>,
     /// Hosts this app's published batches are forwarded to (sections §8.4).
     #[cfg(feature = "remote")]
@@ -226,7 +225,6 @@ impl App {
                 cors: None,
                 authorize_preview: None,
                 themes: None,
-                #[cfg(feature = "remote")]
                 remotes: HashMap::new(),
                 #[cfg(feature = "remote")]
                 forward_publishes: Vec::new(),

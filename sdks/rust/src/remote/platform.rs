@@ -258,8 +258,13 @@ impl Remote {
             }
         }
         if let Some(hook) = &self.headers {
-            // Unguarded: what the platform's answer varies on is added to the host's (sections §8.1).
-            for (k, v) in hook(ctx.untracked()).await? {
+            // What it reads isn't the section's own read: what the platform's answer varies on is added to the
+            // host's instead (sections §8.1).
+            let ctx = Ctx {
+                reads: None,
+                ..ctx.clone()
+            };
+            for (k, v) in hook(ctx).await? {
                 h.insert(header_name(&k)?, header_value(&v)?);
             }
         }

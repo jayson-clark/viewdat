@@ -6,6 +6,7 @@ use crate::encode::Mode;
 use crate::error::{Error, Result};
 use crate::expand::dimension_bit;
 use crate::node::{Element, Node, SectionRef, section};
+use crate::remote::SinkRef;
 use crate::user::ViewdatUser;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -29,19 +30,8 @@ pub struct Ctx {
     pub(crate) reads: Option<Arc<AtomicU8>>,
     /// What this request's remote sections add to its response (sections §8.1), shared by every
     /// context made from the request's. Only apps with remotes have one.
-    pub(crate) remote: RemoteSink,
+    pub(crate) remote: Option<SinkRef>,
 }
-
-/// A request's remote-section sink: `None` in an app without remotes, and nothing without the `remote` feature.
-#[cfg(feature = "remote")]
-pub(crate) type RemoteSink = Option<crate::remote::SinkRef>;
-#[cfg(not(feature = "remote"))]
-pub(crate) type RemoteSink = NoSink;
-
-/// The remote-section sink of a build without the `remote` feature: nothing.
-#[cfg(not(feature = "remote"))]
-#[derive(Clone, Default)]
-pub(crate) struct NoSink;
 
 pub(crate) struct CtxInner {
     pub(crate) app: Arc<Inner>,
@@ -253,17 +243,6 @@ impl Ctx {
     pub(crate) fn with_env(&self, env: Option<Arc<crate::expand::Env>>) -> Ctx {
         Ctx {
             env,
-            remote: self.remote.clone(),
-            ..self.clone()
-        }
-    }
-
-    /// The same context without development read tracking: what a remote section reads for its platform
-    /// isn't the section's own read (the platform's `Vary` is added instead, sections §8.1).
-    #[cfg(feature = "remote")]
-    pub(crate) fn untracked(&self) -> Ctx {
-        Ctx {
-            reads: None,
             ..self.clone()
         }
     }
@@ -271,35 +250,25 @@ impl Ctx {
     /// The same context with its own remote-section sink, when the app has remotes: one channel render's
     /// (sections §8.1).
     pub(crate) fn with_fresh_sink(self) -> Ctx {
-        #[cfg(feature = "remote")]
-        if self.remote.is_some() {
-            return Ctx {
-                remote: Some(crate::remote::SinkRef::default()),
-                ..self
-            };
+        Ctx {
+            remote: self.remote.map(|_| SinkRef::default()),
+            ..self
         }
-        self
     }
 
     /// Appends what this request's remote sections add after the ops of an event answer, a channel render, or a
     /// deferred part (sections §8.1): their state, then their channels. Nothing in an app without remotes.
     pub(crate) fn push_remote_ops(&self, ops: &mut Vec<crate::ops::Op>) {
-        #[cfg(feature = "remote")]
         if let Some(sink) = &self.remote {
             sink.push_ops(ops);
         }
-        #[cfg(not(feature = "remote"))]
-        let _ = ops;
     }
 
     /// Merges what this request's remote sections add into a document (the document's own keys win).
     pub(crate) fn merge_remote(&self, doc: &mut crate::Document) {
-        #[cfg(feature = "remote")]
         if let Some(sink) = &self.remote {
             sink.merge_into(doc);
         }
-        #[cfg(not(feature = "remote"))]
-        let _ = doc;
     }
 
     /// A view's `Vary` and `Cache-Control` once its remote sections have rendered: no more shareable than what
@@ -309,22 +278,12 @@ impl Ctx {
         varies: Option<&[Dimension]>,
         cache: Option<&str>,
     ) -> Option<crate::app::ViewHeaders> {
-        #[cfg(feature = "remote")]
-        if let Some(sink) = &self.remote {
-            return sink.headers(varies, cache);
-        }
-        #[cfg(not(feature = "remote"))]
-        let _ = (varies, cache);
-        None
+        self.remote.as_ref()?.headers(varies, cache)
     }
 
     /// What the platform answers this render loaded vary on, as dimension bits (sections §8.1).
     pub(crate) fn remote_varies(&self) -> u8 {
-        #[cfg(feature = "remote")]
-        if let Some(sink) = &self.remote {
-            return sink.varies_bits();
-        }
-        0
+        self.remote.as_ref().map_or(0, SinkRef::varies_bits)
     }
 
     /// The event name, in an event handler.

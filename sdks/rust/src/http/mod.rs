@@ -130,10 +130,7 @@ impl AppHandle {
             env: None,
             reads: None,
             // Only apps with remotes collect what remote sections add (sections §8.1).
-            #[cfg(feature = "remote")]
             remote: (!self.inner.remotes.is_empty()).then(crate::remote::SinkRef::default),
-            #[cfg(not(feature = "remote"))]
-            remote: crate::ctx::NoSink,
         }
     }
 

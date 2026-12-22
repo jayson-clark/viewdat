@@ -1,9 +1,10 @@
 //! The remote ids (`ns/...`) one response shows (sections §8.2): a client refuses a whole page, or an answer's ops, that
-//! has one twice. Nothing here does anything in an app without remotes, or in a build without the `remote` feature.
+//! has one twice. Nothing here does anything in an app without remotes.
 
+use super::failed;
 use crate::app::Inner;
 use crate::ctx::Ctx;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::expand::log_error;
 use crate::node::{Element, Node};
 use crate::ops::Op;
@@ -92,26 +93,18 @@ fn part(ctx: &Ctx) -> Option<&Arc<Part>> {
 
 /// Whether `ctx` takes remote ids.
 pub(crate) fn active(ctx: &Ctx) -> bool {
-    #[cfg(feature = "remote")]
-    let remotes = ctx.remote.is_some();
-    #[cfg(not(feature = "remote"))]
-    let remotes = false;
-    remotes && !matches!(ctx.env.as_deref().map(|e| &e.ids), Some(Ids::Elsewhere))
+    ctx.remote.is_some() && !matches!(ctx.env.as_deref().map(|e| &e.ids), Some(Ids::Elsewhere))
 }
 
 /// Runs `f` with the ids that are shown, and what this part has of them (nothing outside a part).
 fn with<R: Default>(ctx: &Ctx, f: impl FnOnce(&mut HashSet<String>, &mut Taken) -> R) -> R {
-    #[cfg(feature = "remote")]
-    if active(ctx)
-        && let Some(sink) = &ctx.remote
-    {
-        return match part(ctx) {
-            Some(p) => sink.with_ids(|shown| f(shown, &mut lock(&p.taken))),
-            None => sink.with_ids(|shown| f(shown, &mut Taken::default())),
-        };
+    let Some(sink) = ctx.remote.as_ref().filter(|_| active(ctx)) else {
+        return R::default();
+    };
+    match part(ctx) {
+        Some(p) => sink.with_ids(|shown| f(shown, &mut lock(&p.taken))),
+        None => sink.with_ids(|shown| f(shown, &mut Taken::default())),
     }
-    let _ = (ctx, f);
-    R::default()
 }
 
 /// Whether `id` is one this module counts in `ctx`: in the namespace of a remote.
@@ -120,12 +113,8 @@ pub(crate) fn counts(ctx: &Ctx, id: &str) -> bool {
 }
 
 fn is_remote(app: &Inner, id: &str) -> bool {
-    #[cfg(feature = "remote")]
-    if let Some((ns, _)) = id.split_once('/') {
-        return app.remotes.contains_key(ns);
-    }
-    let _ = (app, id);
-    false
+    id.split_once('/')
+        .is_some_and(|(ns, _)| app.remotes.contains_key(ns))
 }
 
 /// The remote ids in `n`. What a section reference or a defer in it shows isn't there yet.
@@ -152,11 +141,9 @@ pub(crate) fn claim(ctx: &Ctx, out: &Node) -> Result<Claimed> {
         let mut ids = HashSet::with_capacity(found.len());
         for id in found {
             if ids.contains(&id) || part.has(shown, &id) {
-                return Some(Err(Error::new("remote_failed")
-                    .with_status(502)
-                    .with_message(format!(
-                        "another remote section of this response already has the id {id:?}"
-                    ))));
+                return Some(Err(failed(format!(
+                    "another remote section of this response already has the id {id:?}"
+                ))));
             }
             ids.insert(id);
         }
@@ -206,11 +193,9 @@ pub(crate) fn own_ops(ctx: &Ctx, ops: &mut [Op]) {
 
 /// [`own_ops`] for a published batch, which is checked before any subscriber's response is made.
 pub(crate) fn own_published(app: &Inner, ops: &mut [Op]) {
-    #[cfg(feature = "remote")]
     if !app.remotes.is_empty() {
         own_batch(app, ops, &mut Published(app, HashSet::new()));
     }
-    let _ = (app, ops);
 }
 
 /// What takes the ids in nodes the host wrote.
@@ -242,10 +227,8 @@ impl Shown for Response<'_> {
     }
 }
 
-#[cfg(feature = "remote")]
 struct Published<'a>(&'a Inner, HashSet<String>);
 
-#[cfg(feature = "remote")]
 impl Shown for Published<'_> {
     fn take(&mut self, id: &str) -> bool {
         let new = self.1.insert(id.to_owned());

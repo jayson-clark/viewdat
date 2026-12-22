@@ -1,15 +1,17 @@
 //! What a request's remote sections add to its response (sections §8.1): state, channels, caching, and the ids they show.
 
-use super::rewrite::{Size, check_channels};
 use crate::app::{Dimension, ViewHeaders};
 use crate::document::Document;
-use crate::error::Result;
 use crate::ops::Op;
 use crate::value::Object;
-use http::header::{CACHE_CONTROL, VARY};
-use http::{HeaderMap, HeaderValue};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(feature = "remote")]
+use {
+    super::rewrite::{Size, check_channels},
+    crate::error::Result,
+    http::header::{CACHE_CONTROL, HeaderMap, HeaderValue, VARY},
+};
 
 /// Collected while sections render; merged into the response once they have.
 #[derive(Default)]
@@ -21,6 +23,7 @@ pub(crate) struct Sink {
     max_age: Option<u64>,
     varies: Vec<Dimension>,
     /// What the platform answers loaded so far come to.
+    #[cfg(feature = "remote")]
     size: Size,
     /// The remote ids that sections of this response show, so one platform view can't collide with another.
     ids: HashSet<String>,
@@ -81,14 +84,6 @@ impl SinkRef {
         f(&mut self.lock().ids)
     }
 
-    /// The response varies on `d`.
-    pub(super) fn vary(&self, d: Dimension) {
-        let mut s = self.lock();
-        if !s.varies.contains(&d) {
-            s.varies.push(d);
-        }
-    }
-
     /// Merges the sink's state and channels into a document (the document's own keys win).
     pub(crate) fn merge_into(&self, doc: &mut Document) {
         let (mut state, channels) = self.take();
@@ -129,6 +124,18 @@ impl SinkRef {
             cache.as_deref(),
         ))
     }
+}
+
+/// What a platform's answer adds.
+#[cfg(feature = "remote")]
+impl SinkRef {
+    /// The response varies on `d`.
+    pub(super) fn vary(&self, d: Dimension) {
+        let mut s = self.lock();
+        if !s.varies.contains(&d) {
+            s.varies.push(d);
+        }
+    }
 
     /// Adds a view's state and channels. One that is too much for the response is refused before anything of it is
     /// kept, which leaves the page's other sections their room.
@@ -156,11 +163,13 @@ impl SinkRef {
     /// Folds a platform answer's caching in: no more shareable than the platform's answer to the
     /// headers `sent`.
     pub(super) fn note_caching(&self, headers: &HeaderMap, sent: &HeaderMap) {
+        // `HeaderValue::to_str` refuses a value with a character outside ASCII, and with it what the rest says.
+        let lossy = |v: &HeaderValue| String::from_utf8_lossy(v.as_bytes()).into_owned();
         // Repeated headers are one list (RFC 9110 §5.3).
         let cc = headers
             .get_all(CACHE_CONTROL)
             .iter()
-            .map(|v| lossy(v))
+            .map(lossy)
             .collect::<Vec<_>>()
             .join(",")
             .to_ascii_lowercase();
@@ -219,11 +228,6 @@ impl SinkRef {
     }
 }
 
-/// A header's text. `HeaderValue::to_str` refuses one with a character outside ASCII, and with it what the rest says.
-fn lossy(v: &HeaderValue) -> std::borrow::Cow<'_, str> {
-    String::from_utf8_lossy(v.as_bytes())
-}
-
 /// The host's `Cache-Control` after its remote sections (sections §8.1): `no-store` if a platform answer was,
 /// the view's own default when one must be revalidated every time, else each `max-age` and `s-maxage` capped.
 fn merged_cache(cache: Option<&str>, no_store: bool, limit: Option<u64>) -> Option<String> {
@@ -274,6 +278,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "remote")]
     fn notes_the_platforms_caching() {
         let sink = SinkRef::default();
         let mut h = HeaderMap::new();

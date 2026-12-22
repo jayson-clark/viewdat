@@ -15,12 +15,10 @@ mod platform;
 mod rewrite;
 #[cfg(feature = "remote")]
 mod signature;
-#[cfg(feature = "remote")]
 mod sink;
 #[cfg(feature = "remote")]
 mod transport;
 
-#[cfg(feature = "remote")]
 use crate::error::Error;
 #[cfg(feature = "remote")]
 pub use forward::ForwardTarget;
@@ -32,12 +30,14 @@ pub use platform::Remote;
 pub use rewrite::{Envelope, Rewriter, RewrittenDocument, is_platform_path, split_section_id};
 #[cfg(feature = "remote")]
 pub use signature::{sign_batch, verify_signature};
-#[cfg(feature = "remote")]
 pub(crate) use sink::SinkRef;
 #[cfg(feature = "remote")]
 pub use transport::RemoteTransport;
 
-#[cfg(feature = "remote")]
+/// Without the feature, an app has no remotes: there is nothing to make one with.
+#[cfg(not(feature = "remote"))]
+pub(crate) enum Remote {}
+
 fn failed(message: impl Into<String>) -> Error {
     Error::new("remote_failed")
         .with_status(502)
