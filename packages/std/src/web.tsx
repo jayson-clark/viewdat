@@ -926,13 +926,20 @@ function Button({ props, events, links, icons }: { props: Props; events: PressEv
   );
 }
 
+/** The validation message of the control `id`. */
 function Validation({ id, text, theme }: { id: string; text: string | undefined; theme: ThemeValues }) {
   return text ? (
-    <div id={id} role="alert" style={{ ...typography(theme, "caption", "danger") }}>
+    <div id={`${id}-error`} role="alert" style={{ ...typography(theme, "caption", "danger") }}>
       {text}
     </div>
   ) : null;
 }
+
+/** What a control with a validation message says of it: invalid, and described by the message. */
+const invalid = (id: string, error: string | undefined) => ({
+  "aria-invalid": error ? true : undefined,
+  "aria-describedby": error ? `${id}-error` : undefined,
+});
 
 /** The box of a text field, a select, and a date field. */
 const inputStyle = (theme: ThemeValues, error: string | undefined): CSSProperties => ({
@@ -966,7 +973,7 @@ function Field({ props, id, children }: { props: Props; id: string; children: Re
           </label>
         )}
         {children}
-        <Validation id={`${id}-error`} text={props.error} theme={theme} />
+        <Validation id={id} text={props.error} theme={theme} />
       </div>
     </>
   );
@@ -987,8 +994,7 @@ function Select({ props, bind, events }: { props: Props; bind: { value?: ((v: st
         value={none ? "" : value}
         // A select can't be read-only: bound to a literal, it is disabled.
         disabled={props.disabled || !bind.value}
-        aria-invalid={props.error ? true : undefined}
-        aria-describedby={props.error ? `${id}-error` : undefined}
+        {...invalid(id, props.error)}
         style={{ ...inputStyle(theme, props.error), ...(none && { color: toneOf(theme, "muted").color }) }}
         onChange={(e) => {
           bind.value?.(e.target.value);
@@ -1034,8 +1040,7 @@ function DateField({
         max={parseDate(props.max) ? props.max : undefined}
         disabled={props.disabled}
         readOnly={!bind.value}
-        aria-invalid={props.error ? true : undefined}
-        aria-describedby={props.error ? `${id}-error` : undefined}
+        {...invalid(id, props.error)}
         style={inputStyle(theme, props.error)}
         onChange={(e) => {
           bind.value?.(e.target.value);
@@ -1059,16 +1064,7 @@ function TextField({
   events: { change?: (() => void) | undefined; submit?: (() => void) | undefined };
 }) {
   const theme = useLook();
-  const parent = useContext(ParentContext);
   const id = useId();
-  const errorId = `${id}-error`;
-  const box = useBox(props, parent, (l) => ({
-    ...flexBox,
-    display: "flex",
-    flexDirection: "column",
-    gap: spacing(theme, "xs") ?? 0,
-    ...sizeStyle(props, parent, theme, l),
-  }));
   useHydratedInput(id, props.value ?? "", bind.value, (el) => (el as HTMLInputElement).value);
   const common = {
     id,
@@ -1076,8 +1072,7 @@ function TextField({
     placeholder: props.placeholder,
     disabled: props.disabled,
     readOnly: !bind.value,
-    "aria-invalid": props.error ? true : undefined,
-    "aria-describedby": props.error ? errorId : undefined,
+    ...invalid(id, props.error),
     style: inputStyle(theme, props.error),
     ...a11yProps(props),
   };
@@ -1086,31 +1081,22 @@ function TextField({
     events.change?.();
   };
   return (
-    <>
-      {box.sheet}
-      <div className={box.className} style={box.style}>
-        {props.label && (
-          <label htmlFor={id} style={typography(theme, "label")}>
-            {props.label}
-          </label>
-        )}
-        {props.multiline ? (
-          <textarea {...common} rows={3} onChange={(e) => change(e.target.value)} />
-        ) : (
-          <input
-            {...common}
-            type={props.secure ? "password" : INPUT_TYPES[props.keyboard as keyof typeof INPUT_TYPES]}
-            inputMode={props.keyboard === "number" ? "decimal" : undefined}
-            enterKeyHint={events.submit ? "go" : undefined}
-            onChange={(e) => change(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) events.submit?.();
-            }}
-          />
-        )}
-        <Validation id={errorId} text={props.error} theme={theme} />
-      </div>
-    </>
+    <Field props={props} id={id}>
+      {props.multiline ? (
+        <textarea {...common} rows={3} onChange={(e) => change(e.target.value)} />
+      ) : (
+        <input
+          {...common}
+          type={props.secure ? "password" : INPUT_TYPES[props.keyboard as keyof typeof INPUT_TYPES]}
+          inputMode={props.keyboard === "number" ? "decimal" : undefined}
+          enterKeyHint={events.submit ? "go" : undefined}
+          onChange={(e) => change(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) events.submit?.();
+          }}
+        />
+      )}
+    </Field>
   );
 }
 
@@ -1125,7 +1111,6 @@ function Checkbox({
 }) {
   const theme = useLook();
   const id = useId();
-  const errorId = `${id}-error`;
   useHydratedInput(id, !!props.checked, bind.checked, (el) => (el as HTMLInputElement).checked);
   return (
     <div>
@@ -1144,8 +1129,7 @@ function Checkbox({
           checked={!!props.checked}
           // Bound to a literal: nothing to write to.
           disabled={props.disabled || !bind.checked}
-          aria-invalid={props.error ? true : undefined}
-          aria-describedby={props.error ? errorId : undefined}
+          {...invalid(id, props.error)}
           style={{ accentColor: toneOf(theme, "primary").color, width: 18, height: 18, margin: 0 }}
           onChange={(e) => {
             bind.checked?.(e.target.checked);
@@ -1155,7 +1139,7 @@ function Checkbox({
         />
         {props.label}
       </label>
-      <Validation id={errorId} text={props.error} theme={theme} />
+      <Validation id={id} text={props.error} theme={theme} />
     </div>
   );
 }
@@ -1171,7 +1155,6 @@ function Switch({
 }) {
   const theme = useLook();
   const id = useId();
-  const errorId = `${id}-error`;
   const on = !!props.checked;
   const dead = props.disabled || !bind.checked;
   const toggle = () => {
@@ -1186,8 +1169,7 @@ function Switch({
           type="button"
           role="switch"
           aria-checked={on}
-          aria-invalid={props.error ? true : undefined}
-          aria-describedby={props.error ? errorId : undefined}
+          {...invalid(id, props.error)}
           disabled={dead}
           onClick={toggle}
           style={{
@@ -1224,7 +1206,7 @@ function Switch({
           </label>
         )}
       </div>
-      <Validation id={errorId} text={props.error} theme={theme} />
+      <Validation id={id} text={props.error} theme={theme} />
     </div>
   );
 }
