@@ -386,6 +386,11 @@ def test_published_batches_cant_be_sealed() -> None:
         assert e.value.code == "internal"
         with pytest.raises(ViewdatError):
             await app.publish("c", [ops.insert("p", [Stack(children=[sealed])])])
+        # The fallback of a reference is checked now, whether or not it is ever shown.
+        for ref in (section("x", fallback=sealed), section("x", fallback=Stack(children=[sealed]))):
+            for op in (ops.insert("p", ref), ops.replace("b", Stack(children=[ref]))):
+                with pytest.raises(ViewdatError, match='event "a.b" is sealed'):
+                    await app.publish("c", [op])
         await app.publish("c", [ops.replace(Button(id="b", label="x", on_press=server("a.b")))])
 
     run(main())
@@ -418,6 +423,30 @@ def test_a_sealed_action_in_a_published_section_fails_that_section() -> None:
         )
         msg = (await r.take(1))[0]
         assert [o["node"]["props"]["text"] for o in msg["ops"]] == ["-", "fine"]
+        assert any("render_failed" in ln and "no view path" in ln for ln in lines)
+        app.drain_streams()
+
+    run(main())
+
+
+def test_a_sealed_fallback_in_a_published_sections_output_fails_that_section() -> None:
+    from test_streaming import connect
+
+    async def main() -> None:
+        lines = Lines()
+        app = make(seal_keys=KEYS, mode="production")
+        app.logger = lines
+        app.channel("c")(lambda ctx: True)
+        sealed = Button(label="x", on_press=server("a.b", seal=True))
+        app.section("outer")(
+            lambda ctx: Stack(children=[section("inner", id="i", fallback=sealed)])
+        )
+        app.section("inner")(lambda ctx: Text(text="inner"))
+        r = await connect(app, "c")
+        await r.take(2)
+        await app.publish("c", [ops.replace(section("outer", id="o", fallback=Text(text="-")))])
+        msg = (await r.take(1))[0]
+        assert msg["ops"][0]["node"] == {"type": "Text", "id": "o", "props": {"text": "-"}}
         assert any("render_failed" in ln and "no view path" in ln for ln in lines)
         app.drain_streams()
 

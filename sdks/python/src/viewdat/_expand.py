@@ -649,7 +649,8 @@ _NO_SEAL = 'seals the action for event "{}", but a published batch has no view p
 
 def sealed_event(s: Any) -> str | None:
     """The event of the first ``seal: true`` server action in a node, action, or op, or
-    ``None``. Section references (which are checked when they expand) aren't entered."""
+    ``None``. A section reference counts for its fallback only: its rendering is checked when it
+    expands."""
     if not isinstance(s, Mapping):
         return None
     d = s.get("do")
@@ -681,8 +682,10 @@ def sealed_event(s: Any) -> str | None:
         nodes = [*(s.get("on") or {}).values(), *(s.get("children") or ()), s.get("fallback")]
         for lst in (s.get("slots") or {}).values():
             nodes.extend(lst)
+    elif _is_ref(s):
+        nodes = [s.get("fallback")]
     else:
-        return None  # a section reference or defer
+        return None  # a defer
     return next((e for n in nodes if n and (e := sealed_event(n)) is not None), None)
 
 
