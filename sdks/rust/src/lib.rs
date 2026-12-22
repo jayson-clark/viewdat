@@ -93,6 +93,7 @@ mod testing;
 mod user;
 mod util;
 mod value;
+mod walk;
 mod window;
 
 /// The protocol version this SDK speaks: the `viewdat` of every document and the `Viewdat-Protocol` of every response.

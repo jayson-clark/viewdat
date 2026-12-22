@@ -117,16 +117,17 @@ fn is_remote(app: &Inner, id: &str) -> bool {
         .is_some_and(|(ns, _)| app.remotes.contains_key(ns))
 }
 
-/// The remote ids in `n`. What a section reference or a defer in it shows isn't there yet.
-pub(crate) fn within(ctx: &Ctx, n: &Node, ids: &mut Vec<String>) {
-    let Node::Element(e) = n else { return };
-    if let Some(id) = e.id.as_deref().filter(|id| is_remote(&ctx.inner.app, id)) {
-        ids.push(id.to_owned());
-    }
-    let slots = e.slots.iter().flat_map(|(_, list)| list);
-    for c in e.children.iter().chain(slots).chain(e.fallback.as_deref()) {
-        within(ctx, c, ids);
-    }
+/// The remote ids in `n`.
+pub(crate) fn within(ctx: &Ctx, n: &Node) -> Vec<String> {
+    let mut ids = Vec::new();
+    n.walk(&mut |n| {
+        if let Node::Element(Element { id: Some(id), .. }) = n
+            && is_remote(&ctx.inner.app, id)
+        {
+            ids.push(id.clone());
+        }
+    });
+    ids
 }
 
 /// Takes the ids in the output of a section or a deferred part, which fails when one of them is shown already. Give them
@@ -135,8 +136,7 @@ pub(crate) fn claim(ctx: &Ctx, out: &Node) -> Result<Claimed> {
     if !active(ctx) {
         return Ok(Claimed::default());
     }
-    let mut found = Vec::new();
-    within(ctx, out, &mut found);
+    let found = within(ctx, out);
     with(ctx, |shown, part| {
         let mut ids = HashSet::with_capacity(found.len());
         for id in found {
@@ -260,13 +260,7 @@ fn own_in(app: &Inner, e: &mut Element, name: Option<&str>, shown: &mut dyn Show
     {
         e.id = None;
     }
-    let slots = e.slots.iter_mut().flat_map(|(_, list)| list);
-    for c in e
-        .children
-        .iter_mut()
-        .chain(slots)
-        .chain(e.fallback.as_deref_mut())
-    {
+    for c in e.nested_mut() {
         if let Node::Element(c) = c {
             own_in(app, c, None, shown);
         }
@@ -299,8 +293,7 @@ impl Batch {
             self.put(id, parent);
             parent = Some(id);
         }
-        let slots = e.slots.iter().flat_map(|(_, list)| list);
-        for c in e.children.iter().chain(slots).chain(e.fallback.as_deref()) {
+        for c in e.nested() {
             self.place(c, None, parent);
         }
     }

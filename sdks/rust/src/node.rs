@@ -451,14 +451,3 @@ pub(crate) fn to_object(v: impl Serialize, what: &str) -> Object {
         Err(e) => panic!("viewdat: {what} could not be serialized: {e}"),
     }
 }
-
-/// Whether a subtree contains any section reference or defer (so expansion can skip it).
-pub(crate) fn has_refs(e: &Element) -> bool {
-    let node_has = |n: &Node| match n {
-        Node::Section(_) | Node::Defer(_) => true,
-        Node::Element(e) => has_refs(e),
-    };
-    e.children.iter().any(node_has)
-        || e.slots.iter().any(|(_, l)| l.iter().any(node_has))
-        || e.fallback.as_deref().is_some_and(node_has)
-}

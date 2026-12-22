@@ -917,36 +917,12 @@ impl Hub {
         let app = self.app();
         let mut dims = dimension_bit(Dimension::Catalog);
         let mut names = std::collections::BTreeSet::new();
-        fn visit(n: &Node, names: &mut std::collections::BTreeSet<String>) {
-            match n {
-                Node::Section(r) => {
+        for n in ops.iter().flat_map(Op::nodes) {
+            n.walk(&mut |n| {
+                if let Node::Section(r) = n {
                     names.insert(r.section.clone());
                 }
-                Node::Element(e) => {
-                    for c in &e.children {
-                        visit(c, names);
-                    }
-                    for (_, l) in &e.slots {
-                        for c in l {
-                            visit(c, names);
-                        }
-                    }
-                    if let Some(fb) = &e.fallback {
-                        visit(fb, names);
-                    }
-                }
-                Node::Defer(_) => {}
-            }
-        }
-        for o in &ops {
-            match o {
-                Op::Replace { node, .. }
-                | Op::Root {
-                    node: Some(node), ..
-                } => visit(node, &mut names),
-                Op::Insert { nodes, .. } => nodes.iter().for_each(|n| visit(n, &mut names)),
-                _ => {}
-            }
+            });
         }
         for name in &names {
             // An unregistered section counts as varying on everything, like any failing one.

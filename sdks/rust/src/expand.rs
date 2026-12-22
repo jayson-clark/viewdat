@@ -14,7 +14,7 @@ use crate::ctx::Ctx;
 use crate::document::Document;
 use crate::encode::Mode;
 use crate::error::{Error, Result};
-use crate::node::{Defer, Element, Node, SectionRef, Src, has_refs};
+use crate::node::{Defer, Element, Node, SectionRef, Src};
 use crate::ops::{Animate, Op};
 use crate::remote::ids::{self, Claimed, Ids};
 use futures::FutureExt;
@@ -173,13 +173,6 @@ fn named(ctx: &Ctx, e: &mut Element, name: &str) {
     }
 }
 
-fn node_has_refs(n: &Node) -> bool {
-    match n {
-        Node::Section(_) | Node::Defer(_) => true,
-        Node::Element(e) => has_refs(e),
-    }
-}
-
 /// Expands every section reference in a document.
 ///
 /// With `stamp`, the root of each expansion carries `$src` (sections §3.1): development mode, and the
@@ -188,7 +181,7 @@ pub(crate) async fn expand_document(mut doc: Document, ctx: &Ctx, stamp: bool) -
     if let Some(root) = &mut doc.root {
         ids::own(ctx, root, None);
     }
-    let Some(root) = doc.root.take_if(|r| node_has_refs(r)) else {
+    let Some(root) = doc.root.take_if(|r| r.has_refs()) else {
         return Ok(doc);
     };
     let path = stamp.then(|| "root".to_owned());
@@ -218,15 +211,7 @@ pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
 
 async fn expand_op_nodes(mut ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
     ids::own_ops(ctx, &mut ops);
-    let needs = ops.iter().any(|o| match o {
-        Op::Replace { node, .. } => node_has_refs(node),
-        Op::Root {
-            node: Some(node), ..
-        } => node_has_refs(node),
-        Op::Insert { nodes, .. } => nodes.iter().any(node_has_refs),
-        _ => false,
-    });
-    if !needs {
+    if !ops.iter().flat_map(Op::nodes).any(Node::has_refs) {
         return Ok(ops);
     }
     // Like the TS SDK, op expansion starts outside any section: only reference ids set `sectionId`.
@@ -240,7 +225,7 @@ async fn expand_op_nodes(mut ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
                     node,
                     animate,
                     if_exists,
-                } if node_has_refs(&node) => {
+                } if node.has_refs() => {
                     let written = matches!(node, Node::Element(_));
                     let ctx = ctx.clone();
                     let f = expand_shown(node, sid.clone(), ctx.clone(), Some(id.clone()));
@@ -271,7 +256,7 @@ async fn expand_op_nodes(mut ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
                 Op::Root {
                     node: Some(node),
                     animate,
-                } if node_has_refs(&node) => {
+                } if node.has_refs() => {
                     let f = expand_shown(node, sid.clone(), ctx.clone(), None);
                     async move {
                         Ok(match f.await? {
@@ -294,7 +279,7 @@ async fn expand_op_nodes(mut ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
                     slot,
                     at,
                     animate,
-                } if nodes.iter().any(node_has_refs) => {
+                } if nodes.iter().any(Node::has_refs) => {
                     let f = expand_list(nodes, 0, sid.clone(), ctx.clone(), None);
                     async move {
                         let nodes = f.await?;
@@ -393,10 +378,8 @@ fn placeholder_of(d: &mut Defer) -> Result<Node> {
 }
 
 pub(crate) fn with_defer_id(mut n: Node, id: &str) -> Node {
-    match &mut n {
-        Node::Element(e) if e.id.is_none() => e.id = Some(id.to_owned()),
-        Node::Section(r) if r.id.is_none() => r.id = Some(id.to_owned()),
-        _ => {}
+    if let Some(own) = n.id_mut() {
+        own.get_or_insert_with(|| id.to_owned());
     }
     n
 }
@@ -515,14 +498,14 @@ fn expand_list(
     ctx: Ctx,
     path: Option<String>,
 ) -> BoxFuture<'static, Result<Vec<Node>>> {
-    if !list.iter().any(node_has_refs) {
+    if !list.iter().any(Node::has_refs) {
         return futures::future::ready(Ok(list)).boxed();
     }
     let futs: Vec<_> = list
         .into_iter()
         .enumerate()
         .map(|(i, n)| match n {
-            Node::Element(e) if !has_refs(&e) => futures::future::ready(Ok(Some(e))).boxed(),
+            Node::Element(e) if !e.has_refs() => futures::future::ready(Ok(Some(e))).boxed(),
             other => expand_source(other, depth, sid.clone(), ctx.clone(), join(&path, i), None),
         })
         .collect();
@@ -545,7 +528,7 @@ fn expand_element(
     ctx: Ctx,
     path: Option<String>,
 ) -> BoxFuture<'static, Result<Element>> {
-    if !has_refs(&e) {
+    if !e.has_refs() {
         return futures::future::ready(Ok(e)).boxed();
     }
     let children = expand_list(
@@ -691,16 +674,15 @@ pub(crate) fn expand_ref_shown(
                     "renders a sealed action, which a published batch can't carry (it has no view path to bind the seal to)".into(),
                 ));
             }
-            match (&name, &r.id, &mut out) {
-                (Some(name), _, Node::Element(e)) => named(&ctx, e, name),
-                // The id it inherits below counts too.
-                (None, Some(id), Node::Element(Element { id: own, .. }))
-                | (None, Some(id), Node::Section(SectionRef { id: own, .. }))
-                    if own.is_none() && ids::counts(&ctx, id) =>
-                {
-                    *own = Some(id.clone());
+            if let Some(name) = &name {
+                if let Node::Element(e) = &mut out {
+                    named(&ctx, e, name);
                 }
-                _ => {}
+            } else if let (Some(id), Some(own)) = (&r.id, out.id_mut())
+                && ids::counts(&ctx, id)
+            {
+                // The id it inherits below counts too.
+                own.get_or_insert_with(|| id.clone());
             }
             claimed = ids::claim(&ctx, &out)?;
             let at = path.as_ref().map(|_| String::new());
@@ -808,22 +790,14 @@ pub(crate) fn stamp_element(e: &mut Element, sid: &str) {
     for (_, a) in &mut e.on {
         stamp_action(a, sid);
     }
-    for c in &mut e.children {
-        if let Node::Element(c) = c {
-            stamp_element(c, sid);
+    stamp_nodes(e.nested_mut(), sid);
+}
+
+fn stamp_nodes<'a>(nodes: impl IntoIterator<Item = &'a mut Node>, sid: &str) {
+    for n in nodes {
+        if let Node::Element(e) = n {
+            stamp_element(e, sid);
         }
-    }
-    for (_, list) in &mut e.slots {
-        for c in list {
-            if let Node::Element(c) = c {
-                stamp_element(c, sid);
-            }
-        }
-    }
-    if let Some(fb) = &mut e.fallback
-        && let Node::Element(fb) = &mut **fb
-    {
-        stamp_element(fb, sid);
     }
 }
 
@@ -855,30 +829,11 @@ fn stamp_action(a: &mut Action, sid: &str) {
 }
 
 fn stamp_op(o: &mut Op, sid: &str) {
-    match o {
-        Op::Replace {
-            node: Node::Element(e),
-            ..
+    stamp_nodes(o.nodes_mut(), sid);
+    if let Op::Update { on, .. } = o {
+        for a in on.iter_mut().filter_map(|(_, a)| a.as_mut()) {
+            stamp_action(a, sid);
         }
-        | Op::Root {
-            node: Some(Node::Element(e)),
-            ..
-        } => stamp_element(e, sid),
-        Op::Insert { nodes, .. } => {
-            for n in nodes {
-                if let Node::Element(e) = n {
-                    stamp_element(e, sid);
-                }
-            }
-        }
-        Op::Update { on, .. } => {
-            for (_, a) in on.iter_mut() {
-                if let Some(a) = a {
-                    stamp_action(a, sid);
-                }
-            }
-        }
-        _ => {}
     }
 }
 
@@ -895,10 +850,7 @@ fn node_seals(n: &Node) -> bool {
 }
 
 fn element_seals(e: &Element) -> bool {
-    e.on.iter().any(|(_, a)| action_seals(a))
-        || e.children.iter().any(node_seals)
-        || e.slots.iter().any(|(_, l)| l.iter().any(node_seals))
-        || e.fallback.as_deref().is_some_and(node_seals)
+    e.on.iter().any(|(_, a)| action_seals(a)) || e.nested().any(node_seals)
 }
 
 fn action_seals(a: &Action) -> bool {
@@ -915,14 +867,10 @@ fn action_seals(a: &Action) -> bool {
 }
 
 fn op_seals(o: &Op) -> bool {
-    match o {
-        Op::Replace { node, .. }
-        | Op::Root {
-            node: Some(node), ..
-        } => node_seals(node),
-        Op::Insert { nodes, .. } => nodes.iter().any(node_seals),
-        Op::Update { on, .. } => on.iter().any(|(_, a)| a.as_ref().is_some_and(action_seals)),
-        Op::Run { action } => action_seals(action),
-        _ => false,
-    }
+    o.nodes().iter().any(node_seals)
+        || match o {
+            Op::Update { on, .. } => on.iter().any(|(_, a)| a.as_ref().is_some_and(action_seals)),
+            Op::Run { action } => action_seals(action),
+            _ => false,
+        }
 }

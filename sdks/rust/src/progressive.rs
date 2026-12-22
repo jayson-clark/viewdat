@@ -270,10 +270,10 @@ pub(crate) async fn render(
         }
     }
     if ids::active(ctx) {
-        let mut shown = Placeholders::new();
-        if let Some(root) = &doc.root {
-            placeholder_ids(ctx, root, &deferred, &mut shown);
-        }
+        let shown = match &doc.root {
+            Some(root) => placeholder_ids(ctx, root, &deferred),
+            None => Placeholders::new(),
+        };
         parts.placeholders.send_replace(Some(Arc::new(shown)));
     }
     if deferred.is_empty() {
@@ -299,17 +299,17 @@ pub(crate) async fn render(
     ))
 }
 
-/// The remote ids in each node of `n` that is a placeholder: one with an id of `defers`, the parts still to come.
-fn placeholder_ids(ctx: &Ctx, n: &Node, defers: &[String], out: &mut Placeholders) {
-    let Node::Element(e) = n else { return };
-    if let Some(id) = e.id.as_ref().filter(|id| defers.contains(*id)) {
-        let ids = out.entry(id.clone()).or_default();
-        ids::within(ctx, n, ids);
-    }
-    let slots = e.slots.iter().flat_map(|(_, list)| list);
-    for c in e.children.iter().chain(slots).chain(e.fallback.as_deref()) {
-        placeholder_ids(ctx, c, defers, out);
-    }
+/// The remote ids in each node of `root` that is a placeholder: one with an id of `defers`, the parts still to come.
+fn placeholder_ids(ctx: &Ctx, root: &Node, defers: &[String]) -> Placeholders {
+    let mut out = Placeholders::new();
+    root.walk(&mut |n| {
+        if let Some(id) = n.id().filter(|id| defers.iter().any(|d| d == id)) {
+            out.entry(id.to_owned())
+                .or_default()
+                .extend(ids::within(ctx, n));
+        }
+    });
+    out
 }
 
 /// Ids of `found` in document order: depth first, a node before its children, then its slots by name, then its fallback.
