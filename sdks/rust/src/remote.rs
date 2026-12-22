@@ -678,9 +678,9 @@ fn malformed(what: &str, got: &Value) -> Error {
 
 // ── Platform paths (sections §8) ────────────────────────────────────────────
 
-/// Whether `path` is a platform path (sections §8): it has at most 2,048 bytes, starts with a single `/`, holds no `#`, `\`, or control
-/// character, and no segment of it (before any `?`, percent-decoded) is `.` or `..`, so the host's requests
-/// never leave the platform's base URL. A path with an invalid percent escape isn't one.
+/// Whether `path` is a platform path (sections §8): it has at most 2,048 bytes, starts with a single `/`, holds no
+/// `#`, `\`, or control character, and no segment of it (before any `?`, percent-decoded) is `.` or `..`, so the
+/// host's requests never leave the platform's base URL. A path with an invalid percent escape isn't one.
 pub fn is_platform_path(path: &str) -> bool {
     if path.len() > MAX_PATH
         || !path.starts_with('/')

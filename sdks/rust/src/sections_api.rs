@@ -129,7 +129,7 @@ impl AppHandle {
             Err(e) if e.code() == "invalid_params" => return Err(e.with_status(400)),
             Err(e) => return Err(e),
         };
-        // No event is ever posted from a preview: sealed actions are keep their plain `args`.
+        // No event is ever posted from a preview: sealed actions keep their plain `args`.
         let json = self
             .encoder(ctx.client_info(), false)
             .preview()

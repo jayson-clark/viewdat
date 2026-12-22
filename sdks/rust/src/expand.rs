@@ -153,8 +153,9 @@ pub(crate) fn inline(ctx: &Ctx) -> Ctx {
     }
 }
 
-/// What is put in place of the node `name`, by a `replace` or a deferred part, has that id, whatever its output calls it:
-/// a client refuses the whole batch otherwise. One without an id gets it here only when it counts as a remote id.
+/// Gives `e`, which a `replace` or a deferred part puts in place of the node `name`, that id, whatever its output
+/// calls it: a client refuses the whole batch otherwise. An `e` without an id gets one here only if `name` counts as a
+/// remote id.
 fn named(ctx: &Ctx, e: &mut Element, name: &str) {
     if e.id.is_none() && ids::counts(ctx, name) {
         e.id = Some(name.to_owned());
@@ -794,7 +795,7 @@ fn as_is(ctx: &Ctx, mut e: Element, id: &Option<String>) -> Element {
     e
 }
 
-// ── Stamping `section` on server actions (sections §5) ──────────────────────
+// ── Stamping `sectionId` on server actions (sections §5) ──────────────────────
 
 pub(crate) fn stamp_element(e: &mut Element, sid: &str) {
     for (_, a) in &mut e.on {

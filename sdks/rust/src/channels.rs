@@ -1,14 +1,7 @@
 //! The channel backend (streaming §2.1.1, §2.3): the only state the
 //! stream tier shares. Everything that crosses it is a string or plain JSON,
-//! so a Redis or Postgres implementation can carry it unchanged:
-//!
-//! | Method        | Redis sketch                                               |
-//! |---------------|------------------------------------------------------------|
-//! | `publish`     | `INCR seq:{ch}`, `XADD replay:{ch}`, `PUBLISH ch:{ch}`      |
-//! | `seq`         | `GET seq:{ch}`                                              |
-//! | `replay`      | `XRANGE replay:{ch} (after +`                               |
-//! | `listen`      | `SUBSCRIBE ch:{ch}` (one per channel per instance)          |
-//! | `expansion`   | `GET exp:{key}`, else `SET lock NX PX`, compute, `SET`      |
+//! so it can be carried between processes unchanged, as the Redis backend does
+//! (feature `redis`; its keys and commands are in streaming, Appendix A).
 
 use crate::error::Result;
 use futures::FutureExt;
@@ -32,7 +25,9 @@ pub struct PublishedBatch {
     /// The channel.
     pub channel: Arc<str>,
     /// Assigned by the backend: strictly increasing per channel. It may jump
-    /// (a jump is a gap clients recover from); a channel's first batch is 1.
+    /// (a jump is a gap clients recover from). A channel's first batch is 1, or, when the
+    /// backend can't tell a new channel from one it forgot, about the current time in milliseconds
+    /// (streaming §2.3).
     pub seq: u64,
     /// The source ops, as a JSON array (they may contain section references).
     pub ops: Arc<str>,

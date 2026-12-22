@@ -113,8 +113,7 @@ impl AppHandle {
     }
 
     /// The error envelope response (http.md §6). A 5xx is logged with `what`
-    /// (method, path, and event) and, in production, sent without its message
-    ///.
+    /// (method, path, and event) and, in production, sent without its message.
     pub(crate) async fn error_response(
         &self,
         accept_encoding: Option<&str>,

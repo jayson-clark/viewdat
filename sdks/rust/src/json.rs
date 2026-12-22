@@ -1,6 +1,6 @@
 //! JSON text output: a small writer used by the encoder, ECMAScript number
 //! formatting (so output matches `JSON.stringify` byte for byte), and RFC 8785
-//! JSON Canonicalization (JCS) for conformance tests.
+//! JSON Canonicalization (JCS).
 
 use serde_json::Value;
 use std::io::Write as _;

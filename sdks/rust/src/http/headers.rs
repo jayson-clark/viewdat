@@ -19,9 +19,9 @@ pub const BROTLI_MIN_BYTES: usize = 4096;
 // ── ETags (http.md §3.1) ────────────────────────────────────────────────────
 
 /// The quoted ETag of `input`: its 128-bit XXH3 hash, base64url (22 characters).
-/// ETags are opaque and SDK-specific (http.md §3.1); XXH3 is 8× (3 KB) to 15× (260 KB)
-/// faster than the SHA-1 used before, and a collision needs control of both bodies,
-/// which an ETag (not a security boundary) tolerates.
+/// ETags are opaque and SDK-specific (http.md §3.1). XXH3 is 8× (3 KB) to 15× (260 KB)
+/// faster than SHA-1, and an ETag, which is no security boundary, needs no more: a collision
+/// takes control of both bodies.
 pub(crate) fn etag_bytes(input: &[u8]) -> [u8; 24] {
     let h = xxhash_rust::xxh3::xxh3_128(input).to_be_bytes();
     let mut b = [0u8; 18];
