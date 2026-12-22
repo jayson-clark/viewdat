@@ -81,9 +81,6 @@ function useLevel(p: Props, parent: FlexParent | null): Level {
   return levelAt(order, breakpoint === undefined ? 0 : levelOf(order, breakpoint));
 }
 
-function useStyle(p: Props, parent: FlexParent | null, styleAt: (level: Level) => Style): any {
-  return styleAt(useLevel(p, parent));
-}
 const NONE: readonly string[] = [];
 
 /** React Native's names for CSS's logical inline border sides and corners; it has no per-side border style (borders are solid). */
@@ -212,6 +209,14 @@ function useOrder(p: Props, parent: FlexParent | null, level: Level): void {
   useLayoutEffect(() => () => report?.(undefined), [report]);
 }
 
+/** Where a node is laid out: the flex container it is in and the level it is at. Reports its `order` there. */
+function usePlace(props: Props): { parent: FlexParent | null; level: Level } {
+  const parent = useParent(props);
+  const level = useLevel(props, parent);
+  useOrder(props, parent, level);
+  return { parent, level };
+}
+
 /**
  * A container's children in their `order` (where `ordered`), each in its slot, and in a Stack with layers at some
  * level, each after the first in a wrapper that covers the first child where `layered`, and that is no box of its own
@@ -280,13 +285,11 @@ function Stack({
   const merged = useSchemeTheme(props.colorScheme);
   const around = useLook();
   const theme = merged ? withScheme(merged.theme, merged.scheme) : around;
-  const parent = useParent(props);
+  const { parent, level } = usePlace(props);
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
-  const level = useLevel(props, parent);
   const style = nativeStyle({ ...stackStyle(props, theme, level, around), ...sizeStyle(props, parent, theme, level) });
   const { self, onLayout } = useFlexParent(props, ref, style);
-  useOrder(props, parent, level);
   const layered = at(props.direction, level) === "layers";
   const slots = useSlots(children, { layers: isLayered(props), layered, ordered: !layered });
   const content = (
@@ -323,18 +326,16 @@ function Stack({
 
 function Scroll({ props, children }: { props: Props; children: ReactNode }) {
   const theme = useLook();
-  const parent = useParent(props);
+  const { parent, level } = usePlace(props);
   const dir = props.horizontal ? "row" : "column";
   const self = useMemo<FlexParent>(() => ({ direction: dir, gap: props.gap, content: null }), [dir, props.gap]);
-  const level = useLevel(props, parent);
-  useOrder(props, parent, level);
   const slots = useSlots(children, { layers: false, layered: false, ordered: true });
   const style = sizeStyle(props, parent, theme, level);
-  const content = useStyle(props, parent, (l) => ({
+  const content = {
     flexDirection: dir,
-    ...paddingStyle(props, theme, l),
-    ...(props.gap && { gap: spacing(theme, at(props.gap, l)) ?? 0 }),
-  }));
+    ...paddingStyle(props, theme, level),
+    ...(props.gap && { gap: spacing(theme, at(props.gap, level)) ?? 0 }),
+  };
   const ref = useRef<any>(null);
   return (
     <AppearViewport viewRef={ref}>
@@ -358,11 +359,9 @@ function Scroll({ props, children }: { props: Props; children: ReactNode }) {
 
 function Spacer({ props }: { props: Props }) {
   const theme = useLook();
-  const style = useStyle(props, null, (l) => {
-    const size = spacing(theme, at(props.size, l));
-    return size === undefined ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 } : { flexGrow: 0, flexShrink: 0, flexBasis: size };
-  });
-  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={style as ViewStyle} />;
+  const size = spacing(theme, at(props.size, useLevel(props, null)));
+  const style: ViewStyle = size === undefined ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 } : { flexGrow: 0, flexShrink: 0, flexBasis: size };
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={style} />;
 }
 
 function Divider({ props }: { props: Props }) {
@@ -378,9 +377,7 @@ function Divider({ props }: { props: Props }) {
 
 function Text({ props }: { props: Props }) {
   const theme = useLook();
-  const parent = useParent(props);
-  const level = useLevel(props, parent);
-  useOrder(props, parent, level);
+  const { parent, level } = usePlace(props);
   const align = at<keyof typeof ALIGN>(props.align, level);
   const type = typography(theme, at(props.textStyle, level), at(props.tone, level), { props, level });
   const style = {
@@ -513,9 +510,7 @@ function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: Th
 
 function RichText({ props }: { props: Props }) {
   const theme = useLook();
-  const parent = useParent(props);
-  const level = useLevel(props, parent);
-  useOrder(props, parent, level);
+  const { parent, level } = usePlace(props);
   const align = at<keyof typeof ALIGN>(props.align, level);
   const base = {
     ...typography(theme, at(props.textStyle, level), at(props.tone, level), { props, level }),
@@ -570,14 +565,12 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
 
 function Image({ props, events }: { props: Props; events: { appear?: (() => void) | undefined } }) {
   const theme = useLook();
-  const parent = useParent(props);
+  const { parent, level } = usePlace(props);
   const m = props.media as Media;
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
   // The widest rendered width so far (a smaller one never swaps in a lower resolution).
   const [width, setWidth] = useState(0);
-  const level = useLevel(props, parent);
-  useOrder(props, parent, level);
   const ratio: number = at<number>(props.aspect, level) ?? m.width / m.height;
   const size = { ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, level), ...keepRatio(parent, level) };
   const contain = at(props.fit, level) === "contain";
@@ -654,12 +647,10 @@ function Poster({ v, width }: { v: VideoValue; width: number }) {
 
 function Video({ props, events }: { props: Props; events: VideoEvents }) {
   const theme = useLook();
-  const parent = useParent(props);
+  const { parent, level } = usePlace(props);
   const v = props.video as VideoValue;
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
-  const level = useLevel(props, parent);
-  useOrder(props, parent, level);
   const [width, setWidth] = useState(0);
   const expo = videoModule();
   const box = {
@@ -775,12 +766,10 @@ function ExpoVideo({
 /** Another view, loaded in its own request, in a column box like a Stack's. */
 function Region({ props }: { props: Props }) {
   const theme = useLook();
-  const parent = useParent(props);
+  const { parent, level } = usePlace(props);
   const ref = useRef<any>(null);
-  const level = useLevel(props, parent);
   const style = nativeStyle(sizeStyle(props, parent, theme, level));
   const { self, onLayout } = useFlexParent({}, ref, style);
-  useOrder(props, parent, level);
   return (
     <View ref={ref} onLayout={onLayout} style={style as ViewStyle}>
       <ParentContext value={self}>
@@ -792,11 +781,9 @@ function Region({ props }: { props: Props }) {
 
 function Embed({ props, events, embeds }: { props: Props; events: { appear?: (() => void) | undefined }; embeds: StdOptions["embeds"] }) {
   const theme = useLook();
-  const parent = useParent(props);
+  const { parent, level } = usePlace(props);
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
-  const level = useLevel(props, parent);
-  useOrder(props, parent, level);
   const dispatch = useLinkDispatch();
   const web = webViewModule();
   const allowed = useEmbedAllowed(props.url, embeds);
@@ -882,11 +869,9 @@ function Button({
   icons: NonNullable<StdOptions["icons"]>;
 }) {
   const theme = useLook();
-  const parent = useParent(props);
+  const { parent, level } = usePlace(props);
   const ref = useRef<any>(null);
   useAppear(ref, events.appear);
-  const level = useLevel(props, parent);
-  useOrder(props, parent, level);
   const tone = toneOf(theme, at(props.tone, level) ?? "primary");
   const variant = at<string>(props.variant, level) ?? "solid";
   const inert = props.disabled || props.busy;
@@ -944,7 +929,20 @@ const fieldBox = (theme: ThemeValues, error: string | undefined): ViewStyle => (
   backgroundColor: surfaceOf(theme, "base"),
 });
 
-/** A labelled field that opens a choice: its label, a pressable box showing the value, and its validation message. */
+/** A labelled field: its label, the control, and its validation message, laid out in its parent like any node. */
+function Field({ props, children }: { props: Props; children: ReactNode }) {
+  const theme = useLook();
+  const { parent, level } = usePlace(props);
+  return (
+    <View style={{ gap: spacing(theme, "xs") ?? 0, ...sizeStyle(props, parent, theme, level) } as ViewStyle}>
+      {props.label && <RNText style={typography(theme, "label")}>{props.label}</RNText>}
+      {children}
+      <Validation text={props.error} theme={theme} />
+    </View>
+  );
+}
+
+/** A field that opens a choice: a pressable box showing the value, and `children`, the dialog it opens. */
 function Picker({
   props,
   shown,
@@ -962,12 +960,8 @@ function Picker({
   children?: ReactNode;
 }) {
   const theme = useLook();
-  const parent = useParent(props);
-  const level = useLevel(props, parent);
-  useOrder(props, parent, level);
   return (
-    <View style={{ gap: spacing(theme, "xs") ?? 0, ...sizeStyle(props, parent, theme, level) } as ViewStyle}>
-      {props.label && <RNText style={typography(theme, "label")}>{props.label}</RNText>}
+    <Field props={props}>
       <Pressable
         disabled={dead}
         onPress={onOpen}
@@ -985,9 +979,8 @@ function Picker({
         {/* biome-ignore lint/correctness/noReactNativeRawText: inside a Text (RNText). */}
         <RNText style={typography(theme, "body", "muted")}>{"▾"}</RNText>
       </Pressable>
-      <Validation text={props.error} theme={theme} />
       {children}
-    </View>
+    </Field>
   );
 }
 
@@ -1154,13 +1147,9 @@ function DateText({
   events: { change?: (() => void) | undefined };
 }) {
   const theme = useLook();
-  const parent = useParent(props);
-  const level = useLevel(props, parent);
-  useOrder(props, parent, level);
   const [text, setText] = useState<string | null>(null);
   return (
-    <View style={{ gap: spacing(theme, "xs") ?? 0, ...sizeStyle(props, parent, theme, level) } as ViewStyle}>
-      {props.label && <RNText style={typography(theme, "label")}>{props.label}</RNText>}
+    <Field props={props}>
       <TextInput
         value={text ?? (parseDate(props.value) ? props.value : "")}
         placeholder={props.placeholder ?? "YYYY-MM-DD"}
@@ -1181,8 +1170,7 @@ function DateText({
         style={{ ...typography(theme, "body"), ...fieldBox(theme, props.error) }}
         {...a11yProps(props)}
       />
-      <Validation text={props.error} theme={theme} />
-    </View>
+    </Field>
   );
 }
 
@@ -1198,13 +1186,8 @@ function TextField({
   events: { change?: (() => void) | undefined; submit?: (() => void) | undefined };
 }) {
   const theme = useLook();
-  const parent = useParent(props);
-  const level = useLevel(props, parent);
-  useOrder(props, parent, level);
-  const style = { gap: spacing(theme, "xs") ?? 0, ...sizeStyle(props, parent, theme, level) };
   return (
-    <View style={style as ViewStyle}>
-      {props.label && <RNText style={typography(theme, "label")}>{props.label}</RNText>}
+    <Field props={props}>
       <TextInput
         value={props.value ?? ""}
         placeholder={props.placeholder}
@@ -1229,8 +1212,7 @@ function TextField({
         }}
         {...a11yProps(props)}
       />
-      <Validation text={props.error} theme={theme} />
-    </View>
+    </Field>
   );
 }
 
