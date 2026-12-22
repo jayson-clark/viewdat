@@ -28,26 +28,12 @@ use crate::client::ParsedClient;
 use crate::ctx::{Ctx, CtxInner};
 use crate::encode::{Encoder, Mode};
 use crate::error::{Error, Result};
+use crate::util::random_unit;
 use bytes::Bytes;
 use futures::FutureExt;
-use http::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_TYPE as CT, ETAG, VARY};
+use http::header::{ACCEPT, ACCEPT_ENCODING, CONTENT_TYPE as CT};
 use http::{HeaderMap, HeaderValue, Method, Response};
 use std::sync::{Arc, OnceLock};
-
-fn rand_unit() -> f64 {
-    use std::cell::Cell;
-    thread_local!(static SEED: Cell<u64> = Cell::new(
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0x9e3779b97f4a7c15) | 1
-    ));
-    SEED.with(|s| {
-        let mut x = s.get();
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        s.set(x);
-        (x >> 11) as f64 / (1u64 << 53) as f64
-    })
-}
 
 /// HTTP/2 may send one `Cookie` header per cookie: joined as HTTP/1.1 sends them (RFC 9113 §8.2.3),
 /// so `header("cookie")` has them all.
@@ -72,7 +58,7 @@ impl AppHandle {
             Validate::Default => self.inner.mode == Mode::Development,
             Validate::Always => true,
             Validate::Never => false,
-            Validate::Sample(p) => rand_unit() < p,
+            Validate::Sample(p) => random_unit() < p,
         }
     }
 
@@ -199,21 +185,9 @@ impl AppHandle {
                 }
                 return self.open_stream(parts, None).await;
             }
-            // A platform's signed channel batch (sections §8.4).
             #[cfg(feature = "remote")]
             if let Some(remote) = self.remote_publish_route(path) {
-                if parts.method != Method::POST {
-                    return Err(method_not_allowed(&parts.method, "POST"));
-                }
-                // Read within the body limit before the signature is checked.
-                check_body_size(&parts.headers, &body, self.inner.max_body)?;
-                let signature = parts
-                    .headers
-                    .get("viewdat-signature")
-                    .and_then(|v| v.to_str().ok());
-                let (channel, ops) = remote.receive_batch(signature, &body)?;
-                self.publish(channel, ops).await?;
-                return Ok(full(respond::build(204, respond::headers(), Bytes::new())));
+                return self.handle_remote_publish(remote, &parts, &body).await;
             }
             if let Some(id) = self.theme_route(path) {
                 return self.handle_theme(parts, id, ae).await;
@@ -227,12 +201,7 @@ impl AppHandle {
                         parts.headers.get(ACCEPT).and_then(|v| v.to_str().ok()),
                     );
                 let out = self.run_view(parts, None, false, progressive).await?;
-                let mut h = respond::headers();
-                h.insert(VARY, out.vary);
-                h.insert(CACHE_CONTROL, out.cache_control);
-                if let Some(etag) = out.etag {
-                    h.insert(ETAG, etag);
-                }
+                let h = out.header_map();
                 return Ok(match (out.body, out.parts) {
                     // 304 and 204 (an empty view): no body, no content type or encoding.
                     (None, _) => full(respond::build(out.status, h, Bytes::new())),
@@ -288,6 +257,28 @@ impl AppHandle {
                 full(self.error_response(ae, e, head, Some(&what)).await)
             }
         }
+    }
+
+    /// A platform's signed channel batch (sections §8.4): checked and published here.
+    #[cfg(feature = "remote")]
+    async fn handle_remote_publish(
+        &self,
+        remote: &crate::Remote,
+        parts: &http::request::Parts,
+        body: &Bytes,
+    ) -> Result<Response<Body>> {
+        if parts.method != Method::POST {
+            return Err(method_not_allowed(&parts.method, "POST"));
+        }
+        // Read within the body limit before the signature is checked.
+        check_body_size(&parts.headers, body, self.inner.max_body)?;
+        let signature = parts
+            .headers
+            .get("viewdat-signature")
+            .and_then(|v| v.to_str().ok());
+        let (channel, ops) = remote.receive_batch(signature, body)?;
+        self.publish(channel, ops).await?;
+        Ok(full(respond::build(204, respond::headers(), Bytes::new())))
     }
 
     /// A progressive response: the document line, then one line per deferred part as it completes (streaming §1).

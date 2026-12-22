@@ -11,7 +11,7 @@ use crate::error::Logger;
 use crate::expand::{ALL_BITS, Env, GUEST_BIT, dimension_bit, expand_ops, varies_bits};
 use crate::node::Node;
 use crate::ops::Op;
-use crate::util::{lock, percent_decode_strict};
+use crate::util::{lock, percent_decode_strict, random_unit};
 use bytes::Bytes;
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared, join_all};

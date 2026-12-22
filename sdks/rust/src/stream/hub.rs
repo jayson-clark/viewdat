@@ -161,13 +161,6 @@ pub(crate) fn in_delivery() -> bool {
     IN_DELIVERY.try_with(|_| ()).is_ok()
 }
 
-/// A random factor in [0.9, 1.0) for connection ages.
-pub(super) fn age_factor() -> f64 {
-    let mut b = [0u8; 4];
-    let r = getrandom::fill(&mut b).map_or(0, |_| u32::from_le_bytes(b));
-    0.9 + 0.1 * (r as f64 / (u32::MAX as f64 + 1.0))
-}
-
 impl Hub {
     pub(crate) fn new(
         app: Weak<Inner>,
@@ -325,7 +318,8 @@ impl Hub {
         let age = self.opts.max_connection_age;
         if !age.is_zero() {
             let (hub, weak) = (Arc::downgrade(self), Arc::downgrade(&conn));
-            let after = age.mul_f64(age_factor());
+            // Up to a tenth shorter at random, so that connections opened together don't all reconnect together.
+            let after = age.mul_f64(0.9 + 0.1 * random_unit());
             let timer = tokio::spawn(async move {
                 tokio::time::sleep(after).await;
                 if let (Some(hub), Some(conn)) = (hub.upgrade(), weak.upgrade())

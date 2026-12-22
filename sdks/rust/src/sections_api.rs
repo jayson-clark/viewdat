@@ -9,6 +9,7 @@ use crate::json::jcs;
 use crate::node::Node;
 use crate::util::percent_decode;
 use bytes::Bytes;
+use http::header::{CONTENT_TYPE, HeaderValue};
 use http::{Method, Response};
 use serde_json::{Map, Value, json};
 
@@ -102,26 +103,12 @@ impl AppHandle {
                 .encoder(ctx.client_info(), false)
                 .preview()
                 .document(&doc)?;
-            let mut h = respond::no_store();
-            h.insert(
-                http::header::CONTENT_TYPE,
-                http::HeaderValue::from_static("application/json"),
-            );
-            let res = self
-                .respond(ae, 200, format!("{{\"document\":{json}}}"), h, false)
-                .await;
-            return Ok(res.map(Body::full));
+            return Ok(self
+                .respond_plain_json(ae, format!("{{\"document\":{json}}}"))
+                .await);
         }
         let SectionsRoute::Preview(name) = route else {
-            let mut h = respond::no_store();
-            h.insert(
-                http::header::CONTENT_TYPE,
-                http::HeaderValue::from_static("application/json"),
-            );
-            let res = self
-                .respond(ae, 200, self.sections_manifest(), h, false)
-                .await;
-            return Ok(res.map(Body::full));
+            return Ok(self.respond_plain_json(ae, self.sections_manifest()).await);
         };
         // 5. The envelope of an event request.
         check_event_headers(&headers)?;
@@ -162,6 +149,13 @@ impl AppHandle {
             )
             .await;
         Ok(res.map(Body::full))
+    }
+
+    /// A `200` of `application/json`: the manifest and the document preview aren't documents or ops themselves.
+    async fn respond_plain_json(&self, ae: Option<&str>, body: String) -> Response<Body> {
+        let mut h = respond::no_store();
+        h.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        self.respond(ae, 200, body, h, false).await.map(Body::full)
     }
 }
 

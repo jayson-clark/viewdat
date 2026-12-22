@@ -30,6 +30,7 @@ pub struct Route {
 }
 
 /// The response headers every response of a view carries (http.md §7).
+#[derive(Clone)]
 pub(crate) struct ViewHeaders {
     pub(crate) vary: HeaderValue,
     pub(crate) cache_control: HeaderValue,

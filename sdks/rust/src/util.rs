@@ -1,5 +1,5 @@
-//! Small helpers shared by the modules: a poison-tolerant lock, unpadded
-//! base64url, and percent-decoding.
+//! Small helpers shared by the modules: a poison-tolerant lock, a random number,
+//! unpadded base64url, and percent-decoding.
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -7,6 +7,13 @@ use std::sync::{Mutex, MutexGuard};
 /// across a panicking handler (every critical section is a few plain writes).
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A random number in [0, 1).
+pub(crate) fn random_unit() -> f64 {
+    let mut b = [0u8; 4];
+    let n = getrandom::fill(&mut b).map_or(0, |_| u32::from_le_bytes(b));
+    n as f64 / (u32::MAX as f64 + 1.0)
 }
 
 // ── base64url (RFC 4648 §5, no padding) ─────────────────────────────────────

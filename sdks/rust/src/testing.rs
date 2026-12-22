@@ -284,8 +284,8 @@ impl IntoFuture for TestViewRequest {
                 status: out.status,
                 etag: hv(out.etag.as_ref()),
                 headers: vec![
-                    ("Vary".into(), hv(Some(&out.vary))),
-                    ("Cache-Control".into(), hv(Some(&out.cache_control))),
+                    ("Vary".into(), hv(Some(&out.headers.vary))),
+                    ("Cache-Control".into(), hv(Some(&out.headers.cache_control))),
                 ],
                 document,
             })
@@ -413,8 +413,8 @@ impl IntoFuture for TestProgressiveRequest {
             let parts = request_parts(&self.app, "GET", &self.path, &o);
             let out = self.app.run_view(parts, o.user.clone(), true, true).await?;
             let mut headers = vec![
-                ("Vary".into(), hv(Some(&out.vary))),
-                ("Cache-Control".into(), hv(Some(&out.cache_control))),
+                ("Vary".into(), hv(Some(&out.headers.vary))),
+                ("Cache-Control".into(), hv(Some(&out.headers.cache_control))),
             ];
             if let Some(etag) = &out.etag {
                 headers.push(("ETag".into(), hv(Some(etag))));
