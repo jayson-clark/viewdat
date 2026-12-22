@@ -63,6 +63,16 @@ class Headers(Mapping[str, str]):
         return f"Headers({self._d!r})"
 
 
+def not_found(path: str) -> ViewdatError:
+    return ViewdatError("not_found", f"no view at {path}", status=404)
+
+
+def method_not_allowed(method: str, allow: str) -> ViewdatError:
+    return ViewdatError(
+        "method_not_allowed", f"{method} is not allowed", status=405, headers={"Allow": allow}
+    )
+
+
 def too_large(max_bytes: int) -> ViewdatError:
     return ViewdatError(
         "payload_too_large", f"request bodies are limited to {max_bytes} bytes", status=413

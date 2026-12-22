@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -11,7 +10,7 @@ from ._catalog import CatalogInfo, CompView, VersionView, load_catalog
 from ._errors import Logger, ViewdatError, default_logger
 from ._nodes import to_ops
 from ._seal import Sealing, Unsealable
-from ._types import Action, Mode, Node, Op, SrcMark
+from ._types import Action, Mode, Node, Op, SrcMark, is_theme_id
 
 #: The version this server speaks: the `viewdat` of every document and the `Viewdat-Protocol` of
 #: every response, whatever the client advertised (protocol §8).
@@ -47,7 +46,6 @@ def sends_event(a: Any) -> bool:
 
 
 #: A theme id (protocol §2).
-_THEME_ID = re.compile(r"[A-Za-z0-9._@-]{1,128}")
 #: The facts an ``$env`` reference may read, and the values ``eq`` may compare with (§4.4).
 _ENV_DOMAINS: dict[str, frozenset[str] | type[bool] | None] = {
     "breakpoint": None,  # the catalog's breakpoint group
@@ -696,7 +694,7 @@ class Encoder:
     # ── Checks ────────────────────────────────────────────────────────────
 
     def _theme_id(self, tid: Any) -> None:
-        if self.dev and not (type(tid) is str and _THEME_ID.fullmatch(tid)):
+        if self.dev and not is_theme_id(tid):
             raise self._fail(
                 "invalid_output", f"theme id {tid!r} must be 1 to 128 characters of A-Za-z0-9._@-"
             )

@@ -7,6 +7,7 @@ below document intent; the builders are what keep them well-formed.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
 from typing import Any, Literal, NotRequired, TypedDict, TypeGuard
@@ -81,6 +82,14 @@ def is_defer(s: Any) -> bool:
         and isinstance(s.get("defer"), str)
         and "render" in s
     )
+
+
+_THEME_ID = re.compile(r"[A-Za-z0-9._@-]{1,128}")
+
+
+def is_theme_id(v: Any) -> bool:
+    """Whether ``v`` is a theme id (protocol §15)."""
+    return isinstance(v, str) and _THEME_ID.fullmatch(v) is not None
 
 
 class SrcMark(dict[str, str]):

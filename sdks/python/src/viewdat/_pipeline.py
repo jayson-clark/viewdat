@@ -42,11 +42,18 @@ from ._probe import check, probe
 from ._progressive import ViewOut, accepts_ndjson, render_progressive
 from ._progressive import respond as respond_progressive
 from ._remote import RemoteIds, RemoteSink, merged_cache, send_request, with_sink, with_sink_ops
-from ._request import Context, Request, Response, too_large
+from ._request import (
+    Context,
+    Request,
+    Response,
+    method_not_allowed,
+    not_found,
+    too_large,
+)
 from ._seal import Sealing, open_request
 from ._sse import parse_channels, parse_last_event_id, raw_query_param
 from ._tasks import call
-from ._types import DIMENSIONS, Dimension, Op, VariantKey, as_source_document
+from ._types import DIMENSIONS, Dimension, Op, VariantKey, as_source_document, is_theme_id
 from .remote import ForwardTarget, Remote, shared_transport, sign_batch
 
 if TYPE_CHECKING:
@@ -56,7 +63,6 @@ _JSON_CT = re.compile(r"^application/json\b", re.I)
 #: Section manifest and preview responses: compressed, so they vary by Accept-Encoding.
 _JSON_HEADERS = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
 _EVENT_HEADERS = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
-_THEME_ID = re.compile(r"[A-Za-z0-9._@-]{1,128}")
 _THEME_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable", "Vary": "Accept-Encoding"}
 #: The fields of an encoded empty document with nothing else: answered 204 (http.md §3.2).
 _EMPTY_KEYS = {"viewdat", "path", "root"}
@@ -125,12 +131,7 @@ class Pipeline:
                     return await self._remote_publish(request, remote)
             if p == self.app._stream_path and self.app._channel_routes:
                 if method != "GET":
-                    raise ViewdatError(
-                        "method_not_allowed",
-                        f"{method} is not allowed",
-                        status=405,
-                        headers={"Allow": "GET"},
-                    )
+                    raise method_not_allowed(method, "GET")
                 return await self.open_stream(request, UNSET)
             if method in ("GET", "HEAD"):
                 progressive = method == "GET" and accepts_ndjson(request.headers.get("accept"))
@@ -157,14 +158,7 @@ class Pipeline:
                 idempotency_key = request.headers.get("viewdat-idempotency-key") or None
                 _, out = await self.run_event(request, body, UNSET, idempotency_key, None)
                 return await self._respond(request, 200, out, _EVENT_HEADERS, False)
-            err = ViewdatError("method_not_allowed", f"{method} is not allowed", status=405)
-            return await self._respond(
-                request,
-                405,
-                _error_body(err, self.app.dev),
-                {"Allow": "GET, HEAD, POST", "Cache-Control": "no-store"},
-                False,
-            )
+            raise method_not_allowed(method, "GET, HEAD, POST")
         except Exception as e:  # noqa: BLE001 - every failure becomes an error envelope
             return await self._error_response(request, e, method == "HEAD", label)
 
@@ -172,12 +166,7 @@ class Pipeline:
         """``POST /_viewdat/remote/{ns}/publish``: a platform's signed channel batch, published
         on ``ns/{channel}`` (sections §8.4)."""
         if request.method != "POST":
-            raise ViewdatError(
-                "method_not_allowed",
-                f"{request.method} is not allowed",
-                status=405,
-                headers={"Allow": "POST"},
-            )
+            raise method_not_allowed(request.method, "POST")
         # Read within the body limit (413) before the signature is checked.
         body = await request.body(self.app.max_body_bytes)
         channel, ops = remote._receive_batch(request.headers.get("viewdat-signature"), body)
@@ -306,12 +295,12 @@ class Pipeline:
         """The checks come in the order of sections §6.2, and the first that fails answers."""
         cfg = self.app._authorize_preview
         if cfg is None:
-            raise ViewdatError("not_found", f"no view at {request.path}", status=404)
+            raise not_found(request.path)
         name: str | None = None
         if rest:
             parts = rest.split("/")
             if len(parts) != 3 or parts[0] or parts[2] != "preview" or not parts[1]:
-                raise ViewdatError("not_found", f"no view at {request.path}", status=404)
+                raise not_found(request.path)
             try:
                 name = decode_component(parts[1])
             except ValueError:
@@ -363,12 +352,7 @@ class Pipeline:
         cfg = self.app._authorize_preview
         assert cfg is not None
         if request.method != allow:
-            raise ViewdatError(
-                "method_not_allowed",
-                f"{request.method} is not allowed",
-                status=405,
-                headers={"Allow": allow},
-            )
+            raise method_not_allowed(request.method, allow)
         ctx, env = await self.context(request, rel, {}, UNSET, src)
         try:
             ok = await call(cfg, ctx, thread=self.app._in_thread(cfg))
@@ -383,7 +367,7 @@ class Pipeline:
     async def _handle_preview(self, request: Request) -> Response:
         """``POST /_viewdat/preview``: a whole source document, expanded (sections §6.3)."""
         if self.app._authorize_preview is None:
-            raise ViewdatError("not_found", f"no view at {request.path}", status=404)
+            raise not_found(request.path)
         ctx, env = await self._section_gate(request, "POST", "/_viewdat/preview", True)
         body = await self._read_json(request, "previews")
         doc: Any = body.get("document") if isinstance(body, dict) and len(body) == 1 else None
@@ -411,22 +395,17 @@ class Pipeline:
         """``GET /_viewdat/themes/{id}``: public and immutable (http.md §10)."""
         fn = self.app._theme_resolver
         if fn is None:
-            raise ViewdatError("not_found", f"no view at {request.path}", status=404)
+            raise not_found(request.path)
         if request.method not in ("GET", "HEAD"):
-            raise ViewdatError(
-                "method_not_allowed",
-                f"{request.method} is not allowed",
-                status=405,
-                headers={"Allow": "GET, HEAD"},
-            )
+            raise method_not_allowed(request.method, "GET, HEAD")
         parts = rest.split("/")
         if len(parts) != 2 or parts[0] or not parts[1]:
-            raise ViewdatError("not_found", f"no view at {request.path}", status=404)
+            raise not_found(request.path)
         try:
             tid = decode_component(parts[1])
         except ValueError:
             tid = ""
-        if not _THEME_ID.fullmatch(tid):
+        if not is_theme_id(tid):
             raise ViewdatError("unknown_theme", "no such theme", status=404)
         info = self.app.info
         ctx = Context(
@@ -591,7 +570,7 @@ class Pipeline:
         rel = self.rel_path(request.path)
         m = self.app._views.match(rel)
         if m is None:
-            raise ViewdatError("not_found", f"no view at {rel}", status=404)
+            raise not_found(rel)
         d, params = m
         ctx, env = await self.context(request, rel, params, user)
         client = ctx.client
