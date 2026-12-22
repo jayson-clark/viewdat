@@ -4,21 +4,17 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "redis";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createApp, type Logger } from "@viewdat/server";
+import { createApp } from "@viewdat/server";
 import { jcs } from "../src/jcs.js";
 import type { ChannelBackend } from "../src/channel-backend.js";
 import { testClient } from "@viewdat/server/testing";
 import { RedisBackend } from "@viewdat/server/redis";
 import { AGE_SCRIPT, PUBLISH_SCRIPT, READ_SCRIPT } from "../src/redis-scripts.js";
+import { quiet, sleep, until } from "./helpers.js";
 import { runStream } from "./streaming-fixtures.js";
 import { shop } from "./shop.js";
 
 const URL = process.env.REDIS_URL;
-const quiet: Logger = { warn: () => {}, error: () => {} };
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const until = async (cond: () => boolean | Promise<boolean>, ms = 5000) => {
-  for (const end = Date.now() + ms; !(await cond()); await sleep(5)) if (Date.now() > end) throw new Error("timed out waiting for a condition");
-};
 
 describe.skipIf(!URL)("RedisBackend", () => {
   const admin = createClient({ url: URL });

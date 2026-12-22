@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { components, createApp, ops, refresh, section, server, type Logger, type SourceDocument } from "@viewdat/server";
+import { components, createApp, ops, refresh, section, server, type SourceDocument } from "@viewdat/server";
 import { Encoder } from "../src/encode.js";
-import { canonicalize } from "./helpers.js";
+import { canonicalize, logs } from "./helpers.js";
 import { jcs } from "../src/jcs.js";
 import { testClient } from "@viewdat/server/testing";
 import { shop } from "./shop.js";
@@ -18,16 +18,10 @@ const fixtures = readdirSync(dir)
     return (Array.isArray(data) ? data : [data]).map((fx) => ({ file, fx }));
   });
 
-function quietLogger() {
-  const lines: string[] = [];
-  const logger: Logger = { warn: (m) => lines.push(`warn: ${m}`), error: (m) => lines.push(`error: ${m}`) };
-  return { lines, logger };
-}
-
 describe("expand conformance fixtures", () => {
   for (const { file, fx } of fixtures) {
     it(`${file}: ${fx.description}`, async () => {
-      const { logger } = quietLogger();
+      const { logger } = logs();
       const app = createApp({ catalog: shop, mode: fx.mode ?? "production", logger });
       for (const [name, s] of Object.entries(fx.sections as Record<string, { output?: unknown; error?: string }>)) {
         app.section(name, {
@@ -51,7 +45,7 @@ describe("section expansion", () => {
   const { Stack, Text, Button } = components(shop);
 
   it("expands siblings concurrently and keeps their order", async () => {
-    const app = createApp({ catalog: shop, mode: "development", logger: quietLogger().logger });
+    const app = createApp({ catalog: shop, mode: "development", logger: logs().logger });
     const started: string[] = [];
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -71,7 +65,7 @@ describe("section expansion", () => {
   });
 
   it("validates params, applies defaults, and reports invalid_params", async () => {
-    const app = createApp({ catalog: shop, mode: "development", logger: quietLogger().logger });
+    const app = createApp({ catalog: shop, mode: "development", logger: logs().logger });
     app.section("recs", {
       params: z.object({ limit: z.number().int().default(8) }),
       render: (_ctx, { limit }) => <Text text={`limit ${limit}`} />,
@@ -84,7 +78,7 @@ describe("section expansion", () => {
   });
 
   it("warns in development when the output id wins over the reference id", async () => {
-    const { lines, logger } = quietLogger();
+    const { lines, logger } = logs();
     const app = createApp({ catalog: shop, mode: "development", logger });
     app.section("badge", { render: () => <Text id="inner" text="x" /> });
     await testClient(app).expand({ path: "/", root: <Stack>{section("badge", undefined, { id: "outer" })}</Stack> });
@@ -130,18 +124,18 @@ describe("section expansion", () => {
   it("rejects a section reference in optimistic ops, in production too", () => {
     for (const mode of ["development", "production"] as const) {
       const bad = server("a", { optimistic: [ops.insert("list", section("row") as never)] });
-      expect(() => new Encoder({ catalog: shop, mode, logger: quietLogger().logger }).action(bad)).toThrow(/unexpanded section reference/);
+      expect(() => new Encoder({ catalog: shop, mode, logger: logs().logger }).action(bad)).toThrow(/unexpanded section reference/);
     }
   });
 
   it("rejects an op kind optimistic can't hold", () => {
     const bad = server("a", { optimistic: [refresh() as never] });
-    expect(() => new Encoder({ catalog: shop, mode: "production", logger: quietLogger().logger }).action(bad)).toThrow(/not allowed in optimistic/);
+    expect(() => new Encoder({ catalog: shop, mode: "production", logger: logs().logger }).action(bad)).toThrow(/not allowed in optimistic/);
   });
 
   it("does not mutate shared section output", async () => {
     const shared = <Button label="Go" onPress={server("go")} />;
-    const app = createApp({ catalog: shop, mode: "production", logger: quietLogger().logger });
+    const app = createApp({ catalog: shop, mode: "production", logger: logs().logger });
     app.section("go", { render: () => shared });
     await testClient(app).expand({ path: "/", root: <Stack>{[section("go", undefined, { id: "a" }), section("go", undefined, { id: "b" })]}</Stack> });
     expect(shared).toEqual({ type: "Button", props: { label: "Go" }, on: { press: { do: "server", event: "go" } } });
@@ -154,7 +148,7 @@ describe("section expansion", () => {
   });
 
   it("expands references in event ops and drops ops whose node failed (production)", async () => {
-    const { lines, logger } = quietLogger();
+    const { lines, logger } = logs();
     const app = createApp({ catalog: shop, mode: "production", logger });
     app.section("total", { render: () => <Text text="$8" /> });
     app.event("cart.x", () => [

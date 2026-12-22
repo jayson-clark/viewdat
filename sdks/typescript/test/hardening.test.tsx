@@ -4,37 +4,14 @@ import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ViewdatError, components, createApp, defer, ops, section, type Logger, type StreamOptions } from "@viewdat/server";
+import { ViewdatError, components, createApp, defer, ops, section, type StreamOptions } from "@viewdat/server";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { testClient } from "@viewdat/server/testing";
 import { toNodeListener } from "@viewdat/server/node";
+import { logs, settle, until } from "./helpers.js";
 import { shop } from "./shop.js";
 
 const { Stack, Text } = components(shop);
-
-function logs() {
-  const lines: string[] = [];
-  const errors: unknown[] = [];
-  const logger: Logger = {
-    warn: (m) => lines.push(`warn: ${m}`),
-    error: (m, e) => {
-      lines.push(`error: ${m}`);
-      errors.push(e);
-    },
-  };
-  return { lines, errors, logger };
-}
-
-const until = async (cond: () => boolean, ms = 5000) => {
-  const end = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > end) throw new Error("timed out waiting for a condition");
-    await new Promise((r) => setTimeout(r, 2));
-  }
-};
-const settle = async (turns = 8) => {
-  for (let i = 0; i < turns; i++) await new Promise((r) => setImmediate(r));
-};
 
 const sse = (path: string, user = "u1", headers: Record<string, string> = {}) => ({
   headers: { Accept: "text/event-stream", Authorization: user, ...headers },

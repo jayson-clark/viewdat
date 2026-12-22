@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { component, defineCatalog } from "@viewdat/catalog";
-import { createApp, defer, event, ops, server, ViewdatError, type Logger } from "@viewdat/server";
+import { createApp, defer, event, ops, server, ViewdatError } from "@viewdat/server";
 import { isPlatformPath, splitSectionId } from "../src/remote/remote.js";
 import { Rewriter } from "../src/remote/rewrite.js";
 import { signBatch, verifySignature } from "../src/remote/signature.js";
 import { jcs } from "../src/jcs.js";
+import { quiet } from "./helpers.js";
 
-const quiet: Logger = { warn: () => {}, error: () => {} };
 const label = z.object({ label: z.string().optional() });
 const menuCatalog = defineCatalog({
   name: "acme-menu",

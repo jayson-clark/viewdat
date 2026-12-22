@@ -1,11 +1,11 @@
 /** @jsxImportSource @viewdat/server */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { components, createApp, type Logger } from "@viewdat/server";
+import { components, createApp } from "@viewdat/server";
+import { quiet } from "./helpers.js";
 import { shop } from "./shop.js";
 
 const { Text } = components(shop);
-const quiet: Logger = { warn: () => {}, error: () => {} };
 
 function makeApp() {
   const app = createApp({ catalog: shop, mode: "production", logger: quiet, authorizePreview: () => true });

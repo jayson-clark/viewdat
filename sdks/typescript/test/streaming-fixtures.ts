@@ -3,20 +3,12 @@
  * (spec/conformance/README.md). They return what the SDK produced, in the
  * shape of the fixture's `expect`, so the test can compare and report.
  */
-import { createApp, defer, type Logger, type Source, type Dimension } from "@viewdat/server";
+import { createApp, defer, type Source, type Dimension } from "@viewdat/server";
 import type { ChannelBackend } from "../src/channel-backend.js";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { jcs } from "../src/jcs.js";
+import { quiet, settle } from "./helpers.js";
 import { shop } from "./shop.js";
-
-const quiet: Logger = { warn: () => {}, error: () => {} };
-/**
- * Lets in-process work run to quiescence: several macrotask turns, each draining every microtask
- * (promise chains, stream reads). Event-driven: no wall-clock wait, so it holds under load.
- */
-const settle = async (turns = 8) => {
-  for (let i = 0; i < turns; i++) await new Promise((r) => setImmediate(r));
-};
 
 /** The defer timeout the runner configures; `timeout` parts never finish. */
 export const RUNNER_DEFER_TIMEOUT = 150;

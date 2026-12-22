@@ -2,12 +2,12 @@
 import { describe, expect, it } from "vitest";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { z } from "zod";
-import { ViewdatError, back, components, createApp, event, ops, refresh, section, server, state, type DedupeStore, type Logger } from "@viewdat/server";
+import { ViewdatError, back, components, createApp, event, ops, refresh, section, server, state, type DedupeStore } from "@viewdat/server";
 import { testClient } from "@viewdat/server/testing";
+import { quiet } from "./helpers.js";
 import { shop } from "./shop.js";
 
 const { Stack, Text, Button, Carousel } = components(shop);
-const quiet: Logger = { warn: () => {}, error: () => {} };
 
 interface User {
   id: string;

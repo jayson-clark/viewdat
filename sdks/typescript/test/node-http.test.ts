@@ -5,6 +5,7 @@ import { get as httpGet } from "node:http";
 import { createGunzip, constants as zc } from "node:zlib";
 import { components, createApp, defer } from "@viewdat/server";
 import { toNodeListener } from "@viewdat/server/node";
+import { quiet, until } from "./helpers.js";
 import { shop } from "./shop.js";
 
 let server: Server | undefined;
@@ -124,19 +125,11 @@ describe("toNodeListener", () => {
 
 describe("toNodeListener streaming", () => {
   async function streamingApp(stream: Parameters<typeof createApp>[0]["stream"] = {}) {
-    const app = createApp({ catalog: shop, mode: "production", logger: { warn: () => {}, error: () => {} }, stream });
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet, stream });
     app.channel("c/:id", () => true);
     const base = await listen(app.fetch);
     return { app, base };
   }
-
-  const until = async (cond: () => boolean, ms = 2000) => {
-    const end = Date.now() + ms;
-    while (!cond()) {
-      if (Date.now() > end) throw new Error("timed out");
-      await new Promise((r) => setTimeout(r, 5));
-    }
-  };
 
   it("streams SSE over a real socket and cleans up when the client disconnects", async () => {
     const { app, base } = await streamingApp();

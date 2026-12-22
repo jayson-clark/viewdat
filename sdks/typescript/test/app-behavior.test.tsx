@@ -1,11 +1,11 @@
 /** @jsxImportSource @viewdat/server */
 import { afterEach, describe, expect, it } from "vitest";
-import { createApp, components, event, ops, type Logger } from "@viewdat/server";
+import { createApp, components, event, ops } from "@viewdat/server";
 import { testClient } from "@viewdat/server/testing";
+import { quiet } from "./helpers.js";
 import { shop } from "./shop.js";
 
 const { Stack, Text, Carousel } = components(shop);
-const quiet: Logger = { warn() {}, error() {} };
 const post = (app: ReturnType<typeof createApp<any, any>>, body: unknown, headers: Record<string, string> = {}) =>
   app.fetch(
     new Request("http://x/", {
