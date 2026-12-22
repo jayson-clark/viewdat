@@ -150,7 +150,7 @@ export async function* ndjsonLines(chunks: AsyncIterable<string>, maxBytes: numb
   if (r) yield r;
 }
 
-type BodyText = { ok: true; text: string } | { ok: false; message: string; tooLarge?: true };
+type BodyText = { ok: true; text: string } | { ok: false; message: string; code?: "limit_exceeded" };
 
 /** Reads a whole text stream, failing as soon as it passes `maxBytes` (linear). */
 export async function readAll(chunks: AsyncIterable<string>, maxBytes: number): Promise<BodyText> {
@@ -159,7 +159,7 @@ export async function readAll(chunks: AsyncIterable<string>, maxBytes: number): 
   for await (const chunk of chunks) {
     parts.push(chunk);
     n += utf8Length(chunk, maxBytes + 1);
-    if (n > maxBytes) return { ok: false, tooLarge: true, message: `payload exceeds ${maxBytes} bytes` };
+    if (n > maxBytes) return { ok: false, code: "limit_exceeded", message: `payload exceeds ${maxBytes} bytes` };
   }
   return { ok: true, text: parts.join("") };
 }

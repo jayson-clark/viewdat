@@ -140,20 +140,20 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
 
   /**
    * Runs a request with a time limit for its response (for a progressive load, its first line). Past it the request is
-   * aborted and fails like a lost connection. The signal given to `run` also follows `signal`.
+   * aborted and fails like a lost connection. The controller given to `run` also follows `signal`.
    */
-  private timed<T>(signal: AbortSignal | undefined, late: (message: string) => T, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  private timed<T>(signal: AbortSignal | undefined, late: (message: string) => T, run: (ctl: AbortController) => Promise<T>): Promise<T> {
     const ctl = new AbortController();
     if (signal?.aborted) ctl.abort();
     else signal?.addEventListener("abort", () => ctl.abort(), { once: true });
     const ms = this.opts.timeout ?? 60_000;
-    if (ms <= 0 || ms === Infinity) return run(ctl.signal);
+    if (ms <= 0 || ms === Infinity) return run(ctl);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         resolve(late(`no response within ${ms / 1000} s`));
         ctl.abort();
       }, ms);
-      run(ctl.signal)
+      run(ctl)
         .then(resolve, reject)
         .finally(() => clearTimeout(timer));
     });
@@ -163,126 +163,65 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
     return this.timed<LoadResult>(
       opts.signal,
       (message) => ({ kind: "network", message }),
-      (signal) => (opts.progressive ? this.loadProgressive(path, { ...opts, signal }) : this.loadPlain(path, { ...opts, signal })),
+      (ctl) => (opts.progressive ? this.loadProgressive(path, opts.etag, ctl) : this.loadPlain(path, opts.etag, ctl.signal)),
     );
   }
 
-  private async loadPlain(path: string, opts: LoadOptions): Promise<LoadResult> {
-    let res: Response;
+  /** Sends a request and reads its JSON body. A connection that can't be made, or breaks, is `ok: false`. */
+  private async request(path: string, init: RequestInit, headers: Record<string, string> | Promise<Record<string, string>>): Promise<Answer> {
     try {
-      res = await this.fetch(this.url(path), {
-        method: "GET",
-        headers: await this.headers(opts.etag ? { "If-None-Match": opts.etag } : undefined),
-        signal: opts.signal,
-      });
+      const res = await this.fetch(this.url(path), { ...init, headers: await headers });
+      return { ok: true, res, body: await this.readJson(res) };
     } catch (e) {
-      return { kind: "network", message: (e as Error)?.message ?? String(e) };
+      return { ok: false, message: messageOf(e) };
     }
-    if (res.status === 304) return { kind: "not_modified" };
-    if (res.status === 204) return emptyResult(res.headers.get("ETag"));
-    let body: JsonBody;
-    try {
-      body = await this.readJson(res);
-    } catch (e) {
-      return { kind: "network", message: (e as Error)?.message ?? String(e) };
-    }
-    if (!res.ok) return this.errorResult(res.status, body, res.headers.get("Retry-After"));
-    if (!body.ok) return invalid(body);
-    return { kind: "document", document: body.value as Document, etag: res.headers.get("ETag") ?? undefined };
+  }
+
+  private async loadPlain(path: string, etag: string | undefined, signal: AbortSignal): Promise<LoadResult> {
+    const a = await this.request(path, { method: "GET", signal }, this.headers(etag ? { "If-None-Match": etag } : undefined));
+    return a.ok ? loadResult(a.res, a.body) : { kind: "network", message: a.message };
   }
 
   /**
    * A progressive load (streaming §1.1): NDJSON `Accept`, body read
    * incrementally. Returns after line 1; the parser is chosen by `Content-Type`.
    */
-  private async loadProgressive(path: string, opts: LoadOptions): Promise<LoadResult> {
-    const controller = new AbortController();
-    const signal = opts.signal;
-    if (signal) {
-      if (signal.aborted) controller.abort();
-      else signal.addEventListener("abort", () => controller.abort(), { once: true });
-    }
-    let res: StreamingResponse;
+  private async loadProgressive(path: string, etag: string | undefined, ctl: AbortController): Promise<LoadResult> {
     try {
       const extra: Record<string, string> = { Accept: PROGRESSIVE_ACCEPT };
-      if (opts.etag) extra["If-None-Match"] = opts.etag;
-      res = await this.streamFetch(this.url(path), { method: "GET", headers: await this.headers(extra), signal: controller.signal });
+      if (etag) extra["If-None-Match"] = etag;
+      const res = await this.streamFetch(this.url(path), { method: "GET", headers: await this.headers(extra), signal: ctl.signal });
+      if (hasNoBody(res.status)) {
+        ctl.abort();
+        return loadResult(res, EMPTY_BODY);
+      }
+      if (isOk(res.status) && res.headers.get("Content-Type")?.includes(NDJSON_MEDIA_TYPE)) {
+        const lines = ndjsonLines(res.body, this.maxBytes);
+        const first = await lines.next();
+        if (first.done) return { kind: "invalid", message: "empty progressive response" };
+        if (!first.value.ok) ctl.abort();
+        const result = loadResult(res, first.value);
+        return result.kind === "document" ? { ...result, rest: lines } : result;
+      }
+      const all = await readAll(res.body, this.maxBytes).catch((e: unknown) => {
+        // An error response is one even when its body doesn't arrive.
+        if (isOk(res.status)) throw e;
+        return { ok: false as const, message: messageOf(e) };
+      });
+      if (!all.ok) ctl.abort();
+      return loadResult(res, all.ok ? parseJson(all.text) : all);
     } catch (e) {
-      return { kind: "network", message: (e as Error)?.message ?? String(e) };
+      return { kind: "network", message: messageOf(e) };
     }
-    if (res.status === 204) {
-      controller.abort();
-      return emptyResult(res.headers.get("ETag"));
-    }
-    const contentType = res.headers.get("Content-Type") ?? "";
-    const ok = res.status >= 200 && res.status < 300;
-    if (res.status === 304 || (ok && contentType.includes(NDJSON_MEDIA_TYPE))) {
-      const etag = res.headers.get("ETag") ?? undefined;
-      if (res.status === 304) {
-        controller.abort();
-        return { kind: "not_modified" };
-      }
-      const lines = ndjsonLines(res.body, this.maxBytes);
-      let first: IteratorResult<StreamLine>;
-      try {
-        first = await lines.next();
-      } catch (e) {
-        return { kind: "network", message: (e as Error)?.message ?? String(e) };
-      }
-      if (first.done) return { kind: "invalid", message: "empty progressive response" };
-      if (!first.value.ok) {
-        controller.abort();
-        return invalid(first.value);
-      }
-      return { kind: "document", document: first.value.value as Document, etag, rest: lines };
-    }
-    let body: JsonBody;
-    try {
-      const all = await readAll(res.body, this.maxBytes);
-      if (!all.ok) controller.abort();
-      body = !all.ok ? all : !all.text ? { ok: false, message: "empty body" } : parseJson(all.text);
-    } catch (e) {
-      if (!ok) body = { ok: false, message: (e as Error)?.message };
-      else return { kind: "network", message: (e as Error)?.message ?? String(e) };
-    }
-    if (!ok) return this.errorResult(res.status, body, res.headers.get("Retry-After"));
-    if (!body.ok) return invalid(body);
-    return { kind: "document", document: body.value as Document, etag: res.headers.get("ETag") ?? undefined };
   }
 
   /** Fetches a theme resource (HTTP §10): public, so it carries no `Viewdat-*` or app headers. */
   async loadTheme(id: string, opts: { signal?: AbortSignal }): Promise<ThemeLoadResult> {
-    let res: Response;
-    try {
-      res = await this.fetch(this.url(`/_viewdat/themes/${encodeURIComponent(id)}`), {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        signal: opts.signal,
-      });
-    } catch (e) {
-      return { kind: "network", message: (e as Error)?.message ?? String(e) };
-    }
-    let body: JsonBody;
-    try {
-      body = await this.readJson(res);
-    } catch (e) {
-      return { kind: "network", message: (e as Error)?.message ?? String(e) };
-    }
-    if (!res.ok) {
-      const env = body.ok && isObj(body.value) ? body.value : {};
-      return { kind: "error", status: res.status, ...(isObj(env.error) ? { error: env.error as { code: string; message?: string } } : {}) };
-    }
-    return body.ok ? { kind: "theme", theme: body.value } : { kind: "invalid", message: body.message };
-  }
-
-  private errorResult(status: number, body: JsonBody, retryAfter: string | null): LoadResult {
-    const env = body.ok && isObj(body.value) ? body.value : {};
-    return {
-      kind: "error",
-      status,
-      error: isObj(env.error) ? (env.error as { code: string; message?: string }) : undefined,
-      retryAfterMs: parseRetryAfter(retryAfter),
-    };
+    const init = { method: "GET", signal: opts.signal };
+    const a = await this.request(`/_viewdat/themes/${encodeURIComponent(id)}`, init, { Accept: "application/json" });
+    if (!a.ok) return { kind: "network", message: a.message };
+    if (!a.res.ok) return { kind: "error", status: a.res.status, error: errorOf(a.body) };
+    return a.body.ok ? { kind: "theme", theme: a.body.value } : { kind: "invalid", message: a.body.message };
   }
 
   async openStream(path: string, opts: { headers: Record<string, string>; signal: AbortSignal }): Promise<StreamingResponse> {
@@ -293,42 +232,21 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
     return this.timed<EventResult>(
       opts.signal,
       (message) => ({ ok: false, status: 0, error: { code: "network", message } }),
-      (signal) => this.postEvent(path, req, { ...opts, signal }),
+      (ctl) => this.postEvent(path, req, opts.idempotencyKey ?? uuid(), ctl.signal),
     );
   }
 
-  private async postEvent(path: string, req: EventRequest, opts: { signal: AbortSignal; idempotencyKey?: string }): Promise<EventResult> {
-    let res: Response;
-    try {
-      res = await this.fetch(this.url(path), {
-        method: "POST",
-        headers: await this.headers({ "Content-Type": "application/json", "Viewdat-Idempotency-Key": opts.idempotencyKey ?? uuid() }),
-        body: JSON.stringify(req),
-        signal: opts.signal,
-      });
-    } catch (e) {
-      return { ok: false, status: 0, error: { code: "network", message: (e as Error)?.message } };
-    }
-    let body: JsonBody;
-    try {
-      body = await this.readJson(res);
-    } catch (e) {
-      return { ok: false, status: 0, error: { code: "network", message: (e as Error)?.message } };
-    }
-    if (!res.ok) {
-      const env = body.ok && isObj(body.value) ? body.value : {};
-      return {
-        ok: false,
-        status: res.status,
-        ...(isObj(env.error) ? { error: env.error as { code: string; message?: string } } : {}),
-        ...(Array.isArray(env.ops) ? { ops: env.ops as Op[] } : {}),
-      };
-    }
-    if (!body.ok && body.tooLarge) return { ok: false, status: 0, error: { code: "limit_exceeded", message: body.message } };
-    if (!body.ok || !isObj(body.value) || !Array.isArray(body.value.ops)) {
-      return { ok: false, status: 0, error: { code: "invalid_response", message: body.ok ? "response is not a batch" : body.message } };
-    }
-    return { ok: true, ops: body.value.ops as Op[] };
+  private async postEvent(path: string, req: EventRequest, key: string, signal: AbortSignal): Promise<EventResult> {
+    const headers = this.headers({ "Content-Type": "application/json", "Viewdat-Idempotency-Key": key });
+    const a = await this.request(path, { method: "POST", body: JSON.stringify(req), signal }, headers);
+    if (!a.ok) return { ok: false, status: 0, error: { code: "network", message: a.message } };
+    const { res, body } = a;
+    const { ops } = fieldsOf(body);
+    const batch = Array.isArray(ops) ? (ops as Op[]) : undefined;
+    if (!res.ok) return { ok: false, status: res.status, error: errorOf(body), ops: batch };
+    if (batch) return { ok: true, ops: batch };
+    const message = body.ok ? "response is not a batch" : body.message;
+    return { ok: false, status: 0, error: { code: (!body.ok && body.code) || "invalid_response", message } };
   }
 
   /**
@@ -337,16 +255,17 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
    * cancelled as soon as it passes the limit. Throws only when the connection breaks.
    */
   private async readJson(res: Response): Promise<JsonBody> {
+    if (hasNoBody(res.status)) return EMPTY_BODY;
     const max = this.maxBytes;
     const declared = Number(res.headers.get("Content-Length"));
     if (declared > max) {
       res.body?.cancel().catch(() => {});
-      return { ok: false, tooLarge: true, message: `payload of ${declared} bytes exceeds ${max}` };
+      return { ok: false, code: "limit_exceeded", message: `payload of ${declared} bytes exceeds ${max}` };
     }
     let bytes: Uint8Array;
     if (!res.body) {
       bytes = new Uint8Array(await res.arrayBuffer());
-      if (bytes.byteLength > max) return { ok: false, tooLarge: true, message: `payload of ${bytes.byteLength} bytes exceeds ${max}` };
+      if (bytes.byteLength > max) return { ok: false, code: "limit_exceeded", message: `payload of ${bytes.byteLength} bytes exceeds ${max}` };
     } else {
       const reader = res.body.getReader();
       const chunks: Uint8Array[] = [];
@@ -357,27 +276,44 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
         n += r.value.byteLength;
         if (n > max) {
           reader.cancel().catch(() => {});
-          return { ok: false, tooLarge: true, message: `payload exceeds ${max} bytes` };
+          return { ok: false, code: "limit_exceeded", message: `payload exceeds ${max} bytes` };
         }
         chunks.push(r.value);
       }
       bytes = chunks.length === 1 ? chunks[0]! : concat(chunks, n);
     }
-    if (bytes.byteLength === 0) return { ok: false, message: "empty body" };
     return parseJson(new TextDecoder().decode(bytes));
   }
 }
 
-type JsonBody = { ok: true; value: unknown } | { ok: false; message: string; tooLarge?: true; code?: "limit_exceeded" };
+/** A JSON body, parsed, or why it couldn't be read. */
+type JsonBody = StreamLine;
 
-function emptyResult(etag: string | null): LoadResult {
-  return etag ? { kind: "empty", etag } : { kind: "empty" };
+const EMPTY_BODY: JsonBody = { ok: false, message: "empty body" };
+
+type Answer = { ok: true; res: Response; body: JsonBody } | { ok: false; message: string };
+
+const isOk = (status: number) => status >= 200 && status < 300;
+const hasNoBody = (status: number) => status === 204 || status === 304;
+const messageOf = (e: unknown) => (e as Error)?.message ?? String(e);
+
+/** The fields of a body that is an object, such as the envelope of an error or a batch. */
+const fieldsOf = (body: JsonBody): Record<string, unknown> => (body.ok && isObj(body.value) ? body.value : {});
+
+/** The `error` of an error response, if its body has one. */
+function errorOf(body: JsonBody): { code: string; message?: string } | undefined {
+  const { error } = fieldsOf(body);
+  return isObj(error) ? (error as { code: string; message?: string }) : undefined;
 }
 
-function invalid(body: { message: string; tooLarge?: true; code?: "limit_exceeded" }): LoadResult {
-  return body.tooLarge || body.code === "limit_exceeded"
-    ? { kind: "invalid", message: body.message, code: "limit_exceeded" }
-    : { kind: "invalid", message: body.message };
+/** What the response to a load says, given its body (for a progressive one, its first line). */
+function loadResult({ status, headers }: Pick<StreamingResponse, "status" | "headers">, body: JsonBody): LoadResult {
+  const etag = headers.get("ETag") ?? undefined;
+  if (status === 304) return { kind: "not_modified" };
+  if (status === 204) return { kind: "empty", etag };
+  if (!isOk(status)) return { kind: "error", status, error: errorOf(body), retryAfterMs: parseRetryAfter(headers.get("Retry-After")) };
+  if (!body.ok) return { kind: "invalid", message: body.message, code: body.code };
+  return { kind: "document", document: body.value as Document, etag };
 }
 
 function concat(chunks: Uint8Array[], n: number): Uint8Array {
@@ -391,6 +327,7 @@ function concat(chunks: Uint8Array[], n: number): Uint8Array {
 }
 
 function parseJson(text: string): JsonBody {
+  if (!text) return EMPTY_BODY;
   try {
     return { ok: true, value: JSON.parse(text) };
   } catch (e) {
