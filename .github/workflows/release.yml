@@ -114,7 +114,8 @@ jobs:
         with:
           node-version: 24
       # A prerelease (a version with a hyphen, like 0.1.0-rc.1) goes to the `next` dist-tag, so `latest` is
-      # never a release candidate. A package already published (a rerun after a failure) is skipped.
+      # never a release candidate. A package already published (a rerun after a failure) is skipped. Dependencies go
+      # first, so a run that stops halfway leaves nothing on npm that can't be installed.
       - name: npm publish each tarball
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -122,8 +123,13 @@ jobs:
           version="${RELEASE_TAG#v}"
           tag=latest
           case "$version" in *-*) tag=next ;; esac
-          for f in npm/*.tgz; do
-            name="$(tar -xOzf "$f" package/package.json | jq -r .name)"
+          names="$(for f in npm/*.tgz; do
+            tar -xOzf "$f" package/package.json | jq -r '.name as $n | "\($n) \($n)",
+              ((.dependencies // {}) + (.peerDependencies // {}) | keys[] | select(startswith("@viewdat/")) | "\(.) \($n)")'
+          done | tsort)"
+          test "$(wc -l <<< "$names")" -eq "$(ls npm/*.tgz | wc -l)"
+          for name in $names; do
+            f="npm/viewdat-${name#@viewdat/}-$version.tgz"
             if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then
               echo "$name@$version is already published"
               continue
@@ -173,10 +179,26 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist
+          skip-existing: true # a rerun after a failure halfway
+
+  check-crate:
+    name: Build the packaged crate
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: cargo package --locked
+        working-directory: sdks/rust
 
   crates:
     name: Publish to crates.io
-    needs: verify
+    needs: check-crate
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -189,9 +211,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      # Builds the packaged crate, dependencies' build scripts included, before the token is in reach.
-      - run: cargo package --locked
-        working-directory: sdks/rust
+      # `--no-verify`: check-crate built the package, so no dependency's build script runs where the token is.
       - name: cargo publish
         working-directory: sdks/rust
         env:
