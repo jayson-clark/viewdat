@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { component, defineCatalog } from "@viewdat/catalog";
 import { createApp, event, ops, server, ViewdatError, type Logger } from "@viewdat/server";
-import { Rewriter, splitSectionId, signBatch, verifySignature } from "../src/remote.js";
+import { isPlatformPath, Rewriter, signBatch, splitSectionId, verifySignature } from "../src/remote.js";
 import { jcs } from "../src/jcs.js";
 
 const quiet: Logger = { warn: () => {}, error: () => {} };
@@ -326,6 +326,45 @@ describe("remote conformance fixtures (spec/conformance/fixtures/remote)", () =>
         return;
       }
       const rw = new Rewriter(fx.namespace, fx.path);
+      if (fx.limits) {
+        const { nodes, treeDepth, bytes, ops: opCount, channels, channelBytes, pathBytes } = fx.limits;
+        const doc = (d: object) => () => new Rewriter(fx.namespace, fx.path).document({ root: null, ...d });
+        const batch = (list: unknown[]) => () => new Rewriter(fx.namespace, fx.path).batch(list);
+        const list = (n: number) => Array.from({ length: n }, () => ({ type: "A" }));
+        const chain = (n: number): object => (n === 1 ? { type: "A" } : { type: "A", fallback: chain(n - 1) });
+        const empty = JSON.stringify({ root: null, state: { [`${fx.namespace}/x`]: "" }, channels: [] }).length;
+        const names = (last: number) => Array.from({ length: channelBytes / 256 }, (_, i) => `${i}`.padEnd(i === 0 ? last : 249, "c"));
+        const cases: [string, (over: number) => () => unknown][] = [
+          ["nodes", (n) => doc({ root: { type: "A", children: list(nodes - 1 + n) } })],
+          [
+            "nodes of a batch",
+            (n) =>
+              batch([
+                { op: "insert", parent: "l", nodes: list(nodes - 1 + n) },
+                { op: "replace", id: "x", node: { type: "A" } },
+              ]),
+          ],
+          ["treeDepth", (n) => doc({ root: chain(treeDepth + n) })],
+          ["bytes", (n) => doc({ state: { x: "é".repeat(100) + "x".repeat(bytes - empty - 200 + n) } })],
+          ["ops", (n) => batch(Array.from({ length: opCount + n }, () => ({ op: "remove", id: "x" })))],
+          ["channels", (n) => doc({ channels: Array.from({ length: channels + n }, (_, i) => `c${i}`) })],
+          ["channels of a batch", (n) => batch(Array.from({ length: channels + n }, (_, i) => ({ op: "subscribe", channel: `c${i}` })))],
+          ["channelBytes", (n) => doc({ channels: names(249 + n) })],
+        ];
+        for (const [what, make] of cases) {
+          expect(make(0), what).not.toThrow();
+          expect(make(1), what).toThrow(expect.objectContaining({ code: "remote_failed" }));
+        }
+        // One channel named twice counts once.
+        expect(doc({ channels: Array(channels + 1).fill("c") })().channels).toEqual([`${fx.namespace}/c`]);
+        expect(isPlatformPath(`/${"é".repeat(10)}${"a".repeat(pathBytes - 21)}`)).toBe(true);
+        expect(isPlatformPath(`/${"é".repeat(10)}${"a".repeat(pathBytes - 20)}`)).toBe(false);
+        // The path goes into every action, so a small document can't become a huge one.
+        const press = { type: "A", on: { press: { do: "server", event: "a" } } };
+        const long = new Rewriter(fx.namespace, `/${"a".repeat(pathBytes - 1)}`);
+        expect(() => long.document({ root: { type: "A", children: Array(1 + bytes / pathBytes).fill(press) } })).toThrow(/bytes/);
+        return;
+      }
       if (fx.refused) {
         for (const r of fx.refused)
           expect(
@@ -661,5 +700,123 @@ describe("remote sections: forwarding in order", () => {
     for (const open of gates) open();
     await vi.waitFor(() => expect(started).toContain("a 2"));
     gates.at(-1)!();
+  });
+});
+
+describe("remote sections: ids, limits, and statuses", () => {
+  const list = { type: "MenuList", id: "list" };
+  const items = (n: number) => ({ root: { type: "MenuList", children: Array(n).fill({ type: "MenuItem" }) } });
+  const answers: Record<string, unknown> = { "/list": { root: list }, "/big": items(7000), "/huge": items(10_000), "/small": items(1) };
+  const part = (name: string, path = "/list") => ({ section: name, params: { path }, fallback: { type: "Page", id: `fb-${name}` } });
+
+  function hostOf(children: unknown[], answer?: () => Response) {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    const fetch = async (url: string) => answer?.() ?? Response.json(answers[new URL(url).pathname]);
+    const acme = app.remote("acme", {
+      baseUrl: "https://menu.acme.test",
+      part: "acme-menu",
+      publishKeys: [KEY],
+      fetch: fetch as unknown as typeof globalThis.fetch,
+    });
+    const params = z.object({ path: z.string() });
+    app.section("menu", { params, render: (ctx, { path }) => acme.view(ctx, path) });
+    app.section("other", { params, render: (ctx, { path }) => acme.view(ctx, path) });
+    app.section("twice", { params, render: async (ctx, { path }) => (await acme.view(ctx, path)) && acme.view(ctx, path) });
+    app.section("fails", {
+      params,
+      render: async (ctx, { path }) => {
+        await acme.view(ctx, path);
+        throw new Error("no");
+      },
+    });
+    app.section("wraps", { params, render: async (ctx, p) => ({ type: "Page", id: "w", children: [await ctx.section("menu", p)] }) });
+    app.view("/home", {
+      render: () => ({ root: { type: "Page", children: children as never } }),
+      events: {
+        swap: event({ handler: () => [ops.replace({ id: "host", ...part("menu") } as never)] }),
+        swapPlain: event({ handler: () => [{ op: "replace", id: "host", node: part("menu") } as never] }),
+        both: event({ handler: () => [ops.insert("page", [part("menu"), part("other")] as never)] }),
+      },
+    });
+    return app;
+  }
+  const childIds = async (...children: unknown[]) => {
+    const res = await hostOf(children).fetch(new Request("https://shop.test/home", { headers: H }));
+    expect(res.status).toBe(200);
+    return (await res.json()).root.children.map((c: any) => c.id ?? c.children.length);
+  };
+  const send = async (event: string) => (await hostOf([]).fetch(post({ event }))).json();
+
+  it("counts the ids of what is shown, not of what was loaded", async () => {
+    expect(await childIds(part("twice"))).toEqual(["acme/list"]);
+    expect((await childIds(part("fails"), part("menu"))).sort()).toEqual(["acme/list", "fb-fails"]);
+    expect(await childIds(part("wraps"))).toEqual(["w"]);
+    // Shown inside another section, its ids are still taken.
+    expect((await childIds(part("wraps"), part("menu"))).filter((i: string) => i.startsWith("fb-"))).toHaveLength(1);
+  });
+
+  it("gives what a section puts in place of a node that node's id", async () => {
+    for (const e of ["swap", "swapPlain"]) expect((await send(e)).ops).toEqual([{ op: "replace", id: "host", node: { type: "MenuList", id: "host" } }]);
+  });
+
+  it("keeps the ids of an event's sections apart", async () => {
+    const [op] = (await send("both")).ops;
+    expect(op.nodes.map((n: any) => n.id).filter((i: string) => i === "acme/list")).toHaveLength(1);
+    expect(op.nodes).toHaveLength(2);
+  });
+
+  it("limits what the sections of a page come to together, and a view that is refused takes no room", async () => {
+    expect((await childIds(part("menu", "/big"), part("other", "/big"))).sort()).toEqual([7000, expect.stringMatching(/^fb-/)]);
+    expect(await childIds(part("menu", "/huge"), part("other", "/big"))).toEqual(["fb-menu", 7000]);
+  });
+
+  it("answers an event's error with a status that is about the event, never about the host", async () => {
+    for (const [status, want] of [
+      [400, 400],
+      [404, 404],
+      [409, 409],
+      [422, 422],
+      [429, 429],
+      [503, 503],
+      [403, 422],
+      [426, 422],
+      [418, 422],
+      [500, 502],
+      [504, 502],
+      [599, 502],
+    ]) {
+      const app = hostOf([], () => Response.json({ error: { code: "menu.no", message: "No" }, ops: [{ op: "remove", id: "x" }] }, { status: status! }));
+      const res = await app.fetch(post({ event: "acme/x", sectionId: "/list" }));
+      expect(res.status, `${status}`).toBe(want);
+      // Production never sends the message of a 5xx.
+      const error = want! < 500 ? { code: "menu.no", message: "No" } : { code: "menu.no" };
+      expect(await res.json()).toEqual({ error, ops: [{ op: "remove", id: "acme/x" }] });
+    }
+    // A status `Response` can't hold, as a custom `fetch` may give.
+    const odd = hostOf(
+      [],
+      () =>
+        new Proxy(Response.json({ error: { code: "menu.no" } }), {
+          get: (r, k) => (k === "status" ? 999 : k === "ok" ? false : typeof (r as any)[k] === "function" ? (r as any)[k].bind(r) : (r as any)[k]),
+        }),
+    );
+    expect((await odd.fetch(post({ event: "acme/x", sectionId: "/list" }))).status).toBe(502);
+  });
+
+  it("refuses output nested too deep to print, channels a stream can't name, and a batch with an odd path", async () => {
+    const deep = `{"ops":[${"[".repeat(5000)}${"]".repeat(5000)}]}`;
+    const res = await hostOf([], () => new Response(deep)).fetch(post({ event: "acme/x", sectionId: "/list" }));
+    expect(res.status).toBe(502);
+    const rw = new Rewriter("acme", "/");
+    expect(() => rw.document({ root: null, channels: ["\ud83d"] })).toThrow(expect.objectContaining({ code: "remote_failed" }));
+    for (const path of [5, null, ["/"]]) {
+      const body = JSON.stringify({ channel: "c", ops: [], path });
+      const req = new Request("https://shop.test/_viewdat/remote/acme/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Viewdat-Signature": await signBatch(body, KEY) },
+        body,
+      });
+      expect((await hostOf([]).fetch(req)).status, `${path}`).toBe(400);
+    }
   });
 });

@@ -349,10 +349,11 @@ Checks the rewriting of remote sections ([sections §8.2](../sections.md#82-rewr
 { "kind": "remote", "namespace": "acme", "path": "/menu/5", "ops": [ /* Op */ ], "expect": [ /* Op: the ones the host owns dropped */ ] }
 { "kind": "remote", "namespace": "acme", "path": "/menu/5", "actions": [ /* Action */ ], "expect": [ /* Action */ ] }
 { "kind": "remote", "namespace": "acme", "path": "/menu/5", "refused": [ { "node": { } }, { "op": { } }, { "action": { } } ] }
+{ "kind": "remote", "namespace": "acme", "path": "/menu/5", "limits": { "nodes": 7500, "treeDepth": 48, "bytes": 786432, "ops": 1000, "channels": 50, "channelBytes": 4096, "pathBytes": 2048 } }
 { "kind": "remote", "envelopes": [ { "sectionId": "/menu/5#recs", "expect": { "path": "/menu/5", "sectionId": "recs" } }, { "sectionId": "//x", "error": "invalid_request" } ] }
 ```
 
-Each SDK rewrites the input with `namespace` and `path` and compares the result with `expect` as JSON (key order ignored). A document's `expect` holds its `root` (`null` for an empty view), `state`, and `channels`. Each entry of `refused` holds malformed output, which must fail to rewrite (or to parse once rewritten) with `remote_failed`. For `envelopes`, each `sectionId` must split as `expect` says, or be refused with `invalid_request`. `pnpm spec:check` validates each rewritten node, op, and action against the protocol schema.
+Each SDK rewrites the input with `namespace` and `path` and compares the result with `expect` as JSON (key order ignored). A document's `expect` holds its `root` (`null` for an empty view), `state`, and `channels`. Each entry of `refused` holds malformed output, which must fail to rewrite (or to parse once rewritten) with `remote_failed`. For `limits` ([sections §8.2](../sections.md#82-rewriting)), each SDK builds output that is exactly at each limit, which must rewrite, and one past it, which must fail with `remote_failed` (a path: must not be a platform path). For `envelopes`, each `sectionId` must split as `expect` says, or be refused with `invalid_request`. `pnpm spec:check` validates each rewritten node, op, and action against the protocol schema.
 
 The rest of §8 is covered by each SDK's own tests, since it needs a second server: loading and the caching merge (§8.1), the forwarded event's body and the answer's mapping (§8.3), and a forwarded batch's signature, limits, and publishing (§8.4).
 

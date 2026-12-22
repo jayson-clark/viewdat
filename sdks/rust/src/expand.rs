@@ -30,7 +30,7 @@ pub(crate) const DEFAULT_DEFER_TIMEOUT: std::time::Duration = std::time::Duratio
 
 /// How an expansion treats defers and failures, carried by its [`Ctx`]
 /// (and so by `ctx.section()` calls inside it).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Env {
     /// Failures without a fallback are removed and logged even in development
     /// (channel expansion never fails a message, streaming §2.2.2).
@@ -45,6 +45,8 @@ pub(crate) struct Env {
     /// A published batch has no view path to bind a seal to, so a section whose output
     /// holds a sealed action fails (`render_failed`, protocol §7.3.1).
     pub(crate) no_sealing: bool,
+    /// Inside `ctx.section()`: remote ids are claimed with the output that shows its node (sections §8.2).
+    pub(crate) unclaimed: bool,
 }
 
 /// Receives the defers of a progressive document as expansion meets them.
@@ -143,14 +145,50 @@ pub(crate) fn log_warn(ctx: &Ctx, msg: &str) {
 pub(crate) fn inline(ctx: &Ctx) -> Ctx {
     match env(ctx) {
         Some(e) if e.collect.is_some() => ctx.with_env(Some(Arc::new(Env {
-            lenient: e.lenient,
-            track: e.track.clone(),
             collect: None,
-            label: e.label.clone(),
-            no_sealing: e.no_sealing,
+            ..e.clone()
         }))),
         _ => ctx.clone(),
     }
+}
+
+/// Takes the remote ids (`ns/...`) in `out`, the nodes a view, a handler, or a section shows, and returns how to give
+/// them back ([`release`]), for an output that isn't shown after all. `check`, for a section or a deferred part: fails
+/// when the response shows one already (sections §8.2). Nothing in an app without remotes.
+fn claim(ctx: &Ctx, out: &Node, check: bool) -> Result<Vec<String>> {
+    #[cfg(feature = "remote")]
+    if let Some(sink) = &ctx.remote
+        && !env(ctx).is_some_and(|e| e.unclaimed)
+    {
+        fn visit<'a>(n: &'a Node, ctx: &Ctx, ids: &mut Vec<&'a str>) {
+            // A section reference or a defer is claimed when it renders.
+            let Node::Element(e) = n else { return };
+            if let Some(id) = e.id.as_deref()
+                && let Some((ns, _)) = id.split_once('/')
+                && ctx.inner.app.remotes.contains_key(ns)
+            {
+                ids.push(id);
+            }
+            let slots = e.slots.iter().flat_map(|(_, list)| list);
+            for c in e.children.iter().chain(slots).chain(e.fallback.as_deref()) {
+                visit(c, ctx, ids);
+            }
+        }
+        let mut ids = Vec::new();
+        visit(out, ctx, &mut ids);
+        return sink.claim_ids(ids, check);
+    }
+    let _ = (ctx, out, check);
+    Ok(Vec::new())
+}
+
+fn release(ctx: &Ctx, ids: Vec<String>) {
+    #[cfg(feature = "remote")]
+    if let Some(sink) = &ctx.remote {
+        sink.release_ids(ids);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = (ctx, ids);
 }
 
 fn node_has_refs(n: &Node) -> bool {
@@ -168,6 +206,7 @@ pub(crate) async fn expand_document(mut doc: Document, ctx: &Ctx, stamp: bool) -
     let Some(root) = doc.root.take_if(|r| node_has_refs(r)) else {
         return Ok(doc);
     };
+    claim(ctx, &root, false)?;
     let path = stamp.then(|| "root".to_owned());
     let shown = match root {
         Node::Section(r) => expand_ref_shown(r, 1, None, ctx.clone(), false, path).await?,
@@ -198,6 +237,20 @@ pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
     if !needs {
         return Ok(ops);
     }
+    for o in &ops {
+        match o {
+            Op::Replace { node, .. }
+            | Op::Root {
+                node: Some(node), ..
+            } => drop(claim(ctx, node, false)?),
+            Op::Insert { nodes, .. } => {
+                for n in nodes {
+                    claim(ctx, n, false)?;
+                }
+            }
+            _ => {}
+        }
+    }
     // Like the TS SDK, op expansion starts outside any section: only reference ids set `sectionId`.
     let sid: Option<Arc<str>> = None;
     let futs = ops
@@ -210,15 +263,27 @@ pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
                     animate,
                     if_exists,
                 } if node_has_refs(&node) => {
+                    let section = matches!(node, Node::Section(_));
+                    let ctx = ctx.clone();
                     let f = expand_shown(node, sid.clone(), ctx.clone());
                     async move {
                         Ok(match f.await? {
-                            Shown::Node(e) => Some(Op::Replace {
-                                id,
-                                node: Node::Element(e),
-                                animate,
-                                if_exists,
-                            }),
+                            Shown::Node(mut e) => {
+                                // What a section put in place of a node has that node's id, whatever its output
+                                // calls it: a client refuses the whole batch otherwise.
+                                if section && let Some(own) = e.id.as_mut().filter(|own| **own != id) {
+                                    if ctx.inner.app.mode == Mode::Development {
+                                        log_warn(&ctx, &format!("replace \"{id}\": the section's output has the id \"{own}\", which was replaced"));
+                                    }
+                                    *own = id.clone();
+                                }
+                                Some(Op::Replace {
+                                    id,
+                                    node: Node::Element(e),
+                                    animate,
+                                    if_exists,
+                                })
+                            }
                             // A section with nothing to show now takes away what it showed (sections §2).
                             Shown::Nothing => Some(Op::Remove {
                                 id,
@@ -386,11 +451,18 @@ pub(crate) async fn resolve_defer(
 ) -> Result<Element> {
     let inline = inline(ctx);
     let node = run_defer(d, ctx.inner.app.defer_timeout).await?;
-    let Some(mut e) = expand_source(node, depth, sid, inline, None).await? else {
-        return Err(defer_error(
-            d,
-            "rendered a section that failed and has no fallback",
-        ));
+    let claimed = claim(ctx, &node, true)?;
+    let expanded = expand_source(node, depth, sid, inline, None).await;
+    let mut e = match expanded {
+        Ok(Some(e)) => e,
+        failed => {
+            release(ctx, claimed);
+            failed?;
+            return Err(defer_error(
+                d,
+                "rendered a section that failed and has no fallback",
+            ));
+        }
     };
     match &e.id {
         None => e.id = Some(d.id.clone()),
@@ -598,6 +670,15 @@ pub(crate) fn expand_ref_shown(
 ) -> BoxFuture<'static, Result<Shown>> {
     async move {
         let sid: Option<Arc<str>> = r.id.as_deref().map(Arc::from).or(outer_sid);
+        let ctx = if strict {
+            ctx.with_env(Some(Arc::new(Env {
+                unclaimed: true,
+                ..env(&ctx).cloned().unwrap_or_default()
+            })))
+        } else {
+            ctx
+        };
+        let mut claimed = Vec::new();
         let attempt = async {
             if depth > MAX_SECTION_DEPTH {
                 return Err(section_error("section_depth_exceeded", &r, format!("nested deeper than {MAX_SECTION_DEPTH} references")));
@@ -638,6 +719,7 @@ pub(crate) fn expand_ref_shown(
                     "renders a sealed action, which a published batch can't carry (it has no view path to bind the seal to)".into(),
                 ));
             }
+            claimed = claim(&ctx, &out, true)?;
             let at = path.as_ref().map(|_| String::new());
             // Its output is a reference to a section with nothing to show: so has this one.
             if let Node::Section(inner) = out {
@@ -663,6 +745,7 @@ pub(crate) fn expand_ref_shown(
             Ok(None) => return Ok(Shown::Nothing),
             Ok(Some(n)) => n,
             Err(e) => {
+                release(&ctx, claimed);
                 track(&ctx, ALL_BITS);
                 return failed(&r, e, &ctx, strict).map(Shown::of);
             }

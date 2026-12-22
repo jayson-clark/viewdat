@@ -46,8 +46,11 @@ from ._errors import ViewdatError
 from ._http import CONTENT_TYPE, dumps
 from ._probe import unguarded
 from ._remote import (
+    MAX_OPS,
     RemoteSink,
     Rewriter,
+    Size,
+    check_channels,
     failed,
     invalid,
     is_platform_path,
@@ -282,24 +285,22 @@ class Remote:
         at = doc["path"] if isinstance(doc.get("path"), str) else path
         if not is_platform_path(at):
             raise failed(f'GET {path} answered a document whose path "{at}" isn\'t a platform path')
-        ids: set[str] = set()
-        rewritten = Rewriter(self.ns, at).document(doc, ids)
+        size = Size()
+        rewritten = Rewriter(self.ns, at).document(doc, size)
         if doc["root"] is not None and rewritten["root"] is None:
             raise failed(f"GET {path} answered a document whose root isn't a node")
         if sink is not None:
-            if sink.ids is not None:
-                if taken := sorted(sink.ids & ids):
-                    raise failed(
-                        f"GET {path}: another remote section of this page already has the id "
-                        f'"{taken[0]}"'
-                    )
-                sink.ids |= ids
+            # Checked before anything is kept: a view that is too much leaves the page's other
+            # sections their room.
+            size += sink.size
+            channels = sink.channels | dict.fromkeys(rewritten["channels"])
+            size.check()
+            check_channels(channels)
+            sink.size = size
+            sink.channels = channels
             note_caching(sink, res.headers, headers)
             for k, v in rewritten["state"].items():
                 sink.state.setdefault(k, v)
-            for ch in rewritten["channels"]:
-                if ch not in sink.channels:
-                    sink.channels.append(ch)
         return rewritten["root"]
 
     async def _request_headers(self, ctx: Context) -> dict[str, str] | None:
@@ -338,9 +339,9 @@ class Remote:
         self, ctx: Context, req: Mapping[str, Any], idempotency_key: str | None
     ) -> list[Op]:
         """Forwards an event of this remote (``ns/event``) to the platform and answers with its
-        ops, rewritten (sections §8.3). Errors are raised as the platform answered them, except
-        a ``401``: the platform refused the host's credentials, which is the host's failure
-        (``502 remote_failed``), not the visitor's session."""
+        ops, rewritten (sections §8.3). Errors are raised as the platform answered them, with a
+        status that says nothing about the host itself (``_error_status``). A ``401`` refuses the
+        host's credentials, which is the host's failure (``502 remote_failed``)."""
         ctx = unguarded(ctx)
         path, sid = split_section_id(req.get("sectionId"))
         headers = await self._request_headers(ctx)
@@ -368,7 +369,7 @@ class Remote:
         res = await self._send("POST", path, h, dumps(body))
         if res.status == 401:
             raise failed(f"POST {path}: the platform refused the host's credentials (401)")
-        if 300 <= res.status < 400:
+        if res.status < 200 or 300 <= res.status < 400:
             raise failed(f"POST {path} answered a redirect ({res.status}), which isn't followed")
         answer = _answer_json(res, f"POST {path} ({res.status})")
         rw = Rewriter(self.ns, path)
@@ -376,14 +377,18 @@ class Remote:
         if 200 <= res.status < 300:
             if not isinstance(lst, list):
                 raise failed(f"POST {path} answered without ops")
-            return rw.ops(lst)
+            return rw.batch(lst)
         # The platform's error is answered as it is: malformed ops of it are left out.
         ops: list[Op] | None = None
         if isinstance(lst, list):
             ops = []
-            for o in lst:
+            for o in lst[:MAX_OPS]:
                 with contextlib.suppress(ViewdatError):
                     ops += rw.ops([o])
+            try:
+                rw.fits(ops)
+            except ViewdatError:
+                ops = []
         error = answer.get("error") if isinstance(answer, dict) else None
         error = error if isinstance(error, dict) else {}
         code = error.get("code")
@@ -391,7 +396,7 @@ class Remote:
         raise ViewdatError(
             code if isinstance(code, str) else f"http_{res.status}",
             message if isinstance(message, str) else f"the platform answered {res.status}",
-            status=res.status,
+            status=_error_status(res.status),
             ops=ops,
         )
 
@@ -417,16 +422,25 @@ class Remote:
         channel = f"{self.ns}/{batch['channel']}"
         if not valid_channel(channel):
             raise invalid(f'the channel "{channel}" is longer than 256 characters')
-        path = batch["path"] if isinstance(batch.get("path"), str) else "/"
+        path = batch.get("path", "/")
         if not is_platform_path(path):
             raise invalid(f'"{path}" isn\'t a platform path (sections §8.3)')
         try:
-            return channel, Rewriter(self.ns, path).ops(batch["ops"])
+            return channel, Rewriter(self.ns, path).batch(batch["ops"])
         except ViewdatError as e:
             raise invalid(f"the batch's ops: {e.message}") from None
 
     def __repr__(self) -> str:
         return f"<Remote {self.ns} {self.base_url}>"
+
+
+def _error_status(status: int) -> int:
+    """The status an event's error is answered with. Those about the event itself are the
+    platform's; any other ``4xx`` is ``422``, since a client takes some of them to be about the
+    host (``403`` its session, ``426`` the app's version); the rest is ``502``."""
+    if status in (400, 404, 409, 422, 429, 503):
+        return status
+    return 422 if 400 <= status < 500 else 502
 
 
 def _answer_json(res: RemoteResponse, what: str) -> Any:

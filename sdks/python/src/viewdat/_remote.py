@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Container, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
-from urllib.parse import unquote_to_bytes
+from urllib.parse import quote, unquote_to_bytes
 
 from ._encode import OPTIMISTIC_OPS, sends_event
 from ._errors import ViewdatError
+from ._http import dumps
+from ._sse import valid_channel
 from ._types import Dimension, Op
 
 if TYPE_CHECKING:
@@ -44,6 +46,51 @@ def _malformed(what: str, got: Any) -> ViewdatError:
 #: How far a document or an op may nest (its objects and lists): deeper ones would overflow a
 #: stack somewhere down the line.
 MAX_DEPTH = 120
+
+#: What a platform's output may come to (sections §8.2). A client refuses a whole document or
+#: batch past its own limits (protocol §11), so these leave the host room for its part of the
+#: page. Those of nodes, bytes, and channels hold for all the remote sections of a response
+#: together.
+MAX_NODES = 7500
+MAX_BYTES = 768 * 1024
+MAX_TREE_DEPTH = 48
+MAX_OPS = 1000
+#: Channels, and their length percent-encoded: a page has one stream, whose URL names the host's
+#: too.
+MAX_CHANNELS = 50
+MAX_CHANNEL_BYTES = 4096
+#: In UTF-8 bytes. A platform path is copied into every action of its view.
+MAX_PATH = 2048
+
+
+@dataclass(slots=True)
+class Size:
+    """What a platform's output comes to."""
+
+    nodes: int = 0
+    bytes: int = 0
+
+    def __add__(self, other: Size) -> Size:
+        return Size(self.nodes + other.nodes, self.bytes + other.bytes)
+
+    def check(self) -> None:
+        if self.nodes > MAX_NODES:
+            raise _too_large(f"{MAX_NODES} nodes")
+        if self.bytes > MAX_BYTES:
+            raise _too_large(f"{MAX_BYTES} bytes")
+
+
+def _too_large(limit: str) -> ViewdatError:
+    return failed(f"the platform's output has more than {limit}")
+
+
+def check_channels(channels: Collection[str]) -> None:
+    """Refuses more (distinct) channels than remote sections may add to a page's stream."""
+    if len(channels) > MAX_CHANNELS:
+        raise _too_large(f"{MAX_CHANNELS} channels")
+    if sum(len(quote(c, safe="!~*'()")) for c in channels) > MAX_CHANNEL_BYTES:
+        raise _too_large(f"{MAX_CHANNEL_BYTES} bytes of channel names")
+
 
 #: The members each kind of reference may have (protocol §4), itself included.
 _REFERENCES: tuple[tuple[str, frozenset[str]], ...] = (
@@ -104,30 +151,70 @@ def _check_plain(v: Any) -> None:
             _check_plain(x)
 
 
-def _collect_ids(n: Mapping[str, Any], ids: set[str]) -> None:
-    """Adds every id in ``n`` to ``ids``; one that is there already is refused (protocol §3.2)."""
-    if "id" in n:
+def _measure(n: Mapping[str, Any], size: Size, ids: set[str] | None, depth: int = 1) -> None:
+    """Counts the nodes of ``n`` into ``size``. With ``ids``, one used twice is refused
+    (protocol §3.2)."""
+    if depth > MAX_TREE_DEPTH:
+        raise _too_large(f"{MAX_TREE_DEPTH} levels of nodes")
+    size.nodes += 1
+    if ids is not None and "id" in n:
         if n["id"] in ids:
             raise _malformed("a duplicate id", n["id"])
         ids.add(n["id"])
     for c in n.get("children", ()):
-        _collect_ids(c, ids)
+        _measure(c, size, ids, depth + 1)
     for lst in n.get("slots", {}).values():
         for c in lst:
-            _collect_ids(c, ids)
+            _measure(c, size, ids, depth + 1)
     if "fallback" in n:
-        _collect_ids(n["fallback"], ids)
+        _measure(n["fallback"], size, ids, depth + 1)
+
+
+def claim_ids(
+    out: Any, used: set[str], namespaces: Container[str], check: bool
+) -> Callable[[], None]:
+    """Takes the remote ids (``ns/...``) in ``out``, the nodes a view, a handler, or a section
+    shows, and returns how to give them back, for an output that isn't shown after all.
+    ``check``, for a section: fails when the response shows one already."""
+    own: set[str] = set()
+
+    def visit(n: Any) -> None:
+        if not isinstance(n, Mapping) or "type" not in n:
+            return  # a section reference or a defer: claimed when it renders
+        nid = n.get("id")
+        if isinstance(nid, str) and "/" in nid and nid.partition("/")[0] in namespaces:
+            if check and (nid in used or nid in own):
+                raise failed(f'another remote section of this response already has the id "{nid}"')
+            own.add(nid)
+        for c in n.get("children") or ():
+            visit(c)
+        for lst in (n.get("slots") or {}).values():
+            for c in lst or ():
+                visit(c)
+        if fallback := n.get("fallback"):
+            visit(fallback)
+
+    visit(out)
+    own -= used
+    used |= own
+
+    def release() -> None:
+        used.difference_update(own)
+
+    return release
 
 
 class Rewriter:
     """Rewrites platform output into namespace ``ns``, for actions that post to platform path
     ``path``."""
 
-    __slots__ = ("ns", "path")
+    __slots__ = ("ns", "path", "_added")
 
     def __init__(self, ns: str, path: str) -> None:
         self.ns = ns
         self.path = path
+        #: What the path has added so far, so that a small answer can't be made into a huge one.
+        self._added = 0
 
     def _key(self, k: str) -> str:
         return f"{self.ns}/{k}"
@@ -243,6 +330,9 @@ class Rewriter:
         if kind == "server":
             sid = a.get("sectionId")
             out["sectionId"] = f"{self.path}#{sid}" if isinstance(sid, str) else self.path
+            self._added += len(self.path)
+            if self._added > MAX_BYTES:
+                raise _too_large(f"{MAX_BYTES} bytes")
         return out
 
     def _action_field(self, kind: str, k: str, v: Any) -> Any:
@@ -263,7 +353,11 @@ class Rewriter:
                 return self._walk(v, False, False)
             if k == "optimistic":
                 for o in _list(v, k):
-                    if not _obj(o) or o.get("op") not in OPTIMISTIC_OPS:
+                    if (
+                        not _obj(o)
+                        or not isinstance(o.get("op"), str)
+                        or o["op"] not in OPTIMISTIC_OPS
+                    ):
                         raise _malformed("an optimistic op", o)
                 return self.ops(v)
             if k == "onError":
@@ -314,7 +408,8 @@ class Rewriter:
             raise _malformed("an op", o)
         out: dict[str, Any] = {"op": kind}
         for name in _OP_NAMES[kind]:
-            out[name] = self._name(o.get(name), name)
+            v = o.get(name)
+            out[name] = self._channel(v) if name == "channel" else self._name(v, name)
         if kind == "setState":
             out["values"] = self._values(o.get("values"))
             return out
@@ -353,24 +448,58 @@ class Rewriter:
         """A list of ops, without the ones the host owns."""
         return [r for r in (self.op(o) for o in lst) if r is not None]
 
-    def document(self, doc: Mapping[str, Any], ids: set[str] | None = None) -> dict[str, Any]:
+    def batch(self, lst: Sequence[Any]) -> list[Any]:
+        """The ops of an answer or a batch, within the limits of one."""
+        if len(lst) > MAX_OPS:
+            raise _too_large(f"{MAX_OPS} ops")
+        return self.fits(self.ops(lst))
+
+    def fits(self, ops: list[Any]) -> list[Any]:
+        """``ops`` themselves (rewritten ones), refused past the limits."""
+        size = Size()
+        for o in ops:
+            for n in (o["node"],) if o["op"] == "replace" else o.get("nodes", ()):
+                _measure(n, size, None)
+        check_channels({o["channel"] for o in ops if o["op"] == "subscribe"})
+        size.bytes = len(dumps(ops))
+        size.check()
+        return ops
+
+    def document(self, doc: Mapping[str, Any], size: Size | None = None) -> dict[str, Any]:
         """The parts of a document the host keeps: ``{"root", "state", "channels"}``. The root is
-        ``None`` for an empty view, or a root that isn't a node. Its ids are added to ``ids``.
-        What a client would refuse the whole page for is refused here: a duplicate id, or a
-        reference in ``state``."""
+        ``None`` for an empty view, or a root that isn't a node. What they come to is put in
+        ``size``. What a client would refuse the whole page for is refused here: a duplicate id,
+        a reference in ``state``, or too much of anything."""
+        size = Size() if size is None else size
         _check_depth(doc, "a document")
         state: dict[str, Any] = {}
         if _obj(doc.get("state")):
-            _check_plain(doc["state"])
+            for v in doc["state"].values():
+                _check_plain(v)
             state = self._values(doc["state"])
-        chs = doc.get("channels")
-        channels = (
-            [self._key(c) for c in chs if isinstance(c, str)] if isinstance(chs, list) else []
-        )
+        channels: dict[str, None] = {}
+        if "channels" in doc:
+            channels = dict.fromkeys(self._channel(c) for c in _list(doc["channels"], "channels"))
+            check_channels(channels)
         root = self.node(doc.get("root"))
         if root is not None:
-            _collect_ids(root, set() if ids is None else ids)
-        return {"root": root, "state": state, "channels": channels}
+            _measure(root, size, set())
+        out = {"root": root, "state": state, "channels": list(channels)}
+        size.bytes = len(dumps(out))
+        size.check()
+        return out
+
+    def _channel(self, v: Any) -> str:
+        """A channel's name: one the page's stream can't ask for would stop the host's channels
+        too."""
+        c = self._name(v, "channel")
+        try:
+            c.encode()
+        except UnicodeEncodeError:
+            c = ""
+        if v == "" or not valid_channel(c):
+            raise _malformed("a channel", v)
+        return c
 
 
 #: The ops of a platform the host keeps, with the fields of each that name an id or channel.
@@ -396,11 +525,13 @@ _SEGMENTS = re.compile(r"[/\\]")
 
 
 def is_platform_path(path: Any) -> bool:
-    """Whether ``path`` is a platform path (sections §8): it starts with a single ``/``, holds no
-    ``#``, ``\\``, or control character, and no segment of it is ``.`` or ``..``, percent-encoded
-    or not, so the host's requests never leave the platform's base URL."""
+    """Whether ``path`` is a platform path (sections §8): it has at most 2,048 bytes, starts with
+    a single ``/``, holds no ``#``, ``\\``, or control character, and no segment of it is ``.`` or
+    ``..``, percent-encoded or not, so the host's requests never leave the platform's base URL."""
     if (
         not isinstance(path, str)
+        or len(path) > MAX_PATH
+        or len(path.encode("utf-8", "surrogatepass")) > MAX_PATH
         or not path.startswith("/")
         or path.startswith("//")
         or _BAD_PATH.search(path)
@@ -468,15 +599,17 @@ class RemoteSink:
 
     #: State and channels not yet in the response: taken by ``with_sink_ops``/``with_sink``.
     state: dict[str, Any] = field(default_factory=dict)
-    channels: list[str] = field(default_factory=list)
+    channels: dict[str, None] = field(default_factory=dict)  # a set, in order
     no_store: bool = False
     #: The smallest ``max-age`` of the platform answers; 0 for ``no-cache`` or none. ``None``
     #: until one was loaded.
     max_age: int | None = None
     varies: list[Dimension] = field(default_factory=list)
-    #: While a document renders: the ids its remote sections have used, so one platform view
-    #: can't collide with another.
-    ids: set[str] | None = None
+    #: What the platform answers loaded so far come to.
+    size: Size = field(default_factory=Size)
+    #: The remote ids that sections of this response show, so one platform view can't collide
+    #: with another (``claim_ids``).
+    ids: set[str] = field(default_factory=set)
 
     @property
     def used(self) -> bool:
@@ -494,9 +627,9 @@ class RemoteSink:
 
     def take(self) -> tuple[dict[str, Any], list[str]]:
         """Takes the state and channels the sink holds, so each goes into the response once."""
-        taken = self.state, self.channels
+        taken = self.state, list(self.channels)
         self.state = {}
-        self.channels = []
+        self.channels = {}
         return taken
 
 

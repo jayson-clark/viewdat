@@ -64,6 +64,10 @@ class ExpandEnv:
     #: A section whose output has a ``seal: true`` action fails as ``render_failed``: channel
     #: batches have no view path to seal for (protocol §7.3.1).
     no_seal: bool = False
+    #: Apps with remotes: takes the remote ids in what is shown, and returns how to give them back.
+    #: The second argument, for a section or a deferred part: fail when the response shows one of
+    #: them already (sections §8.2).
+    claim: Callable[[Any, bool], Callable[[], None]] | None = None
     #: Stamps ``$src`` on the root of each expansion of a reference in the source document
     #: (development and previews, sections §3.1).
     src: bool = False
@@ -117,6 +121,8 @@ async def expand_document[D: Mapping[str, Any]](doc: D, env: ExpandEnv) -> D:
     src = doc["root"]
     if src is None:
         return doc
+    if env.claim is not None:
+        env.claim(src, False)
     r = _expand_or_nothing(src, 0, None, env, ("root",) if env.src else None)
     if type(r) is CoroutineType:
         r = await r
@@ -142,7 +148,12 @@ async def expand_ops(lst: Sequence[Any], env: ExpandEnv) -> list[Op]:
     source empties the view and is kept)."""
     results: list[Any] = []
     pending: list[tuple[int, Any]] = []
-    for o in to_ops(lst):
+    ops = to_ops(lst)
+    if env.claim is not None:
+        for o in ops:
+            for n in o["nodes"] if o.get("op") == "insert" else (o.get("node"),):
+                env.claim(n, False)
+    for o in ops:
         kind = o.get("op")
         if kind == "replace" or (kind == "root" and o.get("node") is not None):
             r = _expand_or_nothing(o["node"], 0, None, env)
@@ -174,6 +185,15 @@ async def expand_ops(lst: Sequence[Any], env: ExpandEnv) -> list[Op]:
                 elif o.get("id") is not None:
                     out.append({"op": "remove", "id": o["id"], "ifExists": True})
                 continue
+            if o["op"] == "replace" and _is_ref(o["node"]) and r.get("id") not in (None, o["id"]):
+                # What a section put in place of a node has that node's id, whatever its output
+                # calls it: a client refuses the whole batch otherwise.
+                if env.dev:
+                    env.logger.warning(
+                        f'replace "{o["id"]}": the section\'s output has the id "{r["id"]}", '
+                        "which was replaced"
+                    )
+                r = {**r, "id": o["id"]}
             out.append(o if r is o["node"] else {**o, "node": r})
         else:
             if not r:
@@ -187,6 +207,9 @@ async def expand_one(
 ) -> Node:
     """Expands one reference and returns its node. Unlike in-tree expansion, a failure without a
     fallback always raises (this backs ``ctx.section``)."""
+    # Its ids are claimed with the output that shows it.
+    if env.claim is not None:
+        env = dataclasses.replace(env, claim=None)
     out = await _expand_ref(ref, depth, section_id, env, True)
     assert out is not None and out is not NOTHING  # strict: a node, or it raises
     return out
@@ -308,20 +331,25 @@ async def resolve_defer(
     are awaited). Returns the node, which gets the defer's id (a node with another id is given
     the defer's id, with a warning in development), or the ``render_failed`` error."""
     inline = inline_env(env)
+    release: Callable[[], None] | None = None
     try:
         timeout = inline.defer.timeout if inline.defer is not None else DEFAULT_DEFER_TIMEOUT
         out = await run_defer(d, timeout, env.threaded)
         if not isinstance(out, Mapping):
             raise _defer_error(d, "returned no node")
+        if inline.claim is not None:
+            release = inline.claim(out, True)
         node = _expand_source(out, depth, sid, inline)
         if type(node) is CoroutineType:
             node = await node
         if not node:
             raise _defer_error(d, "rendered a section that failed and has no fallback")
         return _defer_node(node, d, env)
-    except ViewdatError as e:
-        return e
     except Exception as e:
+        if release is not None:
+            release()
+        if isinstance(e, ViewdatError):
+            return e
         return _defer_error(d, f"failed: {e}", e)
 
 
@@ -481,6 +509,7 @@ async def _expand_ref(
     when it has nothing to show (never when ``strict``: that raises)."""
     rid = ref.get("id")
     sid = rid if rid is not None else outer_sid
+    release: Callable[[], None] | None = None
     try:
         if depth > MAX_SECTION_DEPTH:
             raise _section_error(
@@ -526,10 +555,14 @@ async def _expand_ref(
             raise _section_error("render_failed", ref, "returned no node")
         if env.no_seal and (ev := sealed_event(out)) is not None:
             raise _section_error("render_failed", ref, _NO_SEAL.format(ev))
+        if env.claim is not None:
+            release = env.claim(out, True)
         node = _expand_or_nothing(out, depth, sid, env, None if path is None else ())
         if type(node) is CoroutineType:
             node = await node
     except Exception as e:
+        if release is not None:
+            release()
         if env.track is not None:
             env.track(DIMENSIONS)
         return _failed(ref, e, env, strict)

@@ -28,6 +28,7 @@ import type { OpList, SectionRef, SourceDocument, SourceOp } from "./types.js";
 import { guardContext } from "./varies.js";
 import {
   REMOTE_SINK,
+  claimIds,
   mergedCache,
   newSink,
   signBatch,
@@ -184,17 +185,18 @@ export class Pipeline {
     const logger: Logger = { warn: (m) => this.app.logger.warn(`${label}: ${m}`), error: (m, e) => this.app.logger.error(`${label}: ${m}`, e) };
     // Every section this render expands (nested ones and ctx.section() calls included) reports its `varies`.
     const varies = new Set<VariantKey>();
+    // A fresh sink per render: what this render's remote sections add goes to its own subscribers.
+    const sink = this.app.remotes.size ? newSink() : undefined;
     // Production rules for every subscriber: failures are removed, too-new output stripped (streaming §2.2.2).
     const renv: ExpandEnv = {
       ...env,
+      ...this.claims(sink),
       lenient: true,
       noSeal: true,
       logger,
       track: (v) => v.forEach((d) => varies.add(d)),
       ctx: (sid, depth) => ({ ...base, sectionId: sid, section: sectionMethod(() => renv, depth) }),
     };
-    // A fresh sink per render: what this render's remote sections add goes to its own subscribers.
-    const sink = this.app.remotes.size ? newSink() : undefined;
     const base = { ...ctx, section: sectionMethod(() => renv), ...(sink && { [REMOTE_SINK]: sink }) } as Context<any, any>;
     const expanded = withSinkOps(await expandOps(ops, renv), sink);
     if (sink) {
@@ -468,8 +470,17 @@ export class Pipeline {
       section: sectionMethod(() => env),
     };
     // What remote sections add to the response (sections §8.1): shared by every section context made from this one.
-    if (this.app.remotes.size) (ctx as { [REMOTE_SINK]?: RemoteSink })[REMOTE_SINK] = newSink();
+    if (this.app.remotes.size) {
+      const sink = newSink();
+      (ctx as { [REMOTE_SINK]?: RemoteSink })[REMOTE_SINK] = sink;
+      Object.assign(env, this.claims(sink));
+    }
     return { ctx, env, client, identity };
+  }
+
+  /** The part of an expansion's env that keeps the remote ids of one response apart. */
+  private claims(sink: RemoteSink | undefined): Pick<ExpandEnv, "claim"> {
+    return sink ? { claim: (out, check) => claimIds(out, sink.ids, this.app.remotes, check) } : {};
   }
 
   private encoder(client: Pick<ClientInfo, "catalog">, validate?: boolean, sealPath: string | null = null, preview = false): Encoder {
@@ -519,7 +530,6 @@ export class Pipeline {
     }
 
     const sink = (ctx as { [REMOTE_SINK]?: RemoteSink })[REMOTE_SINK];
-    if (sink) sink.ids = new Set();
     const result = await def.render(sctx, m.params);
     /** The headers once the remote sections have rendered: no more shareable than what they loaded (sections §8.1). */
     const final = () => {

@@ -67,7 +67,7 @@ SDKs MUST count renders per publish and, in development, warn when one publish r
 1. SDKs expand references in documents returned by views, ops returned by events, batches published to channels, and progressive (deferred) output. Channel batches are expanded **once per subscriber variant**, by the server process holding each connection, not by the publisher ([streaming §2.1.1](streaming.md#211-published-batches-are-expanded-per-subscriber)).
 2. Sibling references are expanded **concurrently**. The output order matches the source order.
 3. Output may contain further references, which are expanded recursively up to a depth of **8**: a reference in the source is depth 1, a reference in its output depth 2, and so on. A reference at depth 9 is an expansion error (`section_depth_exceeded`).
-4. **id:** if the reference has an `id` and the output root has none, the output inherits it. If both have ids, the output's id wins, and in development the SDK warns that the reference id was ignored.
+4. **id:** if the reference has an `id` and the output root has none, the output inherits it. If both have ids, the output's id wins, and in development the SDK warns that the reference id was ignored. When the reference is the node of a `replace` op, the output root gets the op's `id` instead, whatever id it has itself (with the same warning): a client refuses a `replace` whose node has another id.
 5. **Errors**, each with a code: unknown section (`unknown_section`), invalid params (`invalid_params`), render throws (`render_failed`), depth exceeded (`section_depth_exceeded`):
    - If `fallback` is present, it is used, and the error is logged.
    - Otherwise, in development the whole response fails with a descriptive error. In production the reference is removed (the node is omitted) and the error is logged.
@@ -232,7 +232,7 @@ The `expand` fixture kind ([conformance](conformance/README.md)) provides a sour
 
 A **remote section** is a section whose output is a view of another Viewdat server, the **platform**, loaded by this server, the **host**, server to server. The visitor's client talks only to the host. The host registers each platform under a **namespace** (`^[a-z][a-z0-9-]*$`, e.g. `acme`) with the platform's base URL and the catalog part the platform's catalog is ([catalog-format §4](catalog-format.md#4-multiple-catalogs)).
 
-A **platform path** is a path the host may append to the platform's base URL: it starts with a single `/`; holds no `#`, `\`, or control character; and no segment of it, after percent-decoding, is `.` or `..` (a query after `?` is not checked). Every path the host sends a request to is one, so the visitor's credentials for the platform (§8.5) never leave its base URL.
+A **platform path** is a path the host may append to the platform's base URL: it has at most 2,048 bytes; starts with a single `/`; holds no `#`, `\`, or control character; and no segment of it, after percent-decoding, is `.` or `..` (a query after `?` is not checked). Every path the host sends a request to is one, so the visitor's credentials for the platform (§8.5) never leave its base URL.
 
 ### 8.1 Loading
 
@@ -276,16 +276,30 @@ Only the members this protocol defines for a node or an op are kept (`$src` is r
 
 - a node's `props`, `on`, or `slots` that isn't an object, or `children` or a slot that isn't a list; a handler that isn't an action (`null` only in an `update`);
 - an action that isn't an object with a string `do`, or lacks the field its kind is about (`event`, `values`, `key`, `to`, `url`, `ops`, `actions`); in a Value, an object whose `do` is an object or a list, which could resolve to a string;
-- a name (id, event, key, channel) that isn't a string; `ops`, `actions`, `optimistic`, `keep`, or `nodes` that isn't a list; `at` in another form than §6.4's;
+- a name (id, event, key, channel) that isn't a string; `channels` that isn't a list, or a channel that is empty or, as `ns/{channel}`, not a channel name (streaming §2.1); `ops`, `actions`, `optimistic`, `keep`, or `nodes` that isn't a list; `at` in another form than §6.4's;
 - a member that is kept as it is with a value of another type than its own (`sealed`, `concurrency`, `concurrencyKey`, `sectionId`, `slot`: a string; `debounce`, `within`: a number; `once`, `ifExists`: a boolean), since a reference there would be resolved with the prop around it;
 - outside `$literal`, an object with a `$` key that isn't a reference or a literal exactly as [protocol §4](protocol.md#4-values-and-state-references) defines them (`$literal` alone; `$state`, a string, with `eq` and `not`; `$env`, a string, with `eq`, `not`, and `min`), inside it a `$state` that isn't a string, and a `$` key in `props`, `on`, `slots`, or an action;
 - an unknown op, a `run` op that sends an event (protocol §6.9), or an op `optimistic` doesn't allow;
-- what a client would refuse the whole page for: a reference in a document's `state`, an id used twice in its tree, or an id another remote section of the same page already used;
+- what a client would refuse the whole page for: a reference in a value of a document's `state` (a key named `$literal` or `__proto__` is a key like any other there), or an id used twice in its tree;
+- more than the limits below;
 - a document or an op whose objects and lists nest more than 120 deep, or a string that isn't valid Unicode (a lone surrogate), when the host's language can't carry it.
 
 A document or a `2xx` batch that holds any of these is `remote_failed` (so a section's `fallback` applies, and the rest of the page is unharmed), a forwarded batch (§8.4) is `400 invalid_request`, and in an error answer the malformed ops are left out. Rewriting copies only the members the JSON has: a `__proto__` key is never more than a member, whatever the language.
 
-Ids are namespaced per platform, not per placement: the same platform view shown twice in one document would give duplicate ids, so the second one is refused as above. To show it twice, register the platform a second time under another namespace.
+**Limits.** A client refuses a whole document or batch past its own limits ([protocol §11](protocol.md#11-limits-recommended-defaults)), and a page has one stream for all its channels, so a host MUST refuse platform output that doesn't leave it room:
+
+| Limit | Holds for |
+|---|---|
+| 7,500 nodes, and 786,432 bytes of JSON once rewritten (a document counts as `{"root":…,"state":…,"channels":…}`, ops as their list) | all the platform documents loaded for one response together; the ops of one answer or batch |
+| 50 different channels, and 4,096 bytes of their names percent-encoded | the same |
+| 48 levels of nodes (children, slots, and fallbacks each count one) | one document, or one node of an op |
+| 1,000 ops | one answer or batch |
+
+A document that would take a response past a limit is refused, and leaves the room it would have taken to the other sections. The rewriting itself MUST be bounded too: a platform path (at most 2,048 bytes) is copied into every action, so a small document could otherwise become a huge one.
+
+**Ids.** Ids are namespaced per platform, not per placement, so the same platform view shown twice in one response would give duplicate ids. The output of a section (or a deferred part) that holds an id `ns/…` which other output of the response already shows is refused with `remote_failed`, so its `fallback` applies. What counts is what is shown: an answer that was loaded and not used, or whose section then failed, takes no ids. To show a view twice, register the platform a second time under another namespace.
+
+The output's own id wins over the reference's ([§3](#3-expansion-rules), rule 4), so a host that updates a remote section by id gives that id to a node of its own around it.
 
 ### 8.3 Events
 
@@ -293,7 +307,7 @@ An event whose name starts with `ns/` for a registered remote is the platform's.
 
 1. **Where.** The request's `sectionId` is `p` or `p#sid`, where `p` is a platform path; otherwise, or without a `sectionId`, the event is `400 invalid_request`. When the visitor's catalog version contains no version of the platform's part (§8.1), the event is `400 unknown_event`. The host posts to `{platform base URL}{p}`.
 2. **What.** `{ "event": <the name without "ns/">, "args" or "sealed" (unchanged), "state": <the sent keys that start with "ns/", without it>, "sectionId": sid (when present) }`, with the headers of §8.1, `Content-Type: application/json`, and the visitor's `Viewdat-Idempotency-Key`, so the platform deduplicates retries.
-3. **The answer.** A `2xx` batch is rewritten with `p` and answered as the host's own. A non-2xx answer is answered with its status, and its error body's code and message (`http_{status}` and a generic message without one), and its `ops` rewritten; except a `401`, which refuses the host's credentials, not the visitor's, and is `502 remote_failed`. No answer, a redirect, a body that isn't JSON, or a `2xx` that isn't a batch is `502 remote_failed`.
+3. **The answer.** A `2xx` batch is rewritten with `p` and answered as the host's own. A non-2xx answer is answered with its error body's code and message (`http_{status}` and a generic message without one), its `ops` rewritten (none of them when together they are past a limit of §8.2), and a status that says nothing about the host itself: `400`, `404`, `409`, `422`, `429`, and `503` as they are, any other `4xx` as `422`, and the rest as `502`. A client takes a `403` or a `426` to be about its session with the host or its own version, which a platform has no say in. A `401` refuses the host's credentials, not the visitor's, and is `502 remote_failed`. No answer, a redirect, a body that isn't JSON, or a `2xx` that isn't a batch is `502 remote_failed`.
 
 A sealed action is passed through unopened: the seal binds the platform's event and path, which is where the host posts it ([protocol §7.3.1](protocol.md#731-sealed-args)). The host never runs its own handlers or idempotency store for a forwarded event.
 
@@ -310,7 +324,7 @@ Viewdat-Signature: t=1766000000,k=k1,v1=<base64url HMAC-SHA256 of "{t}.{body}">
 ```
 
 - The platform expands the batch's section references once, with a context that has no user, and encodes it for its own catalog version. `path` (optional, default `/`) is the platform path its actions post to.
-- The host reads the body within its request body limit (`413 payload_too_large` past it), checks the signature with the remote's keys (any of them, by `k`) and that `t` is within 300 seconds of its clock, else `401 invalid_signature`; checks the body is `{ channel, ops, path? }` with `path` a platform path and `ns/{channel}` a channel name, else `400 invalid_request`; rewrites the ops with `ns` and `path` (§8.2); publishes them on its own channel `ns/{channel}`; and answers `204`. Its stream tier then encodes them per subscriber, as for any batch.
+- The host reads the body within its request body limit (`413 payload_too_large` past it), checks the signature with the remote's keys (any of them, by `k`) and that `t` is within 300 seconds of its clock, else `401 invalid_signature`; checks the body is `{ channel, ops, path? }` with `path`, when present, a platform path and `ns/{channel}` a channel name, else `400 invalid_request`; rewrites the ops with `ns` and `path` (§8.2); publishes them on its own channel `ns/{channel}`; and answers `204`. Its stream tier then encodes them per subscriber, as for any batch.
 - The signature doesn't stop a captured batch from being posted again within the window. Batches a platform forwards are best made safe to apply twice (`update`, `replace`, `setState`, `remove` with `ifExists`), as reconnects may also deliver them more than once.
 - The platform posts the batches of one channel to a host one at a time, in the order it published them, so a later one never arrives first. A batch that can't be posted within its timeout, the time it waited included, is dropped and logged.
 - Subscribing to `ns/{channel}` is authorized by the host's channel rules like any channel: a remote's channels are refused until the host registers a pattern for them.

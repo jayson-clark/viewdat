@@ -1176,3 +1176,151 @@ async def test_forwards_a_channels_batches_in_order() -> None:
     gates[-1].set()
     await forwarded(plat)
     assert plat._pipeline._forwards == {}
+
+
+# ── Ids, limits, and statuses ───────────────────────────────────────────────
+
+
+def items(n: int) -> dict[str, Any]:
+    return {"root": {"type": "MenuList", "children": [{"type": "MenuItem"}] * n}}
+
+
+ANSWERS: dict[str, Any] = {
+    "/list": {"root": {"type": "MenuList", "id": "list"}},
+    "/big": items(7000),
+    "/huge": items(10_000),
+}
+
+
+class At(pydantic.BaseModel):
+    path: str
+
+
+def part(name: str, path: str = "/list") -> dict[str, Any]:
+    return {
+        "section": name,
+        "params": {"path": path},
+        "fallback": node("Page", id=f"fb-{name}"),
+    }
+
+
+def host_of(children: list[Any], status: int = 200, body: Any = None) -> App:
+    async def transport(_m: str, url: str, _h: Any, _b: Any) -> RemoteResponse:
+        doc = ANSWERS[urlsplit(url).path] if body is None else body
+        return RemoteResponse(status, {}, doc if isinstance(doc, bytes) else _json.dumps(doc))
+
+    app = App(SHOP_CATALOG, mode="production")
+    acme = app.remote(
+        "acme",
+        base_url="https://menu.acme.test",
+        part="acme-menu",
+        publish_keys=[KEY],
+        transport=transport,
+    )
+
+    @app.section("menu")
+    async def menu(ctx: Any, p: At) -> Any:
+        return await acme.view(ctx, p.path)
+
+    @app.section("other")
+    async def other(ctx: Any, p: At) -> Any:
+        return await acme.view(ctx, p.path)
+
+    @app.section("twice")
+    async def twice(ctx: Any, p: At) -> Any:
+        await acme.view(ctx, p.path)
+        return await acme.view(ctx, p.path)
+
+    @app.section("fails")
+    async def fails(ctx: Any, p: At) -> Any:
+        await acme.view(ctx, p.path)
+        raise ValueError("no")
+
+    @app.section("wraps")
+    async def wraps(ctx: Any, p: At) -> Any:
+        return node("Page", id="w", children=[await ctx.section("menu", {"path": p.path})])
+
+    home = app.route("/home")
+
+    @home.view()
+    def view(ctx: Any) -> Any:
+        return {"root": node("Page", children=children)}
+
+    @home.event("swap")
+    def swap(ctx: Any) -> Any:
+        return [{"op": "replace", "id": "host", "node": part("menu")}]
+
+    @home.event("both")
+    def both(ctx: Any) -> Any:
+        return [{"op": "insert", "parent": "page", "nodes": [part("menu"), part("other")]}]
+
+    return app
+
+
+async def child_ids(*children: Any) -> list[Any]:
+    res, doc = await get(host_of(list(children)))
+    assert res.status == 200
+    return [c.get("id") or len(c["children"]) for c in doc["root"]["children"]]
+
+
+@pytest.mark.anyio
+async def test_counts_the_ids_of_what_is_shown_not_of_what_was_loaded() -> None:
+    assert await child_ids(part("twice")) == ["acme/list"]
+    assert await child_ids(part("fails"), part("menu")) == ["fb-fails", "acme/list"]
+    assert await child_ids(part("wraps")) == ["w"]
+    # Shown inside another section, its ids are still taken.
+    both = await child_ids(part("wraps"), part("menu"))
+    assert len([i for i in both if i.startswith("fb-")]) == 1
+
+
+@pytest.mark.anyio
+async def test_a_sections_output_takes_the_id_it_replaces_and_an_events_sections_stay_apart() -> (
+    None
+):
+    res = await post(host_of([]), {"event": "swap"})
+    replaced = {"op": "replace", "id": "host", "node": {"type": "MenuList", "id": "host"}}
+    assert _json.loads(res.body)["ops"] == [replaced]
+    res = await post(host_of([]), {"event": "both"})
+    (op,) = _json.loads(res.body)["ops"]
+    ids = [n["id"] for n in op["nodes"]]
+    assert len(ids) == 2 and ids.count("acme/list") == 1
+
+
+@pytest.mark.anyio
+async def test_limits_what_a_pages_sections_come_to_together() -> None:
+    both = await child_ids(part("menu", "/big"), part("other", "/big"))
+    assert 7000 in both and any(str(i).startswith("fb-") for i in both)
+    # A view that is refused takes no room.
+    assert await child_ids(part("menu", "/huge"), part("other", "/big")) == ["fb-menu", 7000]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "status, want",
+    [
+        *((s, s) for s in (400, 404, 409, 422, 429, 503)),
+        *((s, 422) for s in (403, 418, 426)),
+        *((s, 502) for s in (500, 504, 600, 999)),
+    ],
+)
+async def test_an_events_error_never_has_a_status_about_the_host(status: int, want: int) -> None:
+    answer = {"error": {"code": "menu.no", "message": "No"}, "ops": [{"op": "remove", "id": "x"}]}
+    res = await post(host_of([], status, answer), {"event": "acme/x", "sectionId": "/list"})
+    assert res.status == want
+    ops = [{"op": "remove", "id": "acme/x"}]
+    # Production never sends the message of a 5xx.
+    error = answer["error"] if want < 500 else {"code": "menu.no"}
+    assert _json.loads(res.body) == {"error": error, "ops": ops}
+
+
+@pytest.mark.anyio
+async def test_refuses_an_op_that_isnt_named_and_a_batch_with_an_odd_path() -> None:
+    press = {"do": "server", "event": "a", "optimistic": [{"op": []}]}
+    doc = {"root": {"type": "MenuItem", "on": {"press": press}}}
+    _, got = await get(host_of([part("menu")], body=doc))
+    assert got["root"]["children"][0]["id"] == "fb-menu"
+    for path in (5, None, ["/"]):
+        body = _json.dumps({"channel": "c", "ops": [], "path": path})
+        headers = {"Content-Type": "application/json", "Viewdat-Signature": sign_batch(body, KEY)}
+        req = Request("POST", "/_viewdat/remote/acme/publish", headers=headers, body=body)
+        assert (await host_of([]).handle(req)).status == 400, path

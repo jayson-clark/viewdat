@@ -429,6 +429,11 @@
             "additionalProperties": false
           }
         },
+        "limits": {
+          "type": "object",
+          "required": ["nodes", "treeDepth", "bytes", "ops", "channels", "channelBytes", "pathBytes"],
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
         "envelopes": {
           "type": "array",
           "items": {
@@ -449,6 +454,7 @@
         { "required": ["namespace", "path", "ops", "expect"] },
         { "required": ["namespace", "path", "actions", "expect"] },
         { "required": ["namespace", "path", "refused"] },
+        { "required": ["namespace", "path", "limits"] },
         { "required": ["envelopes"] }
       ],
       "additionalProperties": false

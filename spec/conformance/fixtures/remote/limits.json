@@ -1,0 +1,15 @@
+{
+  "kind": "remote",
+  "description": "what a platform's output may come to: at each limit it is taken, one past it is refused",
+  "namespace": "acme",
+  "path": "/menu/5",
+  "limits": {
+    "nodes": 7500,
+    "treeDepth": 48,
+    "bytes": 786432,
+    "ops": 1000,
+    "channels": 50,
+    "channelBytes": 4096,
+    "pathBytes": 2048
+  }
+}

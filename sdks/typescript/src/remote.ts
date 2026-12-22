@@ -12,7 +12,7 @@ import { validChannel } from "./stream.js";
 import { unguarded } from "./varies.js";
 import type { Dimension } from "./expand.js";
 import type { ClientInfo } from "./client.js";
-import type { SourceNode, SourceOp } from "./types.js";
+import { isDeferRef, isSectionRef, type Source, type SourceNode, type SourceOp } from "./types.js";
 
 /** A remote's namespace: `acme` puts the platform's ids, state keys, events, and channels under `acme/`. */
 export const REMOTE_NAMESPACE = /^[a-z][a-z0-9-]*$/;
@@ -61,8 +61,33 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
 /** How far a document or an op may nest (its objects and lists): deeper ones would overflow a stack somewhere down the line. */
 const MAX_DEPTH = 120;
 
+/**
+ * What a platform's output may come to (sections §8.2). A client refuses a whole document or batch past its own limits
+ * (protocol §11), so these leave the host room for its part of the page. The first two hold for all the remote sections
+ * of a response together.
+ */
+const MAX_NODES = 7500;
+const MAX_BYTES = 768 * 1024;
+const MAX_TREE_DEPTH = 48;
+const MAX_OPS = 1000;
+/** Channels, and their length percent-encoded: a page has one stream, whose URL names the host's too. */
+const MAX_CHANNELS = 50;
+const MAX_CHANNEL_BYTES = 4096;
+/** In UTF-8 bytes. A platform path is copied into every action of its view. */
+const MAX_PATH = 2048;
+
+/** What a platform's output comes to. */
+export interface Size {
+  nodes: number;
+  bytes: number;
+}
+const noSize = (): Size => ({ nodes: 0, bytes: 0 });
+
 /** Rewrites platform output into namespace `ns`, for actions that post to platform path `p`. */
 export class Rewriter {
+  /** What the path has added so far, so that a small answer can't be made into a huge one. */
+  private added = 0;
+
   constructor(
     readonly ns: string,
     readonly path: string,
@@ -176,7 +201,11 @@ export class Rewriter {
       if (a.do === "server" && k === "seal") continue;
       out[k] = this.actionField(a.do, k, v);
     }
-    if (a.do === "server") out.sectionId = typeof a.sectionId === "string" ? `${this.path}#${a.sectionId}` : this.path;
+    if (a.do === "server") {
+      out.sectionId = typeof a.sectionId === "string" ? `${this.path}#${a.sectionId}` : this.path;
+      this.added += this.path.length;
+      if (this.added > MAX_BYTES) throw tooLarge(`${MAX_BYTES} bytes`);
+    }
     return out;
   }
 
@@ -281,7 +310,7 @@ export class Rewriter {
         return out as unknown as SourceOp;
       case "subscribe":
       case "unsubscribe":
-        out.channel = this.name(o.channel, "channel");
+        out.channel = this.channel(o.channel);
         return out as unknown as SourceOp;
       default:
         throw malformed("an op", o);
@@ -295,18 +324,57 @@ export class Rewriter {
     return list.map((o) => this.op(o)).filter((o): o is SourceOp => o !== null);
   }
 
+  /** The ops of an answer or a batch, within the limits of one. */
+  batch(list: readonly unknown[]): SourceOp[] {
+    if (list.length > MAX_OPS) throw tooLarge(`${MAX_OPS} ops`);
+    return this.fits(this.ops(list));
+  }
+
+  /** `ops` themselves (rewritten ones), refused past the limits. */
+  fits(ops: SourceOp[]): SourceOp[] {
+    const size = noSize();
+    const channels = new Set<string>();
+    for (const o of ops) {
+      if (o.op === "replace") measure(o.node as SourceNode, size);
+      else if (o.op === "insert") for (const n of o.nodes) measure(n as SourceNode, size);
+      else if (o.op === "subscribe") channels.add(o.channel);
+    }
+    checkChannels(channels);
+    size.bytes = bytesOf(ops);
+    checkSize(size);
+    return ops;
+  }
+
   /**
    * A document's parts the host keeps: its root (null for an empty view, or a root that isn't a node), state, and
-   * channels; its ids are added to `ids`. What a client would refuse the whole page for is refused here: a duplicate id, or a reference in `state`.
+   * channels; what they come to is put in `size`. What a client would refuse the whole page for is refused here: a
+   * duplicate id, a reference in `state`, or too much of anything.
    */
-  document(doc: Obj, ids = new Set<string>()): { root: SourceNode | null; state: Record<string, Json>; channels: string[] } {
+  document(doc: Obj, size = noSize()): { root: SourceNode | null; state: Record<string, Json>; channels: string[] } {
     checkDepth(doc, "a document");
-    if (isObj(doc.state)) checkPlain(doc.state);
+    if (isObj(doc.state)) for (const k in doc.state) checkPlain(doc.state[k]);
     const state = isObj(doc.state) ? (this.values(doc.state) as Record<string, Json>) : {};
-    const channels = Array.isArray(doc.channels) ? doc.channels.filter((c): c is string => typeof c === "string").map(this.key) : [];
+    const channels = doc.channels === undefined ? [] : this.channels(doc.channels);
     const root = this.node(doc.root);
-    if (root) collectIds(root, ids);
-    return { root, state, channels };
+    if (root) measure(root, size, new Set());
+    const out = { root, state, channels };
+    size.bytes = bytesOf(out);
+    checkSize(size);
+    return out;
+  }
+
+  private channels(list: unknown): string[] {
+    const out = new Set<string>();
+    for (const c of listOf(list, "channels")) out.add(this.channel(c));
+    checkChannels(out);
+    return [...out];
+  }
+
+  /** A channel's name: one the page's stream can't ask for would stop the host's channels too. */
+  private channel(v: unknown): string {
+    const c = this.name(v, "channel");
+    if (v === "" || !validChannel(c) || !wellFormed(c)) throw malformed("a channel", v);
+    return c;
   }
 }
 
@@ -376,28 +444,95 @@ function checkPlain(v: unknown): void {
   }
   if (!isObj(v) || "$literal" in v) return;
   if ("$state" in v || "$env" in v) throw malformed("a reference in state", v);
-  for (const k of keysOf(v)) checkPlain(v[k]);
+  for (const x of Object.values(v)) checkPlain(x);
 }
 
-/** Adds every id in `n` to `ids`; one that is there already is refused (protocol §3.2). */
-function collectIds(n: SourceNode, ids: Set<string>): void {
-  if (n.id !== undefined) {
+/** Counts the nodes of `n` into `size`. With `ids`, one used twice is refused (protocol §3.2). */
+function measure(n: SourceNode, size: Size, ids?: Set<string>, depth = 1): void {
+  if (depth > MAX_TREE_DEPTH) throw tooLarge(`${MAX_TREE_DEPTH} levels of nodes`);
+  size.nodes++;
+  if (ids && n.id !== undefined) {
     if (ids.has(n.id)) throw malformed("a duplicate id", n.id);
     ids.add(n.id);
   }
-  for (const c of (n.children ?? []) as SourceNode[]) collectIds(c, ids);
-  for (const s in n.slots) for (const c of n.slots[s] as SourceNode[]) collectIds(c, ids);
-  if (n.fallback) collectIds(n.fallback as SourceNode, ids);
+  for (const c of (n.children ?? []) as SourceNode[]) measure(c, size, ids, depth + 1);
+  for (const s in n.slots) for (const c of n.slots[s] as SourceNode[]) measure(c, size, ids, depth + 1);
+  if (n.fallback) measure(n.fallback as SourceNode, size, ids, depth + 1);
 }
 
-const malformed = (what: string, got: unknown) => failed(`the platform's output is malformed (${what}): ${JSON.stringify(got)?.slice(0, 200)}`);
+const utf8 = new TextEncoder();
+const bytesOf = (v: unknown): number => utf8.encode(JSON.stringify(v)).length;
+
+function checkSize(size: Size): void {
+  if (size.nodes > MAX_NODES) throw tooLarge(`${MAX_NODES} nodes`);
+  if (size.bytes > MAX_BYTES) throw tooLarge(`${MAX_BYTES} bytes`);
+}
+
+function checkChannels(channels: ReadonlySet<string>): void {
+  if (channels.size > MAX_CHANNELS) throw tooLarge(`${MAX_CHANNELS} channels`);
+  let bytes = 0;
+  for (const c of channels) bytes += encodeURIComponent(c).length;
+  if (bytes > MAX_CHANNEL_BYTES) throw tooLarge(`${MAX_CHANNEL_BYTES} bytes of channel names`);
+}
+
+/** Whether `s` is valid Unicode: a lone surrogate can't be put in a URL. */
+function wellFormed(s: string): boolean {
+  try {
+    encodeURIComponent(s);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const tooLarge = (limit: string) => failed(`the platform's output has more than ${limit}`);
+
+const malformed = (what: string, got: unknown) => failed(`the platform's output is malformed (${what}): ${excerpt(got)}`);
+
+/** The start of a value, for a message. */
+function excerpt(v: unknown): string {
+  try {
+    return String(JSON.stringify(v)).slice(0, 200);
+  } catch {
+    return "a value nested too deep to show";
+  }
+}
 
 /**
- * Whether `path` is a platform path (sections §8.3): it starts with a single `/`, holds no `#`, `\\`, or control
- * character, and no segment of it is `.` or `..`, percent-encoded or not, so the host's requests never leave the
+ * Takes the remote ids (`ns/...`) in `out`, the nodes a view, a handler, or a section shows, and returns how to give
+ * them back, for an output that isn't shown after all. `check`, for a section: fails when the response shows one already.
+ */
+export function claimIds(out: Source, used: Set<string>, namespaces: { has(ns: string): boolean }, check: boolean): () => void {
+  const own = new Set<string>();
+  const visit = (n: Source): void => {
+    if (isSectionRef(n) || isDeferRef(n)) return; // claimed when it renders
+    const { id, children, slots, fallback } = n;
+    const slash = typeof id === "string" ? id.indexOf("/") : -1;
+    if (slash > 0 && namespaces.has(id!.slice(0, slash))) {
+      if (check && (used.has(id!) || own.has(id!))) throw failed(`another remote section of this response already has the id "${id}"`);
+      own.add(id!);
+    }
+    children?.forEach(visit);
+    for (const s in slots) slots[s]!.forEach(visit);
+    if (fallback) visit(fallback);
+  };
+  visit(out);
+  for (const id of own) {
+    if (used.has(id)) own.delete(id);
+    else used.add(id);
+  }
+  return () => {
+    for (const id of own) used.delete(id);
+  };
+}
+
+/**
+ * Whether `path` is a platform path (sections §8.3): it has at most 2,048 bytes, starts with a single `/`, holds
+ * no `#`, `\\`, or control character, and no segment of it is `.` or `..`, percent-encoded or not, so the host's requests never leave the
  * platform's base URL.
  */
 export function isPlatformPath(path: string): boolean {
+  if (path.length > MAX_PATH || utf8.encode(path).length > MAX_PATH) return false;
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses.
   if (!path.startsWith("/") || path.startsWith("//") || /[\\#\u0000-\u001f\u007f]/.test(path)) return false;
   const q = path.indexOf("?");
@@ -427,19 +562,29 @@ const invalid = (message: string) => new ViewdatError("invalid_request", { statu
 export interface RemoteSink {
   /** State and channels not yet in the response: taken by `withSinkOps`/`withSink`. */
   state: Record<string, Json>;
-  channels: string[];
+  channels: Set<string>;
   noStore: boolean;
   /** The smallest `max-age` of the platform answers; 0 for `no-cache` or none. Undefined until one was loaded. */
   maxAge: number | undefined;
   varies: Set<Dimension>;
-  /** While a document renders: the ids its remote sections have used, so one platform view can't collide with another. */
-  ids?: Set<string>;
+  /** What the platform answers loaded so far come to. */
+  size: Size;
+  /** The remote ids that sections of this response show, so one platform view can't collide with another (`claimIds`). */
+  ids: Set<string>;
 }
 
 /** The request context's sink, set only in apps with remotes (shared by the copies each section's context is made from). */
 export const REMOTE_SINK = Symbol("viewdat.remoteSink");
 
-export const newSink = (): RemoteSink => ({ state: {}, channels: [], noStore: false, maxAge: undefined, varies: new Set() });
+export const newSink = (): RemoteSink => ({
+  state: {},
+  channels: new Set(),
+  noStore: false,
+  maxAge: undefined,
+  varies: new Set(),
+  size: noSize(),
+  ids: new Set(),
+});
 
 /** Whether a sink holds anything for the response's caching. */
 export const sinkUsed = (s: RemoteSink | undefined): s is RemoteSink => s !== undefined && (s.maxAge !== undefined || s.noStore || s.varies.size > 0);
@@ -449,9 +594,9 @@ export const sinkPersonal = (s: RemoteSink): boolean => s.noStore || s.varies.ha
 
 /** Takes the state and channels a sink holds, so each goes into the response once. */
 function takeSink(s: RemoteSink): { state: Record<string, Json>; channels: string[] } {
-  const taken = { state: s.state, channels: s.channels };
+  const taken = { state: s.state, channels: [...s.channels] };
   s.state = {};
-  s.channels = [];
+  s.channels = new Set();
   return taken;
 }
 
@@ -460,7 +605,7 @@ function takeSink(s: RemoteSink): { state: Record<string, Json>; channels: strin
  * channels. `ops` itself is returned when there is nothing to add.
  */
 export function withSinkOps(ops: SourceOp[], s: RemoteSink | undefined): SourceOp[] {
-  if (!s || (!s.channels.length && !hasKeys(s.state))) return ops;
+  if (!s || (!s.channels.size && !hasKeys(s.state))) return ops;
   const { state, channels } = takeSink(s);
   const out = [...ops];
   if (hasKeys(state)) out.push({ op: "setState", values: state } as SourceOp);
@@ -470,7 +615,7 @@ export function withSinkOps(ops: SourceOp[], s: RemoteSink | undefined): SourceO
 
 /** Merges a sink's state and channels into a document (the document's own keys win). */
 export function withSink<D extends { state?: Record<string, any>; channels?: string[] }>(doc: D, s: RemoteSink | undefined): D {
-  if (!s || (!s.channels.length && !hasKeys(s.state))) return doc;
+  if (!s || (!s.channels.size && !hasKeys(s.state))) return doc;
   const { state, channels } = takeSink(s);
   const out = { ...doc };
   if (hasKeys(state)) out.state = { ...state, ...doc.state };
@@ -581,17 +726,19 @@ export class Remote<C = any> {
     // Events post to the path the platform says the view is at, which must be a platform path too.
     const at = typeof doc.path === "string" ? doc.path : path;
     if (!isPlatformPath(at)) throw failed(`GET ${path} answered a document whose path "${at}" isn't a platform path`);
-    const ids = new Set<string>();
-    const rewritten = new Rewriter(this.ns, at).document(doc, ids);
+    const size = noSize();
+    const rewritten = new Rewriter(this.ns, at).document(doc, size);
     if (doc.root !== null && rewritten.root === null) throw failed(`GET ${path} answered a document whose root isn't a node`);
     if (sink) {
-      if (sink.ids) {
-        for (const id of ids) if (sink.ids.has(id)) throw failed(`GET ${path}: another remote section of this page already has the id "${id}"`);
-        for (const id of ids) sink.ids.add(id);
-      }
+      // Checked before anything is kept: a view that is too much leaves the page's other sections their room.
+      const total = { nodes: sink.size.nodes + size.nodes, bytes: sink.size.bytes + size.bytes };
+      const channels = new Set([...sink.channels, ...rewritten.channels]);
+      checkSize(total);
+      checkChannels(channels);
+      sink.size = total;
+      sink.channels = channels;
       noteCaching(sink, res.headers, headers);
       for (const k in rewritten.state) if (!(k in sink.state)) sink.state[k] = rewritten.state[k]!;
-      for (const ch of rewritten.channels) if (!sink.channels.includes(ch)) sink.channels.push(ch);
     }
     return rewritten.root;
   }
@@ -621,8 +768,8 @@ export class Remote<C = any> {
 
   /**
    * Forwards an event of this remote (`ns/event`) to the platform and answers with its ops, rewritten (sections §8.3).
-   * Errors are thrown as the platform answered them, except a `401`: the platform refused the host's credentials,
-   * which is the host's failure (`502 remote_failed`), not the visitor's session.
+   * Errors are thrown as the platform answered them, with a status that says nothing about the host itself
+   * (`errorStatus`). A `401` refuses the host's credentials, which is the host's failure (`502 remote_failed`).
    * @internal
    */
   async forward(
@@ -660,7 +807,7 @@ export class Remote<C = any> {
       throw failed(`POST ${where.path}: the platform refused the host's credentials (401)`);
     }
     // Some runtimes answer a redirect that isn't followed with status 0.
-    if (res.status === 0 || (res.status >= 300 && res.status < 400)) {
+    if (res.status < 200 || (res.status >= 300 && res.status < 400)) {
       await res.body?.cancel();
       throw failed(`POST ${where.path} answered a redirect (${res.status}), which isn't followed`);
     }
@@ -669,19 +816,26 @@ export class Remote<C = any> {
     const rw = new Rewriter(this.ns, where.path);
     if (res.ok) {
       if (!list) throw failed(`POST ${where.path} answered without ops`);
-      return rw.ops(list);
+      return rw.batch(list);
     }
     // The platform's error is answered as it is: malformed ops of it are left out.
-    const ops = list?.flatMap((o) => {
+    let ops = list?.slice(0, MAX_OPS).flatMap((o) => {
       try {
         return rw.ops([o]);
       } catch {
         return [];
       }
     });
+    if (ops) {
+      try {
+        ops = rw.fits(ops);
+      } catch {
+        ops = [];
+      }
+    }
     const error = isObj(answer) && isObj(answer.error) ? answer.error : {};
     throw new ViewdatError(typeof error.code === "string" ? error.code : `http_${res.status}`, {
-      status: res.status,
+      status: errorStatus(res.status),
       message: typeof error.message === "string" ? error.message : `the platform answered ${res.status}`,
       ...(ops ? { ops } : {}),
     });
@@ -704,14 +858,23 @@ export class Remote<C = any> {
     if (!isObj(batch) || typeof batch.channel !== "string" || !Array.isArray(batch.ops)) throw invalid("a batch is { channel, ops, path? }");
     const channel = `${this.ns}/${batch.channel}`;
     if (!validChannel(channel)) throw invalid(`the channel "${channel}" is longer than 256 characters`);
-    const path = typeof batch.path === "string" ? batch.path : "/";
-    if (!isPlatformPath(path)) throw invalid(`"${path}" isn't a platform path (sections §8.3)`);
+    const path = batch.path === undefined ? "/" : batch.path;
+    if (typeof path !== "string" || !isPlatformPath(path)) throw invalid(`"${path}" isn't a platform path (sections §8.3)`);
     try {
-      return { channel, ops: new Rewriter(this.ns, path).ops(batch.ops) };
+      return { channel, ops: new Rewriter(this.ns, path).batch(batch.ops) };
     } catch (e) {
       throw invalid(`the batch's ops: ${(e as Error).message}`);
     }
   }
+}
+
+/**
+ * The status an event's error is answered with. Those about the event itself are the platform's; any other `4xx` is
+ * `422`, since a client takes some of them to be about the host (`403` its session, `426` the app's version); the rest is `502`.
+ */
+function errorStatus(status: number): number {
+  if ([400, 404, 409, 422, 429, 503].includes(status)) return status;
+  return status >= 400 && status < 500 ? 422 : 502;
 }
 
 /** How long a request to a platform may take by default, in ms. */

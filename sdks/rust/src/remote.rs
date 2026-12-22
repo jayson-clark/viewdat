@@ -20,6 +20,7 @@ use futures::future::BoxFuture;
 use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, VARY};
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -42,6 +43,85 @@ fn valid_namespace(ns: &str) -> bool {
 /// the line.
 const MAX_DEPTH: usize = 120;
 
+// What a platform's output may come to (sections §8.2). A client refuses a whole document or batch past its own limits
+// (protocol §11), so these leave the host room for its part of the page. Those of nodes, bytes, and channels hold for
+// all the remote sections of a response together.
+const MAX_NODES: usize = 7500;
+const MAX_BYTES: usize = 768 * 1024;
+const MAX_TREE_DEPTH: usize = 48;
+const MAX_OPS: usize = 1000;
+/// Channels, and their length percent-encoded: a page has one stream, whose URL names the host's too.
+const MAX_CHANNELS: usize = 50;
+const MAX_CHANNEL_BYTES: usize = 4096;
+/// In UTF-8 bytes. A platform path is copied into every action of its view.
+const MAX_PATH: usize = 2048;
+
+/// What a platform's output comes to.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Size {
+    nodes: usize,
+    bytes: usize,
+}
+
+impl Size {
+    fn check(self) -> Result<()> {
+        if self.nodes > MAX_NODES {
+            return Err(too_large(format_args!("{MAX_NODES} nodes")));
+        }
+        if self.bytes > MAX_BYTES {
+            return Err(too_large(format_args!("{MAX_BYTES} bytes")));
+        }
+        Ok(())
+    }
+}
+
+fn too_large(limit: std::fmt::Arguments<'_>) -> Error {
+    failed(format!("the platform's output has more than {limit}"))
+}
+
+/// Refuses more channels than remote sections may add to a page's stream. `channels` are distinct.
+fn check_channels<'a>(channels: impl Iterator<Item = &'a str>) -> Result<()> {
+    let (mut count, mut bytes) = (0, 0);
+    for c in channels {
+        count += 1;
+        // Percent-encoded as a client puts it in the stream's URL (`encodeURIComponent`).
+        bytes += c
+            .bytes()
+            .map(|b| match b {
+                b if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) => 1,
+                _ => 3,
+            })
+            .sum::<usize>();
+    }
+    if count > MAX_CHANNELS {
+        return Err(too_large(format_args!("{MAX_CHANNELS} channels")));
+    }
+    if bytes > MAX_CHANNEL_BYTES {
+        return Err(too_large(format_args!(
+            "{MAX_CHANNEL_BYTES} bytes of channel names"
+        )));
+    }
+    Ok(())
+}
+
+/// How long `v` is as JSON.
+fn json_len(v: &impl serde::Serialize) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 += b.len();
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut n = Count(0);
+    // Counting can't fail, and a JSON value has string keys only.
+    let _ = serde_json::to_writer(&mut n, v);
+    n.0
+}
+
 /// The ops an `optimistic` preview may hold (protocol §7.3.2).
 const OPTIMISTIC: [&str; 7] = [
     "replace", "update", "insert", "remove", "move", "root", "setState",
@@ -50,10 +130,12 @@ const OPTIMISTIC: [&str; 7] = [
 /// Rewrites platform output (JSON) into namespace `ns`, for actions that post to platform path `path`
 /// (sections §8.2). Output that isn't shaped as the protocol says is refused with `502 remote_failed`, never kept
 /// as it came.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Rewriter {
     ns: String,
     path: String,
+    /// What the path has added so far, so that a small answer can't be made into a huge one.
+    added: std::sync::atomic::AtomicUsize,
 }
 
 /// The parts of a platform document the host keeps (sections §8.1): its root, state, and channels, rewritten.
@@ -65,6 +147,7 @@ pub struct RewrittenDocument {
     pub state: Object,
     /// The channels, in the namespace.
     pub channels: Vec<String>,
+    size: Size,
 }
 
 impl Rewriter {
@@ -73,6 +156,7 @@ impl Rewriter {
         Rewriter {
             ns: ns.into(),
             path: path.into(),
+            added: Default::default(),
         }
     }
 
@@ -245,6 +329,12 @@ impl Rewriter {
                 _ => self.path.clone(),
             };
             out["sectionId"] = Value::String(sid);
+            let added = self
+                .added
+                .fetch_add(self.path.len(), std::sync::atomic::Ordering::Relaxed);
+            if added + self.path.len() > MAX_BYTES {
+                return Err(too_large(format_args!("{MAX_BYTES} bytes")));
+            }
         }
         Ok(out)
     }
@@ -328,7 +418,8 @@ impl Rewriter {
                 (_, None) => continue,
             };
             let v = match k {
-                "id" | "parent" | "channel" => self.name(v, k)?,
+                "id" | "parent" => self.name(v, k)?,
+                "channel" => Value::String(self.channel(v)?),
                 "node" => match self.node(v)? {
                     Some(n) => n,
                     None => return Ok(None),
@@ -362,6 +453,30 @@ impl Rewriter {
             .collect()
     }
 
+    /// The ops of an answer or a batch, within the limits of one.
+    pub fn batch(&self, list: Vec<Value>) -> Result<Vec<Value>> {
+        if list.len() > MAX_OPS {
+            return Err(too_large(format_args!("{MAX_OPS} ops")));
+        }
+        let ops = self.ops(list)?;
+        check_batch(&ops)?;
+        Ok(ops)
+    }
+
+    /// A channel's name: one the page's stream can't ask for would stop the host's channels too.
+    fn channel(&self, v: Value) -> Result<String> {
+        match v.as_str() {
+            Some(s) if !s.is_empty() => {
+                let c = self.key(s);
+                if crate::stream::valid_channel(&c) {
+                    return Ok(c);
+                }
+            }
+            _ => {}
+        }
+        Err(malformed("a channel", &v))
+    }
+
     fn op_list(&self, v: Value, what: &str) -> Result<Value> {
         match v {
             Value::Array(list) => self.ops(list).map(Value::Array),
@@ -370,33 +485,48 @@ impl Rewriter {
     }
 
     /// A document's parts the host keeps: its root, and its state and channels. What a client would refuse the whole
-    /// page for is refused here: a duplicate id, or a reference in `state`.
+    /// page for is refused here: a duplicate id, a reference in `state`, or too much of anything.
     pub fn document(&self, mut doc: Value) -> Result<RewrittenDocument> {
         check_depth(&doc, "a document", MAX_DEPTH)?;
         let mut take = |k: &str| doc.get_mut(k).map(Value::take).unwrap_or_default();
         let state = match take("state") {
-            v @ Value::Object(_) => {
-                check_plain(&v)?;
-                self.values(v)?
+            Value::Object(m) => {
+                m.values().try_for_each(check_plain)?;
+                self.values(Value::Object(m))?
             }
             _ => Object::new(),
         };
-        let channels = match take("channels") {
-            Value::Array(a) => a
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|c| self.key(c))
-                .collect(),
-            _ => Vec::new(),
-        };
         let root = self.node(take("root"))?;
-        if let Some(root) = &root {
-            collect_ids(root, &mut std::collections::HashSet::new())?;
+        let mut channels = Vec::new();
+        match doc.get_mut("channels").map(Value::take) {
+            Some(Value::Array(a)) => {
+                let mut seen = HashSet::new();
+                for c in a {
+                    let c = self.channel(c)?;
+                    if seen.insert(c.clone()) {
+                        channels.push(c);
+                    }
+                }
+            }
+            Some(other) => return Err(malformed("channels", &other)),
+            None => {}
         }
+        check_channels(channels.iter().map(String::as_str))?;
+        let mut size = Size::default();
+        if let Some(root) = &root {
+            measure(root, &mut size, Some(&mut HashSet::new()), 1)?;
+        }
+        // As the other SDKs count it: `{"root":...,"state":...,"channels":...}`.
+        size.bytes = r#"{"root":,"state":,"channels":}"#.len()
+            + json_len(&root)
+            + json_len(&state)
+            + json_len(&channels);
+        size.check()?;
         Ok(RewrittenDocument {
             root,
             state,
             channels,
+            size,
         })
     }
 }
@@ -488,9 +618,18 @@ fn check_plain(v: &Value) -> Result<()> {
     }
 }
 
-/// Adds every id in `n` to `ids`; one that is there already is refused (protocol §3.2).
-fn collect_ids<'a>(n: &'a Value, ids: &mut std::collections::HashSet<&'a str>) -> Result<()> {
-    if let Some(id) = n["id"].as_str()
+/// Counts the nodes of `n` into `size`. With `ids`, one used twice is refused (protocol §3.2).
+fn measure<'a>(
+    n: &'a Value,
+    size: &mut Size,
+    mut ids: Option<&mut HashSet<&'a str>>,
+    depth: usize,
+) -> Result<()> {
+    if depth > MAX_TREE_DEPTH {
+        return Err(too_large(format_args!("{MAX_TREE_DEPTH} levels of nodes")));
+    }
+    size.nodes += 1;
+    if let (Some(ids), Some(id)) = (ids.as_deref_mut(), n["id"].as_str())
         && !ids.insert(id)
     {
         return Err(malformed("a duplicate id", &n["id"]));
@@ -498,13 +637,33 @@ fn collect_ids<'a>(n: &'a Value, ids: &mut std::collections::HashSet<&'a str>) -
     let slots = n["slots"].as_object().into_iter().flat_map(Object::values);
     for list in std::iter::once(&n["children"]).chain(slots) {
         for c in list.as_array().into_iter().flatten() {
-            collect_ids(c, ids)?;
+            measure(c, size, ids.as_deref_mut(), depth + 1)?;
         }
     }
     if n["fallback"].is_object() {
-        collect_ids(&n["fallback"], ids)?;
+        measure(&n["fallback"], size, ids, depth + 1)?;
     }
     Ok(())
+}
+
+/// Refuses rewritten ops past the limits of an answer or a batch.
+fn check_batch(ops: &[Value]) -> Result<()> {
+    let mut size = Size {
+        nodes: 0,
+        bytes: json_len(&ops),
+    };
+    let mut channels = HashSet::new();
+    for o in ops {
+        if o["op"] == "subscribe" {
+            channels.extend(o["channel"].as_str());
+        }
+        let nodes = o["nodes"].as_array().into_iter().flatten();
+        for n in nodes.chain(o.get("node")) {
+            measure(n, &mut size, None, 1)?;
+        }
+    }
+    check_channels(channels.into_iter())?;
+    size.check()
 }
 
 fn malformed(what: &str, got: &Value) -> Error {
@@ -516,11 +675,12 @@ fn malformed(what: &str, got: &Value) -> Error {
 
 // ── Platform paths (sections §8) ────────────────────────────────────────────
 
-/// Whether `path` is a platform path (sections §8): it starts with a single `/`, holds no `#`, `\`, or control
+/// Whether `path` is a platform path (sections §8): it has at most 2,048 bytes, starts with a single `/`, holds no `#`, `\`, or control
 /// character, and no segment of it (before any `?`, percent-decoded) is `.` or `..`, so the host's requests
 /// never leave the platform's base URL. A path with an invalid percent escape isn't one.
 pub fn is_platform_path(path: &str) -> bool {
-    if !path.starts_with('/')
+    if path.len() > MAX_PATH
+        || !path.starts_with('/')
         || path.starts_with("//")
         || path
             .chars()
@@ -590,9 +750,10 @@ pub(crate) struct Sink {
     /// The smallest `max-age` of the platform answers; 0 for `no-cache` or none. `None` until one was loaded.
     max_age: Option<u64>,
     varies: Vec<Dimension>,
-    /// While a document renders: the ids its remote sections have used, so one platform view can't collide with
-    /// another.
-    ids: Option<std::collections::HashSet<String>>,
+    /// What the platform answers loaded so far come to.
+    size: Size,
+    /// The remote ids that sections of this response show, so one platform view can't collide with another.
+    ids: HashSet<String>,
 }
 
 /// A request's sink, shared by every context made from the request's (cheap to clone). Only apps with remotes
@@ -645,20 +806,33 @@ impl SinkRef {
         }
     }
 
-    /// Starts keeping the ids remote sections use: this sink is a document's.
-    pub(crate) fn track_ids(&self) {
-        self.lock().ids = Some(Default::default());
+    /// Takes `ids`, the remote ids one output shows, and returns the ones it took, to give back with
+    /// [`release_ids`](SinkRef::release_ids) when it isn't shown after all. `check`, for a section: fails when the
+    /// response shows one already.
+    pub(crate) fn claim_ids(&self, ids: Vec<&str>, check: bool) -> Result<Vec<String>> {
+        let mut own = HashSet::with_capacity(ids.len());
+        let mut s = self.lock();
+        for id in ids {
+            let taken = s.ids.contains(id);
+            if check && (taken || own.contains(id)) {
+                return Err(failed(format!(
+                    "another remote section of this response already has the id {id:?}"
+                )));
+            }
+            if !taken {
+                own.insert(id);
+            }
+        }
+        let own: Vec<String> = own.into_iter().map(str::to_owned).collect();
+        s.ids.extend(own.iter().cloned());
+        Ok(own)
     }
 
-    /// Takes `ids` for one remote section's tree; the one another section of the document already has, if any.
-    fn claim_ids(&self, ids: &std::collections::HashSet<&str>) -> Option<String> {
+    pub(crate) fn release_ids(&self, ids: Vec<String>) {
         let mut s = self.lock();
-        let used = s.ids.as_mut()?;
-        if let Some(taken) = ids.iter().find(|id| used.contains(**id)) {
-            return Some((*taken).to_owned());
+        for id in ids {
+            s.ids.remove(&id);
         }
-        used.extend(ids.iter().map(|id| (*id).to_owned()));
-        None
     }
 
     /// The response varies on `d`.
@@ -710,16 +884,27 @@ impl SinkRef {
         ))
     }
 
-    fn add(&self, state: Object, channels: Vec<String>) {
+    /// Adds a view's state and channels. One that is too much for the response is refused before anything of it is
+    /// kept, which leaves the page's other sections their room.
+    fn add(&self, state: Object, channels: Vec<String>, size: Size) -> Result<()> {
         let mut s = self.lock();
+        let size = Size {
+            nodes: s.size.nodes + size.nodes,
+            bytes: s.size.bytes + size.bytes,
+        };
+        size.check()?;
+        let channels: Vec<String> = {
+            // At most `MAX_CHANNELS` each.
+            let new = channels.into_iter().filter(|c| !s.channels.contains(c));
+            s.channels.iter().cloned().chain(new).collect()
+        };
+        check_channels(channels.iter().map(String::as_str))?;
+        s.size = size;
+        s.channels = channels;
         for (k, v) in state {
             s.state.entry(k).or_insert(v);
         }
-        for c in channels {
-            if !s.channels.contains(&c) {
-                s.channels.push(c);
-            }
-        }
+        Ok(())
     }
 
     /// Folds a platform answer's caching in: no more shareable than the platform's answer to the
@@ -729,7 +914,7 @@ impl SinkRef {
         let cc = headers
             .get_all(CACHE_CONTROL)
             .iter()
-            .filter_map(|v| v.to_str().ok())
+            .map(|v| lossy(v))
             .collect::<Vec<_>>()
             .join(",")
             .to_ascii_lowercase();
@@ -759,7 +944,7 @@ impl SinkRef {
         };
         s.max_age = Some(s.max_age.map_or(age, |m| m.min(age)));
         for v in headers.get_all(VARY) {
-            for h in v.to_str().unwrap_or_default().split(',') {
+            for h in lossy(v).split(',') {
                 let h = h.trim().to_ascii_lowercase();
                 let d = match h.as_str() {
                     "viewdat-locale" => Dimension::Locale,
@@ -786,6 +971,11 @@ impl SinkRef {
             }
         }
     }
+}
+
+/// A header's text. `HeaderValue::to_str` refuses one with a character outside ASCII, and with it what the rest says.
+fn lossy(v: &HeaderValue) -> std::borrow::Cow<'_, str> {
+    String::from_utf8_lossy(v.as_bytes())
 }
 
 /// The host's `Cache-Control` after its remote sections (sections §8.1): `no-store` if a platform answer was,
@@ -1111,15 +1301,6 @@ impl Remote {
         }
         let empty = doc["root"].is_null();
         let d = Rewriter::new(&*self.ns, at).document(doc)?;
-        if let Some(root) = &d.root {
-            let mut ids = std::collections::HashSet::new();
-            collect_ids(root, &mut ids)?;
-            if let Some(id) = sink.claim_ids(&ids) {
-                return Err(failed(format!(
-                    "GET {path}: another remote section of this page already has the id {id:?}"
-                )));
-            }
-        }
         let root = match d.root {
             Some(r) => Some(Node::from_json(&r).map_err(|e| {
                 failed(format!(
@@ -1133,8 +1314,8 @@ impl Remote {
                 )));
             }
         };
+        sink.add(d.state, d.channels, d.size)?;
         sink.note_caching(res.headers(), &sent);
-        sink.add(d.state, d.channels);
         Ok(root)
     }
 
@@ -1191,9 +1372,9 @@ impl Remote {
     }
 
     /// Forwards an event of this remote (`ns/event`) to the platform and answers with its ops, rewritten
-    /// (sections §8.3). Errors are returned as the platform answered them, their ops rewritten, except a `401`:
-    /// the platform refused the host's credentials, which is the host's failure (`502 remote_failed`), not the
-    /// visitor's session.
+    /// (sections §8.3). Errors are returned as the platform answered them, their ops rewritten, with a status that says
+    /// nothing about the host itself ([`error_status`]). A `401` refuses the host's credentials, which is the host's
+    /// failure (`502 remote_failed`).
     pub(crate) async fn forward(
         &self,
         ctx: &Ctx,
@@ -1246,7 +1427,7 @@ impl Remote {
         let res = self.request(Method::POST, &at.path, headers, body).await?;
         let status = res.status();
         let path = &at.path;
-        if status.is_redirection() {
+        if status.is_redirection() || status.is_informational() {
             return Err(failed(format!(
                 "POST {path} answered a redirect ({}), which isn't followed",
                 status.as_u16()
@@ -1271,18 +1452,23 @@ impl Remote {
         if status.is_success() {
             let ops = ops.ok_or_else(|| failed(format!("POST {path} answered without ops")))?;
             return rw
-                .ops(ops)?
+                .batch(ops)?
                 .iter()
                 .map(Op::from_json)
                 .collect::<std::result::Result<_, _>>()
                 .map_err(|e| failed(format!("POST {path} answered ops that don't parse: {e}")));
         }
         // The platform's error is answered as it is: malformed ops of it are left out.
-        let ops: Vec<Op> = ops
+        let ops: Vec<Value> = ops
             .into_iter()
             .flatten()
-            .filter_map(|o| Op::from_json(&rw.op(o).ok()??).ok())
+            .take(MAX_OPS)
+            .filter_map(|o| rw.op(o).ok()?)
             .collect();
+        let ops: Vec<Op> = match check_batch(&ops) {
+            Ok(()) => ops.iter().filter_map(|o| Op::from_json(o).ok()).collect(),
+            Err(_) => Vec::new(),
+        };
         let error = &answer["error"];
         let code = match &error["code"] {
             Value::String(c) => c.clone(),
@@ -1293,7 +1479,7 @@ impl Remote {
             _ => format!("the platform answered {}", status.as_u16()),
         };
         Err(Error::new(code)
-            .with_status(status.as_u16())
+            .with_status(error_status(status.as_u16()))
             .with_message(message)
             .with_ops(ops))
     }
@@ -1324,18 +1510,31 @@ impl Remote {
                 "the channel {channel:?} is longer than 256 characters"
             )));
         }
-        let path = batch["path"].as_str().unwrap_or("/");
-        if !is_platform_path(path) {
-            return Err(not_a_platform_path(path));
-        }
+        let path = match batch.get("path") {
+            None => "/",
+            Some(Value::String(p)) if is_platform_path(p) => p,
+            Some(Value::String(p)) => return Err(not_a_platform_path(p)),
+            Some(_) => return Err(invalid("a batch's path is a string")),
+        };
         let ops = Rewriter::new(&*self.ns, path)
-            .ops(ops)
+            .batch(ops)
             .map_err(|e| invalid(&format!("the batch's ops: {}", e.message())))?
             .iter()
             .map(Op::from_json)
             .collect::<std::result::Result<_, _>>()
             .map_err(|e| invalid(&format!("the batch's ops: {e}")))?;
         Ok((channel, ops))
+    }
+}
+
+/// The status an event's error is answered with. Those about the event itself are the platform's; any other `4xx` is
+/// `422`, since a client takes some of them to be about the host (`403` its session, `426` the app's version); the rest
+/// is `502`.
+fn error_status(status: u16) -> u16 {
+    match status {
+        400 | 404 | 409 | 422 | 429 | 503 => status,
+        402..500 => 422,
+        _ => 502,
     }
 }
 
@@ -1577,6 +1776,7 @@ impl AppHandle {
                 .with_env(Some(Arc::new(crate::expand::Env {
                     lenient: true,
                     no_sealing: true,
+                    unclaimed: false,
                     label: Some(format!("forwarding a batch of \"{channel}\"").into()),
                     ..Default::default()
                 })));

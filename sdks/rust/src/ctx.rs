@@ -180,7 +180,7 @@ impl Ctx {
             .and_then(|u| u.as_any().downcast_ref::<T>())
     }
     /// The user's stable id: [`App::identity`](crate::App::identity), else
-    /// [`ViewdatUser::id`]; `""` for an anonymous request (no auth hook). Fails with
+    /// [`ViewdatUser::id`]; `""` for an anonymous request (no auth hook, or one that returned `None`). Fails with
     /// `500 internal` (a configuration error) when the user has no identity, so an
     /// app whose users have none works until something asks for it.
     ///
@@ -320,14 +320,6 @@ impl Ctx {
         #[cfg(not(feature = "remote"))]
         let _ = (varies, cache);
         None
-    }
-
-    /// Starts checking that this document's remote sections use different ids.
-    pub(crate) fn track_remote_ids(&self) {
-        #[cfg(feature = "remote")]
-        if let Some(sink) = &self.remote {
-            sink.track_ids();
-        }
     }
 
     /// What the platform answers this render loaded vary on, as dimension bits (sections §8.1).
