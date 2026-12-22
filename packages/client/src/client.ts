@@ -124,8 +124,9 @@ export interface ClientOptions {
   seed?: readonly Snapshot[];
   /**
    * Namespaces persisted entries and prefetched documents. Default: a constant, which is only right for an app without users.
-   * An app with users must return the signed-in user's id, so that a logout never shows another
-   * user's view (and should call `client.clearPersisted()` on logout).
+   * An app with users must return the signed-in user's id, with or without `persistence`: when it changes, a refresh
+   * replaces a view with nothing of the previous user's kept. Return `""` while nobody is signed in: what a visitor
+   * typed before signing in is then kept. Call `client.clearPersisted()` and `client.refreshAll()` on logout.
    */
   identity?: () => string;
   /**
@@ -267,7 +268,8 @@ export interface ViewdatClient {
   openView(path: string, host: ViewHost): View;
   /**
    * Refreshes every mounted view, keeping bound input, and reconnects the channel stream
-   * (the connection context changed: locale, time zone, signed-in user).
+   * (the connection context changed: locale, time zone, signed-in user). When `identity` says the user changed,
+   * every view, hidden ones too, loads from scratch instead.
    */
   refreshAll(cause: string): void;
   /**

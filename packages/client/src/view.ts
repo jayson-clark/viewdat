@@ -155,6 +155,8 @@ export class View {
   /** The refresh that failed last (re-run by `retry()` and when the stale view becomes visible). */
   private failedRefresh: PendingRefresh | null = null;
   private disposed = false;
+  /** A recovery came for the hidden view while a request was in flight, whose document may predate the cause. */
+  private missed = false;
   private subscriptionsListener: (() => void) | null = null;
   /** The progressive stream being read (streaming §1). */
   private stream: AbortController | null = null;
@@ -195,6 +197,10 @@ export class View {
   }
 
   private set(patch: Partial<ViewSnapshot>) {
+    if (this.missed && patch.stale === false) {
+      this.missed = false;
+      patch = { ...patch, stale: true };
+    }
     this.snapshot = { ...this.snapshot, ...patch };
     for (const fn of [...this.listeners]) {
       try {
@@ -220,6 +226,8 @@ export class View {
     this.failedRefresh = null;
     this.cancelScheduled();
     this.op = null;
+    this.missed = false;
+    this.sentScope = this.client.scope();
     // A prefetch still in flight is waited for, not repeated.
     const prefetch = this.client.prefetching(this.path);
     if (prefetch) {
@@ -734,7 +742,9 @@ export class View {
     if (req.kind === "recovery") {
       // Observers only: a recovery is routine (every gap, every conflict), not a warning.
       this.client.obs?.diagnostic({ code: "recovery_refresh", message: `recovery refresh (${req.cause})` }, this.currentPath);
-      if (!this.visible) {
+      // A hidden view waits until it is shown, unless it has (or is loading) the content of a user who left.
+      if (!this.visible && !this.strangers()) {
+        this.missed = this.op !== null;
         this.set({ stale: true });
         return;
       }
@@ -794,9 +804,40 @@ export class View {
     return s.req;
   }
 
+  /**
+   * Whether the view shows, or is loading, the document of a user who isn't the one now. An empty identity is nobody:
+   * what a visitor typed before signing in stays theirs.
+   */
+  private strangers(): boolean {
+    const user = userOf(this.snapshot.store ? this.owner : this.sentScope);
+    return !!user && user !== userOf(this.client.scope());
+  }
+
+  /**
+   * The signed-in user changed: nothing of the previous one's stays (their document, what they typed, the answers of
+   * events they sent), and the view loads from scratch (protocol §6.10).
+   */
+  private startOver(): Promise<void> {
+    this.dropStore();
+    this.set({
+      status: "loading",
+      store: null,
+      error: null,
+      refreshing: false,
+      stale: false,
+      refreshError: null,
+      theme: null,
+      deferred: EMPTY_IDS,
+      incomplete: false,
+    });
+    this.subscriptionsListener?.();
+    return this.load();
+  }
+
   private async performRefresh(req: PendingRefresh): Promise<void> {
     const store = this.snapshot.store;
     if (!store) return this.load();
+    if (this.strangers()) return this.startOver();
     if (this.snapshot.refreshing) {
       this.queued = this.queued ? mergeRefresh(this.queued, req) : req;
       return;
@@ -806,6 +847,7 @@ export class View {
     this.cancelStream();
     const ctl = new AbortController();
     this.op = ctl;
+    this.missed = false;
     this.set({ refreshing: true });
     // Conditional reload only for an untouched, complete view (HTTP §3.1).
     const pristine = !wasStreaming && this.pristine(store);
@@ -816,6 +858,11 @@ export class View {
     if (this.op === ctl) this.op = null;
     // Aborted: disposed, or a load() replaced this refresh (and reset `refreshing` itself).
     if (this.disposed || result.kind === "aborted") return;
+    // The user changed while it was on its way (a retry of it may even have been sent as the new one).
+    if (this.strangers()) {
+      if (result.kind === "document") result.controller.abort();
+      return this.startOver();
+    }
     const before = this.owner;
     const moved = this.sentScope !== before;
     if (result.kind === "document") {
@@ -830,10 +877,12 @@ export class View {
       if (failure) {
         this.owner = before;
         result.controller.abort();
-        this.refreshFailed(req, failure, before);
+        this.refreshFailed(req, failure);
         if (wasStreaming) this.finishStream();
       } else {
         this.etag = result.etag;
+        // The entry is keyed by scope (locale, user): another scope's document isn't its.
+        if (moved) this.cached = undefined;
         if (this.cached) {
           if (result.rest || this.currentPath !== this.path) this.cached.outdated = true;
           else Object.assign(this.cached, { document: isBareEmpty(result.document) ? null : result.document, etag: result.etag });
@@ -868,7 +917,7 @@ export class View {
       this.failedRefresh = null;
       this.set({ stale: false, refreshError: null });
     } else if (result.kind === "error") {
-      this.refreshFailed(req, result.error, before);
+      this.refreshFailed(req, result.error);
       if (wasStreaming) this.finishStream();
     }
     this.set({ refreshing: false });
@@ -895,16 +944,9 @@ export class View {
   /**
    * A refresh of a ready view failed (protocol §6.10 is recovery, not replacement): the
    * view and its input stay, `refreshError` says why, and `stale` makes the next
-   * visibility change (or `retry()`) run the same refresh again. Not when the signed-in user has changed since the
-   * shown document was requested (in scope `shown`): that one isn't the new user's to see, so the view fails instead.
+   * visibility change (or `retry()`) run the same refresh again.
    */
-  private refreshFailed(req: PendingRefresh, error: ViewError, shown: string) {
-    if (userOf(shown) !== userOf(this.sentScope)) {
-      this.dropStore();
-      this.failedRefresh = null;
-      this.set({ store: null, stale: false, refreshError: null, theme: null, deferred: EMPTY_IDS, incomplete: false });
-      return this.fail(error);
-    }
+  private refreshFailed(req: PendingRefresh, error: ViewError) {
     this.failedRefresh = this.failedRefresh ? mergeRefresh(this.failedRefresh, req) : req;
     this.client.diagnostic({ code: "refresh_failed", message: `${this.currentPath}: refresh failed: ${error.message}`, detail: error }, this.currentPath);
     this.set({ refreshError: error, stale: true });

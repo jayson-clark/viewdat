@@ -429,11 +429,11 @@ import { webStoragePersistence } from "@viewdat/client/persistence";
 createClient({
   ...,
   persistence: webStoragePersistence(),
-  identity: () => auth.userId ?? "anonymous",
+  identity: () => auth.userId ?? "", // "": nobody is signed in
 });
 ```
 
-- **An app with users must set `identity`** to the user's id. Saved views are separated by it, so without it the next person to log in can see the previous user's views. On logout, change the user first, then call `client.clearPersisted()`, which deletes every saved view, and `client.refreshAll("logout")`. A view on screen is saved again only once it has loaded for the new user.
+- **An app with users must set `identity`** to the user's id, even without `persistence`. Saved views are separated by it, and a view on screen starts over when it changes, so without it the next person to log in can see the previous user's views and what they typed. On logout, change the user first, then call `client.clearPersisted()`, which deletes every saved view, and `client.refreshAll("logout")`. A view on screen is saved again only once it has loaded for the new user.
 - **A view opened offline** is `ready` with `stale: true`, so you can show a banner.
 - **`offline: "first"`** opens the saved copy whenever there is one, online too, so the view shows with no wait. It then loads again at once (a `304` when nothing changed: a copy keeps the ETag it was served with until local state changes it), and a changed document replaces the copy the way a refresh does (bound input and scroll positions are kept). The server chooses it per view (below): it suits views that are the same for everyone or change slowly, such as a home screen or a menu.
 - **Reconnecting** refreshes the view. React Native has no `online` event, so call `client.refreshAll("online")` from your connectivity listener.
@@ -472,6 +472,8 @@ The command refuses documents served `private` or `no-store`, which is every vie
 The client sends its locale and time zone with every request, and the server does all text and date formatting. They come from the device unless you set `locale` and `timezone`, for example `createClient({ locale: () => settings.language })`.
 
 **When the language, time zone, or signed-in user changes, call `client.refreshAll(cause)`**, for example `client.refreshAll("locale")`. It refreshes every mounted view, reconnects the live channels, and empties the prefetch cache.
+
+When the user changed, `client.refreshAll` needs [`identity`](#offline-and-persistence) to know it: every view then loads from scratch, so nothing the previous user saw or typed stays. For any other change, and when a visitor signs in (`identity` returned `""` before), input is kept.
 
 ## Security: which URLs can be opened
 
