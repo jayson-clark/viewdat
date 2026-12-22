@@ -691,7 +691,7 @@ Several rules depend on *which user* a request is for: the owner of a stream con
 3. Otherwise the user itself, when it is a string or an integer.
 4. Otherwise the request fails with `500 internal`, and the server logs a configuration error that names the `identity` option. This happens in every mode: an identity that changes between requests (a memory address, a serialized token with a timestamp) would break ownership checks and could share one user's cached output with another.
 
-A request without authentication (an app with no `auth` hook) is **anonymous**, with identity `""`. Anonymous requests match only each other.
+A request without authentication (an app with no `auth` hook, or one that returned no user) is **anonymous**, with identity `""`. A visitor who isn't signed in MUST be anonymous, not a user with a made-up shared id: everyone with one identity counts as one user. Anonymous requests match only each other.
 
 - Identity is resolved **lazily**, only where something uses it: stream admission, the `user` variant of a channel expansion, and a version-function ETag that includes the user. An app whose `auth` returns a user without an identity therefore works until one of those needs it, and that request then fails with rule 4.
 - An identity is a non-empty string. `""` is reserved for anonymous requests, so an `identity()` or `id` that yields `""` is a configuration error (rule 4).

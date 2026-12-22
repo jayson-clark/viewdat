@@ -25,7 +25,7 @@ use crate::ctx::Ctx;
 use crate::encode::Mode;
 use crate::error::{Logger, Result, StderrLogger};
 use crate::stream::Hub;
-use crate::user::{ErasedUser, ViewdatUser};
+use crate::user::{ErasedUser, IntoUser, ViewdatUser};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use std::collections::HashMap;
@@ -71,7 +71,7 @@ pub enum Validate {
 }
 
 pub(crate) type AuthFn =
-    Box<dyn Fn(Ctx) -> BoxFuture<'static, Result<Arc<dyn ErasedUser>>> + Send + Sync>;
+    Box<dyn Fn(Ctx) -> BoxFuture<'static, Result<Option<Arc<dyn ErasedUser>>>> + Send + Sync>;
 pub(crate) type IdentityFn = Box<dyn Fn(&dyn ErasedUser) -> Option<String> + Send + Sync>;
 pub(crate) type AuthorizeFn =
     Box<dyn Fn(Ctx, ChannelParams) -> BoxFuture<'static, Result<bool>> + Send + Sync>;
@@ -286,15 +286,28 @@ impl App {
     /// part of version-function ETags (http.md §3.1). It is resolved only where
     /// something needs it: a user without one works until then. Return
     /// `Error::unauthorized()` (401) or `Error::forbidden()` (403) to reject the request.
+    ///
+    /// An app with visitors who aren't signed in returns `Option<U>`: `None` is an anonymous request, as without
+    /// an auth hook. Giving them all one id instead (`"guest"`) makes them one user, who share what is rendered per user.
+    ///
+    /// ```no_run
+    /// # use viewdat::{App, Ctx};
+    /// # fn f(app: App) -> App {
+    /// app.auth(|ctx: Ctx| async move {
+    ///     let user: Option<String> = ctx.header("x-user").map(str::to_owned);
+    ///     Ok(user)
+    /// })
+    /// # }
+    /// ```
     pub fn auth<F, Fut, U>(mut self, auth: F) -> Self
     where
         F: Fn(Ctx) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<U>> + Send + 'static,
-        U: ViewdatUser,
+        U: IntoUser,
     {
         self.cfg.auth = Some(Box::new(move |ctx| {
             auth(ctx)
-                .map(|r| r.map(|u| Arc::new(u) as Arc<dyn ErasedUser>))
+                .map(|r| r.map(|u| u.into_user().map(|u| Arc::new(u) as Arc<dyn ErasedUser>)))
                 .boxed()
         }));
         self

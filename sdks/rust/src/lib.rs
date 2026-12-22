@@ -146,7 +146,7 @@ pub use testing::{
     TestClient, TestEventRequest, TestProgressive, TestProgressiveRequest, TestStream,
     TestStreamRequest, TestView, TestViewRequest, find_node,
 };
-pub use user::ViewdatUser;
+pub use user::{IntoUser, ViewdatUser};
 pub use value::{
     EnvRef, IntoObject, Literal, Object, Prop, Responsive, StateRef, Token, env, literal, state,
 };
