@@ -2,18 +2,13 @@ import type { ReactElement } from "react";
 import { currentBreakpoint } from "@viewdat/catalog/internal";
 import type { ThemeValues } from "@viewdat/catalog/runtime";
 import type { Env } from "@viewdat/client";
-import { isObj } from "@viewdat/client/internal";
 import type { Document } from "@viewdat/protocol";
 import { ViewdatView, type AppActions, type ViewdatRegistry } from "@viewdat/react";
 import { CoreProvider } from "@viewdat/react/internal";
+import { normalizeTree, type NativeNode, type NativeTree } from "./normalize-tree.js";
 import { nativePlatform } from "./platform.js";
 
-/** A node of a rendered tree, with the props made serializable. */
-export interface NativeNode {
-  type: string;
-  props?: Record<string, unknown>;
-  children?: (NativeNode | string)[];
-}
+export type { NativeNode, NativeTree };
 
 /** Renders an element and returns its host tree: `{ type, props, children }` nodes and strings, or a list of them, or `null`. */
 export type NativeRender = (element: ReactElement) => unknown | Promise<unknown>;
@@ -54,7 +49,7 @@ export interface NativeMatrixEntry {
   /** The theme's name, or `""` for none. */
   theme: string;
   /** The rendered host tree (`null`: nothing rendered), with function props dropped and keys sorted, ready to snapshot. */
-  tree: NativeNode | (NativeNode | string)[] | null;
+  tree: NativeTree;
 }
 
 function viewportOf(widths: RenderMatrixNativeOptions["widths"]): [label: string, px: number][] {
@@ -67,25 +62,6 @@ export function snapshotName(entry: Pick<NativeMatrixEntry, "width" | "px" | "en
   for (const key of Object.keys(entry.env).sort()) parts.push(`${key}=${String((entry.env as Record<string, unknown>)[key])}`);
   if (entry.theme) parts.push(`theme=${entry.theme}`);
   return parts.join(" ");
-}
-
-function cleanValue(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(cleanValue);
-  if (!isObj(v)) return v;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(v).sort()) if (typeof v[key] !== "function" && v[key] !== undefined) out[key] = cleanValue(v[key]);
-  return out;
-}
-
-/** Makes a rendered tree snapshot-stable: function props (handlers, refs) are dropped, `undefined` props too, keys are sorted. */
-export function normalizeTree(tree: unknown): NativeMatrixEntry["tree"] {
-  if (Array.isArray(tree)) return tree.map((t) => (typeof t === "string" ? t : (normalizeTree(t) as NativeNode)));
-  if (!isObj(tree)) return null;
-  const node: NativeNode = { type: String(tree.type) };
-  const props = cleanValue(tree.props);
-  if (isObj(props) && Object.keys(props).length) node.props = props;
-  if (Array.isArray(tree.children)) node.children = tree.children.map((c) => (typeof c === "string" ? c : (normalizeTree(c) as NativeNode)));
-  return node;
 }
 
 /** Without the device's facts: each render has the environment it is given. */

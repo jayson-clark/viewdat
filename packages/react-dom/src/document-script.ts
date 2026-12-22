@@ -8,7 +8,7 @@ import { devBuild } from "@viewdat/client/internal";
 export type DocumentScriptRender = Omit<RenderSetup, "as" | "initialTheme"> & { as?: "route" | "region" | undefined; initialTheme?: unknown };
 
 /** The id of the embedded snapshot `<script>`. */
-export const DOCUMENT_SCRIPT_ID = "viewdat-doc";
+const DOCUMENT_SCRIPT_ID = "viewdat-doc";
 
 /** JSON that is safe inside a `<script>` element: `<` (so `</script` and `<!--` can't occur) and the line separators U+2028/U+2029. */
 export function escapeJsonForScript(json: string): string {

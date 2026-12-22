@@ -104,7 +104,8 @@ vi.mock("expo-router", () => ({
 // Imported after the mocks (vi.mock is hoisted above these).
 const native = await import("@viewdat/react-native");
 const expoAdapter = await import("@viewdat/react-native/expo-router");
-const { ViewdatProvider, createClient, a11yProps, useAppear, PATH_PARAM } = native;
+const { ViewdatProvider, createClient, a11yProps, useAppear } = native;
+const { PATH_PARAM } = await import("../src/logic.js");
 const { useAppActive } = await import("../src/app-state.js");
 const { NativeModalPresenter } = await import("../src/modal.js");
 const { APPEAR_INTERVAL_MS } = await import("../src/appear.js");

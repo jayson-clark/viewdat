@@ -19,7 +19,7 @@ export interface ExpoRouterAdapterOptions {
   href?: (to: string) => ExpoHref;
   /**
    * Routes that present `modal` and `sheet` (default `/viewdat-modal` and
-   * `/viewdat-sheet`), each receiving the Viewdat path as its `__viewdatPath` param (`PATH_PARAM`) and
+   * `/viewdat-sheet`), each receiving the Viewdat path as its `__viewdatPath` param and
    * registered in the stack layout with `presentation: "modal"` /
    * `presentation: "formSheet"`. `false` presents them with React Native's
    * `Modal` in the provider's layer instead.

@@ -19,7 +19,8 @@ vi.mock("react-native", () => ({
   View: (p: { children?: ReactNode }) => createElement("div", null, p.children),
 }));
 
-const { renderMatrixNative, snapshotName, normalizeTree } = await import("@viewdat/react-native/testing");
+const { renderMatrixNative, snapshotName } = await import("@viewdat/react-native/testing");
+const { normalizeTree } = await import("../src/normalize-tree.js");
 
 afterEach(cleanup);
 

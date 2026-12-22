@@ -14,7 +14,7 @@ export const VIEWDAT_ROUTES = { view: "Viewdat", modal: "ViewdatModal", sheet: "
 
 /** The route names the Viewdat screens are registered under. */
 export interface ViewdatRoutes {
-  /** Route for pushed Viewdat views: one instance per path, with the path in its `PATH_PARAM` (`__viewdatPath`) param. Default `"Viewdat"`. */
+  /** Route for pushed Viewdat views: one instance per path, with the path in its `__viewdatPath` param. Default `"Viewdat"`. */
   view?: string;
   /** Route presenting `modal` (registered with `presentation: "modal"`). Default `"ViewdatModal"`. */
   modal?: string;
@@ -93,7 +93,7 @@ export function useReactNavigationAdapter(options?: ReactNavigationAdapterOption
 export type { ViewdatRouteScreenProps };
 
 /**
- * A route component rendering the Viewdat view named by the route's `PATH_PARAM` param (what `ViewdatStack` registers). It
+ * A route component rendering the Viewdat view named by the route's `__viewdatPath` param (what `ViewdatStack` registers). It
  * fills the screen and scrolls (the view never does), and the screen's title follows `meta.head.title` (else `meta.title`).
  */
 export function ViewdatRouteScreen(props: ViewdatRouteScreenProps): ReactNode {

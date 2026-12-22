@@ -2,7 +2,8 @@
 import { describe, expect, it } from "vitest";
 import { defineTheme } from "@viewdat/catalog";
 import { createRegistry, useTheme } from "@viewdat/react";
-import { formatHtml, renderMatrix, snapshotName } from "@viewdat/react-dom/testing";
+import { renderMatrix, snapshotName } from "@viewdat/react-dom/testing";
+import { formatHtml } from "../src/format-html.js";
 import { catalog, doc } from "../../react/test/fixtures.js";
 
 const BREAKPOINTS = { sm: 0, md: 600, lg: 900 };
