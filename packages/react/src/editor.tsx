@@ -65,11 +65,11 @@ export function ViewdatEditorView({ store, onEvent, theme, onThemeIgnored, decor
   const hasRefs = sectionRefs !== undefined;
   const seam = useMemo<EditorSeam>(
     () => ({
-      ...(decorate && { decorate }),
-      ...(hasIntercept && { interceptAction: (action: Action, node: RNode) => latest.current.interceptAction?.(action, node) ?? "continue" }),
-      ...(hasRefs && {
-        renderUnknown: (node: RNode) => (isSectionRef(node) ? (latest.current.sectionRefs?.render(node as unknown as SectionRef) ?? null) : undefined),
-      }),
+      decorate,
+      interceptAction: hasIntercept ? (action, node) => latest.current.interceptAction?.(action, node) ?? "continue" : undefined,
+      renderUnknown: hasRefs
+        ? (node) => (isSectionRef(node) ? (latest.current.sectionRefs?.render(node as unknown as SectionRef) ?? null) : undefined)
+        : undefined,
     }),
     [decorate, hasIntercept, hasRefs],
   );

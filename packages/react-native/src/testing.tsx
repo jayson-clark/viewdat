@@ -85,14 +85,7 @@ export async function renderMatrixNative(document: Document, options: RenderMatr
         const breakpoint = breakpoints && currentBreakpoint(breakpoints, px);
         const env: Env = { ...(breakpoint && { breakpoint }), orientation: px > height ? "landscape" : "portrait", ...variant };
         const tree = await render(
-          <CoreProvider
-            platform={still}
-            registry={registry}
-            initialEnv={env}
-            {...(breakpoints && { breakpoints })}
-            {...(actions && { actions })}
-            {...(builtIn && { theme: builtIn })}
-          >
+          <CoreProvider platform={still} registry={registry} initialEnv={env} breakpoints={breakpoints} actions={actions} theme={builtIn}>
             <ViewdatView document={document} />
           </CoreProvider>,
         );

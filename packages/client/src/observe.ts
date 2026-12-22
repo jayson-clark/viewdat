@@ -51,10 +51,10 @@ export function install(client: ClientRuntime, observers: ReadonlySet<(e: Client
         source,
         ops,
         ok: result.ok,
-        ...(result.ok ? (result.effects.length ? { effects: result.effects } : {}) : { error: { code: result.error.code, message: result.error.message } }),
+        effects: result.ok && result.effects.length ? result.effects : undefined,
+        error: result.ok ? undefined : { code: result.error.code, message: result.error.message },
       }),
-    diagnostic: (d, path) =>
-      emit({ type: "diagnostic", ...(path ? { path } : {}), code: d.code, message: d.message, ...(d.detail !== undefined ? { detail: d.detail } : {}) }),
+    diagnostic: (d, path) => emit({ type: "diagnostic", path, code: d.code, message: d.message, detail: d.detail }),
     channelStatus: (status) => emit({ type: "channelStatus", status }),
     channel: (e) => emit({ type: "channel", ...e }),
     active(on) {
@@ -104,7 +104,7 @@ function observeTransport(t: Transport, emit: (e: ClientEvent) => void): Transpo
         "POST",
         urlOf(path),
         () => t.sendEvent(path, req, o),
-        (r) => (r.ok ? { status: 200 } : { status: r.status, ...(r.error ? { error: r.error.code } : {}) }),
+        (r) => (r.ok ? { status: 200 } : { status: r.status, error: r.error?.code }),
       ),
     loadDocument: (path, o) =>
       track(

@@ -66,7 +66,7 @@ const push = <T>(list: T[], item: T, owned: Owned): T[] => {
 };
 
 function applyEvent(a: AppState, t: number, event: ClientEvent, owned: Owned, truncated?: number): AppState {
-  const entry = <E>(e: E): Entry<E> => ({ seq: a.seq, t, e, ...(truncated === undefined ? {} : { truncated }) });
+  const entry = <E>(e: E): Entry<E> => ({ seq: a.seq, t, e, truncated });
   const next = { ...a, seq: a.seq + 1 };
   switch (event.type) {
     case "view": {

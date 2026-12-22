@@ -369,7 +369,7 @@ export class View {
     try {
       store = this.makeStore(doc);
     } catch (e) {
-      this.fail({ kind: "invalid_document", message: (e as Error).message, ...codeOf(e) });
+      this.fail({ kind: "invalid_document", code: codeOf(e), message: (e as Error).message });
       return;
     }
     this.mount(store, doc, etag, progressive);
@@ -608,7 +608,7 @@ export class View {
         case "network":
           return { kind: "error", error: { kind: "network", message: res.message } };
         case "invalid":
-          return { kind: "error", error: { kind: "invalid_document", message: res.message, ...(res.code ? { code: res.code } : {}) } };
+          return { kind: "error", error: { kind: "invalid_document", code: res.code, message: res.message } };
         case "error": {
           const { status } = res;
           if ((status === 429 || status === 503) && attempt < MAX_OVERLOAD_RETRIES) {
@@ -622,7 +622,7 @@ export class View {
           const kind = KIND_OF_STATUS[status] ?? "http";
           return {
             kind: "error",
-            error: { kind, status, ...(res.error?.code ? { code: res.error.code } : {}), message: res.error?.message ?? `HTTP ${status}` },
+            error: { kind, status, code: res.error?.code, message: res.error?.message ?? `HTTP ${status}` },
           };
         }
       }
@@ -821,7 +821,7 @@ export class View {
       try {
         store.reload(result.document, this.carried(req, store, result.document));
       } catch (e) {
-        failure = { kind: "invalid_document", message: (e as Error).message, ...codeOf(e) };
+        failure = { kind: "invalid_document", code: codeOf(e), message: (e as Error).message };
       }
       if (failure) {
         this.shownScope = before;
@@ -988,7 +988,7 @@ function statusOf(store: ViewStore): "empty" | "ready" {
   return store.isEmpty() ? "empty" : "ready";
 }
 
-function codeOf(e: unknown): { code?: string } {
+function codeOf(e: unknown): string | undefined {
   const code = (e as DocumentError | undefined)?.code;
-  return typeof code === "string" ? { code } : {};
+  return typeof code === "string" ? code : undefined;
 }

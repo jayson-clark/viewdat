@@ -123,7 +123,7 @@ export class Persister {
 
   /** Persists an empty view with its ETag (protocol §2.1): opening it offline shows nothing, and a later load can be answered `304`. */
   saveEmpty(path: string, scope: string, etag: string | undefined): void {
-    const entry: Entry = { document: null, ...(etag ? { etag } : {}) };
+    const entry: Entry = { document: null, etag };
     if (this.scope() === scope) this.schedule(this.key(scope, path), path, () => (this.scope() === scope ? entry : null));
   }
 

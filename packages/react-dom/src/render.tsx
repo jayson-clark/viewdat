@@ -58,20 +58,20 @@ export interface RenderDocumentStreamOptions extends RenderDocumentOptions {
  * throws shows its `fallback`, or nothing. The browser finds other markup than it expects there, and renders the page itself.
  */
 function tree(doc: Document, o: RenderDocumentOptions, onComponentError?: (error: unknown) => void): ReactElement {
-  const bare = <ViewdatView document={doc} {...(o.initialTheme && { theme: o.initialTheme })} />;
+  const bare = <ViewdatView document={doc} theme={o.initialTheme} />;
   const view = o.as === "region" ? bare : <RouteFrame path={doc.path}>{bare}</RouteFrame>;
   return (
     <CoreProvider
       platform={webPlatform}
       onComponentError={onComponentError}
       registry={o.registry}
-      {...(o.initialEnv && { initialEnv: o.initialEnv })}
-      {...(o.breakpoints && { breakpoints: o.breakpoints })}
-      {...(o.theme && { theme: o.theme })}
-      {...(o.allowUrls && { allowUrls: o.allowUrls })}
-      {...(o.actions && { actions: o.actions })}
-      {...(o.navigation && { navigation: o.navigation })}
-      {...(o.onDiagnostic && { onDiagnostic: o.onDiagnostic })}
+      initialEnv={o.initialEnv}
+      breakpoints={o.breakpoints}
+      theme={o.theme}
+      allowUrls={o.allowUrls}
+      actions={o.actions}
+      navigation={o.navigation}
+      onDiagnostic={o.onDiagnostic}
     >
       {o.wrap ? o.wrap(view) : view}
     </CoreProvider>
@@ -106,14 +106,7 @@ export function renderDocumentToString(document: Document, options: RenderDocume
 /** `renderDocumentToString` as a web `ReadableStream` of UTF-8 HTML (`react-dom/server`'s `renderToReadableStream`). */
 export async function renderDocumentToStream(document: Document, options: RenderDocumentStreamOptions): Promise<ReadableStream<Uint8Array>> {
   const { signal, onError, bootstrapScripts, bootstrapModules, nonce } = options;
-  const render = (el: ReactElement) =>
-    renderToReadableStream(el, {
-      ...(signal && { signal }),
-      ...(onError && { onError }),
-      ...(bootstrapScripts && { bootstrapScripts }),
-      ...(bootstrapModules && { bootstrapModules }),
-      ...(nonce && { nonce }),
-    });
+  const render = (el: ReactElement) => renderToReadableStream(el, { signal, onError, bootstrapScripts, bootstrapModules, nonce });
   const stream = await render(tree(document, options)).catch(async (e: unknown) => {
     if (signal?.aborted || isFrameworkError(e)) throw e;
     const thrown: unknown[] = [];

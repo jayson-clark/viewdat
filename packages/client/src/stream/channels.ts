@@ -535,6 +535,6 @@ export class ChannelManager {
   }
 
   private diag(code: string, message: string, detail?: unknown): void {
-    this.client.diagnostic(detail === undefined ? { code, message } : { code, message, detail });
+    this.client.diagnostic({ code, message, detail });
   }
 }

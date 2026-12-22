@@ -44,9 +44,9 @@ export function documentScript(
   const snapshot: PageSnapshot = {
     path: document.path,
     document,
-    ...(options.etag !== undefined && { etag: options.etag }),
-    ...(info && { catalog: `${info.name}@${info.version}` }),
-    ...(options.theme && { theme: options.theme }),
+    etag: options.etag,
+    catalog: info && `${info.name}@${info.version}`,
+    theme: options.theme,
   };
   const rendered = setup ? ` data-rendered="${attr(JSON.stringify(setup))}"` : "";
   return `<script type="application/json" id="${DOCUMENT_SCRIPT_ID}"${rendered}>${escapeJsonForScript(JSON.stringify(snapshot))}</script>`;

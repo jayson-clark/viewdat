@@ -1130,7 +1130,7 @@ export class ViewStore {
       }
     } catch (e) {
       for (let u = d.undo.length - 1; u >= 0; u--) d.undo[u]!();
-      if (e instanceof Fail) return { code: e.code, ...(e.limit ? { limit: e.limit } : {}), op: i, message: e.message };
+      if (e instanceof Fail) return { code: e.code, limit: e.limit, op: i, message: e.message };
       throw e;
     }
     return skipped;

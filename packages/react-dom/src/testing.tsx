@@ -76,13 +76,7 @@ export function renderMatrix(document: Document, options: RenderMatrixOptions): 
           ...variant,
         };
         const html = renderToString(
-          <ViewdatProvider
-            registry={registry}
-            initialEnv={env}
-            {...(breakpoints && { breakpoints })}
-            {...(actions && { actions })}
-            {...(builtIn && { theme: builtIn })}
-          >
+          <ViewdatProvider registry={registry} initialEnv={env} breakpoints={breakpoints} actions={actions} theme={builtIn}>
             <ViewdatView document={document} />
           </ViewdatProvider>,
         );

@@ -218,7 +218,7 @@ export class Dispatcher {
       }
       case "refresh": {
         const { keep, within } = action as RefreshAction;
-        this.opts.host.refresh({ kind: "explicit", ...(keep ? { keep: [...keep] } : {}), ...(within ? { within } : {}) });
+        this.opts.host.refresh({ kind: "explicit", keep: keep && [...keep], within });
         return "ok";
       }
       case "server":
@@ -243,11 +243,11 @@ export class Dispatcher {
   private applyOps(ops: readonly Op[], source: BatchSource, settle?: Preview, recoverWithin?: number): readonly SideEffectOp[] | null {
     this.opts.host.schemaCheckBatch?.(ops);
     // Channel and progressive batches skip ops whose targets are missing (streaming §1.2, §2.4).
-    const result = this.store.apply(ops, { tolerant: source === "channel" || source === "stream", ...(settle ? { settle } : {}) });
+    const result = this.store.apply(ops, { tolerant: source === "channel" || source === "stream", settle });
     this.opts.onApply?.(ops, source, result);
     if (!result.ok) {
       this.diag("invalid_batch", `${source} batch rejected: ${result.error.code} (op ${result.error.op}): ${result.error.message}`, result.error);
-      this.opts.host.refresh({ kind: "recovery", cause: "invalid_batch", ...(recoverWithin ? { within: recoverWithin } : {}) });
+      this.opts.host.refresh({ kind: "recovery", cause: "invalid_batch", within: recoverWithin });
       return null;
     }
     return result.effects;
@@ -322,8 +322,8 @@ export class Dispatcher {
     const ctx: AppActionContext = {
       dispatch: (a) => this.dispatch(a, origin),
       view: { path: store.getPath(), state: { get: (k) => store.getState(k) } },
-      ...(error ? { error } : {}),
-      ...(origin?.node ? { node: { id: origin.node.id, type: origin.node.type } } : {}),
+      error,
+      node: origin?.node && { id: origin.node.id, type: origin.node.type },
     };
     try {
       await this.opts.host.runAppAction(name, params, ctx);

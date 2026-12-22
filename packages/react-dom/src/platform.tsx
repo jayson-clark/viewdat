@@ -131,8 +131,8 @@ export const webPlatform: ViewdatPlatform = {
     const reduced = query(REDUCED);
     return {
       viewport: { width: window.innerWidth, height: window.innerHeight },
-      ...(dark && { colorScheme: dark.matches ? ("dark" as const) : ("light" as const) }),
-      ...(reduced && { reducedMotion: reduced.matches }),
+      colorScheme: dark ? (dark.matches ? "dark" : "light") : undefined,
+      reducedMotion: reduced?.matches,
     };
   },
   watchEnv(set) {
