@@ -348,7 +348,7 @@ describe("channel connection", () => {
     );
     await e.clock.advance(0);
     expect(e.streams).toHaveLength(3);
-    expect(e.streams[2]!.path).toBe("/_viewdat/stream?channels=a,b,c,d,e");
+    expect(e.streams[2]!.path).toBe("/_viewdat/stream?channels=a,d,b,e,c");
   });
 
   it("a reconnect for additions uses no backoff and doesn't reset it", async () => {
@@ -606,7 +606,7 @@ describe("channel hardening", () => {
     expect(e.diags.filter((d) => d.code === "channel_error")).toHaveLength(1);
   });
 
-  it("asks for the channels documents list before the ones ops added", async () => {
+  it("alternates between the channels documents list and the ones ops added", async () => {
     const e = env({ "/a": page("/a", ["a"]), "/b": page("/b", ["b"]) });
     await e.client.channels!.ready;
     const a = await e.open("/a");
@@ -616,7 +616,7 @@ describe("channel hardening", () => {
     );
     await e.clock.advance(0);
     await e.open("/b");
-    expect(e.streams.at(-1)!.path).toBe("/_viewdat/stream?channels=a,b,x0,x1,x2");
+    expect(e.streams.at(-1)!.path).toBe("/_viewdat/stream?channels=a,x0,b,x1,x2");
   });
 
   it("lets views, and the first parts of names that ops added, take turns", async () => {
@@ -629,7 +629,7 @@ describe("channel hardening", () => {
     await b.applyBatch(["order/1", "order/2"].map(add), "event");
     await e.clock.advance(0);
     const asked = e.streams.at(-1)!.path.split("=")[1]!.split(",").map(decodeURIComponent);
-    expect(asked).toEqual(["acme/1", "b1", "acme/2", "acme/3", "b2", "acme/x", "order/1", "acme/y", "order/2", "acme/z"]);
+    expect(asked).toEqual(["acme/1", "acme/x", "b1", "order/1", "acme/2", "acme/y", "acme/3", "order/2", "b2", "acme/z"]);
   });
 
   it("first asks without Last-Event-ID when a request is too long, and refreshes what missed a batch", async () => {

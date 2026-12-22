@@ -220,9 +220,9 @@ export class ChannelManager {
 
   /**
    * The requested channels, most important first: the server takes a limited number, in order. The ones the views'
-   * documents list come before those that `subscribe` ops added, which can add up without end. Views take turns, and so
-   * do the first parts of the added names (`acme/`), so no one view or platform can use up the places. Names a URL can't
-   * hold are dropped (§2.2.1).
+   * documents list (views take turns) alternate with those that `subscribe` ops added (the first parts of their names
+   * take turns, as `acme` in `acme/menu`), so no view or platform can use up the places. Names a URL can't hold are
+   * dropped (§2.2.1).
    */
   private ordered(): string[] {
     const left = new Set<string>();
@@ -237,12 +237,12 @@ export class ChannelManager {
     const out = turns(listed).filter((ch) => left.delete(ch));
     const added = new Map<string, string[]>();
     for (const ch of left) {
-      const group = ch.split("/", 1)[0]!;
+      const group = ch.split(/[/:]/, 1)[0]!;
       const names = added.get(group);
       if (names) names.push(ch);
       else added.set(group, [ch]);
     }
-    return [...out, ...turns([...added.values()])];
+    return turns([out, turns([...added.values()])]);
   }
 
   /** Opens a connection with the full wanted set; lingering channels are dropped here (§2.2.1). */
