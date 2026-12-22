@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -403,9 +404,21 @@ class Rewriter:
         """The ops of an answer or a batch, within the limits of one."""
         if len(lst) > MAX_OPS:
             raise _too_large(f"{MAX_OPS} ops")
-        return self.fits(self.ops(lst))
+        return self._fits(self.ops(lst))
 
-    def fits(self, ops: list[Any]) -> list[Any]:
+    def salvage(self, lst: Sequence[Any]) -> list[Any]:
+        """The ops of an error answer: malformed ones are left out, and all of them when together
+        they are too much."""
+        ops: list[Any] = []
+        for o in lst[:MAX_OPS]:
+            with contextlib.suppress(ViewdatError):
+                ops += self.ops([o])
+        try:
+            return self._fits(ops)
+        except ViewdatError:
+            return []
+
+    def _fits(self, ops: list[Any]) -> list[Any]:
         """``ops`` themselves (rewritten ones), refused past the limits."""
         size = Size()
         for o in ops:

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .._types import Dimension, Op
-from .rewrite import Size
+from .rewrite import Size, check_channels
 
 
 @dataclass(slots=True)
@@ -41,6 +41,18 @@ class RemoteSink:
     def vary(self, d: Dimension) -> None:
         if d not in self.varies:
             self.varies.append(d)
+
+    def add_document(self, doc: Mapping[str, Any], size: Size) -> None:
+        """Adds the state and channels of a platform view (``Rewriter.document``). One that is
+        too much for the page is refused, and takes no room of the page's other sections."""
+        size = self.size + size
+        channels = self.channels | dict.fromkeys(doc["channels"])
+        size.check()
+        check_channels(channels)
+        self.size = size
+        self.channels = channels
+        for k, v in doc["state"].items():
+            self.state.setdefault(k, v)
 
     def take(self) -> tuple[dict[str, Any], list[str]]:
         """Takes the state and channels the sink holds, so each goes into the response once."""

@@ -15,7 +15,7 @@ class RemoteIds:
     """The remote ids (``ns/...``) one response shows (sections §8.2): a client refuses a whole
     page, or an answer's ops, that has one twice."""
 
-    __slots__ = ("_remotes", "_logger", "_shown", "_free", "_mine", "_placeholder")
+    __slots__ = ("_remotes", "_logger", "_shown", "_placeholder_ids", "_taken", "_placeholder")
 
     def __init__(
         self,
@@ -28,12 +28,12 @@ class RemoteIds:
         self._logger = logger
         self._shown: set[str] = set() if shown is None else shown
         #: For a deferred part: the ids of the placeholder it replaces, which it may use too.
-        self._free: set[str] = set()
+        self._placeholder_ids: set[str] = set()
         #: The ids this document, answer, or part has taken.
-        self._mine: set[str] = set()
+        self._taken: set[str] = set()
         self._placeholder = placeholder
 
-    def over(self, placeholder: Callable[[], Awaitable[list[str]]]) -> RemoteIds:
+    def for_part(self, placeholder: Callable[[], Awaitable[list[str]]]) -> RemoteIds:
         """For the part of a progressive response that replaces a placeholder with the ids
         ``placeholder`` gives: it may use those too."""
         return RemoteIds(self._remotes, self._logger, self._shown, placeholder)
@@ -44,40 +44,40 @@ class RemoteIds:
         if self._placeholder is not None:
             ids = await self._placeholder()
             self._placeholder = None
-            self._free.update(ids)
+            self._placeholder_ids.update(ids)
 
     def replaced(self) -> None:
         """The part is sent: what only its placeholder showed is gone."""
-        self._shown -= self._free - self._mine
-        self._free.clear()
+        self._shown -= self._placeholder_ids - self._taken
+        self._placeholder_ids.clear()
 
     def dropped(self) -> None:
         """What the part rendered isn't shown after all: its placeholder still is, or its
         fallback comes next."""
-        self._release(set(self._mine))
+        self._release(set(self._taken))
 
     def _take(self, ids: Collection[str]) -> None:
         self._shown.update(ids)
-        self._mine.update(ids)
+        self._taken.update(ids)
 
     def _release(self, ids: set[str]) -> None:
-        self._mine -= ids
-        self._shown -= ids - self._free
+        self._taken -= ids
+        self._shown -= ids - self._placeholder_ids
 
-    def remote(self, nid: Any) -> TypeGuard[str]:
+    def is_remote(self, nid: Any) -> TypeGuard[str]:
         return isinstance(nid, str) and "/" in nid and nid.partition("/")[0] in self._remotes
 
-    def _taken(self, nid: str) -> bool:
-        return nid in self._shown and (nid in self._mine or nid not in self._free)
+    def _is_taken(self, nid: str) -> bool:
+        return nid in self._shown and (nid in self._taken or nid not in self._placeholder_ids)
 
-    def within(self, out: Any) -> list[str]:
+    def remote_ids_in(self, out: Any) -> list[str]:
         """The remote ids in ``out``. What a section reference or a defer in it shows isn't
         there yet."""
         if not is_node(out):
             return []
-        ids = [out["id"]] if self.remote(out.get("id")) else []
+        ids = [out["id"]] if self.is_remote(out.get("id")) else []
         for c in below(out):
-            ids += self.within(c)
+            ids += self.remote_ids_in(c)
         return ids
 
     def claim(self, out: Any) -> Callable[[], None]:
@@ -85,8 +85,8 @@ class RemoteIds:
         them is shown already. Returns how to give them back, for output that isn't shown after
         all."""
         ids: set[str] = set()
-        for nid in self.within(out):
-            if nid in ids or self._taken(nid):
+        for nid in self.remote_ids_in(out):
+            if nid in ids or self._is_taken(nid):
                 raise failed(f'another remote section of this response already has the id "{nid}"')
             ids.add(nid)
         self._take(ids)
@@ -100,11 +100,11 @@ class RemoteIds:
         if not is_node(n):
             return n
         nid = n.get("id")
-        if name is not None and nid != name and self.remote(name if nid is None else nid):
+        if name is not None and nid != name and self.is_remote(name if nid is None else nid):
             n = {**n, "id": name}
             nid = name
-        if self.remote(nid):
-            if self._taken(nid):
+        if self.is_remote(nid):
+            if self._is_taken(nid):
                 self._logger.error(
                     f'two nodes of one response have the remote id "{nid}": the second is sent '
                     "without it"

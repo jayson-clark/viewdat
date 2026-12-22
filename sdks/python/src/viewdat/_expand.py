@@ -243,7 +243,7 @@ def _named(node: Any, name: str | None, env: ExpandEnv) -> Any:
     nid = node.get("id")
     if name is None or nid == name:
         return node
-    if nid is None and (env.ids is None or not env.ids.remote(name)):
+    if nid is None and (env.ids is None or not env.ids.is_remote(name)):
         return node
     if env.dev and nid is not None:
         env.logger.warning(
@@ -547,7 +547,7 @@ async def _expand_ref(
         if env.ids is not None:
             if name is None and out.get("id") is None and not is_defer(out):
                 # The id it inherits below counts too.
-                if env.ids.remote(ref.get("id")):
+                if env.ids.is_remote(ref.get("id")):
                     out = {**out, "id": ref["id"]}
             release = env.ids.claim(out)
         node = _expand_or_nothing(out, depth, sid, env, None if path is None else (), name)

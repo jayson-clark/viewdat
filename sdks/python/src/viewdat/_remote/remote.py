@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -15,7 +14,7 @@ from .._sse import valid_channel
 from .._tasks import maybe
 from .._types import Op
 from .errors import failed, invalid
-from .rewrite import MAX_OPS, Rewriter, Size, check_channels
+from .rewrite import Rewriter, Size
 from .signature import RemoteKey, verify_signature
 from .sink import RemoteSink, note_caching
 from .transport import (
@@ -33,7 +32,7 @@ if TYPE_CHECKING:
 
 #: A remote's namespace: ``acme`` puts the platform's ids, state keys, events, and channels
 #: under ``acme/``.
-REMOTE_NAMESPACE = re.compile(r"[a-z][a-z0-9-]*")
+_NAMESPACE = re.compile(r"[a-z][a-z0-9-]*")
 
 #: In UTF-8 bytes. A platform path is copied into every action of its view.
 MAX_PATH = 2048
@@ -59,7 +58,7 @@ class Remote:
         transport: Transport | None = None,
         info: CatalogInfo,
     ) -> None:
-        if not isinstance(ns, str) or not REMOTE_NAMESPACE.fullmatch(ns):
+        if not isinstance(ns, str) or not _NAMESPACE.fullmatch(ns):
             raise ValueError(f'remote "{ns}": a namespace is a lowercase name (a-z, 0-9, -)')
         if not isinstance(base_url, str) or not re.match(r"https?://", base_url):
             raise ValueError(f'remote "{ns}": base_url must be an http(s) URL')
@@ -117,17 +116,8 @@ class Remote:
         if doc["root"] is not None and rewritten["root"] is None:
             raise failed(f"GET {path} answered a document whose root isn't a node")
         if sink is not None:
-            # Checked before anything is kept: a view that is too much leaves the page's other
-            # sections their room.
-            size += sink.size
-            channels = sink.channels | dict.fromkeys(rewritten["channels"])
-            size.check()
-            check_channels(channels)
-            sink.size = size
-            sink.channels = channels
+            sink.add_document(rewritten, size)
             note_caching(sink, res.headers, headers)
-            for k, v in rewritten["state"].items():
-                sink.state.setdefault(k, v)
         return rewritten["root"]
 
     async def _request_headers(self, ctx: Context) -> dict[str, str] | None:
@@ -177,6 +167,26 @@ class Remote:
                 f'"{self.part}"',
                 status=400,
             )
+        headers |= {"Accept": CONTENT_TYPE, "Content-Type": "application/json"}
+        if idempotency_key:
+            headers["Viewdat-Idempotency-Key"] = idempotency_key
+        res = await self._send("POST", path, headers, dumps(self._event_body(req, sid)))
+        if res.status == 401:
+            raise failed(f"POST {path}: the platform refused the host's credentials (401)")
+        if res.status < 200 or 300 <= res.status < 400:
+            raise failed(f"POST {path} answered a redirect ({res.status}), which isn't followed")
+        answer = _answer_json(res, f"POST {path} ({res.status})")
+        rewriter = Rewriter(self.ns, path)
+        if not 200 <= res.status < 300:
+            raise _event_error(res.status, answer, rewriter)
+        ops = answer.get("ops") if isinstance(answer, dict) else None
+        if not isinstance(ops, list):
+            raise failed(f"POST {path} answered without ops")
+        return rewriter.batch(ops)
+
+    def _event_body(self, req: Mapping[str, Any], section_id: str | None) -> dict[str, Any]:
+        """An event of this remote as the platform's own: its name and its state keys out of the
+        namespace, and the platform's ``section_id``."""
         prefix = f"{self.ns}/"
         state = {
             k[len(prefix) :]: v for k, v in (req.get("state") or {}).items() if k.startswith(prefix)
@@ -186,44 +196,9 @@ class Remote:
             body["sealed"] = req["sealed"]
         elif req.get("args") is not None:
             body["args"] = req["args"]
-        if sid is not None:
-            body["sectionId"] = sid
-        h = {**headers, "Accept": CONTENT_TYPE, "Content-Type": "application/json"}
-        if idempotency_key:
-            h["Viewdat-Idempotency-Key"] = idempotency_key
-        res = await self._send("POST", path, h, dumps(body))
-        if res.status == 401:
-            raise failed(f"POST {path}: the platform refused the host's credentials (401)")
-        if res.status < 200 or 300 <= res.status < 400:
-            raise failed(f"POST {path} answered a redirect ({res.status}), which isn't followed")
-        answer = _answer_json(res, f"POST {path} ({res.status})")
-        rw = Rewriter(self.ns, path)
-        lst = answer.get("ops") if isinstance(answer, dict) else None
-        if 200 <= res.status < 300:
-            if not isinstance(lst, list):
-                raise failed(f"POST {path} answered without ops")
-            return rw.batch(lst)
-        # The platform's error is answered as it is: malformed ops of it are left out.
-        ops: list[Op] | None = None
-        if isinstance(lst, list):
-            ops = []
-            for o in lst[:MAX_OPS]:
-                with contextlib.suppress(ViewdatError):
-                    ops += rw.ops([o])
-            try:
-                rw.fits(ops)
-            except ViewdatError:
-                ops = []
-        error = answer.get("error") if isinstance(answer, dict) else None
-        error = error if isinstance(error, dict) else {}
-        code = error.get("code")
-        message = error.get("message")
-        raise ViewdatError(
-            code if isinstance(code, str) else f"http_{res.status}",
-            message if isinstance(message, str) else f"the platform answered {res.status}",
-            status=_error_status(res.status),
-            ops=ops,
-        )
+        if section_id is not None:
+            body["sectionId"] = section_id
+        return body
 
     def _receive_batch(self, signature: str | None, body: bytes) -> tuple[str, list[Op]]:
         """Checks a forwarded batch's signature and rewrites it (sections §8.4): the host's
@@ -257,6 +232,20 @@ class Remote:
 
     def __repr__(self) -> str:
         return f"<Remote {self.ns} {self.base_url}>"
+
+
+def _event_error(status: int, answer: Any, rewriter: Rewriter) -> ViewdatError:
+    """The platform's error for an event as it is, with those of its ops that can be shown."""
+    answer = answer if isinstance(answer, dict) else {}
+    error = answer.get("error")
+    error = error if isinstance(error, dict) else {}
+    code, message, ops = error.get("code"), error.get("message"), answer.get("ops")
+    return ViewdatError(
+        code if isinstance(code, str) else f"http_{status}",
+        message if isinstance(message, str) else f"the platform answered {status}",
+        status=_error_status(status),
+        ops=rewriter.salvage(ops) if isinstance(ops, list) else None,
+    )
 
 
 def _error_status(status: int) -> int:

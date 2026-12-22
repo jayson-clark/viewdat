@@ -137,9 +137,9 @@ async def render_progressive(
 
         async def placeholder() -> list[str]:
             await expanded.wait()
-            return ids.within(find_node(tree, did)) if tree is not None else []
+            return ids.remote_ids_in(find_node(tree, did)) if tree is not None else []
 
-        return dataclasses.replace(part_env, ids=ids.over(placeholder))
+        return dataclasses.replace(part_env, ids=ids.for_part(placeholder))
 
     def cancel() -> None:
         for t in tasks.values():
