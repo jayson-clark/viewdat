@@ -489,7 +489,7 @@ export class Dispatcher {
     if (status === 401 || status === 403) this.opts.host.onUnauthorized?.();
     else if (status === 409 && !ops?.length) this.opts.host.refresh({ kind: "recovery", cause: "conflict" });
     else if (status === 426) this.opts.host.onUpgradeRequired?.();
-    else if (status === 400) this.diag("bad_request", `server rejected event "${job.body.event}": ${result.error?.code ?? 400}`, result.error);
+    else if (status === 400) this.diag("event_rejected", `server rejected event "${job.body.event}": ${result.error?.code ?? 400}`, result.error);
     await this.failJob(job, { code: result.error?.code ?? `http_${status}`, ...(status ? { status } : {}) });
   }
 

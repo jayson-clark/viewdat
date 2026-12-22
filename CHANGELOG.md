@@ -32,6 +32,10 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Changed
 
+- **`@viewdat/catalog`:** helpers that only the other Viewdat packages use (`infoOf`, `isCatalog`, `catalogJsonOf`, `mergeServerTheme`, `currentBreakpoint`, `catalogJsonErrors` and a few more) moved to `@viewdat/catalog/internal`, which has no stability promise. `catalogInfo`, `isCatalogJson` and `toJsonSchema` are no longer exported.
+- **The diagnostic `bad_request` is now `event_rejected`.** The protocol's list of diagnostics (§12) has every one the client reports.
+- **Sealed actions in channel batches:** one in the `fallback` of a section reference fails the `publish` in every SDK, as in TypeScript. Python and Rust sent the batch, and the fallback failed when it was needed.
+- **Rust:** a view that returns `None` is an empty view (`204`), as in Python. It was a `404`: return `Error::not_found(..)` for that.
 - **std `RichText`:** headings and code blocks take the `tone` of the `RichText` (they were always neutral), and on native the `code` mark sets only the family and background, as on the web.
 - **`std@1` gained fields without a new version:** the run and `RichText` fields under "Added" are in `std@1` itself, which is still a release candidate. `viewdat compat` against a catalog exported with rc.4 reports them as `type_narrowed`: export it again as the new baseline.
 - **std on the web:** `\n` in `Text` and `RichText` starts a new line, as on React Native. Repeated spaces are kept too.

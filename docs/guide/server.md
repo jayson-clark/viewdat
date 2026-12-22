@@ -341,11 +341,9 @@ def promo_banner(ctx):
 ```
 
 ```rust
-async fn promo_banner(ctx: Ctx) -> viewdat::Result<Document> {
-    Ok(match promos::for_user(ctx.identity()?).await? {
-        Some(promo) => Document::new(Banner::new(promo)),
-        None => Document::empty(),     // 204; an Option<Document> of None is 404
-    })
+async fn promo_banner(ctx: Ctx) -> viewdat::Result<Option<Document>> {
+    let promo = promos::for_user(ctx.identity()?).await?;
+    Ok(promo.map(|p| Document::new(Banner::new(p))))   // None is 204; return an Error for a 404
 }
 ```
 
