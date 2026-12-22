@@ -25,7 +25,10 @@ impl crate::AppHandle {
                 ));
             }
             let mut ops = resolve_published_defers(&app, ops?).await?;
-            crate::remote::ids::own_published(&app.inner, &mut ops);
+            if !app.inner.remotes.is_empty() {
+                crate::remote::RemoteIds::new(app.inner.clone(), Some("publish".into()))
+                    .own_ops(&mut ops);
+            }
             if app.inner.mode == Mode::Development {
                 warn_inline(&app, &channel, &ops);
             }

@@ -4,9 +4,9 @@ use crate::app::{AppHandle, Dimension, Inner, PathParams};
 use crate::client::{ClientInfo, ParsedClient};
 use crate::encode::Mode;
 use crate::error::{Error, Result};
-use crate::expand::{At, dimension_bit, expand_ref};
+use crate::expand::{At, Env, dimension_bit, expand_ref};
 use crate::node::{Element, Node, SectionRef, section};
-use crate::remote::SinkRef;
+use crate::remote::{RemoteIds, SinkRef};
 use crate::user::ViewdatUser;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -25,12 +25,15 @@ pub struct Ctx {
     /// How many section references enclose this render.
     pub(crate) depth: u32,
     /// How expansion treats defers and failures here (progressive documents, channel renders).
-    pub(crate) env: Option<Arc<crate::expand::Env>>,
+    pub(crate) env: Option<Arc<Env>>,
     /// Development only: the dimensions the render holding this context reads (http.md §7).
     pub(crate) reads: Option<Arc<AtomicU8>>,
     /// What this request's remote sections add to its response (sections §8.1), shared by every
     /// context made from the request's. Only apps with remotes have one.
     pub(crate) remote: Option<SinkRef>,
+    /// The remote ids its response shows (sections §8.2). `None` in an app without remotes, and inside
+    /// `ctx.section()`: those of its node are taken where that is put.
+    pub(crate) ids: Option<Arc<RemoteIds>>,
 }
 
 pub(crate) struct CtxInner {
@@ -240,18 +243,34 @@ impl Ctx {
         self.section_id.as_deref()
     }
     /// The same context with another expansion env.
-    pub(crate) fn with_env(&self, env: Option<Arc<crate::expand::Env>>) -> Ctx {
+    pub(crate) fn with_env(&self, env: Option<Arc<Env>>) -> Ctx {
         Ctx {
             env,
             ..self.clone()
         }
     }
 
-    /// The same context with its own remote-section sink, when the app has remotes: one channel render's
-    /// (sections §8.1).
-    pub(crate) fn with_fresh_sink(self) -> Ctx {
+    /// The context of one render of a published batch, called `label` in the log. `track`: see [`Env`].
+    pub(crate) fn for_batch(&self, label: Arc<str>, track: Option<Arc<AtomicU8>>) -> Ctx {
+        self.with_env(Some(Arc::new(Env {
+            lenient: true,
+            no_sealing: true,
+            label: Some(label),
+            track,
+            ..Env::default()
+        })))
+        .with_own_remote()
+    }
+
+    /// The same context for another response: what its remote sections add, and the ids they show, are its own. An app
+    /// without remotes keeps neither.
+    pub(crate) fn with_own_remote(self) -> Ctx {
+        let app = &self.inner.app;
+        let label = self.env.as_ref().and_then(|e| e.label.clone());
+        let remotes = !app.remotes.is_empty();
         Ctx {
-            remote: self.remote.map(|_| SinkRef::default()),
+            remote: remotes.then(SinkRef::default),
+            ids: remotes.then(|| RemoteIds::new(app.clone(), label)),
             ..self
         }
     }

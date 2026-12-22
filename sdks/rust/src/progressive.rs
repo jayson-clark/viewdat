@@ -15,7 +15,8 @@ use crate::expand::{
 };
 use crate::node::{Defer, Element, Node};
 use crate::ops::{Animate, Op};
-use crate::remote::ids::{self, Ids, Part, Placeholders};
+use crate::remote::RemoteIds;
+use crate::remote::ids::Placeholders;
 use crate::util::lock;
 use bytes::Bytes;
 use futures::FutureExt;
@@ -80,11 +81,8 @@ impl Collect for Parts {
         }
         let id = d.id.clone();
         let mut ctx = inline(ctx);
-        if ids::active(&ctx) {
-            ctx = ctx.with_env(Some(Arc::new(Env {
-                ids: Ids::Part(Part::new(id.clone(), self.placeholders.subscribe())),
-                ..ctx.env.as_deref().cloned().unwrap_or_default()
-            })));
+        if let Some(ids) = &ctx.ids {
+            ctx.ids = Some(ids.for_part(id.clone(), self.placeholders.subscribe()));
         }
         let (tx, app, validate, seal_path) = (
             self.tx.clone(),
@@ -108,10 +106,12 @@ impl Collect for Parts {
             let sent = line.is_some();
             let _ = tx.send((id, line));
             // Only now: another part that takes the placeholder's ids has to come after this one.
-            if sent {
-                ids::replaced(&ctx);
-            } else {
-                ids::dropped(&ctx);
+            if let Some(ids) = &ctx.ids {
+                if sent {
+                    ids.replaced();
+                } else {
+                    ids.dropped();
+                }
             }
         });
         tasks.insert(id, task.abort_handle());
@@ -160,7 +160,9 @@ async fn render_part(
         },
         Err(e) => e,
     };
-    ids::dropped(ctx);
+    if let Some(ids) = &ctx.ids {
+        ids.dropped();
+    }
     let msg = error.message().to_owned();
     if d.fallback.is_some() {
         log_error(ctx, &format!("{msg}; using its fallback"));
@@ -267,9 +269,9 @@ pub(crate) async fn render(
             parts.abort(id);
         }
     }
-    if ids::active(ctx) {
+    if let Some(ids) = &ctx.ids {
         let shown = match &doc.root {
-            Some(root) => placeholder_ids(ctx, root, &deferred),
+            Some(root) => placeholder_ids(ids, root, &deferred),
             None => Placeholders::new(),
         };
         parts.placeholders.send_replace(Some(Arc::new(shown)));
@@ -298,13 +300,11 @@ pub(crate) async fn render(
 }
 
 /// The remote ids in each node of `root` that is a placeholder: one with an id of `defers`, the parts still to come.
-fn placeholder_ids(ctx: &Ctx, root: &Node, defers: &[String]) -> Placeholders {
+fn placeholder_ids(ids: &RemoteIds, root: &Node, defers: &[String]) -> Placeholders {
     let mut out = Placeholders::new();
     root.walk(&mut |n| {
         if let Some(id) = n.id().filter(|id| defers.iter().any(|d| d == id)) {
-            out.entry(id.to_owned())
-                .or_default()
-                .extend(ids::within(ctx, n));
+            out.entry(id.to_owned()).or_default().extend(ids.within(n));
         }
     });
     out

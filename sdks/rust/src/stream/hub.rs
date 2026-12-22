@@ -1049,16 +1049,7 @@ impl Hub {
         ));
         // Every section this render expands (nested ones and ctx.section() calls included) reports its `varies`.
         let track = Arc::new(AtomicU8::new(0));
-        let ctx = conn.ctx.with_env(Some(Arc::new(Env {
-            lenient: true,
-            track: Some(track.clone()),
-            collect: None,
-            label: Some(label.clone()),
-            no_sealing: true,
-            ids: Default::default(),
-        })));
-        // This render's remote sections add their state and channels after its ops (sections §8.1).
-        let ctx = ctx.with_fresh_sink();
+        let ctx = conn.ctx.for_batch(label.clone(), Some(track.clone()));
         let ops = match std::panic::AssertUnwindSafe(expand_ops(plan.ops.clone(), &ctx))
             .catch_unwind()
             .await

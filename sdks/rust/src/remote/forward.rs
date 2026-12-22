@@ -171,14 +171,10 @@ impl AppHandle {
                 .0;
             let client =
                 crate::client::ParsedClient::from_headers(&HeaderMap::new(), &self.inner.catalog)?;
+            let label = format!("forwarding a batch of \"{channel}\"");
             let ctx = self
                 .ctx_of(parts, "/".into(), Vec::new(), client, None)
-                .with_env(Some(Arc::new(crate::expand::Env {
-                    lenient: true,
-                    no_sealing: true,
-                    label: Some(format!("forwarding a batch of \"{channel}\"").into()),
-                    ..Default::default()
-                })));
+                .for_batch(label.into(), None);
             let ops = crate::expand::expand_ops(ops, &ctx).await?;
             self.batch_encoder(ctx.client_info()).ops(&ops)
         }

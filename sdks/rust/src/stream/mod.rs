@@ -8,7 +8,7 @@ use crate::channels::{ChannelBackend, PublishedBatch, Unlisten};
 use crate::ctx::Ctx;
 use crate::encode::Mode;
 use crate::error::Logger;
-use crate::expand::{ALL_BITS, Env, GUEST_BIT, dimension_bit, expand_ops, varies_bits};
+use crate::expand::{ALL_BITS, GUEST_BIT, dimension_bit, expand_ops, varies_bits};
 use crate::node::Node;
 use crate::ops::Op;
 use crate::util::{lock, percent_decode_strict, random_unit};

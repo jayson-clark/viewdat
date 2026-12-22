@@ -24,6 +24,7 @@ use crate::error::Error;
 pub use forward::ForwardTarget;
 #[cfg(feature = "remote")]
 pub(crate) use forward::Forwards;
+pub(crate) use ids::RemoteIds;
 #[cfg(feature = "remote")]
 pub use platform::Remote;
 #[cfg(feature = "remote")]

@@ -1,10 +1,9 @@
-//! What a request's remote sections add to its response (sections §8.1): state, channels, caching, and the ids they show.
+//! What a request's remote sections add to its response (sections §8.1): state, channels, and caching.
 
 use crate::app::{Dimension, ViewHeaders};
 use crate::document::Document;
 use crate::ops::Op;
 use crate::value::Object;
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 #[cfg(feature = "remote")]
 use {
@@ -25,8 +24,6 @@ pub(crate) struct Sink {
     /// What the platform answers loaded so far come to.
     #[cfg(feature = "remote")]
     size: Size,
-    /// The remote ids that sections of this response show, so one platform view can't collide with another.
-    ids: HashSet<String>,
 }
 
 /// A request's sink, shared by every context made from the request's (cheap to clone). Only apps with remotes
@@ -77,11 +74,6 @@ impl SinkRef {
         } else {
             bits
         }
-    }
-
-    /// The remote ids the response shows ([`ids`](super::ids)).
-    pub(crate) fn with_ids<R>(&self, f: impl FnOnce(&mut HashSet<String>) -> R) -> R {
-        f(&mut self.lock().ids)
     }
 
     /// Merges the sink's state and channels into a document (the document's own keys win).

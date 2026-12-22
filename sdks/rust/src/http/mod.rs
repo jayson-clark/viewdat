@@ -137,9 +137,10 @@ impl AppHandle {
             depth: 0,
             env: None,
             reads: None,
-            // Only apps with remotes collect what remote sections add (sections §8.1).
-            remote: (!self.inner.remotes.is_empty()).then(crate::remote::SinkRef::default),
+            remote: None,
+            ids: None,
         }
+        .with_own_remote()
     }
 
     // ── The handler ─────────────────────────────────────────────────────────
