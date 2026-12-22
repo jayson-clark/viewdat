@@ -127,14 +127,15 @@ class _Process:
             assert proc.stdin is not None
             line = json.dumps({"id": request_id, **request}, separators=(",", ":")).encode()
             try:
-                proc.stdin.write(line + b"\n")
-                await proc.stdin.drain()
+                # The write counts too: a process that is stuck doesn't read it either.
+                async with asyncio.timeout(timeout):
+                    proc.stdin.write(line + b"\n")
+                    await proc.stdin.drain()
+                    return await future
             except (BrokenPipeError, ConnectionResetError) as e:
                 # The process exited: the next render starts another.
                 self._stop(proc)
                 raise RenderWorkerError(f"write failed: {e}") from e
-            try:
-                return await asyncio.wait_for(future, timeout)
             except TimeoutError:
                 # A render that doesn't finish holds the process's only thread: stop it, and let the
                 # next render start another.

@@ -97,6 +97,19 @@ async def test_a_render_that_takes_too_long_fails_and_restarts_its_process(scrip
 
 
 @pytest.mark.anyio
+async def test_a_process_that_doesnt_read_times_out(script: str) -> None:
+    # Larger than what a pipe holds, so writing it waits until the process reads.
+    large = {**snap("/a"), "etag": "x" * 1_000_000}
+    async with RenderWorker([sys.executable, script], timeout=0.5) as worker:
+        async with asyncio.timeout(5):
+            stuck = await asyncio.gather(
+                worker.render(snap("/hang")), worker.render(large), return_exceptions=True
+            )
+        assert all(isinstance(e, RenderWorkerError) for e in stuck)
+        assert (await worker.render(large)).body == "<p>/a</p>"
+
+
+@pytest.mark.anyio
 async def test_a_pool_spreads_concurrent_renders_over_its_processes(script: str) -> None:
     async with RenderWorker([sys.executable, script], processes=3) as worker:
         pages = await asyncio.gather(*(worker.render(snap("/pid")) for _ in range(9)))

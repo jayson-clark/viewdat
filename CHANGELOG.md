@@ -36,6 +36,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **Render worker (Rust, Python):** the timeout covers sending the page to the process. A stuck process that didn't read a large page blocked every later render (Rust) or that render (Python) for good. In Rust, a cancelled render no longer breaks the ones after it, and `close` kills a process that doesn't exit within 5 seconds, as in Python.
 - **Render worker (Rust):** a page rendered just after its worker process exited could fail with a broken pipe, or wait out the whole timeout. It now starts a new process.
 - **Remote sections:** links in a platform's rich text send their events to the platform. They went to the host.
 - **Remote sections:** more output that made the client refuse the whole page now shows the section's `fallback`: references in `state`, an id used twice (also by two views of the platform on one page), a `null` handler, trees nested too deep, and in Python a string cut inside an emoji, which could also fail an event with an uncaught error.

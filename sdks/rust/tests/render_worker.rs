@@ -19,6 +19,9 @@ for line in sys.stdin:
         time.sleep(60)
     elif doc["path"] == "/hang":
         time.sleep(60)
+    elif doc["path"] == "/slow":
+        time.sleep(0.3)
+        out = {"id": req["id"], "body": "slow", "head": "", "script": ""}
     elif doc["path"] == "/pid":
         out = {"id": req["id"], "body": "", "head": str(os.getpid()), "script": ""}
     else:
@@ -163,4 +166,83 @@ async fn restarts_a_worker_that_closed_its_output_but_has_not_exited() {
     let next = worker.render(&snap("/a"), RenderOptions::default()).await;
     assert_eq!(next.unwrap().body, "<p>/a</p>");
     worker.close().await;
+}
+
+/// A snapshot larger than what a pipe holds, so writing it waits until the process reads.
+fn large(path: &str) -> serde_json::Value {
+    let mut s = snap(path);
+    s["document"]["meta"] = json!({ "title": "x".repeat(1_000_000) });
+    s
+}
+
+fn fake(py: &str) -> Command {
+    let mut cmd = Command::new(py);
+    cmd.arg("-c").arg(FAKE);
+    cmd
+}
+
+/// The timeout covers writing the request: a stuck process doesn't read, and must not hold up every later render.
+#[tokio::test]
+async fn a_process_that_doesnt_read_times_out() {
+    let Some(py) = python() else {
+        eprintln!("skipped: no python on PATH");
+        return;
+    };
+    let limit = std::time::Duration::from_millis(500);
+    let worker = RenderWorker::new(fake(py)).timeout(Some(limit));
+    let started = std::time::Instant::now();
+    let (hang, big) = (snap("/hang"), large("/big"));
+    let (a, b) = tokio::join!(
+        worker.render(&hang, RenderOptions::default()),
+        worker.render(&big, RenderOptions::default()),
+    );
+    assert!(a.is_err() && b.is_err());
+    assert!(started.elapsed() < limit * 6, "{:?}", started.elapsed());
+    let next = worker
+        .render(&large("/a"), RenderOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(next.body, "<p>/a</p>");
+}
+
+/// A render given up while its request is being written leaves no half a line for the next one to follow.
+#[tokio::test]
+async fn a_cancelled_render_doesnt_break_the_next() {
+    let Some(py) = python() else {
+        eprintln!("skipped: no python on PATH");
+        return;
+    };
+    let worker = RenderWorker::new(fake(py));
+    let (slow, big, next) = (snap("/slow"), large("/b"), snap("/c"));
+    let given_up = async {
+        tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            worker.render(&big, RenderOptions::default()),
+        )
+        .await
+    };
+    let (a, b) = tokio::join!(worker.render(&slow, RenderOptions::default()), given_up);
+    assert_eq!(a.unwrap().body, "slow");
+    assert!(b.is_err());
+    let c = worker.render(&next, RenderOptions::default()).await;
+    assert_eq!(c.unwrap().body, "<p>/c</p>");
+}
+
+/// `close` doesn't wait for a process that is stuck.
+#[tokio::test]
+async fn close_kills_a_process_that_doesnt_exit() {
+    let Some(py) = python() else {
+        eprintln!("skipped: no python on PATH");
+        return;
+    };
+    let worker = RenderWorker::new(fake(py)).timeout(None);
+    let hang = snap("/hang");
+    let started = std::time::Instant::now();
+    let close = async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        worker.close().await;
+    };
+    let (hung, ()) = tokio::join!(worker.render(&hang, RenderOptions::default()), close);
+    assert!(hung.unwrap_err().0.contains("exited"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
 }
