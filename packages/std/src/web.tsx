@@ -46,7 +46,7 @@ import {
 import { parseDate } from "./date.js";
 import { useEmbedAllowed } from "./embed.js";
 import { focalPosition, pickSource, placeholderColor, placeholderImage, playback } from "./media.js";
-import { NestedView, ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
+import { NestedView, ThemeContext, useActionHref, useLatest, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, blockAlign, hasMark, headingLevel, listStart, runLook } from "./rich.js";
@@ -515,10 +515,7 @@ function RichText({ props }: PartProps<"RichText">) {
 /** The widest device pixel width `ref` has had (0 until it is measured): a smaller size never swaps in a lower resolution. */
 function usePixels(ref: RefObject<HTMLElement | null>, width: (el: HTMLElement) => number): number {
   const [pixels, setPixels] = useState(0);
-  const widthRef = useRef(width);
-  useLayoutEffect(() => {
-    widthRef.current = width;
-  });
+  const widthRef = useLatest(width);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;

@@ -1,11 +1,12 @@
 // `@viewdat/react/editor`: what an editor needs on top of the renderer: a store it applies ops to, node decoration,
 // event interception, and source mode (section references kept in the document). Apps that only render documents
 // never import this.
-import { useLayoutEffect, useMemo, useRef, type ReactElement, type ReactNode } from "react";
+import { useMemo, type ReactElement, type ReactNode } from "react";
 import type { Action, Document, Json, Node as RNode } from "@viewdat/protocol";
 import type { ViewStore } from "@viewdat/client/internal";
 import { isSectionRef } from "@viewdat/client/internal";
 import { EditorContext, type EditorSeam } from "./context.js";
+import { useLatest } from "./latest.js";
 import { StoreView, useDocumentStore, type LocalThemeProps, type ViewEventHandler } from "./view.js";
 
 /**
@@ -57,10 +58,7 @@ export interface ViewdatEditorViewProps extends LocalThemeProps {
 /** Renders a store the editor holds, with decoration, event interception and section references. */
 export function ViewdatEditorView({ store, onEvent, theme, onThemeIgnored, decorate, interceptAction, sectionRefs }: ViewdatEditorViewProps): ReactNode {
   // Read at event / render time through refs, so inline callbacks don't re-render every node.
-  const latest = useRef({ interceptAction, sectionRefs });
-  useLayoutEffect(() => {
-    latest.current = { interceptAction, sectionRefs };
-  });
+  const latest = useLatest({ interceptAction, sectionRefs });
   const hasIntercept = interceptAction !== undefined;
   const hasRefs = sectionRefs !== undefined;
   const seam = useMemo<EditorSeam>(

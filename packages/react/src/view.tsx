@@ -15,6 +15,7 @@ import {
   type ViewContextValue,
 } from "./context.js";
 import { actionHref } from "./href.js";
+import { useLatest } from "./latest.js";
 import { ViewdatRoot } from "./renderer.js";
 import type { ViewdatPlatform } from "./platform.js";
 import type { Runtime } from "./runtime.js";
@@ -291,10 +292,7 @@ function useViewTheme(
   const resource = local ?? server?.resource ?? null;
   const scheme = useColorScheme(themes !== null && (resource !== null || themes.hasDark));
   const merged = themes ? themes.merged(resource, scheme) : null;
-  const onIgnoredRef = useRef(onIgnored);
-  useLayoutEffect(() => {
-    onIgnoredRef.current = onIgnored;
-  });
+  const onIgnoredRef = useLatest(onIgnored);
   useEffect(() => {
     if (!themes || !resource || !merged) return;
     // A local theme has no id: its rejections go to `onThemeIgnored`, not to once-per-id diagnostics.
@@ -482,10 +480,7 @@ export function StoreView({
 }): ReactNode {
   const { rt } = useViewdatContext();
   const merged = useViewTheme(null, theme, onThemeIgnored);
-  const onEventRef = useRef(onEvent);
-  useLayoutEffect(() => {
-    onEventRef.current = onEvent;
-  });
+  const onEventRef = useLatest(onEvent);
 
   // Created lazily on first dispatch and disposed on unmount (StrictMode-safe: a
   // disposed dispatcher is replaced on the next dispatch).

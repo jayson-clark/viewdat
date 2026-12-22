@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Json } from "@viewdat/protocol";
 import type { Diagnostic, View } from "@viewdat/client";
 import { isObj, isViewPath } from "@viewdat/client/internal";
 import { useClientFor, useViewdatContext } from "./context.js";
+import { useLatest } from "./latest.js";
 
 /*
  * App menu as data: the app's tabs or drawer come from an ordinary view, so a white-label shell or a generic
@@ -116,8 +117,7 @@ export interface AppMenuState {
 export function useAppMenu(path: string, rules: AppMenuRules): AppMenuState {
   const client = useClientFor("useAppMenu");
   const { rt } = useViewdatContext();
-  const rulesRef = useRef(rules);
-  rulesRef.current = rules;
+  const rulesRef = useLatest(rules);
   const [state, setState] = useState<AppMenuState>(() => ({ menu: rules.fallback, source: "fallback" }));
   useEffect(() => {
     const view: View = client.openView(path, rt.host);

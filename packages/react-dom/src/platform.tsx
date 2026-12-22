@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import type { ViewdatPlatform } from "@viewdat/react";
+import { useLatest } from "@viewdat/react/internal";
 import type { ThemeFont } from "@viewdat/catalog/runtime";
 
 const hasWindow = () => typeof window !== "undefined";
@@ -54,10 +55,7 @@ function hideByBreakpoint(element: ReactNode, hidden: readonly number[], widths:
 /** A block that sizes to its content and reports whether it intersects the viewport (IntersectionObserver). */
 function Region({ onViewport, children }: { onViewport(inViewport: boolean): void; children?: ReactNode }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
-  const report = useRef(onViewport);
-  useEffect(() => {
-    report.current = onViewport;
-  });
+  const report = useLatest(onViewport);
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === "undefined") return;

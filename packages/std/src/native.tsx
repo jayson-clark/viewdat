@@ -17,7 +17,7 @@ import {
 } from "react-native";
 import type { ThemeValues } from "@viewdat/catalog";
 import { AppearViewport, a11yProps, createRegistry, notifyAppearScroll, useAppear, useBreakpoints, useEnv, type ViewdatRegistry } from "@viewdat/react-native";
-import { NestedView, ThemeContext, useSchemeTheme } from "@viewdat/react/internal";
+import { NestedView, ThemeContext, useLatest, useSchemeTheme } from "@viewdat/react/internal";
 import type { Std } from "./catalog.js";
 import type { PartProps, StdComponents } from "./components.js";
 import { stdRuntime } from "./runtime.js";
@@ -686,10 +686,7 @@ function ExpoVideo({
     player.loop = loop;
     player.muted = muted;
   }, [player, loop, muted, autoplay]);
-  const latest = useRef(events);
-  useLayoutEffect(() => {
-    latest.current = events;
-  });
+  const latest = useLatest(events);
   useLayoutEffect(() => {
     const playing = player.addListener("playingChange", ({ isPlaying }) => {
       if (!isPlaying) return;
