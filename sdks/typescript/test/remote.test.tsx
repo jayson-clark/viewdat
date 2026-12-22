@@ -711,6 +711,35 @@ describe("remote sections: forwarding in order", () => {
     await vi.waitFor(() => expect(started).toContain("a 2"));
     gates.at(-1)!();
   });
+
+  it("gives up on a host after the target's timeout, waiting behind an earlier batch included", async () => {
+    const errors: string[] = [];
+    let posts = 0;
+    const plat = createApp({
+      catalog: menuCatalog,
+      mode: "production",
+      logger: { warn: () => {}, error: (m, e) => errors.push(`${m}: ${(e as Error)?.message}`) },
+      forwardPublishes: [
+        {
+          url: "https://shop.test/publish",
+          key: KEY,
+          timeout: 30,
+          // Fails a while after the timeout, so the second batch has no time left by then.
+          fetch: (_input, init) =>
+            new Promise((_, reject) => {
+              posts++;
+              init!.signal!.addEventListener("abort", () => setTimeout(() => reject(init!.signal!.reason), 20));
+            }),
+        },
+      ],
+    });
+    await plat.publish("a", [ops.remove("1")]);
+    await plat.publish("a", [ops.remove("2")]);
+    await vi.waitFor(() => expect(errors).toHaveLength(2));
+    expect(errors[0]).toMatch(/shop\.test\/publish failed: .*timeout/);
+    expect(errors[1]).toMatch(/waited too long/);
+    expect(posts).toBe(1);
+  });
 });
 
 describe("remote sections: ids, limits, and statuses", () => {

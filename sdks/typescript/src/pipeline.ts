@@ -26,10 +26,9 @@ import { type Sealer, routedPath } from "./seal.js";
 import { StreamHub, parseChannels, parseLastEventId, type Connection, type VariantKey } from "./stream.js";
 import type { OpList, SectionRef, SourceDocument, SourceOp } from "./types.js";
 import { ALL_DIMENSIONS, guardContext, type Dimension } from "./varies.js";
-import type { ForwardTarget } from "./remote/forward.js";
+import { Forwarder } from "./remote/forward.js";
 import { RemoteIds } from "./remote/ids.js";
 import type { Remote } from "./remote/remote.js";
-import { signBatch } from "./remote/signature.js";
 import { REMOTE_SINK, mergedCache, newSink, sinkPersonal, sinkUsed, withSink, withSinkOps, type RemoteSink } from "./remote/sink.js";
 
 /** What a view request produced. */
@@ -55,8 +54,6 @@ export interface ViewEntry {
 
 const utf8 = new TextEncoder();
 const NO_HEADERS = new Headers();
-/** How long a forwarded publish waits for the host to answer, as in the Python and Rust SDKs. */
-const FORWARD_TIMEOUT_MS = 10_000;
 /** An encoded document that is exactly the empty document a `204` stands for (protocol §2.1): `root: null`, the request's path, nothing else. */
 function isBareEmpty(d: Document, path: string): boolean {
   return d.root === null && d.path === path && Object.keys(d).length === 3;
@@ -93,11 +90,11 @@ export class Pipeline {
   /** Users the test client injects for requests it sends through `fetch` (no `auth` call). */
   readonly testUsers = new WeakMap<Request, { value: unknown }>();
   readonly cors: CorsPolicy | undefined;
+  /** Posts published batches to the hosts of `forwardPublishes`. */
+  readonly forwarder: Forwarder | undefined;
   private readonly sealing: SealContext;
   private hubInstance: StreamHub<ConnContext> | undefined;
   private backendInstance: ChannelBackend | undefined;
-  /** The last forward of each host and channel, while it runs: the next one waits for it. */
-  private readonly forwards = new Map<string, Promise<void>>();
   /** Events running right now, by `identity\0idempotencyKey`: a retry waits for the first attempt (http.md §5). Only with a `dedupe` store. */
   private readonly inflight = new Map<string, Promise<{ body: string; ops: Op[] }>>();
   private readonly progressiveHost: ProgressiveHost;
@@ -106,6 +103,7 @@ export class Pipeline {
 
   constructor(private readonly app: Registry) {
     this.cors = app.opts.cors && new CorsPolicy(app.opts.cors);
+    this.forwarder = app.opts.forwardPublishes && new Forwarder(app.opts.forwardPublishes, (ops) => this.encodeForwarded(ops), app.logger);
     this.sealing = app.sealer ? { mode: "seal", sealer: app.sealer } : { mode: "off" };
     this.progressiveHost = {
       logger: this.app.logger,
@@ -209,29 +207,8 @@ export class Pipeline {
     };
   }
 
-  /**
-   * Posts a published batch, signed, to each host that shows this app's views as remote sections (sections §8.4):
-   * expanded once with a context that has no user, encoded for this app's own catalog version. A host gets a channel's
-   * batches one at a time, in the order they were published; the time a batch waits counts toward its timeout. It never
-   * fails: the publish itself has already happened, so a failure (here or at a host) is logged.
-   */
-  async forwardBatch(channel: string, ops: SourceOp[], targets: readonly ForwardTarget[]): Promise<void> {
-    const deadline = Date.now() + FORWARD_TIMEOUT_MS;
-    const encoded = this.encodeForward(ops).catch((e) => this.app.logger.error(`forwarding a batch of "${channel}" failed`, e));
-    await Promise.all(
-      targets.map((t) => {
-        const key = `${t.url} ${channel}`;
-        const post = (this.forwards.get(key) ?? Promise.resolve()).then(async () => {
-          const list = await encoded;
-          if (list) await this.postBatch(channel, list, t, deadline);
-        });
-        this.forwards.set(key, post);
-        return post.finally(() => this.forwards.get(key) === post && this.forwards.delete(key));
-      }),
-    );
-  }
-
-  private async encodeForward(ops: SourceOp[]): Promise<Op[]> {
+  /** A batch for other hosts: expanded with a context that has no user, encoded for this app's own catalog version. */
+  private async encodeForwarded(ops: SourceOp[]): Promise<Op[]> {
     const url = new URL(`http://internal${this.app.basePath}/`);
     const { ctx, env, client } = await this.context(new Request(url), url, "/", {}, undefined, true);
     const renv: ExpandEnv = {
@@ -247,26 +224,6 @@ export class Pipeline {
       logger: this.app.logger,
       sealing: this.sealing,
     }).ops(await expandOps(ops, renv));
-  }
-
-  /** Posts an encoded batch to one host by `deadline`. */
-  private async postBatch(channel: string, ops: Op[], t: ForwardTarget, deadline: number): Promise<void> {
-    try {
-      const left = deadline - Date.now();
-      if (left <= 0) throw new Error("it waited too long behind the channel's earlier batches");
-      const body = JSON.stringify({ channel, ops, path: t.path?.(channel) ?? "/" });
-      const res = await (t.fetch ?? fetch)(t.url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Viewdat-Signature": await signBatch(body, t.key) },
-        body,
-        redirect: "manual",
-        signal: AbortSignal.timeout(left),
-      });
-      await res.body?.cancel();
-      if (!res.ok) this.app.logger.error(`forwarding a batch of "${channel}" to ${t.url}: ${res.status}`);
-    } catch (e) {
-      this.app.logger.error(`forwarding a batch of "${channel}" to ${t.url} failed`, e);
-    }
   }
 
   /** A preflight is answered before routing and authentication; every other response gets the CORS headers (http.md §9). */
