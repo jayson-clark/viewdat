@@ -6,13 +6,14 @@
 import type { Action, Json } from "@viewdat/protocol";
 import { partVersion } from "@viewdat/catalog/runtime";
 import { OPTIMISTIC, sendsEvent } from "./encode.js";
-import { ViewdatError } from "./errors.js";
+import { ViewdatError, type Logger } from "./errors.js";
 import { CONTENT_TYPE } from "./http.js";
 import { validChannel } from "./stream.js";
 import { unguarded } from "./varies.js";
 import type { Dimension } from "./expand.js";
 import type { ClientInfo } from "./client.js";
-import { isDeferRef, isSectionRef, type Source, type SourceNode, type SourceOp } from "./types.js";
+import { isNode, type Source, type SourceNode, type SourceOp } from "./types.js";
+import { mapChildren } from "./walk.js";
 
 /** A remote's namespace: `acme` puts the platform's ids, state keys, events, and channels under `acme/`. */
 export const REMOTE_NAMESPACE = /^[a-z][a-z0-9-]*$/;
@@ -68,7 +69,7 @@ const MAX_DEPTH = 120;
  */
 const MAX_NODES = 7500;
 const MAX_BYTES = 768 * 1024;
-const MAX_TREE_DEPTH = 48;
+const MAX_TREE_DEPTH = 32;
 const MAX_OPS = 1000;
 /** Channels, and their length percent-encoded: a page has one stream, whose URL names the host's too. */
 const MAX_CHANNELS = 50;
@@ -352,8 +353,9 @@ export class Rewriter {
    */
   document(doc: Obj, size = noSize()): { root: SourceNode | null; state: Record<string, Json>; channels: string[] } {
     checkDepth(doc, "a document");
-    if (isObj(doc.state)) for (const k in doc.state) checkPlain(doc.state[k]);
     const state = isObj(doc.state) ? (this.values(doc.state) as Record<string, Json>) : {};
+    // Also as the client will read it: putting a key in the namespace can make a literal an ordinary object.
+    for (const values of [doc.state, state]) if (isObj(values)) for (const k in values) checkPlain(values[k]);
     const channels = doc.channels === undefined ? [] : this.channels(doc.channels);
     const root = this.node(doc.root);
     if (root) measure(root, size, new Set());
@@ -499,31 +501,97 @@ function excerpt(v: unknown): string {
 }
 
 /**
- * Takes the remote ids (`ns/...`) in `out`, the nodes a view, a handler, or a section shows, and returns how to give
- * them back, for an output that isn't shown after all. `check`, for a section: fails when the response shows one already.
+ * The remote ids (`ns/...`) one response shows (sections §8.2): a client refuses a whole page, or an answer's ops, that
+ * has one twice.
  */
-export function claimIds(out: Source, used: Set<string>, namespaces: { has(ns: string): boolean }, check: boolean): () => void {
-  const own = new Set<string>();
-  const visit = (n: Source): void => {
-    if (isSectionRef(n) || isDeferRef(n)) return; // claimed when it renders
-    const { id, children, slots, fallback } = n;
-    const slash = typeof id === "string" ? id.indexOf("/") : -1;
-    if (slash > 0 && namespaces.has(id!.slice(0, slash))) {
-      if (check && (used.has(id!) || own.has(id!))) throw failed(`another remote section of this response already has the id "${id}"`);
-      own.add(id!);
-    }
-    children?.forEach(visit);
-    for (const s in slots) slots[s]!.forEach(visit);
-    if (fallback) visit(fallback);
-  };
-  visit(out);
-  for (const id of own) {
-    if (used.has(id)) own.delete(id);
-    else used.add(id);
+export class RemoteIds {
+  /** For a deferred part: ids that are shown, but by the placeholder it replaces. */
+  private readonly free = new Set<string>();
+
+  constructor(
+    private readonly remotes: { has(ns: string): boolean },
+    private readonly logger: Logger,
+    private readonly shown = new Set<string>(),
+    private placeholder?: Promise<readonly string[]>,
+  ) {}
+
+  /** For the part of a progressive response that replaces a placeholder with the ids `placeholder`: it may use those too. */
+  over(placeholder: Promise<readonly string[]>): RemoteIds {
+    return new RemoteIds(this.remotes, this.logger, this.shown, placeholder);
   }
-  return () => {
-    for (const id of own) used.delete(id);
-  };
+
+  /** Before a part takes ids: the document has taken its own, so what it shows never depends on how fast the part is. */
+  async ready(): Promise<void> {
+    const ids = await this.placeholder;
+    if (!this.placeholder) return;
+    this.placeholder = undefined;
+    for (const id of ids!) this.free.add(id);
+  }
+
+  /** The part is sent: what only its placeholder showed is gone. */
+  replaced(): void {
+    for (const id of this.free) this.shown.delete(id);
+    this.free.clear();
+  }
+
+  private taken = (id: string): boolean => this.shown.has(id) && !this.free.has(id);
+
+  private isRemote(id: unknown): id is string {
+    const slash = typeof id === "string" ? id.indexOf("/") : -1;
+    return slash > 0 && this.remotes.has((id as string).slice(0, slash));
+  }
+
+  /** The remote ids in `out`. What a section reference or a defer in it shows isn't there yet. */
+  in(out: Source | undefined, ids: string[] = []): string[] {
+    if (!isNode(out)) return ids;
+    if (this.isRemote(out.id)) ids.push(out.id);
+    for (const c of out.children ?? []) this.in(c, ids);
+    for (const s in out.slots) for (const c of out.slots[s]!) this.in(c, ids);
+    return this.in(out.fallback, ids);
+  }
+
+  /**
+   * Takes the ids in the output of a section or a deferred part, which fails when one of them is shown already. Returns
+   * how to give them back, for output that isn't shown after all.
+   */
+  claim(out: Source): () => void {
+    const ids = new Set<string>();
+    for (const id of this.in(out)) {
+      if (this.taken(id) || ids.has(id)) throw failed(`another remote section of this response already has the id "${id}"`);
+      ids.add(id);
+    }
+    const freed = [...ids].filter((id) => this.free.delete(id));
+    for (const id of ids) this.shown.add(id);
+    return () => {
+      for (const id of ids) this.shown.delete(id);
+      for (const id of freed) {
+        this.shown.add(id);
+        this.free.add(id);
+      }
+    };
+  }
+
+  /**
+   * Takes the ids in nodes the host wrote itself, with what `ctx.section()` or `remote.view()` returned among them. There
+   * is no fallback to show in place of an id that comes again, so that node goes without one. `as`: the id a `replace` is
+   * for, which its node has to have.
+   */
+  own<T extends Source>(out: T, as?: string): T {
+    if (!isNode(out)) return out;
+    let n: SourceNode = out;
+    if (as !== undefined && n.id !== as && this.isRemote(n.id)) n = { ...n, id: as };
+    if (this.isRemote(n.id)) {
+      if (this.taken(n.id)) {
+        this.logger.error(`two nodes of one response have the remote id "${n.id}": the second is sent without it`);
+        n = { ...n };
+        delete n.id;
+      } else {
+        this.free.delete(n.id);
+        this.shown.add(n.id);
+      }
+    }
+    return mapChildren(n, (c) => this.own(c)) as T;
+  }
 }
 
 /**
@@ -569,8 +637,6 @@ export interface RemoteSink {
   varies: Set<Dimension>;
   /** What the platform answers loaded so far come to. */
   size: Size;
-  /** The remote ids that sections of this response show, so one platform view can't collide with another (`claimIds`). */
-  ids: Set<string>;
 }
 
 /** The request context's sink, set only in apps with remotes (shared by the copies each section's context is made from). */
@@ -583,7 +649,6 @@ export const newSink = (): RemoteSink => ({
   maxAge: undefined,
   varies: new Set(),
   size: noSize(),
-  ids: new Set(),
 });
 
 /** Whether a sink holds anything for the response's caching. */

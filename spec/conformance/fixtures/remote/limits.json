@@ -5,7 +5,7 @@
   "path": "/menu/5",
   "limits": {
     "nodes": 7500,
-    "treeDepth": 48,
+    "treeDepth": 32,
     "bytes": 786432,
     "ops": 1000,
     "channels": 50,

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { component, defineCatalog } from "@viewdat/catalog";
-import { createApp, event, ops, server, ViewdatError, type Logger } from "@viewdat/server";
+import { createApp, defer, event, ops, server, ViewdatError, type Logger } from "@viewdat/server";
 import { isPlatformPath, Rewriter, signBatch, splitSectionId, verifySignature } from "../src/remote.js";
 import { jcs } from "../src/jcs.js";
 
@@ -706,7 +706,13 @@ describe("remote sections: forwarding in order", () => {
 describe("remote sections: ids, limits, and statuses", () => {
   const list = { type: "MenuList", id: "list" };
   const items = (n: number) => ({ root: { type: "MenuList", children: Array(n).fill({ type: "MenuItem" }) } });
-  const answers: Record<string, unknown> = { "/list": { root: list }, "/big": items(7000), "/huge": items(10_000), "/small": items(1) };
+  const answers: Record<string, unknown> = {
+    "/list": { root: list },
+    "/big": items(7000),
+    "/huge": items(10_000),
+    "/small": items(1),
+    "/nested": { root: { type: "Page", id: "r", children: [list] } },
+  };
   const part = (name: string, path = "/list") => ({ section: name, params: { path }, fallback: { type: "Page", id: `fb-${name}` } });
 
   function hostOf(children: unknown[], answer?: () => Response) {
@@ -730,9 +736,29 @@ describe("remote sections: ids, limits, and statuses", () => {
       },
     });
     app.section("wraps", { params, render: async (ctx, p) => ({ type: "Page", id: "w", children: [await ctx.section("menu", p)] }) });
+    const direct = (ctx: any, name = "menu", path = "/list") => ctx.section(name, { path });
+    app.view("/direct", { render: async (ctx) => ({ root: { type: "Page", children: [await direct(ctx), await direct(ctx, "other")] } }) });
+    app.view("/deferred", {
+      render: (ctx) => ({
+        root: {
+          type: "Page",
+          children: [
+            defer("d1", part("menu", "/nested") as never, () => part("other", "/nested") as never),
+            defer("d2", { type: "Page" }, () => part("menu", "/nested") as never),
+            defer("d3", { type: "Page", children: [] }, async () => ({ type: "Page", children: [await acme.view(ctx, "/nested")] }) as never),
+          ],
+        },
+      }),
+    });
     app.view("/home", {
       render: () => ({ root: { type: "Page", children: children as never } }),
       events: {
+        directly: event({
+          handler: async (ctx) => [ops.insert("page", await direct(ctx)), ops.insert("page", await direct(ctx, "other")), ops.setState({ a: 1 })],
+        }),
+        swapDirectly: event({ handler: async (ctx) => [ops.replace("host", await direct(ctx))] }),
+        swapNested: event({ handler: () => [ops.replace("acme/list", part("menu", "/nested") as never)] }),
+        swapTwo: event({ handler: () => [ops.replace("a", part("menu") as never), ops.replace("b", part("other") as never)] }),
         swap: event({ handler: () => [ops.replace({ id: "host", ...part("menu") } as never)] }),
         swapPlain: event({ handler: () => [{ op: "replace", id: "host", node: part("menu") } as never] }),
         both: event({ handler: () => [ops.insert("page", [part("menu"), part("other")] as never)] }),
@@ -757,6 +783,36 @@ describe("remote sections: ids, limits, and statuses", () => {
 
   it("gives what a section puts in place of a node that node's id", async () => {
     for (const e of ["swap", "swapPlain"]) expect((await send(e)).ops).toEqual([{ op: "replace", id: "host", node: { type: "MenuList", id: "host" } }]);
+  });
+
+  it("counts a replaced node's id as the one it is given", async () => {
+    // Its own child has the id already.
+    expect((await send("swapNested")).ops).toEqual([{ op: "replace", id: "acme/list", node: { type: "Page", id: "acme/list" } }]);
+    // The only id of both is their root's, which they lose.
+    expect((await send("swapTwo")).ops.map((o: any) => o.node)).toEqual(["a", "b"].map((id) => ({ type: "MenuList", id })));
+    expect((await send("swapDirectly")).ops).toEqual([{ op: "replace", id: "host", node: { type: "MenuList", id: "host" } }]);
+  });
+
+  it("sends an id that a view or a handler repeats once, so the client takes the page", async () => {
+    const page = await (await hostOf([]).fetch(new Request("https://shop.test/direct", { headers: H }))).json();
+    expect(page.root.children).toEqual([{ type: "MenuList", id: "acme/list" }, { type: "MenuList" }]);
+    const { ops: sent } = await send("directly");
+    expect(sent.map((o: any) => o.nodes?.[0] ?? o.values)).toEqual([{ type: "MenuList", id: "acme/list" }, { type: "MenuList" }, { a: 1 }]);
+  });
+
+  it("lets a deferred part have its placeholder's ids, and no other part of the page's", async () => {
+    const headers = { ...H, Accept: "application/vnd.viewdat+ndjson" };
+    const text = await (await hostOf([]).fetch(new Request("https://shop.test/deferred", { headers }))).text();
+    const [page, ...parts] = text
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    const nested = (id: string) => ({ type: "Page", id, children: [{ type: "MenuList", id: "acme/list" }] });
+    expect(page.root.children[0]).toEqual(nested("d1"));
+    // The part after its own placeholder has the ids; the others don't: one shows its section's fallback, one stays as it is.
+    const replaced = (node: { id: string }) => ({ ops: [{ op: "replace", id: node.id, node }] });
+    expect(parts).toHaveLength(2);
+    expect(parts).toEqual(expect.arrayContaining([replaced(nested("d1")), replaced({ type: "Page", id: "d2" } as never)]));
   });
 
   it("keeps the ids of an event's sections apart", async () => {

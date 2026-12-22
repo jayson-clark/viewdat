@@ -74,6 +74,7 @@ mod encode;
 mod error;
 mod expand;
 pub mod http;
+mod ids;
 mod json;
 mod node;
 pub mod ops;

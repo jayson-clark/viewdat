@@ -9,7 +9,7 @@ import { withSink, withSinkOps, type RemoteSink } from "./remote.js";
 import { ViewdatError, type Logger } from "./errors.js";
 import { expandDeferFallback, expandDocument, inlineEnv, resolveDefer, stampNode, type ExpandEnv } from "./expand.js";
 import type { DeferRef, SourceDocument, SourceNode } from "./types.js";
-import { walk } from "./walk.js";
+import { findById, walk } from "./walk.js";
 import { StreamWriter } from "./writer.js";
 
 const utf8 = new TextEncoder();
@@ -51,6 +51,8 @@ export async function renderProgressive(
   const tasks = new Map<string, Task>();
   const sealPath = host.sealPath(source.path ?? "/");
   let finished = 0;
+  let expanded: (root: SourceDocument["root"]) => void = () => {};
+  const root = new Promise<SourceDocument["root"]>((resolve) => (expanded = resolve));
   const cancel = () => tasks.forEach((t) => t.ac.abort());
   const penv: ExpandEnv = {
     ...env,
@@ -61,6 +63,8 @@ export async function renderProgressive(
         const t: Task = { ac: new AbortController() };
         tasks.set(d.defer, t);
         const partEnv: ExpandEnv = { ...env, defer: { timeout: host.deferTimeout, signal: t.ac.signal } };
+        const { ids } = env;
+        if (ids) partEnv.ids = ids.over(root.then((r) => ids.in(findById<SourceNode>(r, d.defer))));
         void renderPart(host, d, sid, depth, partEnv, client, validate, t.ac.signal, sealPath, sink).then((line) => {
           t.line = line;
           t.order = finished++;
@@ -71,7 +75,9 @@ export async function renderProgressive(
   };
   let document: Document;
   try {
-    document = host.encoder(client, validate).document(withSink(await expandDocument(source, penv), sink));
+    const doc = await expandDocument(source, penv);
+    expanded(doc.root);
+    document = host.encoder(client, validate).document(withSink(doc, sink));
   } catch (e) {
     cancel();
     throw e;
@@ -112,6 +118,7 @@ async function renderPart(
         status: 500,
         message: `defer "${d.defer}": the rendered node isn't available at the client's catalog`,
       });
+    env.ids?.replaced();
     return JSON.stringify({ ops });
   };
   let error: unknown;
@@ -127,6 +134,7 @@ async function renderPart(
   if (d.fallback !== undefined) {
     host.logger.error(`${msg}; using its fallback`, (error as ViewdatError)?.cause ?? error);
     try {
+      await env.ids?.ready();
       const fb = await expandDeferFallback(d, depth, sid, inlineEnv(env));
       if (fb) return line(fb);
     } catch (e) {

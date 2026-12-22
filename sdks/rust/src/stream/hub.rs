@@ -1079,7 +1079,7 @@ impl Hub {
             collect: None,
             label: Some(label.clone()),
             no_sealing: true,
-            unclaimed: false,
+            ids: Default::default(),
         })));
         // This render's remote sections add their state and channels after its ops (sections §8.1).
         let ctx = ctx.with_fresh_sink();

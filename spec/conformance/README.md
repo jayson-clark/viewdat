@@ -349,7 +349,7 @@ Checks the rewriting of remote sections ([sections §8.2](../sections.md#82-rewr
 { "kind": "remote", "namespace": "acme", "path": "/menu/5", "ops": [ /* Op */ ], "expect": [ /* Op: the ones the host owns dropped */ ] }
 { "kind": "remote", "namespace": "acme", "path": "/menu/5", "actions": [ /* Action */ ], "expect": [ /* Action */ ] }
 { "kind": "remote", "namespace": "acme", "path": "/menu/5", "refused": [ { "node": { } }, { "op": { } }, { "action": { } } ] }
-{ "kind": "remote", "namespace": "acme", "path": "/menu/5", "limits": { "nodes": 7500, "treeDepth": 48, "bytes": 786432, "ops": 1000, "channels": 50, "channelBytes": 4096, "pathBytes": 2048 } }
+{ "kind": "remote", "namespace": "acme", "path": "/menu/5", "limits": { "nodes": 7500, "treeDepth": 32, "bytes": 786432, "ops": 1000, "channels": 50, "channelBytes": 4096, "pathBytes": 2048 } }
 { "kind": "remote", "envelopes": [ { "sectionId": "/menu/5#recs", "expect": { "path": "/menu/5", "sectionId": "recs" } }, { "sectionId": "//x", "error": "invalid_request" } ] }
 ```
 

@@ -6,13 +6,13 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable, Collection, Container, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Container, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 from urllib.parse import quote, unquote_to_bytes
 
 from ._encode import OPTIMISTIC_OPS, sends_event
-from ._errors import ViewdatError
+from ._errors import Logger, ViewdatError
 from ._http import dumps
 from ._sse import valid_channel
 from ._types import Dimension, Op
@@ -53,7 +53,7 @@ MAX_DEPTH = 120
 #: together.
 MAX_NODES = 7500
 MAX_BYTES = 768 * 1024
-MAX_TREE_DEPTH = 48
+MAX_TREE_DEPTH = 32
 MAX_OPS = 1000
 #: Channels, and their length percent-encoded: a page has one stream, whose URL names the host's
 #: too.
@@ -170,38 +170,117 @@ def _measure(n: Mapping[str, Any], size: Size, ids: set[str] | None, depth: int 
         _measure(n["fallback"], size, ids, depth + 1)
 
 
-def claim_ids(
-    out: Any, used: set[str], namespaces: Container[str], check: bool
-) -> Callable[[], None]:
-    """Takes the remote ids (``ns/...``) in ``out``, the nodes a view, a handler, or a section
-    shows, and returns how to give them back, for an output that isn't shown after all.
-    ``check``, for a section: fails when the response shows one already."""
-    own: set[str] = set()
+class RemoteIds:
+    """The remote ids (``ns/...``) one response shows (sections §8.2): a client refuses a whole
+    page, or an answer's ops, that has one twice."""
 
-    def visit(n: Any) -> None:
-        if not isinstance(n, Mapping) or "type" not in n:
-            return  # a section reference or a defer: claimed when it renders
-        nid = n.get("id")
-        if isinstance(nid, str) and "/" in nid and nid.partition("/")[0] in namespaces:
-            if check and (nid in used or nid in own):
-                raise failed(f'another remote section of this response already has the id "{nid}"')
-            own.add(nid)
-        for c in n.get("children") or ():
-            visit(c)
-        for lst in (n.get("slots") or {}).values():
+    __slots__ = ("_remotes", "_logger", "_shown", "_free", "_placeholder")
+
+    def __init__(
+        self,
+        remotes: Container[str],
+        logger: Logger,
+        shown: set[str] | None = None,
+        placeholder: Callable[[], Awaitable[list[str]]] | None = None,
+    ) -> None:
+        self._remotes = remotes
+        self._logger = logger
+        self._shown: set[str] = set() if shown is None else shown
+        #: For a deferred part: ids that are shown, but by the placeholder it replaces.
+        self._free: set[str] = set()
+        self._placeholder = placeholder
+
+    def over(self, placeholder: Callable[[], Awaitable[list[str]]]) -> RemoteIds:
+        """For the part of a progressive response that replaces a placeholder with the ids
+        ``placeholder`` gives: it may use those too."""
+        return RemoteIds(self._remotes, self._logger, self._shown, placeholder)
+
+    async def ready(self) -> None:
+        """Before a part takes ids: the document has taken its own, so what it shows never
+        depends on how fast the part is."""
+        if self._placeholder is not None:
+            ids = await self._placeholder()
+            self._placeholder = None
+            self._free.update(ids)
+
+    def replaced(self) -> None:
+        """The part is sent: what only its placeholder showed is gone."""
+        self._shown -= self._free
+        self._free.clear()
+
+    def _remote(self, nid: Any) -> TypeGuard[str]:
+        return isinstance(nid, str) and "/" in nid and nid.partition("/")[0] in self._remotes
+
+    def _taken(self, nid: str) -> bool:
+        return nid in self._shown and nid not in self._free
+
+    def within(self, out: Any) -> list[str]:
+        """The remote ids in ``out``. What a section reference or a defer in it shows isn't
+        there yet."""
+        if not isinstance(out, Mapping) or "type" not in out:
+            return []
+        ids = [out["id"]] if self._remote(out.get("id")) else []
+        for c in out.get("children") or ():
+            ids += self.within(c)
+        for lst in (out.get("slots") or {}).values():
             for c in lst or ():
-                visit(c)
-        if fallback := n.get("fallback"):
-            visit(fallback)
+                ids += self.within(c)
+        return ids + self.within(out.get("fallback"))
 
-    visit(out)
-    own -= used
-    used |= own
+    def claim(self, out: Any) -> Callable[[], None]:
+        """Takes the ids in the output of a section or a deferred part, which fails when one of
+        them is shown already. Returns how to give them back, for output that isn't shown after
+        all."""
+        ids: set[str] = set()
+        for nid in self.within(out):
+            if nid in ids or self._taken(nid):
+                raise failed(f'another remote section of this response already has the id "{nid}"')
+            ids.add(nid)
+        freed = ids & self._free
+        self._free -= freed
+        self._shown |= ids
 
-    def release() -> None:
-        used.difference_update(own)
+        def release() -> None:
+            self._shown.difference_update(ids - freed)
+            self._free.update(freed)
 
-    return release
+        return release
+
+    def own(self, n: Any, name: str | None = None) -> Any:
+        """Takes the ids in nodes the host wrote itself, with what ``ctx.section()`` or
+        ``remote.view()`` returned among them. There is no fallback to show in place of an id that
+        comes again, so that node goes without one. ``name``: the id a ``replace`` is for, which
+        its node has to have."""
+        if not isinstance(n, Mapping) or "type" not in n:
+            return n
+        out: Any = n
+        nid = n.get("id")
+        if name is not None and nid != name and self._remote(nid):
+            out = {**n, "id": name}
+            nid = name
+        if self._remote(nid):
+            if self._taken(nid):
+                self._logger.error(
+                    f'two nodes of one response have the remote id "{nid}": the second is sent '
+                    "without it"
+                )
+                out = {k: v for k, v in out.items() if k != "id"}
+            else:
+                self._free.discard(nid)
+                self._shown.add(nid)
+        if n.get("children") and (c := self._own_all(n["children"])) is not n["children"]:
+            out = {**out, "children": c}
+        if slots := n.get("slots"):
+            owned = {k: self._own_all(v) if v else v for k, v in slots.items()}
+            if any(owned[k] is not slots[k] for k in slots):
+                out = {**out, "slots": owned}
+        if (fb := n.get("fallback")) and (f := self.own(fb)) is not fb:
+            out = {**out, "fallback": f}
+        return out
+
+    def _own_all(self, lst: Any) -> Any:
+        out = [self.own(c) for c in lst]
+        return lst if all(a is b for a, b in zip(out, lst, strict=True)) else out
 
 
 class Rewriter:
@@ -474,9 +553,11 @@ class Rewriter:
         _check_depth(doc, "a document")
         state: dict[str, Any] = {}
         if _obj(doc.get("state")):
-            for v in doc["state"].values():
-                _check_plain(v)
             state = self._values(doc["state"])
+            # Also as the client will read it: putting a key in the namespace can make a literal
+            # an ordinary object.
+            for v in (*doc["state"].values(), *state.values()):
+                _check_plain(v)
         channels: dict[str, None] = {}
         if "channels" in doc:
             channels = dict.fromkeys(self._channel(c) for c in _list(doc["channels"], "channels"))
@@ -607,9 +688,6 @@ class RemoteSink:
     varies: list[Dimension] = field(default_factory=list)
     #: What the platform answers loaded so far come to.
     size: Size = field(default_factory=Size)
-    #: The remote ids that sections of this response show, so one platform view can't collide
-    #: with another (``claim_ids``).
-    ids: set[str] = field(default_factory=set)
 
     @property
     def used(self) -> bool:

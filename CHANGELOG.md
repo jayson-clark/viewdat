@@ -56,6 +56,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **`run` ops** with a `server` action inside a `sequence` are refused, as ones with it directly are (protocol §6.9).
 - **Remote sections:** malformed platform output (or `seal: true` on a host without seal keys) shows the section's `fallback` instead of failing the host's page, and an answer that isn't shown no longer changes the host's caching.
 - **A component that throws** (on a prop of the wrong type, say) took the whole app down, in the browser and in server rendering, also when a state change caused it. Its node now shows its `fallback`, or nothing, with a `render_error` diagnostic, and is tried again when its props change.
+- **Remote sections put in a node of your own** (what `ctx.section()` or `view()` returned), and in deferred parts: an id a platform's view repeats is left out of the second node instead of making the client refuse the page, and a deferred part can have the ids its placeholder showed, however fast it is (sections §8.2).
 - **Python:** `publish` counts the length of a channel name as the other SDKs do, so a name with emoji can't be accepted by one server and refused by another.
 
 ## [0.1.0-rc.4] - 2026-12-17

@@ -8,7 +8,7 @@ import dataclasses
 import inspect
 import random
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -46,7 +46,7 @@ from ._plan import (
 from ._probe import check, probe
 from ._progressive import ViewOut, accepts_ndjson, render_progressive
 from ._progressive import respond as respond_progressive
-from ._remote import RemoteSink, claim_ids, merged_cache, send_request, with_sink, with_sink_ops
+from ._remote import RemoteIds, RemoteSink, merged_cache, send_request, with_sink, with_sink_ops
 from ._request import Context, Request, Response, too_large
 from ._seal import Sealing, open_request
 from ._sse import (
@@ -584,12 +584,8 @@ class Pipeline:
         if self.app._remotes:
             # What remote sections add to the response (sections §8.1).
             ctx._remote_sink = RemoteSink()
-            env.claim = self._claims(ctx._remote_sink)
+            env.ids = RemoteIds(self.app._remotes, self.app.logger)
         return ctx, env
-
-    def _claims(self, sink: RemoteSink) -> Callable[[Any, bool], Callable[[], None]]:
-        """The part of an expansion's env that keeps the remote ids of one response apart."""
-        return lambda out, check: claim_ids(out, sink.ids, self.app._remotes, check)
 
     def _encoder(
         self,
@@ -886,7 +882,7 @@ class Pipeline:
         sink = base._remote_sink = RemoteSink() if self.app._remotes else None
         renv.ctx = base._copy
         if sink is not None:
-            renv.claim = self._claims(sink)
+            renv.ids = RemoteIds(self.app._remotes, logger)
         expanded = with_sink_ops(await expand_ops(ops, renv), sink)
         if sink is not None:
             # The platform's answers say what they vary on; one it forbids storing is rendered

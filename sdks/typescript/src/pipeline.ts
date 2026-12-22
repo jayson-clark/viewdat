@@ -28,9 +28,9 @@ import type { OpList, SectionRef, SourceDocument, SourceOp } from "./types.js";
 import { guardContext } from "./varies.js";
 import {
   REMOTE_SINK,
-  claimIds,
   mergedCache,
   newSink,
+  RemoteIds,
   signBatch,
   sinkPersonal,
   sinkUsed,
@@ -479,8 +479,8 @@ export class Pipeline {
   }
 
   /** The part of an expansion's env that keeps the remote ids of one response apart. */
-  private claims(sink: RemoteSink | undefined): Pick<ExpandEnv, "claim"> {
-    return sink ? { claim: (out, check) => claimIds(out, sink.ids, this.app.remotes, check) } : {};
+  private claims(sink: RemoteSink | undefined): Pick<ExpandEnv, "ids"> {
+    return sink ? { ids: new RemoteIds(this.app.remotes, this.app.logger) } : {};
   }
 
   private encoder(client: Pick<ClientInfo, "catalog">, validate?: boolean, sealPath: string | null = null, preview = false): Encoder {

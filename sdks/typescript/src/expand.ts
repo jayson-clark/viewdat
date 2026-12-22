@@ -14,6 +14,7 @@ import {
   type SourceNode,
   toOps,
 } from "./types.js";
+import type { RemoteIds } from "./remote.js";
 import { mapChildren, mapSame, walk } from "./walk.js";
 
 /** Context dimensions a section's (or view's) output may depend on (sections §2, http.md §7). */
@@ -56,11 +57,8 @@ export interface ExpandEnv {
   noSeal?: boolean;
   /** How `defer` parts are handled. Default: awaited inline with a 30 s timeout. */
   defer?: DeferEnv;
-  /**
-   * Apps with remotes: takes the remote ids in what is shown, and returns how to give them back. `check`, for a section
-   * or a deferred part: fails when the response shows one of them already (sections §8.2).
-   */
-  claim?: (out: Source, check: boolean) => () => void;
+  /** Apps with remotes: the remote ids the response shows. `ctx.section` has none: its node's are taken where it is put. */
+  ids?: RemoteIds;
   /** Stamp `$src` on the expansions of a source document's references (sections §3.1): development and the whole-document preview. */
   src?: boolean;
 }
@@ -100,8 +98,8 @@ const isPromise = (v: unknown): v is Promise<unknown> => typeof (v as Promise<un
  */
 export async function expandDocument<D extends SourceDocument>(doc: D, env: ExpandEnv): Promise<D> {
   if (doc.root === null) return doc; // an empty view (protocol §2.1)
-  env.claim?.(doc.root, false);
-  const root = await expandOrNothing(doc.root, 0, undefined, env, env.src ? "root" : undefined);
+  const source = env.ids ? env.ids.own(doc.root) : doc.root;
+  const root = await expandOrNothing(source, 0, undefined, env, env.src ? "root" : undefined);
   // A root section with nothing to show makes the view empty (sections §2).
   if (root === NOTHING) return { ...doc, root: null };
   if (!root) throw new ViewdatError("render_failed", { status: 500, message: "the document root section failed and has no fallback" });
@@ -110,21 +108,22 @@ export async function expandDocument<D extends SourceDocument>(doc: D, env: Expa
 
 /** Expands references in `replace.node`, `root.node`, and `insert.nodes`. Ops left empty are dropped (a `root` op's `null` is kept). */
 export async function expandOps(list: OpList, env: ExpandEnv): Promise<SourceOp[]> {
-  const ops = toOps(list);
-  if (env.claim) {
-    for (const o of ops) {
-      if (o.op === "insert") for (const n of o.nodes) env.claim(n, false);
-      else if ((o.op === "replace" || o.op === "root") && o.node !== null) env.claim(o.node, false);
-    }
-  }
+  const { ids } = env;
+  let ops = toOps(list);
+  if (ids)
+    ops = ops.map((o) => {
+      if (o.op === "insert") return { ...o, nodes: o.nodes.map((n) => ids.own(n)) };
+      if (o.op === "replace") return { ...o, node: ids.own(o.node, o.id) };
+      return o.op === "root" && o.node !== null ? { ...o, node: ids.own(o.node) } : o;
+    });
   const out = await Promise.all(
     ops.map((o): Maybe<SourceOp | null> => {
       if (o.op === "replace" || (o.op === "root" && o.node !== null)) {
-        const r = expandOrNothing(o.node!, 0, undefined, env);
+        const r = expandOrNothing(o.node!, 0, undefined, env, undefined, o.op === "replace" ? o.id : undefined);
         const done = (node: Expanded): SourceOp | null => {
           if (node === null) return null; // failed and removed (production)
           if (node !== NOTHING) {
-            if (o.op === "replace" && isSectionRef(o.node) && node.id !== undefined && node.id !== o.id) node = replacing(node, o.id, env);
+            if (o.op === "replace" && isSectionRef(o.node)) node = named(node, o.id, env);
             return node === o.node ? o : { ...o, node };
           }
           // A section with nothing to show now takes away what it showed (sections §2).
@@ -150,16 +149,17 @@ export async function expandOps(list: OpList, env: ExpandEnv): Promise<SourceOp[
  */
 export function expandOne(ref: SectionRef, env: ExpandEnv, sectionId: string | undefined, depth: number): Promise<SourceNode> {
   // Its ids are claimed with the output that shows it.
-  const { claim: _, ...rest } = env;
+  const { ids: _, ...rest } = env;
   return expandRef(ref, depth, sectionId, rest, true) as Promise<SourceNode>; // strict: a node, or it throws
 }
 
 /**
  * `path` is where `src` sits for `$src` (sections §3.1): defined only while expanding a source document's references and
  * the output of those, so everything else (event ops, deferred parts, `ctx.section`) passes undefined and gets no `$src`.
+ * `as`: see `named`.
  */
-function expandSource(src: Source, depth: number, sid: string | undefined, env: ExpandEnv, path?: string): Maybe<SourceNode | null> {
-  if (isSectionRef(src)) return expandRef(src, depth + 1, sid, env, false, path).then(orNull);
+function expandSource(src: Source, depth: number, sid: string | undefined, env: ExpandEnv, path?: string, as?: string): Maybe<SourceNode | null> {
+  if (isSectionRef(src)) return expandRef(src, depth + 1, sid, env, false, path, as).then(orNull);
   if (isDeferRef(src)) return expandDefer(src, depth, sid, env);
   return expandNode(src as SourceNode, depth, sid, env, path);
 }
@@ -173,8 +173,8 @@ type Expanded = SourceNode | null | typeof NOTHING;
 const orNull = (n: Expanded): SourceNode | null => (n === NOTHING ? null : n);
 
 /** `expandSource`, telling a section with nothing to show apart from a failure. */
-function expandOrNothing(src: Source, depth: number, sid: string | undefined, env: ExpandEnv, path?: string): Maybe<Expanded> {
-  return isSectionRef(src) ? expandRef(src, depth + 1, sid, env, false, path) : expandSource(src, depth, sid, env, path);
+function expandOrNothing(src: Source, depth: number, sid: string | undefined, env: ExpandEnv, path?: string, as?: string): Maybe<Expanded> {
+  return isSectionRef(src) ? expandRef(src, depth + 1, sid, env, false, path, as) : expandSource(src, depth, sid, env, path);
 }
 
 /** `path.key`; the empty path (the output root of a section) has no prefix. */
@@ -187,8 +187,11 @@ function expandDefer(d: DeferRef, depth: number, sid: string | undefined, env: E
   if (!collect) return awaitDefer(d, depth, sid, env);
   collect(d, sid, depth);
   // A defer inside the placeholder has nothing to stream into: await it inline.
-  return expandSource(placeholderOf(d), depth, sid, inlineEnv(env));
+  return expandSource(shownAsIs(placeholderOf(d), env, d.defer), depth, sid, inlineEnv(env), undefined, d.defer);
 }
+
+/** A placeholder or a fallback: nodes the host wrote, put in the page as they are. */
+const shownAsIs = <T extends Source>(n: T, env: ExpandEnv, as?: string): T => (env.ids ? env.ids.own(n, as) : n);
 
 /** The env for content that can't stream: deferred renders, placeholders. */
 export function inlineEnv(env: ExpandEnv): ExpandEnv {
@@ -220,12 +223,14 @@ export async function resolveDefer(d: DeferRef, depth: number, sid: string | und
   const inline = inlineEnv(env);
   let release: (() => void) | undefined;
   try {
-    const out = await runRender(d, inline.defer?.timeout ?? DEFAULT_DEFER_TIMEOUT, inline.defer?.signal);
+    let out = await runRender(d, inline.defer?.timeout ?? DEFAULT_DEFER_TIMEOUT, inline.defer?.signal);
     if (out === null || typeof out !== "object") throw deferError(d, "returned no node");
-    release = inline.claim?.(out, true);
-    const node = await expandSource(out, depth, sid, inline);
+    if (isNode(out)) out = named(out, d.defer, env);
+    await inline.ids?.ready();
+    release = inline.ids?.claim(out);
+    const node = await expandSource(out, depth, sid, inline, undefined, d.defer);
     if (!node) throw deferError(d, "rendered a section that failed and has no fallback");
-    return { node: deferNode(node, d, env) };
+    return { node: withDeferId(named(node, d.defer, env), d.defer) };
   } catch (e) {
     release?.();
     return { error: e instanceof ViewdatError ? e : deferError(d, `failed: ${(e as Error)?.message ?? String(e)}`, e) };
@@ -234,8 +239,8 @@ export async function resolveDefer(d: DeferRef, depth: number, sid: string | und
 
 /** Expands a defer's fallback for its slot (id set). Null if the fallback itself failed (production). */
 export function expandDeferFallback(d: DeferRef, depth: number, sid: string | undefined, env: ExpandEnv): Maybe<SourceNode | null> {
-  const fb = withDeferId(d.fallback as SourceNode | SectionRef, d.defer);
-  return expandSource(fb, depth, sid, inlineEnv(env));
+  const fb = shownAsIs(withDeferId(d.fallback as SourceNode | SectionRef, d.defer), env, d.defer);
+  return expandSource(fb, depth, sid, inlineEnv(env), undefined, d.defer);
 }
 
 async function awaitDefer(d: DeferRef, depth: number, sid: string | undefined, env: ExpandEnv): Promise<SourceNode | null> {
@@ -251,19 +256,13 @@ async function awaitDefer(d: DeferRef, depth: number, sid: string | undefined, e
 }
 
 /**
- * What a section put in place of the node `id` has that id, whatever its output calls it: a client refuses the whole
- * batch otherwise.
+ * What is put in place of the node `id`, by a `replace` or a deferred part, has that id, whatever its output calls it: a
+ * client refuses the whole batch otherwise.
  */
-function replacing(node: SourceNode, id: string, env: ExpandEnv): SourceNode {
-  if (env.dev) env.logger.warn(`replace "${id}": the section's output has the id "${node.id}", which was replaced`);
+function named(node: SourceNode, id: string, env: ExpandEnv): SourceNode {
+  if (node.id === undefined || node.id === id) return node;
+  if (env.dev) env.logger.warn(`the node put in place of "${id}" has the id "${node.id}", which was replaced`);
   return { ...node, id };
-}
-
-function deferNode(node: SourceNode, d: DeferRef, env: ExpandEnv): SourceNode {
-  if (node.id === undefined) return { ...node, id: d.defer };
-  if (node.id === d.defer) return node;
-  if (env.dev) env.logger.warn(`defer "${d.defer}": the rendered node's id "${node.id}" was replaced by the defer id`);
-  return { ...node, id: d.defer };
 }
 
 /** Runs a defer's render with its timeout; rejects with `render_failed` on a throw, timeout, or abort of `outer`. */
@@ -348,7 +347,15 @@ function expandNode(n: SourceNode, depth: number, sid: string | undefined, env: 
   return parts.some(isPromise) ? Promise.all(parts).then(assemble) : assemble(parts);
 }
 
-async function expandRef(ref: SectionRef, depth: number, outerSid: string | undefined, env: ExpandEnv, strict: boolean, path?: string): Promise<Expanded> {
+async function expandRef(
+  ref: SectionRef,
+  depth: number,
+  outerSid: string | undefined,
+  env: ExpandEnv,
+  strict: boolean,
+  path?: string,
+  as?: string,
+): Promise<Expanded> {
   const sid = ref.id ?? outerSid;
   let node: Expanded;
   let release: (() => void) | undefined;
@@ -382,8 +389,9 @@ async function expandRef(ref: SectionRef, depth: number, outerSid: string | unde
     if (out === null || typeof out !== "object") throw sectionError("render_failed", ref, "returned no node");
     if (env.noSeal && holdsSeal(out))
       throw sectionError("render_failed", ref, "seals an action, which a published batch can't: it has no view path to bind (protocol §7.3.1)");
-    release = env.claim?.(out, true);
-    node = await expandOrNothing(out, depth, sid, env, path === undefined ? undefined : "");
+    if (as !== undefined && isNode(out)) out = named(out, as, env);
+    release = env.ids?.claim(out);
+    node = await expandOrNothing(out, depth, sid, env, path === undefined ? undefined : "", as);
   } catch (e) {
     release?.();
     env.track?.(ALL_DIMENSIONS);
@@ -396,7 +404,7 @@ async function expandRef(ref: SectionRef, depth: number, outerSid: string | unde
   }
   if (!node) {
     // Its output root failed (production) and was removed.
-    if (ref.fallback) return withId(ref.fallback, ref.id);
+    if (ref.fallback) return shownAsIs(withId(ref.fallback, ref.id), env);
     if (strict) throw sectionError("render_failed", ref, "rendered a section that failed and has no fallback");
     return null;
   }
@@ -426,7 +434,7 @@ function failed(ref: SectionRef, e: unknown, env: ExpandEnv, strict: boolean): S
   const err = e instanceof ViewdatError ? e : sectionError("render_failed", ref, String(e), e);
   if (ref.fallback) {
     env.logger.error(`${err.message} (${err.code}); using its fallback`, err.cause);
-    return withId(ref.fallback, ref.id);
+    return shownAsIs(withId(ref.fallback, ref.id), env);
   }
   if ((env.dev && !env.lenient) || strict) throw err;
   env.logger.error(`${err.message} (${err.code}); removed`, err.cause);

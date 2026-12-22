@@ -9,13 +9,16 @@ import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import CoroutineType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._errors import Logger, ViewdatError
 from ._probe import check, probe
 from ._tasks import gather, in_thread
 from ._types import DIMENSIONS, Dimension, Node, Op, SrcMark
 from .nodes import to_ops
+
+if TYPE_CHECKING:
+    from ._remote import RemoteIds
 
 #: A reference in the source is depth 1; a reference in its output depth 2; ... (sections §3).
 MAX_SECTION_DEPTH = 8
@@ -64,10 +67,9 @@ class ExpandEnv:
     #: A section whose output has a ``seal: true`` action fails as ``render_failed``: channel
     #: batches have no view path to seal for (protocol §7.3.1).
     no_seal: bool = False
-    #: Apps with remotes: takes the remote ids in what is shown, and returns how to give them back.
-    #: The second argument, for a section or a deferred part: fail when the response shows one of
-    #: them already (sections §8.2).
-    claim: Callable[[Any, bool], Callable[[], None]] | None = None
+    #: Apps with remotes: the remote ids the response shows. ``ctx.section`` has none: its node's
+    #: are taken where it is put.
+    ids: RemoteIds | None = None
     #: Stamps ``$src`` on the root of each expansion of a reference in the source document
     #: (development and previews, sections §3.1).
     src: bool = False
@@ -121,9 +123,8 @@ async def expand_document[D: Mapping[str, Any]](doc: D, env: ExpandEnv) -> D:
     src = doc["root"]
     if src is None:
         return doc
-    if env.claim is not None:
-        env.claim(src, False)
-    r = _expand_or_nothing(src, 0, None, env, ("root",) if env.src else None)
+    own = src if env.ids is None else env.ids.own(src)
+    r = _expand_or_nothing(own, 0, None, env, ("root",) if env.src else None)
     if type(r) is CoroutineType:
         r = await r
     if r is NOTHING:
@@ -149,14 +150,20 @@ async def expand_ops(lst: Sequence[Any], env: ExpandEnv) -> list[Op]:
     results: list[Any] = []
     pending: list[tuple[int, Any]] = []
     ops = to_ops(lst)
-    if env.claim is not None:
-        for o in ops:
-            for n in o["nodes"] if o.get("op") == "insert" else (o.get("node"),):
-                env.claim(n, False)
+    if (ids := env.ids) is not None:
+        ops = [
+            {**o, "nodes": [ids.own(n) for n in o["nodes"]]}
+            if o.get("op") == "insert"
+            else {**o, "node": ids.own(o["node"], o.get("id"))}
+            if o.get("op") in ("replace", "root")
+            else o
+            for o in ops
+        ]
     for o in ops:
         kind = o.get("op")
         if kind == "replace" or (kind == "root" and o.get("node") is not None):
-            r = _expand_or_nothing(o["node"], 0, None, env)
+            name = o.get("id") if kind == "replace" else None
+            r = _expand_or_nothing(o["node"], 0, None, env, None, name)
         elif kind == "insert":
             r = _expand_list(o["nodes"], 0, None, env)
         else:
@@ -185,15 +192,8 @@ async def expand_ops(lst: Sequence[Any], env: ExpandEnv) -> list[Op]:
                 elif o.get("id") is not None:
                     out.append({"op": "remove", "id": o["id"], "ifExists": True})
                 continue
-            if o["op"] == "replace" and _is_ref(o["node"]) and r.get("id") not in (None, o["id"]):
-                # What a section put in place of a node has that node's id, whatever its output
-                # calls it: a client refuses the whole batch otherwise.
-                if env.dev:
-                    env.logger.warning(
-                        f'replace "{o["id"]}": the section\'s output has the id "{r["id"]}", '
-                        "which was replaced"
-                    )
-                r = {**r, "id": o["id"]}
+            if o["op"] == "replace" and _is_ref(o["node"]):
+                r = _named(r, o.get("id"), env)
             out.append(o if r is o["node"] else {**o, "node": r})
         else:
             if not r:
@@ -208,22 +208,28 @@ async def expand_one(
     """Expands one reference and returns its node. Unlike in-tree expansion, a failure without a
     fallback always raises (this backs ``ctx.section``)."""
     # Its ids are claimed with the output that shows it.
-    if env.claim is not None:
-        env = dataclasses.replace(env, claim=None)
+    if env.ids is not None:
+        env = dataclasses.replace(env, ids=None)
     out = await _expand_ref(ref, depth, section_id, env, True)
     assert out is not None and out is not NOTHING  # strict: a node, or it raises
     return out
 
 
 def _expand_source(
-    src: Any, depth: int, sid: str | None, env: ExpandEnv, path: tuple[Any, ...] | None = None
+    src: Any,
+    depth: int,
+    sid: str | None,
+    env: ExpandEnv,
+    path: tuple[Any, ...] | None = None,
+    name: str | None = None,
 ) -> Any:
-    """``path`` locates ``src`` for ``$src``; ``None`` when no ``$src`` is being stamped."""
+    """``path`` locates ``src`` for ``$src``; ``None`` when no ``$src`` is being stamped.
+    ``name``: see ``_named``."""
     if type(src) is not dict and not isinstance(src, Mapping):
         return src  # not a node: the encoder reports it
     if "type" not in src:
         if isinstance(src.get("section"), str):
-            return _or_none(_expand_ref(src, depth + 1, sid, env, False, path))
+            return _or_none(_expand_ref(src, depth + 1, sid, env, False, path, name))
         if isinstance(src.get("defer"), str) and "render" in src:
             return _expand_defer(src, depth, sid, env)
     return _expand_node(src, depth, sid, env, path)
@@ -235,14 +241,36 @@ async def _or_none(r: Awaitable[Any]) -> Any:
 
 
 def _expand_or_nothing(
-    src: Any, depth: int, sid: str | None, env: ExpandEnv, path: tuple[Any, ...] | None = None
+    src: Any,
+    depth: int,
+    sid: str | None,
+    env: ExpandEnv,
+    path: tuple[Any, ...] | None = None,
+    name: str | None = None,
 ) -> Any:
     """``_expand_source``, telling a section with nothing to show (``NOTHING``) apart from a
     failure (``None``)."""
     if type(src) is dict or isinstance(src, Mapping):
         if "type" not in src and isinstance(src.get("section"), str):
-            return _expand_ref(src, depth + 1, sid, env, False, path)
+            return _expand_ref(src, depth + 1, sid, env, False, path, name)
     return _expand_source(src, depth, sid, env, path)
+
+
+def _named(node: Any, name: str | None, env: ExpandEnv) -> Any:
+    """What is put in place of the node ``name``, by a ``replace`` or a deferred part, has that
+    id, whatever its output calls it: a client refuses the whole batch otherwise."""
+    if name is None or node.get("id") in (None, name):
+        return node
+    if env.dev:
+        env.logger.warning(
+            f'the node put in place of "{name}" has the id "{node["id"]}", which was replaced'
+        )
+    return {**node, "id": name}
+
+
+def _as_is(n: Any, env: ExpandEnv, name: str | None = None) -> Any:
+    """A placeholder or a fallback: nodes the host wrote, put in the page as they are."""
+    return n if env.ids is None else env.ids.own(n, name)
 
 
 # ── Deferred parts (streaming §1.3) ─────────────────────────────────────────
@@ -254,7 +282,8 @@ def _expand_defer(d: Mapping[str, Any], depth: int, sid: str | None, env: Expand
         return _await_defer(d, depth, sid, env)
     de.collect(d, sid, depth)
     # A defer inside the placeholder has nothing to stream into: it is awaited inline.
-    return _expand_source(placeholder_of(d), depth, sid, inline_env(env))
+    placeholder = _as_is(placeholder_of(d), env, d["defer"])
+    return _expand_source(placeholder, depth, sid, inline_env(env), None, d["defer"])
 
 
 def inline_env(env: ExpandEnv) -> ExpandEnv:
@@ -337,14 +366,17 @@ async def resolve_defer(
         out = await run_defer(d, timeout, env.threaded)
         if not isinstance(out, Mapping):
             raise _defer_error(d, "returned no node")
-        if inline.claim is not None:
-            release = inline.claim(out, True)
-        node = _expand_source(out, depth, sid, inline)
+        if "type" in out:
+            out = _named(out, d["defer"], env)
+        if inline.ids is not None:
+            await inline.ids.ready()
+            release = inline.ids.claim(out)
+        node = _expand_source(out, depth, sid, inline, None, d["defer"])
         if type(node) is CoroutineType:
             node = await node
         if not node:
             raise _defer_error(d, "rendered a section that failed and has no fallback")
-        return _defer_node(node, d, env)
+        return _with_id(_named(node, d["defer"], env), d["defer"])
     except Exception as e:
         if release is not None:
             release()
@@ -356,7 +388,8 @@ async def resolve_defer(
 def expand_defer_fallback(d: Mapping[str, Any], depth: int, sid: str | None, env: ExpandEnv) -> Any:
     """Expands a defer's fallback for its slot (id set): a node, ``None`` (it failed in
     production), or a coroutine of one."""
-    return _expand_source(_with_id(d["fallback"], d["defer"]), depth, sid, inline_env(env))
+    fb = _as_is(_with_id(d["fallback"], d["defer"]), env, d["defer"])
+    return _expand_source(fb, depth, sid, inline_env(env), None, d["defer"])
 
 
 async def _await_defer(
@@ -375,20 +408,6 @@ async def _await_defer(
         raise r
     env.logger.error(f"{r.message}; removed", exc_info=r.__cause__)
     return None
-
-
-def _defer_node(node: Mapping[str, Any], d: Mapping[str, Any], env: ExpandEnv) -> Node:
-    nid = node.get("id")
-    did = d["defer"]
-    if nid is None:
-        return {**node, "id": did}
-    if nid == did:
-        return node  # type: ignore[return-value]
-    if env.dev:
-        env.logger.warning(
-            f'defer "{did}": the rendered node\'s id "{nid}" was replaced by the defer id'
-        )
-    return {**node, "id": did}
 
 
 def _expand_list(
@@ -504,6 +523,7 @@ async def _expand_ref(
     env: ExpandEnv,
     strict: bool,
     path: tuple[Any, ...] | None = None,
+    name: str | None = None,
 ) -> Any:
     """The reference's node; ``None`` when it failed and was removed (production); ``NOTHING``
     when it has nothing to show (never when ``strict``: that raises)."""
@@ -555,9 +575,11 @@ async def _expand_ref(
             raise _section_error("render_failed", ref, "returned no node")
         if env.no_seal and (ev := sealed_event(out)) is not None:
             raise _section_error("render_failed", ref, _NO_SEAL.format(ev))
-        if env.claim is not None:
-            release = env.claim(out, True)
-        node = _expand_or_nothing(out, depth, sid, env, None if path is None else ())
+        if name is not None and "type" in out:
+            out = _named(out, name, env)
+        if env.ids is not None:
+            release = env.ids.claim(out)
+        node = _expand_or_nothing(out, depth, sid, env, None if path is None else (), name)
         if type(node) is CoroutineType:
             node = await node
     except Exception as e:
@@ -574,7 +596,7 @@ async def _expand_ref(
         return NOTHING
     if node is None:
         # Its output root failed (production) and was removed.
-        return _with_id(fallback, rid) if fallback else None
+        return _as_is(_with_id(fallback, rid), env) if fallback else None
     if rid is not None:
         nid = node.get("id")
         if nid is None:
@@ -600,7 +622,7 @@ def _failed(ref: Mapping[str, Any], e: Exception, env: ExpandEnv, strict: bool) 
         raise err  # a bug in the section, whatever its fallback
     if fallback:
         env.logger.error(f"{err.message} ({err.code}); using its fallback", exc_info=e.__cause__)
-        return _with_id(fallback, ref.get("id"))
+        return _as_is(_with_id(fallback, ref.get("id")), env)
     if (env.dev and not env.lenient) or strict:
         raise err
     env.logger.error(f"{err.message} ({err.code}); removed", exc_info=e.__cause__)

@@ -1209,6 +1209,9 @@ ANSWERS: dict[str, Any] = {
     "/list": {"root": {"type": "MenuList", "id": "list"}},
     "/big": items(7000),
     "/huge": items(10_000),
+    "/nested": {
+        "root": {"type": "Page", "id": "r", "children": [{"type": "MenuList", "id": "list"}]}
+    },
 }
 
 
@@ -1266,6 +1269,51 @@ def host_of(children: list[Any], status: int = 200, body: Any = None) -> App:
     def view(ctx: Any) -> Any:
         return {"root": node("Page", children=children)}
 
+    async def direct(ctx: Any, name: str = "menu") -> Any:
+        return await ctx.section(name, {"path": "/list"})
+
+    @home.event("directly")
+    async def directly(ctx: Any) -> Any:
+        return [
+            {"op": "insert", "parent": "page", "nodes": [await direct(ctx)]},
+            {"op": "insert", "parent": "page", "nodes": [await direct(ctx, "other")]},
+            {"op": "setState", "values": {"a": 1}},
+        ]
+
+    @home.event("swapDirectly")
+    async def swap_directly(ctx: Any) -> Any:
+        return [{"op": "replace", "id": "host", "node": await direct(ctx)}]
+
+    @home.event("swapNested")
+    def swap_nested(ctx: Any) -> Any:
+        return [{"op": "replace", "id": "acme/list", "node": part("menu", "/nested")}]
+
+    @home.event("swapTwo")
+    def swap_two(ctx: Any) -> Any:
+        return [
+            {"op": "replace", "id": i, "node": part(n)} for i, n in (("a", "menu"), ("b", "other"))
+        ]
+
+    @app.route("/direct").view()
+    async def direct_view(ctx: Any) -> Any:
+        return {"root": node("Page", children=[await direct(ctx), await direct(ctx, "other")])}
+
+    @app.route("/deferred").view()
+    def deferred(ctx: Any) -> Any:
+        async def loaded() -> Any:
+            return node("Page", children=[await acme.view(ctx, "/nested")])
+
+        return {
+            "root": node(
+                "Page",
+                children=[
+                    defer("d1", part("menu", "/nested"), lambda: part("other", "/nested")),
+                    defer("d2", node("Page"), lambda: part("menu", "/nested")),
+                    defer("d3", node("Page"), loaded),
+                ],
+            )
+        }
+
     @home.event("swap")
     def swap(ctx: Any) -> Any:
         return [{"op": "replace", "id": "host", "node": part("menu")}]
@@ -1304,6 +1352,50 @@ async def test_a_sections_output_takes_the_id_it_replaces_and_an_events_sections
     (op,) = _json.loads(res.body)["ops"]
     ids = [n["id"] for n in op["nodes"]]
     assert len(ids) == 2 and ids.count("acme/list") == 1
+
+
+async def sent(event: str) -> Any:
+    return _json.loads((await post(host_of([]), {"event": event})).body)["ops"]
+
+
+@pytest.mark.anyio
+async def test_a_replaced_nodes_id_counts_as_the_one_it_is_given() -> None:
+    # Its own child has the id already.
+    fallback = {"type": "Page", "id": "acme/list"}
+    assert await sent("swapNested") == [{"op": "replace", "id": "acme/list", "node": fallback}]
+    # The only id of both is their root's, which they lose.
+    assert [o["node"] for o in await sent("swapTwo")] == [
+        {"type": "MenuList", "id": "a"},
+        {"type": "MenuList", "id": "b"},
+    ]
+    host = {"type": "MenuList", "id": "host"}
+    assert await sent("swapDirectly") == [{"op": "replace", "id": "host", "node": host}]
+
+
+@pytest.mark.anyio
+async def test_an_id_a_view_or_a_handler_repeats_is_sent_once() -> None:
+    first, second = {"type": "MenuList", "id": "acme/list"}, {"type": "MenuList"}
+    res = await host_of([]).handle(Request("GET", "/direct", headers=H))
+    doc = _json.loads(res.body)
+    assert doc["root"]["children"] == [first, second]
+    a, b, state = await sent("directly")
+    assert (a["nodes"], b["nodes"], state["values"]) == ([first], [second], {"a": 1})
+
+
+@pytest.mark.anyio
+async def test_a_deferred_part_may_have_its_placeholders_ids_and_no_others() -> None:
+    res = await TestClient(host_of([])).progressive("/deferred", headers=H)
+    page, *parts = res.lines
+
+    def nested(i: str) -> Any:
+        return {"type": "Page", "id": i, "children": [{"type": "MenuList", "id": "acme/list"}]}
+
+    assert page["root"]["children"][0] == nested("d1")
+    # The part after its own placeholder has the ids; the others don't: one shows its section's
+    # fallback, one stays as it is.
+    replaced = [nested("d1"), {"type": "Page", "id": "d2"}]
+    ops = sorted((p["ops"] for p in parts), key=lambda ops: ops[0]["id"])
+    assert ops == [[{"op": "replace", "id": n["id"], "node": n}] for n in replaced]
 
 
 @pytest.mark.anyio

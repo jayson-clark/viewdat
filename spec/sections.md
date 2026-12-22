@@ -67,7 +67,7 @@ SDKs MUST count renders per publish and, in development, warn when one publish r
 1. SDKs expand references in documents returned by views, ops returned by events, batches published to channels, and progressive (deferred) output. Channel batches are expanded **once per subscriber variant**, by the server process holding each connection, not by the publisher ([streaming §2.1.1](streaming.md#211-published-batches-are-expanded-per-subscriber)).
 2. Sibling references are expanded **concurrently**. The output order matches the source order.
 3. Output may contain further references, which are expanded recursively up to a depth of **8**: a reference in the source is depth 1, a reference in its output depth 2, and so on. A reference at depth 9 is an expansion error (`section_depth_exceeded`).
-4. **id:** if the reference has an `id` and the output root has none, the output inherits it. If both have ids, the output's id wins, and in development the SDK warns that the reference id was ignored. When the reference is the node of a `replace` op, the output root gets the op's `id` instead, whatever id it has itself (with the same warning): a client refuses a `replace` whose node has another id.
+4. **id:** if the reference has an `id` and the output root has none, the output inherits it. If both have ids, the output's id wins, and in development the SDK warns that the reference id was ignored. When the reference is the node of a `replace` op, the output root gets the op's `id` instead, whatever id it has itself (with the same warning): a client refuses a `replace` whose node has another id. A deferred part's output gets the defer's `id` in the same way ([streaming §1.3](streaming.md#13-deferred-parts-in-the-sdks)).
 5. **Errors**, each with a code: unknown section (`unknown_section`), invalid params (`invalid_params`), render throws (`render_failed`), depth exceeded (`section_depth_exceeded`):
    - If `fallback` is present, it is used, and the error is logged.
    - Otherwise, in development the whole response fails with a descriptive error. In production the reference is removed (the node is omitted) and the error is logged.
@@ -101,6 +101,8 @@ return [ops.replace({ section: "recommendedProducts", params: { limit: 8 }, id: 
 // or, equivalently, with the helper:
 return [ops.replace(await ctx.section("recommendedProducts", { limit: 8 }, { id: "home-recs" }))];
 ```
+
+The two are the same as long as the output has no id of its own. When it has one, the reference still replaces `home-recs` (rule 4), but the node that `ctx.section()` returned replaces the node with its own id. Give the id to `ops.replace` itself, or, for a section that shows a platform's view (§8), to a node of your own around it.
 
 ## 5. Global events
 
@@ -280,7 +282,7 @@ Only the members this protocol defines for a node or an op are kept (`$src` is r
 - a member that is kept as it is with a value of another type than its own (`sealed`, `concurrency`, `concurrencyKey`, `sectionId`, `slot`: a string; `debounce`, `within`: a number; `once`, `ifExists`: a boolean), since a reference there would be resolved with the prop around it;
 - outside `$literal`, an object with a `$` key that isn't a reference or a literal exactly as [protocol §4](protocol.md#4-values-and-state-references) defines them (`$literal` alone; `$state`, a string, with `eq` and `not`; `$env`, a string, with `eq`, `not`, and `min`), inside it a `$state` that isn't a string, and a `$` key in `props`, `on`, `slots`, or an action;
 - an unknown op, a `run` op that sends an event (protocol §6.9), or an op `optimistic` doesn't allow;
-- what a client would refuse the whole page for: a reference in a value of a document's `state` (a key named `$literal` or `__proto__` is a key like any other there), or an id used twice in its tree;
+- what a client would refuse the whole page for: a reference in a value of a document's `state`, as it came or once rewritten (a key of an action's `values` named `$literal` is an ordinary member once it is in the namespace, and what it held is then read; a state key named `$literal` or `__proto__` is a key like any other), or an id used twice in its tree;
 - more than the limits below;
 - a document or an op whose objects and lists nest more than 120 deep, or a string that isn't valid Unicode (a lone surrogate), when the host's language can't carry it.
 
@@ -292,12 +294,17 @@ A document or a `2xx` batch that holds any of these is `remote_failed` (so a sec
 |---|---|
 | 7,500 nodes, and 786,432 bytes of JSON once rewritten (a document counts as `{"root":…,"state":…,"channels":…}`, ops as their list) | all the platform documents loaded for one response together; the ops of one answer or batch |
 | 50 different channels, and 4,096 bytes of their names percent-encoded | the same |
-| 48 levels of nodes (children, slots, and fallbacks each count one) | one document, or one node of an op |
+| 32 levels of nodes (children, slots, and fallbacks each count one), half of what a client takes | one document, or one node of an op |
 | 1,000 ops | one answer or batch |
 
 A document that would take a response past a limit is refused, and leaves the room it would have taken to the other sections. The rewriting itself MUST be bounded too: a platform path (at most 2,048 bytes) is copied into every action, so a small document could otherwise become a huge one.
 
-**Ids.** Ids are namespaced per platform, not per placement, so the same platform view shown twice in one response would give duplicate ids. The output of a section (or a deferred part) that holds an id `ns/…` which other output of the response already shows is refused with `remote_failed`, so its `fallback` applies. What counts is what is shown: an answer that was loaded and not used, or whose section then failed, takes no ids. To show a view twice, register the platform a second time under another namespace.
+**Ids.** Ids are namespaced per platform, not per placement, so the same platform view shown twice in one response would give duplicate ids. The output of a section (or a deferred part) that holds an id `ns/…` which other output of the response already shows is refused with `remote_failed`, so its `fallback` applies. What counts is what is shown: an answer that was loaded and not used, or whose section then failed, takes no ids, and an output that replaces a node (rule 4) is counted with the id it gets. Two cases have no fallback of their own, or no fixed order:
+
+- **Nodes the host wrote itself**, with a platform's view among them (what `ctx.section()` returned, put in a document or an op by a view or a handler). They take their ids before any reference is expanded, and one that comes a second time is removed from its node, with an error in the log.
+- **Deferred parts** take their ids after the whole document has, however fast they are. A part may use the ids of the placeholder it replaces, and no other part may until that part is sent.
+
+To show a view twice, register the platform a second time under another namespace.
 
 The output's own id wins over the reference's ([§3](#3-expansion-rules), rule 4), so a host that updates a remote section by id gives that id to a node of its own around it.
 

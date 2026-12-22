@@ -14,6 +14,7 @@ use crate::ctx::Ctx;
 use crate::document::Document;
 use crate::encode::Mode;
 use crate::error::{Error, Result};
+use crate::ids::{self, Claimed, Ids};
 use crate::node::{Defer, Element, Node, SectionRef, Src, has_refs};
 use crate::ops::{Animate, Op};
 use futures::FutureExt;
@@ -45,9 +46,8 @@ pub(crate) struct Env {
     /// A published batch has no view path to bind a seal to, so a section whose output
     /// holds a sealed action fails (`render_failed`, protocol §7.3.1).
     pub(crate) no_sealing: bool,
-    /// Inside `ctx.section()`: remote ids are claimed with the output that shows its node (sections §8.2).
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
-    pub(crate) unclaimed: bool,
+    /// Where the remote ids it shows are taken (sections §8.2).
+    pub(crate) ids: Ids,
 }
 
 /// Receives the defers of a progressive document as expansion meets them.
@@ -153,43 +153,20 @@ pub(crate) fn inline(ctx: &Ctx) -> Ctx {
     }
 }
 
-/// Takes the remote ids (`ns/...`) in `out`, the nodes a view, a handler, or a section shows, and returns how to give
-/// them back ([`release`]), for an output that isn't shown after all. `check`, for a section or a deferred part: fails
-/// when the response shows one already (sections §8.2). Nothing in an app without remotes.
-fn claim(ctx: &Ctx, out: &Node, check: bool) -> Result<Vec<String>> {
-    #[cfg(feature = "remote")]
-    if let Some(sink) = &ctx.remote
-        && !env(ctx).is_some_and(|e| e.unclaimed)
-    {
-        fn visit<'a>(n: &'a Node, ctx: &Ctx, ids: &mut Vec<&'a str>) {
-            // A section reference or a defer is claimed when it renders.
-            let Node::Element(e) = n else { return };
-            if let Some(id) = e.id.as_deref()
-                && let Some((ns, _)) = id.split_once('/')
-                && ctx.inner.app.remotes.contains_key(ns)
-            {
-                ids.push(id);
-            }
-            let slots = e.slots.iter().flat_map(|(_, list)| list);
-            for c in e.children.iter().chain(slots).chain(e.fallback.as_deref()) {
-                visit(c, ctx, ids);
-            }
+/// What is put in place of the node `name`, by a `replace` or a deferred part, has that id, whatever its output calls it:
+/// a client refuses the whole batch otherwise.
+fn named(ctx: &Ctx, e: &mut Element, name: &str) {
+    if let Some(own) = e.id.as_mut().filter(|own| **own != name) {
+        if ctx.inner.app.mode == Mode::Development {
+            log_warn(
+                ctx,
+                &format!(
+                    "the node put in place of \"{name}\" has the id \"{own}\", which was replaced"
+                ),
+            );
         }
-        let mut ids = Vec::new();
-        visit(out, ctx, &mut ids);
-        return sink.claim_ids(ids, check);
+        name.clone_into(own);
     }
-    let _ = (ctx, out, check);
-    Ok(Vec::new())
-}
-
-fn release(ctx: &Ctx, ids: Vec<String>) {
-    #[cfg(feature = "remote")]
-    if let Some(sink) = &ctx.remote {
-        sink.release_ids(ids);
-    }
-    #[cfg(not(feature = "remote"))]
-    let _ = (ctx, ids);
 }
 
 fn node_has_refs(n: &Node) -> bool {
@@ -204,14 +181,16 @@ fn node_has_refs(n: &Node) -> bool {
 /// With `stamp`, the root of each expansion carries `$src` (sections §3.1): development mode, and the
 /// whole-document preview. Without it, nothing about paths is tracked.
 pub(crate) async fn expand_document(mut doc: Document, ctx: &Ctx, stamp: bool) -> Result<Document> {
+    if let Some(root) = &mut doc.root {
+        ids::own(ctx, root, None);
+    }
     let Some(root) = doc.root.take_if(|r| node_has_refs(r)) else {
         return Ok(doc);
     };
-    claim(ctx, &root, false)?;
     let path = stamp.then(|| "root".to_owned());
     let shown = match root {
-        Node::Section(r) => expand_ref_shown(r, 1, None, ctx.clone(), false, path).await?,
-        other => Shown::of(expand_source(other, 0, None, ctx.clone(), path).await?),
+        Node::Section(r) => expand_ref_shown(r, 1, None, ctx.clone(), false, path, None).await?,
+        other => Shown::of(expand_source(other, 0, None, ctx.clone(), path, None).await?),
     };
     match shown {
         Shown::Node(e) => {
@@ -226,7 +205,17 @@ pub(crate) async fn expand_document(mut doc: Document, ctx: &Ctx, stamp: bool) -
 }
 
 /// Expands references in `replace.node`, `root.node`, and `insert.nodes`. Ops left empty are dropped.
-pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
+pub(crate) async fn expand_ops(mut ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
+    for o in &mut ops {
+        match o {
+            Op::Replace { id, node, .. } => ids::own(ctx, node, Some(id)),
+            Op::Root {
+                node: Some(node), ..
+            } => ids::own(ctx, node, None),
+            Op::Insert { nodes, .. } => nodes.iter_mut().for_each(|n| ids::own(ctx, n, None)),
+            _ => {}
+        }
+    }
     let needs = ops.iter().any(|o| match o {
         Op::Replace { node, .. } => node_has_refs(node),
         Op::Root {
@@ -237,20 +226,6 @@ pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
     });
     if !needs {
         return Ok(ops);
-    }
-    for o in &ops {
-        match o {
-            Op::Replace { node, .. }
-            | Op::Root {
-                node: Some(node), ..
-            } => drop(claim(ctx, node, false)?),
-            Op::Insert { nodes, .. } => {
-                for n in nodes {
-                    claim(ctx, n, false)?;
-                }
-            }
-            _ => {}
-        }
     }
     // Like the TS SDK, op expansion starts outside any section: only reference ids set `sectionId`.
     let sid: Option<Arc<str>> = None;
@@ -266,17 +241,12 @@ pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
                 } if node_has_refs(&node) => {
                     let section = matches!(node, Node::Section(_));
                     let ctx = ctx.clone();
-                    let f = expand_shown(node, sid.clone(), ctx.clone());
+                    let f = expand_shown(node, sid.clone(), ctx.clone(), Some(id.clone()));
                     async move {
                         Ok(match f.await? {
                             Shown::Node(mut e) => {
-                                // What a section put in place of a node has that node's id, whatever its output
-                                // calls it: a client refuses the whole batch otherwise.
-                                if section && let Some(own) = e.id.as_mut().filter(|own| **own != id) {
-                                    if ctx.inner.app.mode == Mode::Development {
-                                        log_warn(&ctx, &format!("replace \"{id}\": the section's output has the id \"{own}\", which was replaced"));
-                                    }
-                                    *own = id.clone();
+                                if section {
+                                    named(&ctx, &mut e, &id);
                                 }
                                 Some(Op::Replace {
                                     id,
@@ -300,7 +270,7 @@ pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
                     node: Some(node),
                     animate,
                 } if node_has_refs(&node) => {
-                    let f = expand_shown(node, sid.clone(), ctx.clone());
+                    let f = expand_shown(node, sid.clone(), ctx.clone(), None);
                     async move {
                         Ok(match f.await? {
                             Shown::Node(e) => Some(Op::Root {
@@ -349,25 +319,34 @@ pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
 }
 
 /// An op's node, expanded: a reference with nothing to show is told from a removed failure.
-fn expand_shown(src: Node, sid: Option<Arc<str>>, ctx: Ctx) -> BoxFuture<'static, Result<Shown>> {
+fn expand_shown(
+    src: Node,
+    sid: Option<Arc<str>>,
+    ctx: Ctx,
+    name: Option<String>,
+) -> BoxFuture<'static, Result<Shown>> {
     match src {
-        Node::Section(r) => expand_ref_shown(r, 1, sid, ctx, false, None),
-        other => expand_source(other, 0, sid, ctx, None)
+        Node::Section(r) => expand_ref_shown(r, 1, sid, ctx, false, None, name),
+        other => expand_source(other, 0, sid, ctx, None, None)
             .map(|r| r.map(Shown::of))
             .boxed(),
     }
 }
 
-/// `path` is where the node is in the source (sections §3.1): `None` when `$src` isn't being stamped.
+/// `path` is where the node is in the source (sections §3.1): `None` when `$src` isn't being stamped. `name`: see
+/// [`named`].
 fn expand_source(
     src: Node,
     depth: u32,
     sid: Option<Arc<str>>,
     ctx: Ctx,
     path: Option<String>,
+    name: Option<String>,
 ) -> BoxFuture<'static, Result<Option<Element>>> {
     match src {
-        Node::Section(r) => expand_ref(r, depth + 1, sid, ctx, false, path),
+        Node::Section(r) => expand_ref_shown(r, depth + 1, sid, ctx, false, path, name)
+            .map(|r| r.map(Shown::into_node))
+            .boxed(),
         Node::Defer(d) => expand_defer(d, depth, sid, ctx),
         Node::Element(e) => expand_element(e, depth, sid, ctx, path)
             .map(|r| r.map(Some))
@@ -386,15 +365,17 @@ fn expand_defer(
     let Some(collect) = env(&ctx).and_then(|e| e.collect.clone()) else {
         return await_defer(d, depth, sid, ctx).boxed();
     };
-    let placeholder = match placeholder_of(&mut d) {
+    let mut placeholder = match placeholder_of(&mut d) {
         Ok(p) => p,
         Err(e) => return futures::future::ready(Err(e)).boxed(),
     };
+    let id = d.id.clone();
     if let Err(e) = collect.collect(d, sid.clone(), depth, &ctx) {
         return futures::future::ready(Err(e)).boxed();
     }
     // A defer inside the placeholder has nothing to stream into: it is awaited inline.
-    expand_source(placeholder, depth, sid, inline(&ctx), None)
+    ids::own(&ctx, &mut placeholder, Some(&id));
+    expand_source(placeholder, depth, sid, inline(&ctx), None, Some(id))
 }
 
 /// Takes the placeholder out of `d`, with the defer's id.
@@ -451,13 +432,17 @@ pub(crate) async fn resolve_defer(
     ctx: &Ctx,
 ) -> Result<Element> {
     let inline = inline(ctx);
-    let node = run_defer(d, ctx.inner.app.defer_timeout).await?;
-    let claimed = claim(ctx, &node, true)?;
-    let expanded = expand_source(node, depth, sid, inline, None).await;
+    let mut node = run_defer(d, ctx.inner.app.defer_timeout).await?;
+    if let Node::Element(e) = &mut node {
+        named(ctx, e, &d.id);
+    }
+    ids::ready(ctx).await;
+    let claimed = ids::claim(ctx, &node)?;
+    let expanded = expand_source(node, depth, sid, inline, None, Some(d.id.clone())).await;
     let mut e = match expanded {
         Ok(Some(e)) => e,
         failed => {
-            release(ctx, claimed);
+            ids::release(ctx, claimed);
             failed?;
             return Err(defer_error(
                 d,
@@ -465,22 +450,8 @@ pub(crate) async fn resolve_defer(
             ));
         }
     };
-    match &e.id {
-        None => e.id = Some(d.id.clone()),
-        Some(own) if *own == d.id => {}
-        Some(own) => {
-            if ctx.inner.app.mode == Mode::Development {
-                log_warn(
-                    ctx,
-                    &format!(
-                        "defer \"{}\": the rendered node's id \"{own}\" was replaced by the defer id",
-                        d.id
-                    ),
-                );
-            }
-            e.id = Some(d.id.clone());
-        }
-    }
+    named(ctx, &mut e, &d.id);
+    e.id.get_or_insert_with(|| d.id.clone());
     Ok(e)
 }
 
@@ -494,14 +465,10 @@ pub(crate) async fn expand_defer_fallback(
     let Some(fb) = &d.fallback else {
         return Ok(None);
     };
-    expand_source(
-        with_defer_id((**fb).clone(), &d.id),
-        depth,
-        sid,
-        inline(ctx),
-        None,
-    )
-    .await
+    let mut fb = with_defer_id((**fb).clone(), &d.id);
+    ids::ready(ctx).await;
+    ids::own(ctx, &mut fb, Some(&d.id));
+    expand_source(fb, depth, sid, inline(ctx), None, Some(d.id.clone())).await
 }
 
 /// A defer outside a progressive document: awaited inline, failures handled like a section's.
@@ -554,7 +521,7 @@ fn expand_list(
         .enumerate()
         .map(|(i, n)| match n {
             Node::Element(e) if !has_refs(&e) => futures::future::ready(Ok(Some(e))).boxed(),
-            other => expand_source(other, depth, sid.clone(), ctx.clone(), join(&path, i)),
+            other => expand_source(other, depth, sid.clone(), ctx.clone(), join(&path, i), None),
         })
         .collect();
     async move {
@@ -598,6 +565,7 @@ fn expand_element(
             sid.clone(),
             ctx.clone(),
             join(&path, "fallback"),
+            None,
         )
     });
     async move {
@@ -630,7 +598,7 @@ pub(crate) fn expand_ref(
     strict: bool,
     path: Option<String>,
 ) -> BoxFuture<'static, Result<Option<Element>>> {
-    expand_ref_shown(r, depth, outer_sid, ctx, strict, path)
+    expand_ref_shown(r, depth, outer_sid, ctx, strict, path, None)
         .map(|r| r.map(Shown::into_node))
         .boxed()
 }
@@ -668,18 +636,19 @@ pub(crate) fn expand_ref_shown(
     ctx: Ctx,
     strict: bool,
     path: Option<String>,
+    name: Option<String>,
 ) -> BoxFuture<'static, Result<Shown>> {
     async move {
         let sid: Option<Arc<str>> = r.id.as_deref().map(Arc::from).or(outer_sid);
         let ctx = if strict {
             ctx.with_env(Some(Arc::new(Env {
-                unclaimed: true,
+                ids: Ids::Elsewhere,
                 ..env(&ctx).cloned().unwrap_or_default()
             })))
         } else {
             ctx
         };
-        let mut claimed = Vec::new();
+        let mut claimed = Claimed::default();
         let attempt = async {
             if depth > MAX_SECTION_DEPTH {
                 return Err(section_error("section_depth_exceeded", &r, format!("nested deeper than {MAX_SECTION_DEPTH} references")));
@@ -707,7 +676,7 @@ pub(crate) fn expand_ref_shown(
             check_varies(&format!("section \"{}\"", r.section), def.varies.as_deref(), reads.as_deref())?;
             // Nothing to show is not a failure (sections §2): no fallback, nothing in its place. A
             // `ctx.section()` call needs a node.
-            let Some(out) = out else {
+            let Some(mut out) = out else {
                 if strict {
                     return Err(section_error("render_failed", &r, "returned no node".into()));
                 }
@@ -720,12 +689,15 @@ pub(crate) fn expand_ref_shown(
                     "renders a sealed action, which a published batch can't carry (it has no view path to bind the seal to)".into(),
                 ));
             }
-            claimed = claim(&ctx, &out, true)?;
+            if let (Some(name), Node::Element(e)) = (&name, &mut out) {
+                named(&ctx, e, name);
+            }
+            claimed = ids::claim(&ctx, &out)?;
             let at = path.as_ref().map(|_| String::new());
             // Its output is a reference to a section with nothing to show: so has this one.
             if let Node::Section(inner) = out {
                 return Ok(
-                    match expand_ref_shown(inner, depth + 1, sid.clone(), ctx.clone(), false, at).await? {
+                    match expand_ref_shown(inner, depth + 1, sid.clone(), ctx.clone(), false, at, name).await? {
                         // A `ctx.section()` call needs a node.
                         Shown::Nothing if strict => {
                             return Err(section_error(
@@ -740,20 +712,20 @@ pub(crate) fn expand_ref_shown(
                     },
                 );
             }
-            expand_source(out, depth, sid.clone(), ctx.clone(), at).await.map(Some)
+            expand_source(out, depth, sid.clone(), ctx.clone(), at, name).await.map(Some)
         };
         let node = match attempt.await {
             Ok(None) => return Ok(Shown::Nothing),
             Ok(Some(n)) => n,
             Err(e) => {
-                release(&ctx, claimed);
+                ids::release(&ctx, claimed);
                 track(&ctx, ALL_BITS);
                 return failed(&r, e, &ctx, strict).map(Shown::of);
             }
         };
         let Some(mut node) = node else {
             // Its output root failed (production) and was removed.
-            return Ok(Shown::of(r.fallback.map(|fb| with_id(*fb, &r.id))));
+            return Ok(Shown::of(r.fallback.map(|fb| as_is(&ctx, *fb, &r.id))));
         };
         if let Some(id) = &r.id {
             match &node.id {
@@ -794,7 +766,7 @@ fn failed(r: &SectionRef, e: Error, ctx: &Ctx, strict: bool) -> Result<Option<El
             ctx,
             &format!("{} ({}); using its fallback", e.message(), e.code()),
         );
-        return Ok(Some(with_id((**fb).clone(), &r.id)));
+        return Ok(Some(as_is(ctx, (**fb).clone(), &r.id)));
     }
     if (ctx.inner.app.mode == Mode::Development && !lenient(ctx)) || strict {
         return Err(e);
@@ -811,10 +783,12 @@ fn section_error(code: &str, r: &SectionRef, what: String) -> Error {
     Error::new(code).with_message(format!("{name} {what}"))
 }
 
-fn with_id(mut e: Element, id: &Option<String>) -> Element {
+/// A section's fallback, a node the host wrote, with the reference's id.
+fn as_is(ctx: &Ctx, mut e: Element, id: &Option<String>) -> Element {
     if e.id.is_none() {
         e.id = id.clone();
     }
+    ids::own_element(ctx, &mut e, None);
     e
 }
 

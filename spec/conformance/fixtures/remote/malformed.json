@@ -73,6 +73,8 @@
     {"op": {"op": "subscribe", "channel": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}},
     {"document": {"root": null, "state": {"x": [{"a": {"$env": "breakpoint"}}]}}},
     {"document": {"root": null, "state": {"x": {"do": "server", "event": "a", "args": {"v": {"$state": "y"}}}}}},
+    {"document": {"root": null, "state": {"x": {"do": "setState", "values": {"$literal": {"$state": "y"}}}}}},
+    {"document": {"root": null, "state": {"x": {"do": "apply", "ops": [{"op": "setState", "values": {"$literal": {"$env": "locale"}}}]}}}},
     {"document": {"root": {"type": "A", "id": "x", "children": [{"type": "B", "slots": {"s": [{"type": "C", "fallback": {"type": "D", "id": "x"}}]}}]}}},
     {"document": {"root": {"type": "A", "props": {"deep": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}}},
     {"op": {"op": "setState", "values": {"deep": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}}

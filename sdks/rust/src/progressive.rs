@@ -13,6 +13,7 @@ use crate::expand::{
     Collect, Env, expand_defer_fallback, expand_document, inline, log_error, resolve_defer,
     stamp_element,
 };
+use crate::ids::{self, Ids, Part, Placeholders};
 use crate::node::{Defer, Element, Node};
 use crate::ops::{Animate, Op};
 use bytes::Bytes;
@@ -21,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
 /// `application/vnd.viewdat+ndjson`.
@@ -43,6 +44,8 @@ pub(crate) struct Parts {
     validate: bool,
     seal: Seal,
     tasks: Mutex<HashMap<String, AbortHandle>>,
+    /// The remote ids each placeholder shows, once the document is expanded.
+    placeholders: watch::Sender<Option<Arc<Placeholders>>>,
     tx: mpsc::UnboundedSender<Done>,
     rx: Mutex<Option<mpsc::UnboundedReceiver<Done>>>,
 }
@@ -92,12 +95,18 @@ impl Collect for Parts {
                 .with_message(format!("two defers have the id \"{}\"", d.id)));
         }
         let id = d.id.clone();
-        let (tx, app, validate, seal, ctx) = (
+        let mut ctx = inline(ctx);
+        if ids::active(&ctx) {
+            ctx = ctx.with_env(Some(Arc::new(Env {
+                ids: Ids::Part(Part::new(id.clone(), self.placeholders.subscribe())),
+                ..ctx.env.as_deref().cloned().unwrap_or_default()
+            })));
+        }
+        let (tx, app, validate, seal) = (
             self.tx.clone(),
             self.app.clone(),
             self.validate,
             self.seal.clone(),
-            inline(ctx),
         );
         let task = tokio::spawn(async move {
             let id = d.id.clone();
@@ -155,6 +164,7 @@ async fn render_part(
                 d.id
             )));
         }
+        ids::replaced(ctx);
         Ok(format!("{{\"ops\":{ops}}}"))
     };
     let error = match resolve_defer(&d, depth, sid.clone(), ctx).await {
@@ -245,6 +255,7 @@ pub(crate) async fn render(
         validate,
         seal,
         tasks: Mutex::default(),
+        placeholders: watch::Sender::new(None),
         tx,
         rx: Mutex::new(Some(rx)),
     });
@@ -254,6 +265,13 @@ pub(crate) async fn render(
     })));
     let doc = match expand_document(doc, &pctx, app.inner.mode == crate::Mode::Development).await {
         Ok(mut d) => {
+            if ids::active(ctx) {
+                let mut shown = Placeholders::new();
+                if let Some(root) = &d.root {
+                    placeholder_ids(ctx, root, &parts.ids(), &mut shown);
+                }
+                parts.placeholders.send_replace(Some(Arc::new(shown)));
+            }
             ctx.merge_remote(&mut d);
             d
         }
@@ -314,6 +332,19 @@ pub(crate) async fn render(
             rx,
         }),
     ))
+}
+
+/// The remote ids in each node of `n` that is a placeholder: one with an id of `defers`.
+fn placeholder_ids(ctx: &Ctx, n: &Node, defers: &HashSet<String>, out: &mut Placeholders) {
+    let Node::Element(e) = n else { return };
+    if let Some(id) = e.id.as_ref().filter(|id| defers.contains(*id)) {
+        let ids = out.entry(id.clone()).or_default();
+        ids::within(ctx, n, ids);
+    }
+    let slots = e.slots.iter().flat_map(|(_, list)| list);
+    for c in e.children.iter().chain(slots).chain(e.fallback.as_deref()) {
+        placeholder_ids(ctx, c, defers, out);
+    }
 }
 
 /// Ids of `found` in document order: depth first, a node before its children, then its slots by name, then its fallback.

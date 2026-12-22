@@ -268,7 +268,7 @@ describe("progressive documents (NDJSON)", () => {
     }));
     const r = await testClient(app).progressive("/");
     expect((r.lines[1] as { ops: { node: { id: string } }[] }).ops[0]!.node.id).toBe("x");
-    expect(log.some((l) => l.includes(`the rendered node's id "other" was replaced`))).toBe(true);
+    expect(log.some((l) => l.includes(`has the id "other", which was replaced`))).toBe(true);
     expect(() => defer("x", <Text id="y" text="." />, () => <Text text="" />)).toThrow(/another id/);
   });
 

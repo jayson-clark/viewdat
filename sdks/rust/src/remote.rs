@@ -48,7 +48,7 @@ const MAX_DEPTH: usize = 120;
 // all the remote sections of a response together.
 const MAX_NODES: usize = 7500;
 const MAX_BYTES: usize = 768 * 1024;
-const MAX_TREE_DEPTH: usize = 48;
+const MAX_TREE_DEPTH: usize = 32;
 const MAX_OPS: usize = 1000;
 /// Channels, and their length percent-encoded: a page has one stream, whose URL names the host's too.
 const MAX_CHANNELS: usize = 50;
@@ -492,7 +492,10 @@ impl Rewriter {
         let state = match take("state") {
             Value::Object(m) => {
                 m.values().try_for_each(check_plain)?;
-                self.values(Value::Object(m))?
+                let state = self.values(Value::Object(m))?;
+                // Also as the client will read it: putting a key in the namespace can make a literal an ordinary object.
+                state.values().try_for_each(check_plain)?;
+                state
             }
             _ => Object::new(),
         };
@@ -806,33 +809,9 @@ impl SinkRef {
         }
     }
 
-    /// Takes `ids`, the remote ids one output shows, and returns the ones it took, to give back with
-    /// [`release_ids`](SinkRef::release_ids) when it isn't shown after all. `check`, for a section: fails when the
-    /// response shows one already.
-    pub(crate) fn claim_ids(&self, ids: Vec<&str>, check: bool) -> Result<Vec<String>> {
-        let mut own = HashSet::with_capacity(ids.len());
-        let mut s = self.lock();
-        for id in ids {
-            let taken = s.ids.contains(id);
-            if check && (taken || own.contains(id)) {
-                return Err(failed(format!(
-                    "another remote section of this response already has the id {id:?}"
-                )));
-            }
-            if !taken {
-                own.insert(id);
-            }
-        }
-        let own: Vec<String> = own.into_iter().map(str::to_owned).collect();
-        s.ids.extend(own.iter().cloned());
-        Ok(own)
-    }
-
-    pub(crate) fn release_ids(&self, ids: Vec<String>) {
-        let mut s = self.lock();
-        for id in ids {
-            s.ids.remove(&id);
-        }
+    /// The remote ids the response shows ([`crate::ids`]).
+    pub(crate) fn with_ids<R>(&self, f: impl FnOnce(&mut HashSet<String>) -> R) -> R {
+        f(&mut self.lock().ids)
     }
 
     /// The response varies on `d`.
@@ -1776,7 +1755,6 @@ impl AppHandle {
                 .with_env(Some(Arc::new(crate::expand::Env {
                     lenient: true,
                     no_sealing: true,
-                    unclaimed: false,
                     label: Some(format!("forwarding a batch of \"{channel}\"").into()),
                     ..Default::default()
                 })));
