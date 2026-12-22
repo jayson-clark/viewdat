@@ -1,7 +1,8 @@
 /** Preparing a published batch (streaming §2.1.1): shape checks, inline defers, and development warnings. */
 import type { CatalogInfo } from "@viewdat/catalog";
 import { ViewdatError, type Logger } from "./errors.js";
-import { opHoldsSeal, renderDefer } from "./expand.js";
+import { renderDefer } from "./expand.js";
+import { opHoldsSeal } from "./section-actions.js";
 import { isDeferRef, isNode, isSectionRef, toOps, type DeferRef, type OpList, type Source, type SourceOp, type SourceNode } from "./types.js";
 import { isObject } from "./util.js";
 import { mapChildrenAsync, walk } from "./walk.js";
