@@ -234,6 +234,70 @@ async fn a_published_batch_cant_carry_a_sealed_action() {
     );
 }
 
+#[tokio::test]
+async fn a_references_fallback_cant_be_sealed_in_a_batch_even_if_it_isnt_shown() {
+    let buy = || {
+        node("Button")
+            .with_id("b")
+            .with_on("press", server("x.y").seal())
+    };
+    let ok = |text: &str| Ok::<_, Error>(node("Text").with_prop("text", text));
+    let lines = Lines::default();
+    let app = App::new(shop_catalog())
+        .logger(lines.clone())
+        .seal_keys([("k1", SECRET)])
+        .section(
+            "hello",
+            SectionDef::new(move |_ctx: Ctx| async move { ok("hello") }),
+        )
+        .section(
+            "nested",
+            SectionDef::new(move |_ctx: Ctx| async move {
+                Ok::<_, Error>(node("Stack").with_child(section("hello", ()).with_fallback(buy())))
+            }),
+        )
+        .section(
+            "alias",
+            SectionDef::new(move |_ctx: Ctx| async move {
+                Ok::<_, Error>(section("hello", ()).with_fallback(buy()))
+            }),
+        )
+        .channel("*", |_c: Ctx, _p: ChannelParams| async { true })
+        .build();
+    // Outside any section, the `publish` fails.
+    let err = app
+        .publish(
+            "c",
+            ops![ops::replace_with(
+                "x",
+                section("hello", ()).with_fallback(buy())
+            )],
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message().contains("can't be published"), "{err}");
+    // Inside one, that section fails.
+    let s = app.test().stream().channels(["c"]).await.unwrap();
+    s.next().await;
+    let unavailable = || node("Text").with_prop("text", "unavailable");
+    app.publish(
+        "c",
+        ops![ops::insert(
+            "list",
+            ["nested", "alias"].map(|name| section(name, ()).with_fallback(unavailable()))
+        )],
+    )
+    .await
+    .unwrap();
+    let shown = json!({ "type": "Text", "props": { "text": "unavailable" } });
+    assert_eq!(s.next().await["ops"][0]["nodes"], json!([shown, shown]));
+    assert!(
+        lines.joined().contains("renders a sealed action"),
+        "{}",
+        lines.joined()
+    );
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[allow(dead_code)]
 struct Rec {

@@ -876,11 +876,13 @@ fn stamp_op(o: &mut Op, sid: &str) {
 
 // ── Sealed actions in channel output (protocol §7.3.1) ──────────────────────
 
-/// Whether a section's own output (references in it are checked when they expand) has a `seal: true` action.
+/// Whether a section's own output has a `seal: true` action. A reference in it counts for its fallback only: what
+/// it renders is checked when it expands.
 fn node_seals(n: &Node) -> bool {
     match n {
         Node::Element(e) => element_seals(e),
-        _ => false,
+        Node::Section(r) => r.fallback.as_deref().is_some_and(element_seals),
+        Node::Defer(_) => false,
     }
 }
 
@@ -912,6 +914,7 @@ fn op_seals(o: &Op) -> bool {
         } => node_seals(node),
         Op::Insert { nodes, .. } => nodes.iter().any(node_seals),
         Op::Update { on, .. } => on.iter().any(|(_, a)| a.as_ref().is_some_and(action_seals)),
+        Op::Run { action } => action_seals(action),
         _ => false,
     }
 }
