@@ -35,7 +35,6 @@ const subscribe = (cb: () => void) => {
 };
 const getSnapshot = () => current;
 
-/** Renders the current toast above the app. Mount once, last in the root layout. */
 /** Whether the user asked the system to reduce motion. */
 function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(false);
@@ -51,6 +50,7 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
+/** Renders the current toast above the app. Mount once, last in the root layout. */
 export function ToastHost(): ReactNode {
   const toast = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const reduceMotion = useReducedMotion();

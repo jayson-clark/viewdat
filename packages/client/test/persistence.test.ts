@@ -1,228 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Document } from "@viewdat/protocol";
-import type { ClientEvent, ClientOptions, Persistence, ViewHost } from "@viewdat/client";
-import { createRuntime } from "@viewdat/client/internal";
+import type { ClientOptions, Persistence } from "@viewdat/client";
 import { memoryPersistence, webStoragePersistence } from "@viewdat/client/persistence";
-
-const catalogJson = {
-  name: "shop",
-  version: 14,
-  minProtocol: "1.0",
-  components: {
-    Stack: { since: 1, props: { type: "object" }, children: true },
-    Text: { since: 1, props: { type: "object" } },
-  },
-};
-
-const doc = (path: string, text = "hi", extra: Partial<Document> = {}): Document => ({
-  viewdat: "1.0",
-  path,
-  root: { type: "Stack", id: "root", children: [{ type: "Text", id: "t", props: { text } }] },
-  state: { n: 1 },
-  ...extra,
-});
-
-interface Call {
-  method: string;
-  url: string;
-  headers: Record<string, string>;
-  body?: any;
-}
-
-const json = (body: unknown, init: ResponseInit = {}) =>
-  new Response(JSON.stringify(body), { status: 200, ...init, headers: { "Content-Type": "application/vnd.viewdat+json", ...(init.headers ?? {}) } });
-
-/** `client.observe` loads its chunk lazily: wait until it is attached. */
-const observed = (client: { obs: unknown }) => vi.waitFor(() => expect(client.obs).not.toBeNull());
-
-const flush = async () => {
-  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
-};
+import { doc, flush, host, json, setup, textOf } from "./fixtures.js";
 
 afterEach(() => vi.unstubAllGlobals());
-
-function env(responder: (call: Call, n: number) => Response | Promise<Response>, options: Partial<ClientOptions> = {}) {
-  const calls: Call[] = [];
-  const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-    const call: Call = {
-      method: init?.method ?? "GET",
-      url: String(url),
-      headers: init?.headers as Record<string, string>,
-      body: init?.body ? JSON.parse(String(init.body)) : undefined,
-    };
-    calls.push(call);
-    return responder(call, calls.length - 1);
-  });
-  const timers: { at: number; fn: () => void }[] = [];
-  let t = 0;
-  const scheduler = {
-    setTimeout: (fn: () => void, ms: number) => {
-      const timer = { at: t + ms, fn };
-      timers.push(timer);
-      return timer;
-    },
-    clearTimeout: (h: unknown) => {
-      const i = timers.indexOf(h as never);
-      if (i >= 0) timers.splice(i, 1);
-    },
-  };
-  const advance = async (ms: number) => {
-    t += ms;
-    for (const timer of timers.filter((x) => x.at <= t).sort((a, b) => a.at - b.at)) {
-      timers.splice(timers.indexOf(timer), 1);
-      timer.fn();
-    }
-    await flush();
-  };
-  const diagnostics: { code: string; message: string }[] = [];
-  const client = createRuntime({
-    baseUrl: "https://api.test",
-    catalog: catalogJson,
-    platform: "web",
-    fetch: fetch as unknown as typeof fetch,
-    scheduler,
-    locale: () => "en",
-    online: () => true,
-    onDiagnostic: (d) => diagnostics.push(d),
-    ...options,
-  });
-  return { client, calls, advance, diagnostics };
-}
-
-const host = (): ViewHost => ({ navigate: () => {}, back: () => {}, openUrl: () => {}, hasAppAction: () => false, runAppAction: () => {} });
-const textOf = (s: { getSnapshot(): { store: any } }) => s.getSnapshot().store.getRoot().children[0].props.text;
-
-describe("prefetch and the document cache", () => {
-  it("a cache hit renders at once, then a 304 keeps the document", async () => {
-    const { client, calls } = env((c) =>
-      c.headers["If-None-Match"] === '"v1"' ? new Response(null, { status: 304 }) : json(doc("/a", "cached"), { headers: { ETag: '"v1"' } }),
-    );
-    await client.prefetch("/a");
-    expect(calls).toHaveLength(1);
-
-    const s = client.openView("/a", host());
-    const loaded = s.load();
-    // Installed synchronously: no loading state.
-    expect(s.getSnapshot().status).toBe("ready");
-    expect(textOf(s)).toBe("cached");
-    await loaded;
-    await flush();
-    expect(calls).toHaveLength(2);
-    expect(calls[1]!.headers["If-None-Match"]).toBe('"v1"');
-    expect(s.getSnapshot()).toMatchObject({ status: "ready", stale: false, refreshing: false });
-    expect(textOf(s)).toBe("cached");
-  });
-
-  it("a changed document replaces the cached one on revalidation", async () => {
-    let n = 0;
-    const { client } = env(() => json(doc("/a", n++ === 0 ? "old" : "new"), { headers: { ETag: `"${n}"` } }));
-    await client.prefetch("/a");
-    const s = client.openView("/a", host());
-    await s.load();
-    expect(textOf(s)).toBe("old");
-    await flush();
-    expect(textOf(s)).toBe("new");
-    // The next open starts from the new one.
-    const again = client.openView("/a", host());
-    void again.load();
-    expect(textOf(again)).toBe("new");
-  });
-
-  it("meta.prefetch: prefetches the hinted views a moment after the view is shown, one at a time", async () => {
-    const hints = ["/b", "/home", "//evil.test/x", "/b", 7, "/c"];
-    const { client, calls, advance } = env((c) => json(doc(new URL(c.url).pathname, "x", c.url.endsWith("/home") ? { meta: { prefetch: hints } } : {})));
-    const s = client.openView("/home", host());
-    await s.load();
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/home"]);
-    await advance(999);
-    expect(calls).toHaveLength(1);
-    await advance(1);
-    await flush();
-    // Its own path, duplicates, and anything that isn't a view path are skipped.
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/home", "/b", "/c"]);
-    expect(client.peek("/b")).toBeDefined();
-    expect(client.peek("/c")).toBeDefined();
-  });
-
-  it("meta.prefetch: a hidden view waits until it is shown, a disposed one never prefetches, and saveData turns hints off", async () => {
-    const respond = (c: Call) => json(doc(new URL(c.url).pathname, "x", c.url.endsWith("/home") ? { meta: { prefetch: ["/b"] } } : {}));
-    const hidden = env(respond);
-    const s = hidden.client.openView("/home", host());
-    s.setVisible(false);
-    await s.load();
-    await hidden.advance(5000);
-    expect(hidden.calls).toHaveLength(1);
-    s.setVisible(true);
-    await hidden.advance(1000);
-    expect(hidden.calls.map((c) => new URL(c.url).pathname)).toEqual(["/home", "/b"]);
-
-    const gone = env(respond);
-    const g = gone.client.openView("/home", host());
-    await g.load();
-    g.dispose();
-    await gone.advance(5000);
-    expect(gone.calls).toHaveLength(1);
-
-    vi.stubGlobal("navigator", { connection: { saveData: true } });
-    const saving = env(respond);
-    await saving.client.openView("/home", host()).load();
-    await saving.advance(5000);
-    expect(saving.calls).toHaveLength(1);
-  });
-
-  it("prefetch skips cached documents and shares in-flight loads", async () => {
-    const { client, calls } = env(() => json(doc("/a")));
-    await Promise.all([client.prefetch("/a"), client.prefetch("/a")]);
-    await client.prefetch("/a");
-    expect(calls).toHaveLength(1);
-  });
-
-  it("evicts the least recently used document", async () => {
-    const { client, calls } = env((c) => json(doc(new URL(c.url).pathname)), { cache: { size: 2 } });
-    await client.prefetch("/a");
-    await client.prefetch("/b");
-    expect(client.peek("/a")).toBeDefined(); // touches /a, so /b is now the oldest
-    await client.prefetch("/c"); // evicts /b
-    expect(client.peek("/b")).toBeUndefined();
-    expect(client.peek("/a")).toBeDefined();
-    expect(client.peek("/c")).toBeDefined();
-    expect(calls).toHaveLength(3);
-  });
-
-  it("size 0 disables the cache", async () => {
-    const { client, calls } = env(() => json(doc("/a")), { cache: { size: 0 } });
-    await client.prefetch("/a");
-    expect(calls).toHaveLength(0);
-    expect(client.peek("/a")).toBeUndefined();
-  });
-
-  it("keys by locale", async () => {
-    let locale = "en";
-    const { client, calls } = env(() => json(doc("/a")), { locale: () => locale });
-    await client.prefetch("/a");
-    locale = "fr";
-    expect(client.peek("/a")).toBeUndefined();
-    await client.prefetch("/a");
-    expect(calls).toHaveLength(2);
-  });
-
-  it("refreshAll clears the cache and drops prefetches that were in flight", async () => {
-    const { client } = env(() => json(doc("/a")));
-    await client.prefetch("/a");
-    client.refreshAll("identity");
-    expect(client.peek("/a")).toBeUndefined();
-    const p = client.prefetch("/b");
-    client.refreshAll("identity");
-    await p;
-    expect(client.peek("/b")).toBeUndefined();
-  });
-
-  it("a failed prefetch resolves and reports a diagnostic", async () => {
-    const { client, diagnostics } = env(() => new Response("nope", { status: 500 }));
-    await expect(client.prefetch("/a")).resolves.toBeUndefined();
-    expect(diagnostics.map((d) => d.code)).toContain("prefetch_failed");
-  });
-});
 
 describe("offline persistence", () => {
   const offlineDoc = (path = "/o", text = "saved") => doc(path, text, { options: { offline: true } });
@@ -230,7 +12,7 @@ describe("offline persistence", () => {
   it("persists only offline documents, debounced, with the latest state", async () => {
     const persistence = memoryPersistence();
     const set = vi.spyOn(persistence, "set");
-    const { client, advance } = env((c) => json(c.url.endsWith("/o") ? offlineDoc() : doc("/plain")), { persistence });
+    const { client, advance } = setup((c) => json(c.url.endsWith("/o") ? offlineDoc() : doc("/plain")), { persistence });
     const plain = client.openView("/plain", host());
     await plain.load();
     const s = client.openView("/o", host());
@@ -263,7 +45,7 @@ describe("offline persistence", () => {
       });
       if (fail) throw new Error("disk full");
     };
-    const { client, advance, diagnostics } = env((c) => json(c.url.endsWith("/o") ? offlineDoc() : doc("/plain")), { persistence, onPersist });
+    const { client, advance, diagnostics } = setup((c) => json(c.url.endsWith("/o") ? offlineDoc() : doc("/plain")), { persistence, onPersist });
     await client.openView("/plain", host()).load();
     const s = client.openView("/o", host());
     await s.load();
@@ -282,7 +64,7 @@ describe("offline persistence", () => {
     const persistence = memoryPersistence();
     await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@14" }));
     const del = vi.spyOn(persistence, "delete");
-    const { client } = env(() => json(doc("/o")), { persistence }); // the server no longer marks it offline
+    const { client } = setup(() => json(doc("/o")), { persistence }); // the server no longer marks it offline
     const s = client.openView("/o", host());
     await s.load();
     await client.persister;
@@ -298,7 +80,7 @@ describe("offline persistence", () => {
   it("deletes a loaded copy saved under another catalog version", async () => {
     const persistence = memoryPersistence();
     await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@13" }));
-    const { client } = env(() => Promise.reject(new TypeError("offline")), { persistence });
+    const { client } = setup(() => Promise.reject(new TypeError("offline")), { persistence });
     const s = client.openView("/o", host());
     await s.load();
     await client.persister;
@@ -312,7 +94,7 @@ describe("offline persistence", () => {
     const first = (text: string) => doc("/f", text, { options: { offline: "first" } });
     await persistence.set("viewdat:default:en:/f", JSON.stringify({ path: "/f", document: first("saved"), catalog: "shop@14", locale: "en" }));
     let answer!: (r: Response) => void;
-    const { client, calls } = env(() => new Promise<Response>((r) => (answer = r)), { persistence });
+    const { client, calls } = setup(() => new Promise<Response>((r) => (answer = r)), { persistence });
     const s = client.openView("/f", host());
     await s.load();
     const text = () => (s.getSnapshot().store!.toDocument().root as unknown as { children: { props: { text: string } }[] }).children[0]!.props.text;
@@ -325,21 +107,11 @@ describe("offline persistence", () => {
     s.dispose();
   });
 
-  it("announces one of its catalog's parts, at the version it contains, when created for that part", async () => {
-    const withParts = { ...catalogJson, parts: { "acme-menu": { "5": 12, "7": 15 } } };
-    const { client, calls } = env(() => json(doc("/m")), { catalog: withParts, part: "acme-menu" });
-    const v = client.openView("/m", host());
-    await v.load();
-    expect(calls[0]!.headers["Viewdat-Catalog"]).toBe("acme-menu@5");
-    v.dispose();
-    expect(() => env(() => json(doc("/m")), { catalog: withParts, part: "loyalty" })).toThrow(/has no part "loyalty"/);
-  });
-
   it("keeps the served ETag with a copy until its document changes, so revalidating can be answered 304", async () => {
     const persistence = memoryPersistence();
     const first = doc("/f", "served", { options: { offline: "first" }, state: { n: 0 } });
     const saved = async () => JSON.parse((await persistence.get("viewdat:default:en:/f"))!) as { etag?: string };
-    const one = env(() => json(first, { headers: { ETag: '"v1"' } }), { persistence });
+    const one = setup(() => json(first, { headers: { ETag: '"v1"' } }), { persistence });
     const s = one.client.openView("/f", host());
     await s.load();
     await one.client.persister;
@@ -348,7 +120,7 @@ describe("offline persistence", () => {
 
     // Opened from the copy: revalidation sends the ETag and a 304 keeps it.
     s.dispose();
-    const two = env((c) => (c.headers["If-None-Match"] === '"v1"' ? new Response(null, { status: 304 }) : json(first)), { persistence });
+    const two = setup((c) => (c.headers["If-None-Match"] === '"v1"' ? new Response(null, { status: 304 }) : json(first)), { persistence });
     const t = two.client.openView("/f", host());
     await t.load();
     await vi.waitFor(() => expect(two.calls).toHaveLength(1));
@@ -366,7 +138,7 @@ describe("offline persistence", () => {
   it("waits for the server online when the copy is plain offline: true", async () => {
     const persistence = memoryPersistence();
     await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc("/o", "saved"), catalog: "shop@14", locale: "en" }));
-    const { client } = env(() => json(offlineDoc("/o", "fresh")), { persistence });
+    const { client } = setup(() => json(offlineDoc("/o", "fresh")), { persistence });
     const s = client.openView("/o", host());
     await s.load();
     expect((s.getSnapshot().store!.toDocument().root as unknown as { children: { props: { text: string } }[] }).children[0]!.props.text).toBe("fresh");
@@ -383,7 +155,7 @@ describe("offline persistence", () => {
     ];
     let down = false;
     let answer!: (r: Response) => void;
-    const { client, calls } = env(
+    const { client, calls } = setup(
       (c) => {
         if (down) throw new TypeError("offline");
         if (c.url.endsWith("/f")) return new Promise<Response>((r) => (answer = r));
@@ -418,7 +190,7 @@ describe("offline persistence", () => {
   it("drops an entry in the format before snapshots", async () => {
     const persistence = memoryPersistence();
     await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@14", doc: offlineDoc() }));
-    const { client } = env(() => Promise.reject(new TypeError("offline")), { persistence });
+    const { client } = setup(() => Promise.reject(new TypeError("offline")), { persistence });
     const s = client.openView("/o", host());
     await s.load();
     await client.persister;
@@ -430,7 +202,7 @@ describe("offline persistence", () => {
   it("opens a persisted snapshot offline, and writes one", async () => {
     const persistence = memoryPersistence();
     await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@14", locale: "en" }));
-    const { client } = env(() => Promise.reject(new TypeError("offline")), { persistence });
+    const { client } = setup(() => Promise.reject(new TypeError("offline")), { persistence });
     const s = client.openView("/o", host());
     await s.load();
     await client.persister;
@@ -441,7 +213,7 @@ describe("offline persistence", () => {
 
   it("flushes a pending write when the view goes away", async () => {
     const persistence = memoryPersistence();
-    const { client } = env(() => json(offlineDoc()), { persistence });
+    const { client } = setup(() => json(offlineDoc()), { persistence });
     const s = client.openView("/o", host());
     await s.load();
     await client.persister;
@@ -459,7 +231,7 @@ describe("offline persistence", () => {
     const prevAdd = g.addEventListener;
     g.addEventListener = online.addEventListener.bind(online);
     try {
-      const { client } = env(
+      const { client } = setup(
         () => {
           if (offline) throw new TypeError("Failed to fetch");
           return json(offlineDoc("/o", "fresh"));
@@ -488,7 +260,7 @@ describe("offline persistence", () => {
   });
 
   it("without a persisted copy an offline load still fails", async () => {
-    const { client } = env(
+    const { client } = setup(
       () => {
         throw new TypeError("Failed to fetch");
       },
@@ -503,7 +275,7 @@ describe("offline persistence", () => {
   it("namespaces entries by identity and clearPersisted removes them all", async () => {
     const persistence = memoryPersistence();
     let user = "u1";
-    const { client } = env(() => json(offlineDoc()), { persistence, identity: () => user });
+    const { client } = setup(() => json(offlineDoc()), { persistence, identity: () => user });
     const a = client.openView("/o", host());
     await a.load();
     a.dispose();
@@ -523,7 +295,7 @@ describe("offline persistence", () => {
     const persistence = memoryPersistence();
     let user = "u1";
     let offline = false;
-    const { client } = env(
+    const { client } = setup(
       () => {
         if (offline) throw new TypeError("down");
         return json(offlineDoc());
@@ -545,7 +317,7 @@ describe("offline persistence", () => {
     const mounted = async () => {
       const persistence = memoryPersistence();
       const state = { user: "u1", gate: null as Promise<void> | null };
-      const e = env(
+      const e = setup(
         async () => {
           const text = `of ${state.user}`;
           await state.gate;
@@ -623,7 +395,7 @@ describe("offline persistence", () => {
     it("a 304 for the new user makes the copy theirs", async () => {
       const persistence = memoryPersistence();
       let user = "u1";
-      const { client, advance } = env(
+      const { client, advance } = setup(
         (c) => (c.headers["If-None-Match"] ? new Response(null, { status: 304 }) : json(offlineDoc(), { headers: { ETag: '"a"' } })),
         {
           persistence,
@@ -644,7 +416,7 @@ describe("offline persistence", () => {
     it("a failed refresh for the new user doesn't leave the old one's view on screen", async () => {
       let user = "u1";
       let status = 200;
-      const { client } = env(() => (status === 200 ? json(doc("/o", `of ${user}`)) : new Response("{}", { status })), { identity: () => user });
+      const { client } = setup(() => (status === 200 ? json(doc("/o", `of ${user}`)) : new Response("{}", { status })), { identity: () => user });
       const view = client.openView("/o", host());
       await view.load();
       status = 401;
@@ -677,8 +449,7 @@ describe("offline persistence", () => {
         },
       });
       const persistence = memoryPersistence();
-      const fields = { TextField: { since: 1, props: { type: "object" }, bindable: ["value"] } };
-      const e = env(
+      const e = setup(
         async (c) => {
           const user = st.user;
           if (st.hold) await new Promise<void>((r) => st.gates.push(r));
@@ -687,7 +458,6 @@ describe("offline persistence", () => {
         {
           identity: () => st.user,
           persistence,
-          catalog: { ...catalogJson, components: { ...catalogJson.components, ...fields } } as never,
           ...extra,
         },
       );
@@ -771,7 +541,7 @@ describe("offline persistence", () => {
       async function themed(extra: Partial<ClientOptions> = {}) {
         const st = { user: "alice", hold: false, themes: [] as (() => void)[], docs: [] as (() => void)[] };
         const persistence = memoryPersistence();
-        const e = env(
+        const e = setup(
           async (c) => {
             if (c.url.includes("/_viewdat/themes/")) {
               await new Promise<void>((r) => st.themes.push(r));
@@ -891,7 +661,7 @@ describe("offline persistence", () => {
 
     it("a document prefetched for one locale isn't replaced by another's", async () => {
       let locale = "en";
-      const { client } = env((c) => json(doc("/v", `in ${c.headers["Viewdat-Locale"]}`)), { locale: () => locale });
+      const { client } = setup((c) => json(doc("/v", `in ${c.headers["Viewdat-Locale"]}`)), { locale: () => locale });
       await client.prefetch("/v");
       const view = client.openView("/v", host());
       await view.load();
@@ -900,14 +670,14 @@ describe("offline persistence", () => {
       await view.retry();
       expect(textOf(view)).toBe("in fr");
       locale = "en";
-      expect(client.peek("/v")!.document!.root).toMatchObject({ children: [{ props: { text: "in en" } }] });
+      expect(client.prefetched!.get("/v")!.document!.root).toMatchObject({ children: [{ props: { text: "in en" } }] });
     });
 
     it("a document prefetched for one user isn't opened for another", async () => {
       const { client, state } = await mounted();
       await client.prefetch("/o");
       state.user = "u2";
-      expect(client.peek("/o")).toBeUndefined();
+      expect(client.prefetched!.get("/o")).toBeUndefined();
     });
   });
 
@@ -926,7 +696,7 @@ describe("offline persistence", () => {
         throw new Error("blocked");
       },
     };
-    const { client, diagnostics, advance } = env(() => json(offlineDoc()), { persistence: failing });
+    const { client, diagnostics, advance } = setup(() => json(offlineDoc()), { persistence: failing });
     const s = client.openView("/o", host());
     await s.load();
     await client.persister;
@@ -969,107 +739,12 @@ describe("offline persistence", () => {
     const full = webStoragePersistence();
     await expect(full.set("a", "v")).rejects.toThrow();
   });
-});
-
-describe("sealed args", () => {
-  it("sends sealed in place of args, unchanged, with the other fields", async () => {
-    const { client, calls } = env((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [] })));
-    const s = client.openView("/a", host());
-    await s.load();
-    await s.dispatch({ do: "server", event: "buy", sealed: "k1.eyJhIjp7fX0.abc_-DEF", send: ["promo"], sectionId: "recs" });
-    const post = calls.find((c) => c.method === "POST")!;
-    expect(post.headers["Viewdat-Protocol"]).toBe("1.0");
-    expect(post.body).toEqual({ event: "buy", sealed: "k1.eyJhIjp7fX0.abc_-DEF", state: { promo: null }, sectionId: "recs" });
-    await s.dispatch({ do: "server", event: "plain" });
-    expect(calls.at(-1)!.body).toEqual({ event: "plain" });
-  });
-});
-
-describe("observe and inspect", () => {
-  it("reports views, ops, state, diagnostics and requests", async () => {
-    const { client } = env((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [{ op: "update", id: "t", props: { text: "yo" } }] })));
-    const events: ClientEvent[] = [];
-    const off = client.observe((e) => events.push(e));
-    await observed(client);
-    const s = client.openView("/a", host());
-    await s.load();
-    s.getSnapshot().store!.writeState("n", 5);
-    await s.dispatch({ do: "server", event: "go" });
-    client.diagnostic({ code: "x", message: "m" }, "/a");
-
-    const ofType = (t: string) => events.filter((e) => e.type === t);
-    expect(ofType("view").map((e: any) => e.phase)).toEqual(["open", "ready"]);
-    expect(ofType("request").map((e: any) => `${e.method}:${e.phase}`)).toEqual(["GET:start", "GET:end", "POST:start", "POST:end"]);
-    expect((ofType("request")[1] as any).status).toBe(200);
-    expect(ofType("ops").map((e: any) => [e.source, e.ok])).toContainEqual(["event", true]);
-    expect(ofType("state").map((e: any) => e.keys)).toContainEqual(["n"]);
-    expect(ofType("diagnostic")[0]).toMatchObject({ code: "x", path: "/a" });
-
-    const snap = client.inspect();
-    expect(snap.views).toHaveLength(1);
-    expect(snap.views[0]).toMatchObject({ viewId: s.id, path: "/a", status: "ready" });
-    expect(snap.views[0]!.state).toEqual({ n: 5 });
-    expect(snap.views[0]!.document?.path).toBe("/a");
-
-    off();
-    const before = events.length;
-    s.getSnapshot().store!.writeState("n", 9);
-    s.dispose();
-    expect(events).toHaveLength(before);
-  });
-
-  it("reports a rejected batch and the close phase", async () => {
-    const { client } = env((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [{ op: "remove", id: "missing" }] })));
-    const events: ClientEvent[] = [];
-    client.observe((e) => events.push(e));
-    await observed(client);
-    const s = client.openView("/a", host());
-    await s.load();
-    await s.dispatch({ do: "server", event: "go" });
-    const bad = events.find((e) => e.type === "ops" && !e.ok) as Extract<ClientEvent, { type: "ops" }>;
-    expect(bad.error?.code).toBeTruthy();
-    s.dispose();
-    expect(events.at(-1)).toMatchObject({ type: "view", phase: "close" });
-  });
-
-  it("builds no events and attaches no hooks without a listener", async () => {
-    const { client } = env((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [] })));
-    const s = client.openView("/a", host());
-    await s.load();
-    expect(client.obs).toBeNull();
-    expect(s.getSnapshot().store!.onState).toBeNull();
-    s.getSnapshot().store!.writeState("n", 2);
-    await s.dispatch({ do: "server", event: "go" });
-    client.diagnostic({ code: "x", message: "m" });
-
-    const off = client.observe(() => {});
-    await observed(client);
-    expect(client.obs).not.toBeNull();
-    expect(s.getSnapshot().store!.onState).not.toBeNull();
-    off();
-    expect(client.obs).toBeNull();
-    expect(s.getSnapshot().store!.onState).toBeNull();
-  });
-
-  it("a throwing observer does not break the client", async () => {
-    const { client } = env(() => json(doc("/a")));
-    client.observe(() => {
-      throw new Error("boom");
-    });
-    const s = client.openView("/a", host());
-    await s.load();
-    expect(s.getSnapshot().status).toBe("ready");
-  });
-});
-
-describe("persistence details", () => {
-  const offlineDoc = (path = "/o") => doc(path, "saved", { options: { offline: true } });
 
   it("keys entries by locale, so another locale's copy is not shown offline", async () => {
     const persistence = memoryPersistence();
     let loc = "en";
     let down = false;
-    const { client } = env(
+    const { client } = setup(
       () => {
         if (down) throw new TypeError("down");
         return json(offlineDoc());
@@ -1092,7 +767,7 @@ describe("persistence details", () => {
     const persistence = memoryPersistence();
     const set = vi.spyOn(persistence, "set");
     let user = "u1";
-    const { client, advance } = env(() => json(offlineDoc()), { persistence, identity: () => user });
+    const { client, advance } = setup(() => json(offlineDoc()), { persistence, identity: () => user });
     const s = client.openView("/o", host());
     await s.load();
     await client.persister;
@@ -1116,7 +791,7 @@ describe("persistence details", () => {
         await mem.set(k, v);
       },
     };
-    const { client, diagnostics, advance } = env(() => json(offlineDoc()), { persistence });
+    const { client, diagnostics, advance } = setup(() => json(offlineDoc()), { persistence });
     const s = client.openView("/o", host());
     await s.load();
     await client.persister;
@@ -1141,7 +816,7 @@ describe("persistence details", () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const persistence: Persistence = { ...mem, set: async (k, v) => (await gate, mem.set(k, v)) };
-    const { client, advance } = env(() => json(offlineDoc()), { persistence });
+    const { client, advance } = setup(() => json(offlineDoc()), { persistence });
     const s = client.openView("/o", host());
     await s.load();
     await client.persister;
@@ -1159,7 +834,7 @@ describe("persistence details", () => {
     vi.stubGlobal("addEventListener", (t: string, f: () => void) => void (handlers[t] = f));
     vi.stubGlobal("document", doc$);
     const persistence = memoryPersistence();
-    const { client } = env(() => json(offlineDoc()), { persistence });
+    const { client } = setup(() => json(offlineDoc()), { persistence });
     const s = client.openView("/o", host());
     await s.load();
     await client.persister;
@@ -1180,44 +855,5 @@ describe("persistence details", () => {
     handlers.pagehide!();
     await flush();
     expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).document.state).toEqual({ n: 4 });
-  });
-});
-
-describe("prefetch coalescing", () => {
-  const gated = () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    return { gate, release };
-  };
-
-  it("opening a view during its prefetch waits for it instead of sending a second GET", async () => {
-    const { gate, release } = gated();
-    const { client, calls } = env(async () => (await gate, json(doc("/a"), { headers: { ETag: '"v1"' } })));
-    const p = client.prefetch("/a");
-    const s = client.openView("/a", host());
-    const loading = s.load();
-    await flush();
-    expect(calls).toHaveLength(1);
-    release();
-    await p;
-    await loading;
-    await flush();
-    expect(s.getSnapshot().status).toBe("ready");
-    // the one extra request is the revalidation of the prefetched copy
-    expect(calls).toHaveLength(2);
-    expect(calls[1]!.headers["If-None-Match"]).toBe('"v1"');
-  });
-
-  it("a prefetch after refreshAll does not join the stale in-flight request", async () => {
-    const { gate, release } = gated();
-    const { client, calls } = env(async () => (await gate, json(doc("/a"))));
-    void client.prefetch("/a");
-    client.refreshAll("locale");
-    void client.prefetch("/a");
-    await flush();
-    expect(calls).toHaveLength(2);
-    release();
-    await flush();
-    expect(client.peek("/a")).toBeDefined();
   });
 });

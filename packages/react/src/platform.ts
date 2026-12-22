@@ -1,6 +1,8 @@
 import type { ComponentType, ReactNode } from "react";
+import type { Document } from "@viewdat/protocol";
 import type { ThemeFont } from "@viewdat/catalog/runtime";
-import type { Diagnostic } from "@viewdat/client";
+import type { Diagnostic, Env } from "@viewdat/client";
+import type { ViewdatRegistry } from "./types.js";
 
 /** Device facts a platform reports to the client's environment (protocol §4.4). */
 export interface EnvFacts {
@@ -8,6 +10,17 @@ export interface EnvFacts {
   viewport?: { width: number; height: number };
   colorScheme?: "light" | "dark";
   reducedMotion?: boolean;
+}
+
+/** What decides the markup of a document: the render options on the server, the provider's and the view's setup on the client. */
+export interface RenderSetup {
+  as: "route" | "region";
+  registry: ViewdatRegistry<any>;
+  initialEnv?: Partial<Env> | undefined;
+  breakpoints?: Readonly<Record<string, number>> | undefined;
+  theme?: unknown;
+  initialTheme?: unknown;
+  allowUrls?: unknown;
 }
 
 /**
@@ -39,4 +52,6 @@ export interface ViewdatPlatform {
   serverFonts?(fonts: Readonly<Record<string, ThemeFont>>): ReactNode;
   /** Loads a theme's fonts (called once per theme, with the fonts the app allows and the URL allowlist let through). */
   loadFonts?(fonts: Readonly<Record<string, ThemeFont>>, report: (d: Diagnostic) => void): void;
+  /** Called when a document that came with the page hydrates, with this client's setup: reports how the server's differed. */
+  checkHydration?(doc: Document, setup: RenderSetup, report: (d: Diagnostic) => void): void;
 }

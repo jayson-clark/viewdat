@@ -61,6 +61,8 @@ Then build the registry, with `stdComponents` from the same module as `createStd
 const registry = createRegistry(catalog, { ...stdComponents({ icons }), ProductCard });
 ```
 
+Your own components can be built from std's: `const { Stack, Text } = stdComponents()`, then `<Stack props={{ gap: "sm" }}><Text props={{ text: name }} /></Stack>`. `props` are type-checked; `events`, `bind`, and `children` are optional.
+
 ## Raw values
 
 std's props take tokens: the theme names every color, space, and radius, and a server can only choose among them. An app whose documents are written by the brand owner (a visual site or page builder) can let them take raw values too, for one-offs, by including `defineStd({ raw })` in its catalog instead of `std`:

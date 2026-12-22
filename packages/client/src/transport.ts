@@ -1,177 +1,12 @@
 import { MEDIA_TYPE, NDJSON_MEDIA_TYPE, PROTOCOL_VERSION, type Document, type EventRequest, type Op } from "@viewdat/protocol";
 import type { EventResult, EventSender } from "./dispatcher.js";
+import { fetchTextStream, ndjsonLines, readAll, type StreamFetch, type StreamingResponse, type StreamLine } from "./text-stream.js";
 import type { ThemeLoadResult, ThemeLoader } from "./themes.js";
 import { isViewPath } from "./url.js";
+import { isObj } from "./values.js";
 
-export { MEDIA_TYPE };
 /** `Accept` for progressive loads (streaming §1.1). */
 export const PROGRESSIVE_ACCEPT = `${NDJSON_MEDIA_TYPE}, ${MEDIA_TYPE};q=0.9`;
-
-// ── Byte streams ───────────────────────────────────────────────────────────
-
-/** A response whose body is read incrementally, as decoded text chunks. */
-export interface StreamingResponse {
-  status: number;
-  headers: {
-    /** A response header, or `null` when absent (case-insensitive, like `Headers.get`). */
-    get(name: string): string | null;
-  };
-  /** Decoded text, chunked as it arrives. Ends with the response; throws if the connection breaks or the signal aborts. */
-  body: AsyncIterable<string>;
-}
-
-/** The request a `StreamFetch` opens. */
-export interface StreamRequest {
-  method: "GET" | "POST";
-  headers: Record<string, string>;
-  body?: string;
-  signal: AbortSignal;
-}
-
-/**
- * Opens a request and reads its body incrementally. The default
- * (`fetchTextStream`) uses `fetch` and `ReadableStream`; React Native's fetch
- * doesn't stream bodies, so `@viewdat/react-native` supplies an
- * XMLHttpRequest-based one (`xhrTextStream`).
- */
-export type StreamFetch = (url: string, init: StreamRequest) => Promise<StreamingResponse>;
-
-/** A `StreamFetch` over `fetch` + `ReadableStream` (falls back to reading the whole body where there is no stream). */
-export function fetchTextStream(fetchFn: typeof fetch = fetch.bind(globalThis)): StreamFetch {
-  return async (url, init) => {
-    const res = await fetchFn(url, { method: init.method, headers: init.headers, body: init.body, signal: init.signal });
-    return { status: res.status, headers: res.headers, body: responseText(res) };
-  };
-}
-
-async function* responseText(res: Response): AsyncGenerator<string> {
-  if (!res.body) {
-    const text = await res.text();
-    if (text) yield text;
-    return;
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let done = false;
-  try {
-    for (;;) {
-      const r = await reader.read();
-      if (r.done) break;
-      const s = decoder.decode(r.value, { stream: true });
-      if (s) yield s;
-    }
-    done = true;
-    const tail = decoder.decode();
-    if (tail) yield tail;
-  } finally {
-    if (!done) reader.cancel().catch(() => {});
-  }
-}
-
-/** UTF-8 byte length of `s` as `TextEncoder` encodes it (a lone surrogate is 3 bytes), counting at most past `max` (it stops early once over). */
-export function utf8Length(s: string, max = Infinity): number {
-  if (s.length > max) return s.length;
-  let n = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c < 0x80) n += 1;
-    else if (c < 0x800) n += 2;
-    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
-      n += 4; // a surrogate pair
-      i++;
-    } else n += 3; // a lone surrogate counts as U+FFFD, as TextEncoder does
-    if (n > max) return n;
-  }
-  return n;
-}
-
-/** True when `s` is more than `max` UTF-8 bytes; skips the count when the length alone decides. */
-function overBytes(s: string, max: number): boolean {
-  if (s.length > max) return true;
-  if (s.length * 3 <= max) return false;
-  return utf8Length(s, max) > max;
-}
-
-/** One NDJSON line: a parsed value, or why it couldn't be read (the stream ends after it). */
-export type StreamLine = { ok: true; value: unknown } | { ok: false; message: string; code?: "limit_exceeded" };
-
-/**
- * Splits a text stream into NDJSON lines (streaming §1.1) and parses each.
- * Lines longer than `maxBytes` (the payload limit applies per line) or that
- * aren't JSON yield an error and end the iteration. Blank lines are skipped;
- * `\r\n` is accepted; a final line without `\n` still counts. Linear in the
- * stream size however it is chunked: a partial line is kept as a list of
- * pieces with a running byte count, and joined once when it ends.
- */
-export async function* ndjsonLines(chunks: AsyncIterable<string>, maxBytes: number): AsyncGenerator<StreamLine> {
-  const tooLong: StreamLine = { ok: false, code: "limit_exceeded", message: `line exceeds ${maxBytes} bytes` };
-  const parse = (raw: string): StreamLine | null => {
-    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    if (!line.trim()) return null;
-    if (overBytes(line, maxBytes)) return tooLong;
-    try {
-      return { ok: true, value: JSON.parse(line) };
-    } catch (e) {
-      return { ok: false, message: `invalid JSON line: ${(e as Error)?.message}` };
-    }
-  };
-  const parts: string[] = [];
-  let pending = 0;
-  for await (const chunk of chunks) {
-    let nl = chunk.indexOf("\n");
-    if (nl < 0) {
-      parts.push(chunk);
-      pending += utf8Length(chunk, maxBytes + 1);
-      if (pending > maxBytes + 1) {
-        yield tooLong;
-        return;
-      }
-      continue;
-    }
-    parts.push(chunk.slice(0, nl));
-    let line: string | null = parts.join("");
-    parts.length = 0;
-    let start = nl + 1;
-    for (;;) {
-      const r = parse(line);
-      if (r) {
-        yield r;
-        if (!r.ok) return;
-      }
-      nl = chunk.indexOf("\n", start);
-      if (nl < 0) break;
-      line = chunk.slice(start, nl);
-      start = nl + 1;
-    }
-    const rest = chunk.slice(start);
-    pending = 0;
-    if (rest) {
-      parts.push(rest);
-      pending = utf8Length(rest, maxBytes + 1);
-      // One byte of slack: the line may still end in `\r`, which isn't counted.
-      if (pending > maxBytes + 1) {
-        yield tooLong;
-        return;
-      }
-    }
-  }
-  const r = parse(parts.join(""));
-  if (r) yield r;
-}
-
-type BodyText = { ok: true; text: string } | { ok: false; message: string; tooLarge?: true };
-
-/** Reads a whole text stream, failing as soon as it passes `maxBytes` (linear). */
-async function readAll(chunks: AsyncIterable<string>, maxBytes: number): Promise<BodyText> {
-  const parts: string[] = [];
-  let n = 0;
-  for await (const chunk of chunks) {
-    parts.push(chunk);
-    n += utf8Length(chunk, maxBytes + 1);
-    if (n > maxBytes) return { ok: false, tooLarge: true, message: `payload exceeds ${maxBytes} bytes` };
-  }
-  return { ok: true, text: parts.join("") };
-}
 
 /** Who the client is; sent as headers on every request (HTTP §2). */
 export interface ClientIdentity {
@@ -249,7 +84,7 @@ export function uuid(): string {
 }
 
 /** The longest `Retry-After` the client honors; longer values are clamped to it. */
-export const MAX_RETRY_AFTER_MS = 30_000;
+const MAX_RETRY_AFTER_MS = 30_000;
 
 /** Parses Retry-After (seconds or HTTP date) into ms, clamped to [0, MAX_RETRY_AFTER_MS]. */
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
@@ -305,20 +140,20 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
 
   /**
    * Runs a request with a time limit for its response (for a progressive load, its first line). Past it the request is
-   * aborted and fails like a lost connection. The signal given to `run` also follows `signal`.
+   * aborted and fails like a lost connection. The controller given to `run` also follows `signal`.
    */
-  private timed<T>(signal: AbortSignal | undefined, late: (message: string) => T, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  private timed<T>(signal: AbortSignal | undefined, late: (message: string) => T, run: (ctl: AbortController) => Promise<T>): Promise<T> {
     const ctl = new AbortController();
     if (signal?.aborted) ctl.abort();
     else signal?.addEventListener("abort", () => ctl.abort(), { once: true });
     const ms = this.opts.timeout ?? 60_000;
-    if (ms <= 0 || ms === Infinity) return run(ctl.signal);
+    if (ms <= 0 || ms === Infinity) return run(ctl);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         resolve(late(`no response within ${ms / 1000} s`));
         ctl.abort();
       }, ms);
-      run(ctl.signal)
+      run(ctl)
         .then(resolve, reject)
         .finally(() => clearTimeout(timer));
     });
@@ -328,126 +163,65 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
     return this.timed<LoadResult>(
       opts.signal,
       (message) => ({ kind: "network", message }),
-      (signal) => (opts.progressive ? this.loadProgressive(path, { ...opts, signal }) : this.loadPlain(path, { ...opts, signal })),
+      (ctl) => (opts.progressive ? this.loadProgressive(path, opts.etag, ctl) : this.loadPlain(path, opts.etag, ctl.signal)),
     );
   }
 
-  private async loadPlain(path: string, opts: LoadOptions): Promise<LoadResult> {
-    let res: Response;
+  /** Sends a request and reads its JSON body. A connection that can't be made, or breaks, is `ok: false`. */
+  private async request(path: string, init: RequestInit, headers: Record<string, string> | Promise<Record<string, string>>): Promise<Answer> {
     try {
-      res = await this.fetch(this.url(path), {
-        method: "GET",
-        headers: await this.headers(opts.etag ? { "If-None-Match": opts.etag } : undefined),
-        signal: opts.signal,
-      });
+      const res = await this.fetch(this.url(path), { ...init, headers: await headers });
+      return { ok: true, res, body: await this.readJson(res) };
     } catch (e) {
-      return { kind: "network", message: (e as Error)?.message ?? String(e) };
+      return { ok: false, message: messageOf(e) };
     }
-    if (res.status === 304) return { kind: "not_modified" };
-    if (res.status === 204) return emptyResult(res.headers.get("ETag"));
-    let body: JsonBody;
-    try {
-      body = await this.readJson(res);
-    } catch (e) {
-      return { kind: "network", message: (e as Error)?.message ?? String(e) };
-    }
-    if (!res.ok) return this.errorResult(res.status, body, res.headers.get("Retry-After"));
-    if (!body.ok) return invalid(body);
-    return { kind: "document", document: body.value as Document, etag: res.headers.get("ETag") ?? undefined };
+  }
+
+  private async loadPlain(path: string, etag: string | undefined, signal: AbortSignal): Promise<LoadResult> {
+    const a = await this.request(path, { method: "GET", signal }, this.headers(etag ? { "If-None-Match": etag } : undefined));
+    return a.ok ? loadResult(a.res, a.body) : { kind: "network", message: a.message };
   }
 
   /**
    * A progressive load (streaming §1.1): NDJSON `Accept`, body read
    * incrementally. Returns after line 1; the parser is chosen by `Content-Type`.
    */
-  private async loadProgressive(path: string, opts: LoadOptions): Promise<LoadResult> {
-    const controller = new AbortController();
-    const signal = opts.signal;
-    if (signal) {
-      if (signal.aborted) controller.abort();
-      else signal.addEventListener("abort", () => controller.abort(), { once: true });
-    }
-    let res: StreamingResponse;
+  private async loadProgressive(path: string, etag: string | undefined, ctl: AbortController): Promise<LoadResult> {
     try {
       const extra: Record<string, string> = { Accept: PROGRESSIVE_ACCEPT };
-      if (opts.etag) extra["If-None-Match"] = opts.etag;
-      res = await this.streamFetch(this.url(path), { method: "GET", headers: await this.headers(extra), signal: controller.signal });
+      if (etag) extra["If-None-Match"] = etag;
+      const res = await this.streamFetch(this.url(path), { method: "GET", headers: await this.headers(extra), signal: ctl.signal });
+      if (hasNoBody(res.status)) {
+        ctl.abort();
+        return loadResult(res, EMPTY_BODY);
+      }
+      if (isOk(res.status) && res.headers.get("Content-Type")?.includes(NDJSON_MEDIA_TYPE)) {
+        const lines = ndjsonLines(res.body, this.maxBytes);
+        const first = await lines.next();
+        if (first.done) return { kind: "invalid", message: "empty progressive response" };
+        if (!first.value.ok) ctl.abort();
+        const result = loadResult(res, first.value);
+        return result.kind === "document" ? { ...result, rest: lines } : result;
+      }
+      const all = await readAll(res.body, this.maxBytes).catch((e: unknown) => {
+        // An error response is one even when its body doesn't arrive.
+        if (isOk(res.status)) throw e;
+        return { ok: false as const, message: messageOf(e) };
+      });
+      if (!all.ok) ctl.abort();
+      return loadResult(res, all.ok ? parseJson(all.text) : all);
     } catch (e) {
-      return { kind: "network", message: (e as Error)?.message ?? String(e) };
+      return { kind: "network", message: messageOf(e) };
     }
-    if (res.status === 204) {
-      controller.abort();
-      return emptyResult(res.headers.get("ETag"));
-    }
-    const contentType = res.headers.get("Content-Type") ?? "";
-    const ok = res.status >= 200 && res.status < 300;
-    if (res.status === 304 || (ok && contentType.includes(NDJSON_MEDIA_TYPE))) {
-      const etag = res.headers.get("ETag") ?? undefined;
-      if (res.status === 304) {
-        controller.abort();
-        return { kind: "not_modified" };
-      }
-      const lines = ndjsonLines(res.body, this.maxBytes);
-      let first: IteratorResult<StreamLine>;
-      try {
-        first = await lines.next();
-      } catch (e) {
-        return { kind: "network", message: (e as Error)?.message ?? String(e) };
-      }
-      if (first.done) return { kind: "invalid", message: "empty progressive response" };
-      if (!first.value.ok) {
-        controller.abort();
-        return invalid(first.value);
-      }
-      return { kind: "document", document: first.value.value as Document, etag, rest: lines };
-    }
-    let body: JsonBody;
-    try {
-      const all = await readAll(res.body, this.maxBytes);
-      if (!all.ok) controller.abort();
-      body = !all.ok ? all : !all.text ? { ok: false, message: "empty body" } : parseJson(all.text);
-    } catch (e) {
-      if (!ok) body = { ok: false, message: (e as Error)?.message };
-      else return { kind: "network", message: (e as Error)?.message ?? String(e) };
-    }
-    if (!ok) return this.errorResult(res.status, body, res.headers.get("Retry-After"));
-    if (!body.ok) return invalid(body);
-    return { kind: "document", document: body.value as Document, etag: res.headers.get("ETag") ?? undefined };
   }
 
   /** Fetches a theme resource (HTTP §10): public, so it carries no `Viewdat-*` or app headers. */
   async loadTheme(id: string, opts: { signal?: AbortSignal }): Promise<ThemeLoadResult> {
-    let res: Response;
-    try {
-      res = await this.fetch(this.url(`/_viewdat/themes/${encodeURIComponent(id)}`), {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        signal: opts.signal,
-      });
-    } catch (e) {
-      return { kind: "network", message: (e as Error)?.message ?? String(e) };
-    }
-    let body: JsonBody;
-    try {
-      body = await this.readJson(res);
-    } catch (e) {
-      return { kind: "network", message: (e as Error)?.message ?? String(e) };
-    }
-    if (!res.ok) {
-      const env = body.ok && isObj(body.value) ? body.value : {};
-      return { kind: "error", status: res.status, ...(isObj(env.error) ? { error: env.error as { code: string; message?: string } } : {}) };
-    }
-    return body.ok ? { kind: "theme", theme: body.value } : { kind: "invalid", message: body.message };
-  }
-
-  private errorResult(status: number, body: JsonBody, retryAfter: string | null): LoadResult {
-    const env = body.ok && isObj(body.value) ? body.value : {};
-    return {
-      kind: "error",
-      status,
-      error: isObj(env.error) ? (env.error as { code: string; message?: string }) : undefined,
-      retryAfterMs: parseRetryAfter(retryAfter),
-    };
+    const init = { method: "GET", signal: opts.signal };
+    const a = await this.request(`/_viewdat/themes/${encodeURIComponent(id)}`, init, { Accept: "application/json" });
+    if (!a.ok) return { kind: "network", message: a.message };
+    if (!a.res.ok) return { kind: "error", status: a.res.status, error: errorOf(a.body) };
+    return a.body.ok ? { kind: "theme", theme: a.body.value } : { kind: "invalid", message: a.body.message };
   }
 
   async openStream(path: string, opts: { headers: Record<string, string>; signal: AbortSignal }): Promise<StreamingResponse> {
@@ -458,42 +232,21 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
     return this.timed<EventResult>(
       opts.signal,
       (message) => ({ ok: false, status: 0, error: { code: "network", message } }),
-      (signal) => this.postEvent(path, req, { ...opts, signal }),
+      (ctl) => this.postEvent(path, req, opts.idempotencyKey ?? uuid(), ctl.signal),
     );
   }
 
-  private async postEvent(path: string, req: EventRequest, opts: { signal: AbortSignal; idempotencyKey?: string }): Promise<EventResult> {
-    let res: Response;
-    try {
-      res = await this.fetch(this.url(path), {
-        method: "POST",
-        headers: await this.headers({ "Content-Type": "application/json", "Viewdat-Idempotency-Key": opts.idempotencyKey ?? uuid() }),
-        body: JSON.stringify(req),
-        signal: opts.signal,
-      });
-    } catch (e) {
-      return { ok: false, status: 0, error: { code: "network", message: (e as Error)?.message } };
-    }
-    let body: JsonBody;
-    try {
-      body = await this.readJson(res);
-    } catch (e) {
-      return { ok: false, status: 0, error: { code: "network", message: (e as Error)?.message } };
-    }
-    if (!res.ok) {
-      const env = body.ok && isObj(body.value) ? body.value : {};
-      return {
-        ok: false,
-        status: res.status,
-        ...(isObj(env.error) ? { error: env.error as { code: string; message?: string } } : {}),
-        ...(Array.isArray(env.ops) ? { ops: env.ops as Op[] } : {}),
-      };
-    }
-    if (!body.ok && body.tooLarge) return { ok: false, status: 0, error: { code: "limit_exceeded", message: body.message } };
-    if (!body.ok || !isObj(body.value) || !Array.isArray(body.value.ops)) {
-      return { ok: false, status: 0, error: { code: "invalid_response", message: body.ok ? "response is not a batch" : body.message } };
-    }
-    return { ok: true, ops: body.value.ops as Op[] };
+  private async postEvent(path: string, req: EventRequest, key: string, signal: AbortSignal): Promise<EventResult> {
+    const headers = this.headers({ "Content-Type": "application/json", "Viewdat-Idempotency-Key": key });
+    const a = await this.request(path, { method: "POST", body: JSON.stringify(req), signal }, headers);
+    if (!a.ok) return { ok: false, status: 0, error: { code: "network", message: a.message } };
+    const { res, body } = a;
+    const { ops } = fieldsOf(body);
+    const batch = Array.isArray(ops) ? (ops as Op[]) : undefined;
+    if (!res.ok) return { ok: false, status: res.status, error: errorOf(body), ops: batch };
+    if (batch) return { ok: true, ops: batch };
+    const message = body.ok ? "response is not a batch" : body.message;
+    return { ok: false, status: 0, error: { code: (!body.ok && body.code) || "invalid_response", message } };
   }
 
   /**
@@ -502,16 +255,17 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
    * cancelled as soon as it passes the limit. Throws only when the connection breaks.
    */
   private async readJson(res: Response): Promise<JsonBody> {
+    if (hasNoBody(res.status)) return EMPTY_BODY;
     const max = this.maxBytes;
     const declared = Number(res.headers.get("Content-Length"));
     if (declared > max) {
       res.body?.cancel().catch(() => {});
-      return { ok: false, tooLarge: true, message: `payload of ${declared} bytes exceeds ${max}` };
+      return { ok: false, code: "limit_exceeded", message: `payload of ${declared} bytes exceeds ${max}` };
     }
     let bytes: Uint8Array;
     if (!res.body) {
       bytes = new Uint8Array(await res.arrayBuffer());
-      if (bytes.byteLength > max) return { ok: false, tooLarge: true, message: `payload of ${bytes.byteLength} bytes exceeds ${max}` };
+      if (bytes.byteLength > max) return { ok: false, code: "limit_exceeded", message: `payload of ${bytes.byteLength} bytes exceeds ${max}` };
     } else {
       const reader = res.body.getReader();
       const chunks: Uint8Array[] = [];
@@ -522,27 +276,44 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
         n += r.value.byteLength;
         if (n > max) {
           reader.cancel().catch(() => {});
-          return { ok: false, tooLarge: true, message: `payload exceeds ${max} bytes` };
+          return { ok: false, code: "limit_exceeded", message: `payload exceeds ${max} bytes` };
         }
         chunks.push(r.value);
       }
       bytes = chunks.length === 1 ? chunks[0]! : concat(chunks, n);
     }
-    if (bytes.byteLength === 0) return { ok: false, message: "empty body" };
     return parseJson(new TextDecoder().decode(bytes));
   }
 }
 
-type JsonBody = { ok: true; value: unknown } | { ok: false; message: string; tooLarge?: true; code?: "limit_exceeded" };
+/** A JSON body, parsed, or why it couldn't be read. */
+type JsonBody = StreamLine;
 
-function emptyResult(etag: string | null): LoadResult {
-  return etag ? { kind: "empty", etag } : { kind: "empty" };
+const EMPTY_BODY: JsonBody = { ok: false, message: "empty body" };
+
+type Answer = { ok: true; res: Response; body: JsonBody } | { ok: false; message: string };
+
+const isOk = (status: number) => status >= 200 && status < 300;
+const hasNoBody = (status: number) => status === 204 || status === 304;
+const messageOf = (e: unknown) => (e as Error)?.message ?? String(e);
+
+/** The fields of a body that is an object, such as the envelope of an error or a batch. */
+const fieldsOf = (body: JsonBody): Record<string, unknown> => (body.ok && isObj(body.value) ? body.value : {});
+
+/** The `error` of an error response, if its body has one. */
+function errorOf(body: JsonBody): { code: string; message?: string } | undefined {
+  const { error } = fieldsOf(body);
+  return isObj(error) ? (error as { code: string; message?: string }) : undefined;
 }
 
-function invalid(body: { message: string; tooLarge?: true; code?: "limit_exceeded" }): LoadResult {
-  return body.tooLarge || body.code === "limit_exceeded"
-    ? { kind: "invalid", message: body.message, code: "limit_exceeded" }
-    : { kind: "invalid", message: body.message };
+/** What the response to a load says, given its body (for a progressive one, its first line). */
+function loadResult({ status, headers }: Pick<StreamingResponse, "status" | "headers">, body: JsonBody): LoadResult {
+  const etag = headers.get("ETag") ?? undefined;
+  if (status === 304) return { kind: "not_modified" };
+  if (status === 204) return { kind: "empty", etag };
+  if (!isOk(status)) return { kind: "error", status, error: errorOf(body), retryAfterMs: parseRetryAfter(headers.get("Retry-After")) };
+  if (!body.ok) return { kind: "invalid", message: body.message, code: body.code };
+  return { kind: "document", document: body.value as Document, etag };
 }
 
 function concat(chunks: Uint8Array[], n: number): Uint8Array {
@@ -556,13 +327,10 @@ function concat(chunks: Uint8Array[], n: number): Uint8Array {
 }
 
 function parseJson(text: string): JsonBody {
+  if (!text) return EMPTY_BODY;
   try {
     return { ok: true, value: JSON.parse(text) };
   } catch (e) {
     return { ok: false, message: `invalid JSON: ${(e as Error)?.message}` };
   }
-}
-
-function isObj(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }

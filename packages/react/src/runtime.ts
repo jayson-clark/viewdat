@@ -5,9 +5,7 @@ import type { AppActionContext, Diagnostic, Env, NavigateRequest, UrlAllowList, 
 import { devBuild, urlAllowed, type ClientRuntime, type EnvStore } from "@viewdat/client/internal";
 import type { Animator } from "./animation.js";
 import type { ViewdatPlatform } from "./platform.js";
-import type { AppActions, DiagnosticHandler, NavigationAdapter, PresentedKind, ViewdatRegistry } from "./types.js";
-
-export { devBuild };
+import type { AppActions, DiagnosticHandler, NavigationAdapter, PresentedKind } from "./types.js";
 
 export interface PresentedEntry {
   key: number;
@@ -64,7 +62,6 @@ export class Runtime {
   client: ClientRuntime | null = null;
   /** `ViewdatView`, set by the provider, for nested views (`NestedView`) to render without importing it. */
   View: ComponentType<{ path: string }> | null = null;
-  registry!: ViewdatRegistry<any>;
   actions: AppActions | undefined;
   navigation: NavigationAdapter | undefined;
   onDiagnostic: DiagnosticHandler | undefined;
@@ -73,12 +70,10 @@ export class Runtime {
   platform: ViewdatPlatform | undefined;
   /** The environment server rendering and hydration use for `$env` references (fixed at creation). */
   initialEnv: Env | undefined;
-  /** Server rendering a view one of whose components threw: each node is guarded (`CoreProviderProps.guarded`). */
-  guarded: ((error: unknown) => void) | undefined;
+  /** Server rendering a view one of whose components threw (`CoreProviderProps.onComponentError`). */
+  onComponentError: ((error: unknown) => void) | undefined;
   /** The URL allowlist where there is no client (fixed at creation). */
   allowUrls: UrlAllowList | undefined;
-  /** The provider's `theme` and `breakpoints` (fixed at creation), for the development hydration check. */
-  hydrationSetup: { theme?: unknown; breakpoints?: Readonly<Record<string, number>> | undefined } = {};
   /** The environment without a client. */
   ownEnv!: EnvStore;
   /** Theme ids whose ignored overrides were reported, and resources whose fonts were checked. */
@@ -99,7 +94,7 @@ export class Runtime {
     return this.client ? this.client.validate : devBuild;
   }
 
-  /** What every view and view uses for navigation and app actions. */
+  /** What every view uses for navigation and app actions. */
   readonly host: ViewHost = {
     navigate: (req) => this.navigate(req),
     back: () => this.back(),

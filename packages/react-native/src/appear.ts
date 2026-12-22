@@ -1,6 +1,6 @@
-import { createContext, createElement, useContext, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, createElement, useContext, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import { Dimensions } from "react-native";
-import { appearTransition, isInViewport, type Rect } from "@viewdat/react/internal";
+import { appearTransition, isInViewport, useLatest, type Rect } from "@viewdat/react/internal";
 
 type Measurable = { measureInWindow(cb: (x: number, y: number, width: number, height: number) => void): void };
 
@@ -148,10 +148,7 @@ export function AppearViewport({ viewRef, children }: { viewRef: RefObject<unkno
  * counts as visible.
  */
 export function useNativeAppear(ref: RefObject<unknown>, onAppear?: () => void, onDisappear?: () => void): void {
-  const handlers = useRef({ onAppear, onDisappear });
-  useLayoutEffect(() => {
-    handlers.current = { onAppear, onDisappear };
-  });
+  const handlers = useLatest({ onAppear, onDisappear });
   const active = onAppear !== undefined || onDisappear !== undefined;
   const visible = useRef(false);
   useEffect(() => {
@@ -168,10 +165,7 @@ export function useNativeAppear(ref: RefObject<unknown>, onAppear?: () => void, 
  * but has no height (or no width) counts when it is inside the viewport: a region that has no content yet.
  */
 export function useMeasuredVisibility(ref: RefObject<unknown>, active: boolean, report: (visible: boolean) => void, flat = false): void {
-  const latest = useRef(report);
-  useLayoutEffect(() => {
-    latest.current = report;
-  });
+  const latest = useLatest(report);
   const port = useContext(ViewportContext);
 
   useEffect(() => {

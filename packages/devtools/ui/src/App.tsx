@@ -257,7 +257,7 @@ function StatePanel({ app, viewId, pick }: { app: AppState; viewId: number | und
 
 // ── Logs ────────────────────────────────────────────────────────────────────
 
-const SOURCES = ["event", "channel", "local", "stream"];
+const SOURCES = ["event", "channel", "local", "stream", "optimistic"];
 
 function OpsPanel({ app }: { app: AppState }) {
   const [source, setSource] = useState("");

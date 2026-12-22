@@ -1,10 +1,11 @@
-import type { Env, EnvKey } from "@viewdat/client";
-import { useCallback, useContext, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useSyncExternalStore } from "react";
+import type { Diagnostic, Env, EnvKey } from "@viewdat/client";
 import { checkFontUrls } from "@viewdat/client/internal";
 import { hasDarkValues, mergeServerTheme, serverOverridableOf } from "@viewdat/catalog/internal";
 import { darkThemeOf, type ThemeFont, type ThemeResource, type ThemeValues } from "@viewdat/catalog/runtime";
 import { ThemeContext, useViewdatContext } from "./context.js";
-import type { BreakpointTable } from "./env.js";
+import type { BreakpointTable } from "./breakpoints.js";
+import { useLatest } from "./latest.js";
 import type { Runtime } from "./runtime.js";
 
 /** A view's theme (protocol §15): the app's built-in values overlaid by what the server theme may change. */
@@ -75,8 +76,9 @@ const NO_THEME: ThemeValues = Object.freeze({});
 
 /**
  * The theme of the nearest `<ViewdatView>`: the provider's `theme` with the view's server theme applied (only
- * what `defineTheme(..., { serverOverridable })` allows). While the color scheme is dark, the built-in `dark` values apply over the built-in values, and the server theme's `dark` after its tokens). It
- * switches when the view's theme changes, and is the built-in theme while there is none. Without a provider
+ * what `defineTheme(..., { serverOverridable })` allows). While the color scheme is dark, the built-in `dark` values
+ * apply over the built-in values, and the server theme's `dark` after its tokens. It switches when the view's theme
+ * changes, and is the built-in theme while there is none. Without a provider
  * `theme`, an empty object. Pass the type of the built-in theme to read it typed:
  * `useTheme<typeof theme>()`.
  */
@@ -125,4 +127,55 @@ export function useBreakpoints(): BreakpointTable | null {
 /** The color scheme the client reports (`light` until it knows), for the theme merge. Subscribes only when `enabled`. */
 export function useColorScheme(enabled: boolean): "light" | "dark" {
   return useEnv("colorScheme", enabled) ?? "light";
+}
+
+/** The props a view takes for a theme the app holds (editors, previews, tests). */
+export interface LocalThemeProps {
+  /**
+   * A theme resource the app holds (the same shape the server serves), used instead of the view's server
+   * theme: for editors, previews, and tests. It goes through the same merge as a server theme, so the
+   * provider theme's `serverOverridable` and the client's `allowUrls` apply: a preview shows exactly what
+   * the server could do.
+   */
+  theme?: ThemeResource;
+  /** Called with what `theme` set that the app doesn't allow (`tokens.tone.danger`, `fonts`, ...), so an editor can show it. */
+  onThemeIgnored?: (ignored: readonly string[]) => void;
+}
+
+/**
+ * A view's merged theme: the provider's built-in theme overlaid by the server theme, or by the app's own
+ * `local` resource in its place. Reports and loads fonts as an effect. Null without a provider theme.
+ */
+export function useViewTheme(
+  server: { id: string; resource: ThemeResource } | null,
+  local: ThemeResource | undefined,
+  onIgnored: ((ignored: readonly string[]) => void) | undefined,
+): MergedTheme | null {
+  const { rt, themes } = useViewdatContext();
+  const resource = local ?? server?.resource ?? null;
+  const scheme = useColorScheme(themes !== null && (resource !== null || themes.hasDark));
+  const merged = themes ? themes.merged(resource, scheme) : null;
+  const onIgnoredRef = useLatest(onIgnored);
+  useEffect(() => {
+    if (!themes || !resource || !merged) return;
+    // A local theme has no id: its rejections go to `onThemeIgnored`, not to once-per-id diagnostics.
+    const id = local ? "(local)" : server!.id;
+    // Blocked font URLs are diagnostics either way.
+    if (local) onIgnoredRef.current?.(merged.ignored);
+    themes.report(rt, id, resource, local ? { ...merged, ignored: [] } : merged);
+    const fonts = merged.fonts;
+    if (!fonts) return;
+    const loadFonts = rt.platform?.loadFonts;
+    if (!loadFonts) return reportFontsUnsupported(rt, id);
+    loadFonts(fonts, (d) => (d.code === "font_unsupported" ? reportFontsUnsupported(rt, id, d) : rt.diagnostic(d)));
+  }, [themes, resource, local, server, merged, rt]);
+  return merged;
+}
+
+/** `font_unsupported` is reported once per theme id. */
+function reportFontsUnsupported(rt: Runtime, id: string, d?: Diagnostic): void {
+  const key = `font_unsupported:${id}`;
+  if (rt.reportedThemes.has(key)) return;
+  rt.reportedThemes.add(key);
+  rt.diagnostic(d ?? { code: "font_unsupported", message: `theme ${JSON.stringify(id)}: this platform can't load theme fonts`, detail: { id } });
 }

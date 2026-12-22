@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Json } from "@viewdat/protocol";
 import type { Diagnostic, View } from "@viewdat/client";
-import { isViewPath } from "@viewdat/client/internal";
+import { isObj, isViewPath } from "@viewdat/client/internal";
 import { useClientFor, useViewdatContext } from "./context.js";
+import { useLatest } from "./latest.js";
 
 /*
  * App menu as data: the app's tabs or drawer come from an ordinary view, so a white-label shell or a generic
@@ -56,8 +57,6 @@ export interface ParsedAppMenu {
   /** What was dropped, by path into `meta` (`menu.items[3].icon`, `menu.kind`, ...). */
   readonly ignored: readonly string[];
 }
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Reads a view's `meta` as the app menu under the app's rules. Pure: for tests and non-React shells. */
 export function parseAppMenu(meta: Readonly<Record<string, Json>> | undefined, rules: AppMenuRules): ParsedAppMenu {
@@ -118,8 +117,7 @@ export interface AppMenuState {
 export function useAppMenu(path: string, rules: AppMenuRules): AppMenuState {
   const client = useClientFor("useAppMenu");
   const { rt } = useViewdatContext();
-  const rulesRef = useRef(rules);
-  rulesRef.current = rules;
+  const rulesRef = useLatest(rules);
   const [state, setState] = useState<AppMenuState>(() => ({ menu: rules.fallback, source: "fallback" }));
   useEffect(() => {
     const view: View = client.openView(path, rt.host);

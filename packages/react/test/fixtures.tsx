@@ -108,7 +108,7 @@ export function fakeTransport(
       const d = docs[path];
       if (!d) return { kind: "error", status: 404, error: { code: "not_found", message: "no such view" } };
       if (typeof d === "function") return d();
-      return { kind: "document", document: structuredClone(d), url: path };
+      return { kind: "document", document: structuredClone(d) };
     },
     async sendEvent(path, body) {
       events.push({ path, body });

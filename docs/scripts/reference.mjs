@@ -29,7 +29,8 @@ if (process.argv.includes("--if-missing") && existsSync(join(out, "index.md")) &
   process.exit(0);
 }
 
-const SKIP = new Set(["./package.json", "./internal", "./jsx-runtime", "./jsx-dev-runtime"]);
+const SKIP = new Set(["./package.json", "./jsx-runtime", "./jsx-dev-runtime"]);
+const isInternal = (e) => /^@viewdat\/[^/]+\/internal(\/|$)/.test(e.name);
 
 /** Public packages and their entry points: `{ name, file }` per exported subpath. */
 function entryPoints() {
@@ -53,7 +54,9 @@ function entryPoints() {
   return entries.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const entries = entryPoints();
+// The internal ones are only resolved: what a public entry re-exports from them is documented there.
+const all = entryPoints();
+const entries = all.filter((e) => !isInternal(e));
 
 rmSync(out, { recursive: true, force: true });
 
@@ -75,7 +78,7 @@ writeFileSync(
       resolveJsonModule: true,
       allowImportingTsExtensions: true,
       noEmit: true,
-      paths: Object.fromEntries(entries.map((e) => [e.name, [e.file]])),
+      paths: Object.fromEntries(all.map((e) => [e.name, [e.file]])),
     },
     files: entries.map((e) => e.file),
   }),

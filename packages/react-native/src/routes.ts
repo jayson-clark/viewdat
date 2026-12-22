@@ -1,4 +1,4 @@
-// Pure, platform-free logic (testable without React Native).
+// How Viewdat navigations map to the routes of Expo Router and React Navigation. No React Native import, so it is testable under Node.
 import type { NavigateRequest } from "@viewdat/client";
 import { isViewPath } from "@viewdat/client/internal";
 

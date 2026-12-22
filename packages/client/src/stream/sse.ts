@@ -1,4 +1,4 @@
-import { utf8Length } from "../transport.js";
+import { utf8Length } from "../text-stream.js";
 
 export interface SseParserOptions {
   /** Called with each event's data (its `data:` lines joined with `\n`). */

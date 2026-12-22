@@ -8,7 +8,7 @@ import { component, defineCatalog } from "@viewdat/catalog";
 import { ViewdatProvider, ViewdatView, createClient, createRegistry } from "@viewdat/react-dom";
 import { renderDocumentToString } from "@viewdat/react-dom/server";
 import { ViewdatEditorView, useEditorStore } from "@viewdat/react/editor";
-import { std } from "@viewdat/std";
+import { defineStd, std } from "@viewdat/std";
 import { stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { createStdRegistry, stdComponents } from "@viewdat/std/web";
 
@@ -1315,5 +1315,33 @@ describe("composition", () => {
     );
     expect(screen.getByText("from std")).toBeTruthy();
     expect(screen.getByText("from app").tagName).toBe("B");
+  });
+
+  it("an app's own component is built from std's, which take only the props it passes", () => {
+    const { Stack, Text, TextField } = stdComponents();
+    render(
+      <ViewdatProvider registry={createStdRegistry()} theme={stdTheme}>
+        <Stack props={{ direction: "row", gap: "sm" }}>
+          <Text props={{ text: "Ada" }} />
+          <TextField props={{ label: "Name", value: "Ada" }} />
+        </Stack>
+      </ViewdatProvider>,
+    );
+    expect(screen.getByText("Ada").parentElement!.style.flexDirection).toBe("row");
+    expect((screen.getByLabelText("Name") as HTMLInputElement).readOnly).toBe(true);
+    // @ts-expect-error a prop std doesn't have
+    const wrong = <Text props={{ words: "Ada" }} />;
+    expect(wrong).toBeTruthy();
+  });
+
+  it("the same implementations make the registry of a catalog that includes std with raw values", () => {
+    const app = defineCatalog({
+      name: "sites",
+      version: 1,
+      include: [{ catalog: defineStd({ raw: ["space", "color"] }), adopted: { 1: 1 } }],
+      components: { Badge: component({ props: z.object({ text: z.string() }) }) },
+    });
+    const registry = createRegistry(app, { ...stdComponents(), Badge });
+    expect(registry.get("Stack")).toBeTruthy();
   });
 });

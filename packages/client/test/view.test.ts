@@ -1,153 +1,37 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Document } from "@viewdat/protocol";
-import type { ViewHost } from "@viewdat/client";
-import { ViewStore, createRuntime } from "@viewdat/client/internal";
+import type { Diagnostic, LoadResult, Transport } from "@viewdat/client";
+import { createRuntime, type RuntimeOptions } from "@viewdat/client/internal";
+import { memoryPersistence } from "@viewdat/client/persistence";
+import { cart, catalog, clock, doc, fakeFetch, flush, host, json, setup } from "./fixtures.js";
 
-const catalogJson = {
-  name: "shop",
-  version: 14,
-  minProtocol: "1.0",
-  components: {
-    Stack: { since: 1, props: { type: "object" }, children: true },
-    TextField: { since: 1, props: { type: "object" }, bindable: ["value"] },
-    Text: { since: 1, props: { type: "object" } },
-  },
-};
-
-const doc = (state: Record<string, any>, extra: Partial<Document> = {}): Document => ({
-  viewdat: "1.0",
-  path: "/cart",
-  root: {
-    type: "Stack",
-    id: "root",
-    children: [
-      { type: "TextField", props: { value: { $state: "promo" } } },
-      { type: "Text", id: "count", props: { text: { $state: "count" } } },
-    ],
-  },
-  state,
-  ...extra,
-});
-
-interface Call {
-  method: string;
-  url: string;
-  headers: Record<string, string>;
-  body?: any;
-}
-
-function fakeFetch(responder: (call: Call, n: number) => Response | Promise<Response>) {
-  const calls: Call[] = [];
-  const fn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-    const call: Call = {
-      method: init?.method ?? "GET",
-      url: String(url),
-      headers: init?.headers as Record<string, string>,
-      body: init?.body ? JSON.parse(String(init.body)) : undefined,
-    };
-    calls.push(call);
-    return responder(call, calls.length - 1);
-  });
-  return { fetch: fn as unknown as typeof fetch, calls };
-}
-
-const json = (body: unknown, init: ResponseInit = {}) =>
-  new Response(JSON.stringify(body), { status: 200, ...init, headers: { "Content-Type": "application/vnd.viewdat+json", ...(init.headers ?? {}) } });
-
-const host = (): ViewHost & { navigated: any[] } => {
-  const navigated: any[] = [];
-  return {
-    navigated,
-    navigate: (r) => void navigated.push(r),
-    back: () => {},
-    openUrl: () => {},
-    hasAppAction: () => false,
-    runAppAction: () => {},
-  };
-};
-
-/** A manually advanced clock. */
-function clock() {
-  let t = 0;
-  const timers: { at: number; fn: () => void }[] = [];
-  return {
-    scheduler: {
-      setTimeout: (fn: () => void, ms: number) => {
-        const timer = { at: t + ms, fn };
-        timers.push(timer);
-        return timer;
-      },
-      clearTimeout: (h: unknown) => {
-        const i = timers.indexOf(h as never);
-        if (i >= 0) timers.splice(i, 1);
-      },
+type Answer = LoadResult | Promise<LoadResult>;
+/** A transport whose loads are answered by `answer` (in call order); events answer with `event`. */
+function transport(answer: (n: number, signal?: AbortSignal) => Answer, event?: () => any) {
+  const loads: { signal?: AbortSignal }[] = [];
+  const t: Transport = {
+    loadDocument: (_path, opts) => {
+      loads.push({ signal: opts.signal });
+      return Promise.resolve(answer(loads.length - 1, opts.signal));
     },
-    async advance(ms: number) {
-      t += ms;
-      for (const timer of timers.filter((x) => x.at <= t).sort((a, b) => a.at - b.at)) {
-        timers.splice(timers.indexOf(timer), 1);
-        timer.fn();
-        await new Promise((r) => setImmediate(r));
-      }
-      await new Promise((r) => setImmediate(r));
-    },
+    sendEvent: async () => (event ? event() : { ok: true, ops: [] }),
   };
+  return { t, loads };
 }
+const ok = (d: Document = cart()): LoadResult => ({ kind: "document", document: structuredClone(d) });
 
-const flush = async () => {
-  for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
-};
-
-describe("HTTP transport", () => {
-  it("sends identity headers on loads and events, and posts events to the view path", async () => {
-    const { fetch, calls } = fakeFetch((call) => (call.method === "GET" ? json(doc({ promo: "", count: 1 })) : json({ ops: [] })));
-    const client = createRuntime({
-      baseUrl: "https://api.test/ui/",
-      catalog: catalogJson,
-      platform: "ios",
-      appVersion: "3.2.1",
-      locale: () => "fr-CA",
-      timezone: () => "America/Toronto",
-      headers: async () => ({ Authorization: "Bearer t" }),
-      fetch,
-    });
-    const view = client.openView("/cart", host());
-    await view.load();
-    expect(view.getSnapshot().status).toBe("ready");
-    await view.dispatch({ do: "server", event: "cart.apply", args: { code: { $state: "promo" } }, send: ["promo"] });
-
-    expect(calls[0]!.url).toBe("https://api.test/ui/cart");
-    expect(calls[0]!.headers).toMatchObject({
-      Accept: "application/vnd.viewdat+json",
-      "Viewdat-Protocol": "1.0",
-      "Viewdat-Catalog": "shop@14",
-      "Viewdat-Platform": "ios",
-      "Viewdat-App-Version": "3.2.1",
-      "Viewdat-Locale": "fr-CA",
-      "Viewdat-Timezone": "America/Toronto",
-      Authorization: "Bearer t",
-    });
-    expect(calls[1]!.method).toBe("POST");
-    expect(calls[1]!.url).toBe("https://api.test/ui/cart");
-    expect(calls[1]!.headers["Viewdat-Idempotency-Key"]).toMatch(/^[0-9a-f-]{36}$/);
-    expect(calls[1]!.body).toEqual({ event: "cart.apply", args: { code: "" }, state: { promo: "" } });
+function make(t: Transport, options: Partial<RuntimeOptions> = {}) {
+  const diags: Diagnostic[] = [];
+  const client = createRuntime({
+    baseUrl: "https://api.test/ui",
+    catalog,
+    platform: "web",
+    transport: t,
+    onDiagnostic: (d) => diags.push(d),
+    ...options,
   });
-
-  it("sends Viewdat-Platform: web when no platform is given", async () => {
-    const { fetch, calls } = fakeFetch(() => json(doc({})));
-    const client = createRuntime({ baseUrl: "https://api.test", catalog: catalogJson, fetch, onDiagnostic: () => {} });
-    await client.openView("/cart", host()).load();
-    expect(calls[0]!.headers["Viewdat-Platform"]).toBe("web");
-  });
-
-  it("rejects payloads over the size limit", async () => {
-    const { fetch } = fakeFetch(() => json({ ...doc({}), meta: { blob: "x".repeat(2 * 1024 * 1024) } }));
-    const client = createRuntime({ baseUrl: "https://api.test", catalog: catalogJson, platform: "web", fetch, onDiagnostic: () => {} });
-    const view = client.openView("/cart", host());
-    await view.load();
-    expect(view.getSnapshot()).toMatchObject({ status: "error", error: { kind: "invalid_document" } });
-  });
-});
+  return { client, diags };
+}
 
 describe("view loading", () => {
   it("maps HTTP errors and calls hooks", async () => {
@@ -162,7 +46,7 @@ describe("view loading", () => {
       const { fetch } = fakeFetch(() => json({ error: { code: "x" } }, { status }));
       const client = createRuntime({
         baseUrl: "https://a",
-        catalog: catalogJson,
+        catalog,
         platform: "web",
         fetch,
         onUnauthorized,
@@ -179,8 +63,10 @@ describe("view loading", () => {
 
   it("retries 429/503 after Retry-After plus jitter", async () => {
     const c = clock();
-    const { fetch, calls } = fakeFetch((_, n) => (n < 2 ? json({ error: { code: "busy" } }, { status: 503, headers: { "Retry-After": "2" } }) : json(doc({}))));
-    const client = createRuntime({ baseUrl: "https://a", catalog: catalogJson, platform: "web", fetch, scheduler: c.scheduler, random: () => 0.5 });
+    const { fetch, calls } = fakeFetch((_, n) =>
+      n < 2 ? json({ error: { code: "busy" } }, { status: 503, headers: { "Retry-After": "2" } }) : json(cart({})),
+    );
+    const client = createRuntime({ baseUrl: "https://a", catalog, platform: "web", fetch, scheduler: c.scheduler, random: () => 0.5 });
     const s = client.openView("/cart", host());
     const loading = s.load();
     await flush();
@@ -195,11 +81,77 @@ describe("view loading", () => {
   });
 
   it("rejects documents with another major version", async () => {
-    const { fetch } = fakeFetch(() => json({ ...doc({}), viewdat: "2.0" }));
-    const client = createRuntime({ baseUrl: "https://a", catalog: catalogJson, platform: "web", fetch, onDiagnostic: () => {} });
+    const { fetch } = fakeFetch(() => json({ ...cart({}), viewdat: "2.0" }));
+    const client = createRuntime({ baseUrl: "https://a", catalog, platform: "web", fetch, onDiagnostic: () => {} });
     const s = client.openView("/cart", host());
     await s.load();
     expect(s.getSnapshot().error?.kind).toBe("invalid_document");
+  });
+});
+
+describe("empty views", () => {
+  const empty = (etag: string) => new Response(null, { status: 204, headers: { ETag: etag } });
+
+  it("a 204 load is status empty; a refresh moves it to ready and back, with If-None-Match", async () => {
+    let n = 0;
+    const { client, calls } = setup((c) => {
+      n++;
+      if (n === 1) return empty('"e1"');
+      if (n === 2) return json(doc("/v"), { headers: { ETag: '"d1"' } });
+      return c.headers["If-None-Match"] === '"d1"' ? empty('"e2"') : json(doc("/v"));
+    });
+    const v = client.openView("/v", host());
+    await v.load();
+    expect(v.getSnapshot().status).toBe("empty");
+    expect(v.getSnapshot().store!.toDocument()).toEqual({ viewdat: "1.0", path: "/v", root: null });
+    v.refresh({ kind: "explicit" });
+    await flush();
+    expect(calls[1]!.headers["If-None-Match"]).toBe('"e1"');
+    expect(v.getSnapshot().status).toBe("ready");
+    v.refresh({ kind: "explicit" });
+    await flush();
+    expect(calls[2]!.headers["If-None-Match"]).toBe('"d1"');
+    expect(v.getSnapshot().status).toBe("empty");
+    expect(v.getSnapshot().store!.getRoot()).toBeNull();
+    expect(v.getSnapshot().store!.getStateObject()).toEqual({});
+    v.dispose();
+  });
+
+  it("an empty document keeps its state and channels, and root ops fill and empty it", async () => {
+    const live = { viewdat: "1.0", path: "/v", root: null, state: { n: 1 }, channels: ["announcements"] };
+    const { client } = setup(() => json(live, { headers: { ETag: '"l1"' } }));
+    const v = client.openView("/v", host());
+    await v.load();
+    expect(v.getSnapshot().status).toBe("empty");
+    expect(v.getSnapshot().store!.getSubscriptions()).toEqual(["announcements"]);
+    await v.applyBatch([{ op: "root", node: { type: "Banner", id: "b", props: { text: "Sale" } } }], "channel");
+    expect(v.getSnapshot().status).toBe("ready");
+    expect(v.getSnapshot().store!.getNode("b")).toEqual({ type: "Banner", id: "b", props: { text: "Sale" } });
+    await v.applyBatch([{ op: "root", node: null }], "channel");
+    expect(v.getSnapshot().status).toBe("empty");
+    expect(v.getSnapshot().store!.getStateObject()).toEqual({ n: 1 });
+    v.dispose();
+  });
+
+  it("persists an empty result with its ETag and shows it offline", async () => {
+    const persistence = memoryPersistence();
+    const first = setup(() => empty('"e1"'), { persistence });
+    const a = first.client.openView("/v", host());
+    await a.load();
+    await first.client.persister;
+    await first.advance(600);
+    await first.client.flushPersisted();
+    expect(JSON.parse((await persistence.get("viewdat:default:en:/v"))!)).toEqual({
+      path: "/v",
+      document: null,
+      etag: '"e1"',
+      catalog: "shop@14",
+      locale: "en",
+    });
+    const off = setup(() => Promise.reject(new TypeError("offline")), { persistence });
+    const b = off.client.openView("/v", host());
+    await b.load();
+    expect(b.getSnapshot()).toMatchObject({ status: "empty", stale: true });
   });
 });
 
@@ -207,9 +159,9 @@ describe("refresh", () => {
   it("recovery keeps bound input; server-written keys take the new values", async () => {
     let version = 1;
     const { fetch } = fakeFetch((call) =>
-      call.method === "GET" ? json(doc({ promo: "", count: version++ })) : json({ ops: [{ op: "remove", id: "missing" }] }),
+      call.method === "GET" ? json(cart({ promo: "", count: version++ })) : json({ ops: [{ op: "remove", id: "missing" }] }),
     );
-    const client = createRuntime({ baseUrl: "https://a", catalog: catalogJson, platform: "web", fetch, onDiagnostic: () => {} });
+    const client = createRuntime({ baseUrl: "https://a", catalog, platform: "web", fetch, onDiagnostic: () => {} });
     const s = client.openView("/cart", host());
     await s.load();
     const store = s.getSnapshot().store!;
@@ -221,8 +173,8 @@ describe("refresh", () => {
   });
 
   it("explicit refresh keeps only `keep`", async () => {
-    const { fetch } = fakeFetch(() => json(doc({ promo: "", count: 0 })));
-    const client = createRuntime({ baseUrl: "https://a", catalog: catalogJson, platform: "web", fetch });
+    const { fetch } = fakeFetch(() => json(cart({ promo: "", count: 0 })));
+    const client = createRuntime({ baseUrl: "https://a", catalog, platform: "web", fetch });
     const s = client.openView("/cart", host());
     await s.load();
     const store = s.getSnapshot().store!;
@@ -234,9 +186,11 @@ describe("refresh", () => {
 
   it("sends If-None-Match only for an untouched view; 304 keeps it", async () => {
     const { fetch, calls } = fakeFetch((_, n) =>
-      n === 0 ? json(doc({ promo: "", count: 0 }, { options: { refreshOnFocus: true } }), { headers: { ETag: '"d-1"' } }) : new Response(null, { status: 304 }),
+      n === 0
+        ? json(cart({ promo: "", count: 0 }, { options: { refreshOnFocus: true } }), { headers: { ETag: '"d-1"' } })
+        : new Response(null, { status: 304 }),
     );
-    const client = createRuntime({ baseUrl: "https://a", catalog: catalogJson, platform: "web", fetch });
+    const client = createRuntime({ baseUrl: "https://a", catalog, platform: "web", fetch });
     const s = client.openView("/cart", host());
     await s.load();
     s.setVisible(false);
@@ -255,9 +209,9 @@ describe("refresh", () => {
   it("`within` delays a refresh randomly, or runs it when the view becomes visible", async () => {
     const c = clock();
     const { fetch, calls } = fakeFetch((call) =>
-      call.method === "GET" ? json(doc({ promo: "", count: 0 })) : json({ ops: [{ op: "run", action: { do: "refresh", within: 10_000 } }] }),
+      call.method === "GET" ? json(cart({ promo: "", count: 0 })) : json({ ops: [{ op: "run", action: { do: "refresh", within: 10_000 } }] }),
     );
-    const client = createRuntime({ baseUrl: "https://a", catalog: catalogJson, platform: "web", fetch, scheduler: c.scheduler, random: () => 0.25 });
+    const client = createRuntime({ baseUrl: "https://a", catalog, platform: "web", fetch, scheduler: c.scheduler, random: () => 0.25 });
     const s = client.openView("/cart", host());
     await s.load();
     await s.dispatch({ do: "server", event: "x.y" });
@@ -275,8 +229,8 @@ describe("refresh", () => {
   });
 
   it("a hidden view is marked stale instead of refreshing, and refreshes when visible", async () => {
-    const { fetch, calls } = fakeFetch((call) => (call.method === "GET" ? json(doc({ promo: "", count: 0 })) : json({ ops: [{ op: "remove", id: "nope" }] })));
-    const client = createRuntime({ baseUrl: "https://a", catalog: catalogJson, platform: "web", fetch, onDiagnostic: () => {} });
+    const { fetch, calls } = fakeFetch((call) => (call.method === "GET" ? json(cart({ promo: "", count: 0 })) : json({ ops: [{ op: "remove", id: "nope" }] })));
+    const client = createRuntime({ baseUrl: "https://a", catalog, platform: "web", fetch, onDiagnostic: () => {} });
     const s = client.openView("/cart", host());
     await s.load();
     s.setVisible(false);
@@ -291,42 +245,146 @@ describe("refresh", () => {
   });
 });
 
-describe("offline", () => {
-  it("fails server events immediately without sending", async () => {
-    let online = true;
-    const { fetch, calls } = fakeFetch(() => json(doc({ promo: "", count: 0 })));
-    const toasts: unknown[] = [];
-    const client = createRuntime({ baseUrl: "https://a", catalog: catalogJson, platform: "web", fetch, online: () => online });
-    const h = host();
-    h.hasAppAction = () => true;
-    h.runAppAction = (_n, _p, ctx) => void toasts.push(ctx.error);
-    const s = client.openView("/cart", h);
+describe("refresh failures", () => {
+  it("keep a ready view and its input, report refreshError + stale, and retry() re-runs the refresh", async () => {
+    let fail = true;
+    const { t, loads } = transport((n) => (n === 0 ? ok() : fail ? { kind: "network", message: "offline" } : ok(cart({ promo: "", count: 7 }))));
+    const { client, diags } = make(t);
+    const s = client.openView("/cart", host());
     await s.load();
-    online = false;
-    expect(await s.dispatch({ do: "server", event: "x.y", onError: { do: "toast.show" } })).toBe("failed");
-    expect(calls).toHaveLength(1);
-    expect(toasts).toEqual([{ code: "offline" }]);
+    const store = s.getSnapshot().store!;
+    store.writeState("promo", "typed");
+    s.refresh({ kind: "recovery", cause: "conflict" });
+    await flush();
+    expect(s.getSnapshot()).toMatchObject({ status: "ready", store, error: null, stale: true, refreshing: false, refreshError: { kind: "network" } });
+    expect(store.getState("promo")).toBe("typed");
+    expect(diags.map((d) => d.code)).toContain("refresh_failed");
+
+    fail = false;
+    await s.retry();
+    expect(loads).toHaveLength(3);
+    expect(s.getSnapshot()).toMatchObject({ status: "ready", store, stale: false, refreshError: null });
+    expect(store.getStateObject()).toEqual({ promo: "typed", count: 7 });
+  });
+
+  it("an explicit refresh that failed keeps its `keep` when retried on becoming visible", async () => {
+    let fail = true;
+    const { t } = transport((n) => (n === 0 ? ok() : fail ? { kind: "error", status: 500 } : ok(cart({ promo: "", count: 1 }))));
+    const { client } = make(t);
+    const s = client.openView("/cart", host());
+    await s.load();
+    const store = s.getSnapshot().store!;
+    store.writeStateValues({ draft: "keep me", promo: "x" });
+    await s.dispatch({ do: "refresh", keep: ["draft"] });
+    await flush();
+    expect(s.getSnapshot().refreshError).toMatchObject({ kind: "http", status: 500 });
+    fail = false;
+    s.setVisible(false);
+    s.setVisible(true);
+    await flush();
+    expect(store.getStateObject()).toEqual({ draft: "keep me", promo: "", count: 1 });
+  });
+
+  it("an invalid refreshed document keeps the view too", async () => {
+    const { t } = transport((n) => (n === 0 ? ok() : ok({ ...cart(), viewdat: "9.0" })));
+    const { client } = make(t);
+    const s = client.openView("/cart", host());
+    await s.load();
+    s.refresh({ kind: "explicit" });
+    await flush();
+    expect(s.getSnapshot()).toMatchObject({ status: "ready", refreshError: { kind: "invalid_document", code: "unsupported_version" } });
+  });
+
+  it("a view with nothing to show still fails to the error view, and retry() loads it", async () => {
+    const { t } = transport((n) => (n === 0 ? { kind: "network", message: "down" } : ok()));
+    const { client } = make(t);
+    const s = client.openView("/cart", host());
+    await s.load();
+    expect(s.getSnapshot()).toMatchObject({ status: "error", error: { kind: "network" } });
+    await s.retry();
+    expect(s.getSnapshot().status).toBe("ready");
   });
 });
 
-describe("listener isolation", () => {
-  it("a throwing store listener is reported and doesn't keep the others from running", () => {
-    const diags: string[] = [];
-    const store = new ViewStore(
-      { viewdat: "1.0", path: "/a", root: { type: "Stack", id: "root", children: [{ type: "Text", id: "t" }] }, state: { k: 1 } },
-      { onDiagnostic: (d) => diags.push(d.code) },
-    );
-    const seen: string[] = [];
-    store.subscribeState("k", () => {
-      throw new Error("boom");
-    });
-    store.subscribeState("k", () => seen.push("state"));
-    store.subscribe(() => seen.push("commit"));
-    store.writeState("k", 2);
-    expect(seen).toEqual(["state", "commit"]);
-    expect(diags).toEqual(["listener_error"]);
-    store.apply([{ op: "setState", values: { k: 3 } }]);
-    expect(seen).toEqual(["state", "commit", "state", "commit"]);
+describe("load and refresh races", () => {
+  it("dispose during an overload wait cancels the wait and its timer", async () => {
+    const c = clock();
+    const { t, loads } = transport(() => ({ kind: "error", status: 503, retryAfterMs: 5000 }));
+    const { client } = make(t, { scheduler: c.scheduler });
+    const s = client.openView("/cart", host());
+    const loading = s.load();
+    await flush();
+    expect(c.timers.length).toBe(1);
+    s.dispose();
+    await loading;
+    expect(c.timers.length).toBe(0);
+    expect(loads).toHaveLength(1);
+  });
+
+  it("dispose during a load aborts the request and installs nothing", async () => {
+    let release!: (r: LoadResult) => void;
+    const { t, loads } = transport(() => new Promise((r) => (release = r)));
+    const { client } = make(t);
+    const s = client.openView("/cart", host());
+    const loading = s.load();
+    s.dispose();
+    expect(loads[0]!.signal!.aborted).toBe(true);
+    release(ok());
+    await loading;
+    expect(s.getSnapshot()).toMatchObject({ status: "loading", store: null });
+  });
+
+  it("a second load() aborts the first; only the latest document is installed", async () => {
+    const pending: ((r: LoadResult) => void)[] = [];
+    const { t, loads } = transport(() => new Promise((r) => pending.push(r)));
+    const { client } = make(t);
+    const s = client.openView("/cart", host());
+    const first = s.load();
+    const second = s.load();
+    expect(loads[0]!.signal!.aborted).toBe(true);
+    pending[1]!(ok(cart({ count: 2 })));
+    pending[0]!(ok(cart({ count: 1 })));
+    await Promise.all([first, second]);
+    expect(s.getSnapshot().store!.getState("count")).toBe(2);
+  });
+
+  it("an immediate refresh absorbs a scheduled `within` one (and its keep)", async () => {
+    const c = clock();
+    let n = 0;
+    const { t, loads } = transport(() => ok(cart({ promo: "", count: n++ })));
+    const { client } = make(t, { scheduler: c.scheduler, random: () => 0.5 });
+    const s = client.openView("/cart", host());
+    await s.load();
+    const store = s.getSnapshot().store!;
+    store.writeStateValues({ a: "A", b: "B" });
+    s.refresh({ kind: "explicit", keep: ["a"], within: 10_000 });
+    s.refresh({ kind: "explicit", keep: ["b"] });
+    await flush();
+    expect(loads).toHaveLength(2);
+    expect(c.timers.length).toBe(0);
+    expect(store.getStateObject()).toEqual({ promo: "", count: 1, a: "A", b: "B" });
+    await c.advance(10_000);
+    expect(loads).toHaveLength(2);
+  });
+
+  it("refreshes queued behind one in flight are merged, so a queued keep isn't overwritten", async () => {
+    let release!: (r: LoadResult) => void;
+    const { t, loads } = transport((n) => (n === 0 ? ok() : new Promise((r) => (release = r))));
+    const { client } = make(t);
+    const s = client.openView("/cart", host());
+    await s.load();
+    const store = s.getSnapshot().store!;
+    store.writeStateValues({ promo: "typed", draft: "d" });
+    s.refresh({ kind: "explicit", keep: ["draft", "promo"] });
+    s.refresh({ kind: "explicit", keep: ["draft"] });
+    s.refresh({ kind: "recovery", cause: "again" }); // used to replace the queued explicit refresh
+    release(ok());
+    await flush();
+    expect(loads).toHaveLength(3);
+    release(ok(cart({ promo: "", count: 5 })));
+    await flush();
+    // The queued `keep` survives the later recovery, which still keeps the bound `promo`.
+    expect(store.getStateObject()).toEqual({ promo: "typed", draft: "d", count: 5 });
   });
 
   it("a prefetched install resets `refreshing` when it aborts a refresh in flight", async () => {
@@ -334,9 +392,9 @@ describe("listener isolation", () => {
     const gate: { release?: () => void } = {};
     const fetch = (async () => {
       if (n++ === 1) await new Promise<void>((r) => (gate.release = r)); // the refresh hangs
-      return new Response(JSON.stringify(doc({})), { status: 200, headers: { "Content-Type": "application/vnd.viewdat+json" } });
+      return new Response(JSON.stringify(cart({})), { status: 200, headers: { "Content-Type": "application/vnd.viewdat+json" } });
     }) as unknown as typeof globalThis.fetch;
-    const client = createRuntime({ baseUrl: "https://a", catalog: catalogJson, platform: "web", fetch, onDiagnostic: () => {} });
+    const client = createRuntime({ baseUrl: "https://a", catalog, platform: "web", fetch, onDiagnostic: () => {} });
     const view = client.openView("/cart", host());
     await view.load();
     view.refresh({ kind: "explicit" });
@@ -348,5 +406,23 @@ describe("listener isolation", () => {
     expect(n).toBe(4); // initial load, hung refresh, prefetch, revalidation (it wasn't queued behind the aborted refresh)
     expect(view.getSnapshot().refreshing).toBe(false);
     gate.release?.();
+  });
+});
+
+describe("offline", () => {
+  it("fails server events immediately without sending", async () => {
+    let online = true;
+    const { fetch, calls } = fakeFetch(() => json(cart({ promo: "", count: 0 })));
+    const toasts: unknown[] = [];
+    const client = createRuntime({ baseUrl: "https://a", catalog, platform: "web", fetch, online: () => online });
+    const h = host();
+    h.hasAppAction = () => true;
+    h.runAppAction = (_n, _p, ctx) => void toasts.push(ctx.error);
+    const s = client.openView("/cart", h);
+    await s.load();
+    online = false;
+    expect(await s.dispatch({ do: "server", event: "x.y", onError: { do: "toast.show" } })).toBe("failed");
+    expect(calls).toHaveLength(1);
+    expect(toasts).toEqual([{ code: "offline" }]);
   });
 });

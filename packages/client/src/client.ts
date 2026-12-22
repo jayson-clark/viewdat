@@ -1,209 +1,20 @@
-import type { Document, Json, Op, SideEffectOp } from "@viewdat/protocol";
 import { breakpointWidthErrors, infoOf, isCatalog } from "@viewdat/catalog/internal";
 import { partVersion, type CatalogInfo, type CatalogJson, type ClientCatalogJson, type PartTable } from "@viewdat/catalog/runtime";
 import type { Catalog } from "@viewdat/catalog";
-import { realScheduler, type BatchSource, type Scheduler } from "./dispatcher.js";
+import { realScheduler, type Scheduler } from "./dispatcher.js";
 import { View, type ViewHost } from "./view.js";
 import { DEFAULT_LIMITS, type Diagnostic, type Limits } from "./store.js";
-import { devBuild } from "./env.js";
+import { devBuild } from "./dev-build.js";
 import { EnvStore } from "./environment.js";
-import type { ThemeResource } from "@viewdat/catalog/runtime";
-import { defaultAllowedUrls, urlAllowed, type UrlAllowList } from "./url.js";
-import { HttpTransport, type StreamFetch, type Transport } from "./transport.js";
-import { DocCache, type CacheEntry } from "./cache.js";
-import type { Persister, Persistence } from "./persist.js";
+import { defaultAllowedUrls, urlAllowed } from "./url.js";
+import { HttpTransport, type Transport } from "./transport.js";
+import { PrefetchCache } from "./cache.js";
+import type { ClientOptions } from "./options.js";
+import type { Persister } from "./persister.js";
 import { snapshotFits, type Snapshot } from "./snapshot.js";
-import type { ObserveHooks } from "./observe.js";
-
-// ── Options ────────────────────────────────────────────────────────────────
-
-/** When the client validates app-action params against the catalog: development builds only (`dev`), `always`, or `never`. */
-export type ValidateMode = "dev" | "always" | "never";
-
-/** Streaming (spec/streaming.md). Off unless configured. */
-export interface StreamingOptions {
-  /** Progressive (NDJSON) view loads and refreshes (§1). Default false. */
-  progressive?: boolean;
-  /** Live channels (§2) over SSE. Default false. */
-  channels?: boolean;
-}
-
-/** A progressive load that ended with placeholders still deferred (streaming §1.2). */
-export interface IncompleteInfo {
-  path: string;
-  /** Placeholder ids that never arrived. */
-  deferred: readonly string[];
-  /** Refreshes the view, keeping bound input. */
-  retry(): void;
-}
-
-/** Options for `createClient`. Only `baseUrl` and `catalog` are required. */
-export interface ClientOptions {
-  /** e.g. "https://api.example.com/ui". */
-  baseUrl: string;
-  /** The compiled-in catalog: a TypeScript catalog, its catalog.json, or the client's part of that (`viewdat export --client`). */
-  catalog: Catalog<any, any, any> | CatalogJson | ClientCatalogJson;
-  /**
-   * Talk to the server of one of the catalog's parts (catalog-format §4): the client announces that part, at the
-   * version its catalog contains, instead of the whole catalog. For a vendor's views in another app's page.
-   */
-  part?: string;
-  /** "web" (default), "ios", "android", ... (set by the platform package). */
-  platform?: string;
-  appVersion?: string;
-  /** Extra headers for every request (auth), read before each one. */
-  headers?: () => Record<string, string> | Promise<Record<string, string>>;
-  /** The resolved app locale. Default: the runtime's Intl locale. */
-  locale?: () => string;
-  /** The IANA time zone sent as `Viewdat-Timezone`. Default: the runtime's Intl time zone, else `UTC`. */
-  timezone?: () => string;
-  /** Connectivity. Default: navigator.onLine where available, else true. */
-  online?: () => boolean;
-  /** Called when a load, event or channel connection gets a 401 or 403 (e.g. to send the user to sign in). */
-  onUnauthorized?: () => void;
-  /** Called when a load or event gets a 426: the server no longer supports this app version. */
-  onUpgradeRequired?: () => void;
-  /** Receives every diagnostic the client reports, with the path of the view it came from when there is one. */
-  onDiagnostic?: (d: Diagnostic & { path?: string }) => void;
-  /** Payload and tree limits (protocol §11). */
-  limits?: Partial<Limits>;
-  /**
-   * URLs that `openUrl` may open (security.md). Anything else
-   * is refused with a `url_blocked` diagnostic. Default: `DEFAULT_ALLOWED_URLS`, plus
-   * `http://localhost` (any port) outside production builds.
-   */
-  allowUrls?: UrlAllowList;
-  /** Catalog validation of app-action params: in development (default), always, or never. */
-  validate?: ValidateMode;
-  /** Swap the transport (tests, custom protocols). */
-  transport?: Transport;
-  /** The `fetch` the default HTTP transport uses. Default: the global `fetch`. */
-  fetch?: typeof fetch;
-  /**
-   * How long a page load or event may take, in ms, before it fails like a lost connection (`network`). Default 60,000;
-   * 0 turns the limit off. A progressive load only needs its first part by then.
-   */
-  timeout?: number;
-  streaming?: StreamingOptions;
-  /** Called when a progressive load ends with placeholders still deferred (streaming §1.2). */
-  onIncomplete?: (info: IncompleteInfo) => void;
-  /**
-   * Incremental body reads for progressive loads and the channel stream.
-   * Default: `fetch` + `ReadableStream`. `@viewdat/react-native` sets an XMLHttpRequest-based one.
-   */
-  streamFetch?: StreamFetch;
-  /** The prefetch document cache (`client.prefetch`). `size` is the number of documents (default 32; 0 turns the cache off). */
-  cache?: { size?: number };
-  /**
-   * Where documents with `options.offline: true` are persisted, with their latest state (protocol §10).
-   * Adapters: `memoryPersistence`/`webStoragePersistence` (`@viewdat/client/persistence`),
-   * `asyncStoragePersistence` (`@viewdat/react-native`). Off when unset.
-   */
-  persistence?: Persistence;
-  /**
-   * Called after each copy of an offline view is saved, with what was saved (its theme isn't part of it). Copies are
-   * saved after every change (debounced), so the same view comes again: use it to keep what the copy needs to show
-   * offline, such as the images its documents name, which the app knows how to find (its own image props). An
-   * error it throws or rejects with is a `persist_failed` diagnostic.
-   */
-  onPersist?: (snapshot: Snapshot) => void | Promise<void>;
-  /**
-   * Snapshots bundled with the app (protocol §10.1), for example written by `viewdat snapshot`. A view with one (for
-   * this catalog and locale) opens from it as from a persisted copy: at once when its document says
-   * `options.offline: "first"` (then it revalidates), and otherwise only when the network fails. A persisted copy
-   * wins over a seed.
-   */
-  seed?: readonly Snapshot[];
-  /**
-   * Namespaces persisted entries and prefetched documents. Default: a constant, which is only right for an app without users.
-   * An app with users must return the signed-in user's id, with or without `persistence`: when it changes, a refresh
-   * replaces a view with nothing of the previous user's kept. Return `""` while nobody is signed in: what a visitor
-   * typed before signing in is then kept. Call `client.clearPersisted()` and `client.refreshAll()` on logout.
-   */
-  identity?: () => string;
-  /**
-   * The default theme id (protocol §15.1): the theme of a view whose document names none. Fetched from
-   * `{baseUrl}/_viewdat/themes/{id}`. Without it, such a view uses the app's built-in theme.
-   */
-  theme?: string;
-  /**
-   * The minimum width in px of each value of the catalog's `breakpoint` token group (protocol §4.4), for
-   * `client.setViewport`. The widths must increase in the catalog's breakpoint order (narrowest first).
-   * Without them there is no `breakpoint` fact.
-   */
-  breakpoints?: Readonly<Record<string, number>>;
-}
-
-/** Where the live-channel connection is (streaming §2). */
-export type ChannelState =
-  /** `streaming.channels` is off (only reported by hooks; `client.channels` is null then). */
-  | "off"
-  /** No channels, so no connection. */
-  | "idle"
-  | "connecting"
-  | "open"
-  /** Dropped; waiting out the backoff, or reconnecting after a failure. */
-  | "reconnecting"
-  /** The server rejected the connection (401/403); retried when a new channel is wanted. */
-  | "unauthorized"
-  /** The server has no stream endpoint (404); subscriptions are ignored. */
-  | "unsupported";
-
-/** A snapshot of the live-channel connection: its state and the channels it carries. */
-export interface ChannelStatus {
-  readonly state: ChannelState;
-  /** Channels the connection has. */
-  readonly channels: readonly string[];
-}
-
-/** The client's live-channel connection (streaming §2). */
-export interface Channels {
-  /** The current connection status. Stable until it changes (for `useSyncExternalStore`). */
-  getSnapshot(): ChannelStatus;
-  /** Calls `fn` when the status changes. Returns the unsubscribe function. */
-  subscribe(fn: () => void): () => void;
-  /** Resolves once the channel code has loaded (it is loaded on demand). */
-  readonly ready: Promise<void>;
-  /** Reconnects now with every channel (connection context changed). `refreshAll` calls it. */
-  reconnect(): void;
-  /** Closes the connection and its timers. The next subscription change reopens it. */
-  close(): void;
-}
-
-/**
- * What `client.observe` listeners receive (devtools, analytics). Nothing is built while no listener is
- * attached. A view's document and state are read with `client.inspect()`, not carried by events.
- */
-export type ClientEvent =
-  | { type: "view"; viewId: number; path: string; phase: "open" | "ready" | "refresh" | "close" }
-  | {
-      type: "ops";
-      viewId: number;
-      path: string;
-      source: BatchSource;
-      ops: readonly Op[];
-      ok: boolean;
-      /** The side effects (navigate, refresh, ...) the batch asked for, when it applied. */
-      effects?: readonly SideEffectOp[];
-      error?: { code: string; message: string };
-    }
-  | { type: "state"; viewId: number; path: string; keys: readonly string[] }
-  | { type: "diagnostic"; path?: string; code: string; message: string; detail?: unknown }
-  | { type: "request"; id: number; method: "GET" | "POST"; url: string; status?: number; ms?: number; bytes?: number; error?: string; phase: "start" | "end" }
-  | { type: "channel"; channel: string; seq?: number; ops?: readonly Op[]; error?: { code: string } }
-  | { type: "channelStatus"; status: ChannelStatus };
-
-/** One mounted view as `client.inspect()` reports it. `status` is the view's `ViewSnapshot` status. */
-export interface ViewInspection {
-  viewId: number;
-  path: string;
-  document: Document | null;
-  state: Record<string, Json>;
-  status: string;
-}
-
-const EMPTY_IDS: readonly string[] = Object.freeze([]);
-const IDLE_STATUS: ChannelStatus = Object.freeze({ state: "idle", channels: EMPTY_IDS });
+import type { ClientEvent, ObserveHooks, ViewInspection } from "./observe.js";
+import { LazyChannels, type Channels } from "./stream/lazy-channels.js";
+import { ThemeCache } from "./theme-cache.js";
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -311,12 +122,8 @@ export interface ClientRuntime extends ViewdatClient {
   readonly validate: boolean;
   /** The event builders, set only while observers are attached and their chunk is loaded. */
   obs: ObserveHooks | null;
-  /** Whether prefetched documents are kept (`cache.size` isn't 0): without it, `prefetch` does nothing. */
-  readonly caching: boolean;
-  /** The cached prefetch entry for `path`, if any. */
-  peek(path: string): CacheEntry | undefined;
-  /** The prefetch of `path` still in flight, if any (a view opening meanwhile waits for it). */
-  prefetching(path: string): Promise<void> | undefined;
+  /** The prefetched documents, or null when `cache.size` is 0: `prefetch` then does nothing. Set as the client is created. */
+  prefetched: PrefetchCache | null;
   /**
    * Whose documents are requested now: the count of `clearPersisted` calls, the identity, and the locale. A document
    * requested in another scope is not saved, nor served from the prefetch cache.
@@ -393,14 +200,9 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       },
     });
   const views = new Set<View>();
-  const cacheSize = options.cache?.size ?? 32;
-  const cache = cacheSize > 0 ? new DocCache(cacheSize) : null;
-  const inflight = new Map<string, Promise<void>>();
-  let generation = 0;
   const identity = options.identity ?? (() => "default");
   let clears = 0;
   const scope = () => `${clears}:${encodeURIComponent(identity())}:${encodeURIComponent(locale())}:`;
-  const cacheKey = (path: string) => scope() + path;
   const mode = options.validate ?? "dev";
   const wantValidate = mode === "always" || (mode === "dev" && devBuild);
   const devLoad = wantValidate ? loadDevValidator() : null;
@@ -413,7 +215,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
   let holders = 0;
   // The persistence code is its own chunk, loaded only when `persistence` is configured.
   const persister: Promise<Persister | null> | null = options.persistence
-    ? import("./persist.js").then(
+    ? import("./persister.js").then(
         (m) => m.createPersister(client, locale),
         () => null,
       )
@@ -435,7 +237,8 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
   const client: ClientRuntime = {
     options,
     env,
-    themes: new ThemeCache(),
+    themes: new ThemeCache((id) => import("./themes.js").then((m) => m.fetchTheme(client, id))),
+    prefetched: null,
     info,
     catalogId,
     limits,
@@ -458,51 +261,23 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       };
     },
     openView(path, host) {
-      const s = new View(client, path, host, () => {
-        views.delete(s);
-        channels?.detach(s);
+      const view = new View(client, path, host, () => {
+        views.delete(view);
+        channels?.detach(view);
       });
-      views.add(s);
-      channels?.attach(s);
-      client.obs?.view(s, "open");
-      return s;
+      views.add(view);
+      channels?.attach(view);
+      client.obs?.view(view, "open");
+      return view;
     },
     refreshAll(cause = "refreshAll") {
-      cache?.clear();
-      inflight.clear(); // a prefetch started now must not join a request from before the change
-      generation++;
-      for (const s of views) s.refresh({ kind: "recovery", cause });
+      client.prefetched?.clear(); // a prefetch started now must not join a request from before the change
+      for (const view of views) view.refresh({ kind: "recovery", cause });
       channels?.reconnect();
     },
-    prefetch(path) {
-      if (!cache) return Promise.resolve();
-      const key = cacheKey(path);
-      if (cache.get(key)) return Promise.resolve();
-      let p = inflight.get(key);
-      if (!p) {
-        const gen = generation;
-        p = client.transport.loadDocument(path, {}).then(
-          (r) => {
-            if (r.kind === "document") {
-              if (gen === generation) cache.set(key, { document: r.document, etag: r.etag });
-            } else if (r.kind === "empty") {
-              if (gen === generation) cache.set(key, { document: null, etag: r.etag });
-            } else if (r.kind !== "not_modified") {
-              client.diagnostic({ code: "prefetch_failed", message: `prefetch ${path}: ${r.kind === "error" ? `HTTP ${r.status}` : r.message}` }, path);
-            }
-          },
-          (e: unknown) => client.diagnostic({ code: "prefetch_failed", message: `prefetch ${path}: ${(e as Error)?.message ?? e}` }, path),
-        );
-        inflight.set(key, p);
-        void p.then(() => inflight.get(key) === p && inflight.delete(key));
-      }
-      return p;
-    },
-    caching: cache !== null,
+    prefetch: (path) => client.prefetched?.load(path) ?? Promise.resolve(),
     scope,
-    peek: (path) => cache?.get(cacheKey(path)),
     seeded: (path) => options.seed?.find((s) => s.path === path && snapshotFits(s, catalogId, locale())),
-    prefetching: (path) => inflight.get(cacheKey(path)),
     persister,
     clearPersisted: async () => {
       clears++; // at once: what is shown now must not be saved again
@@ -554,96 +329,10 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       else if (devBuild) console.warn(`[viewdat] ${d.code}: ${d.message}`);
     },
   };
-  client.themes.fetcher = (id) => import("./themes.js").then((m) => m.fetchTheme(client, id));
+  const cacheSize = options.cache?.size ?? 32;
+  if (cacheSize > 0) client.prefetched = new PrefetchCache(client, cacheSize);
   if (streaming?.channels) channels = new LazyChannels(client);
   return client;
-}
-
-/**
- * The client's themes (protocol §15.3): in memory by id for the life of the client, one fetch per id in flight
- * at a time (shared by every view). The fetching code is its own chunk, loaded with the first theme id.
- * A failure isn't cached.
- */
-export class ThemeCache {
-  /** The themes that have arrived. One that came with the page is put here directly. */
-  readonly ready = new Map<string, ThemeResource>();
-  private readonly inflight = new Map<string, Promise<ThemeResource | null>>();
-  fetcher: (id: string) => Promise<ThemeResource | null> = () => Promise.resolve(null);
-
-  /** The theme if it has arrived. */
-  get(id: string): ThemeResource | undefined {
-    return this.ready.get(id);
-  }
-
-  /** The theme, fetching it unless cached; null when it couldn't be had (`theme_failed` was reported). */
-  load(id: string): Promise<ThemeResource | null> {
-    const hit = this.ready.get(id);
-    if (hit) return Promise.resolve(hit);
-    let p = this.inflight.get(id);
-    if (!p) {
-      p = this.fetcher(id).then(
-        (t) => {
-          if (t) this.ready.set(id, t);
-          return t;
-        },
-        () => null,
-      );
-      this.inflight.set(id, p);
-      void p.then(() => this.inflight.delete(id));
-    }
-    return p;
-  }
-}
-
-/**
- * The channel connection's public face. The implementation (SSE parser,
- * backoff, seq tracking) is a separate chunk loaded with a dynamic `import()`,
- * so apps that don't enable channels don't ship it. Views attached before it
- * loads are handed over when it does.
- */
-class LazyChannels implements Channels {
-  private impl: import("./stream/channels.js").ChannelManager | null = null;
-  private early = new Set<View>();
-  private status: ChannelStatus = IDLE_STATUS;
-  private listeners = new Set<() => void>();
-  readonly ready: Promise<void>;
-
-  constructor(client: ClientRuntime) {
-    this.ready = import("./stream/channels.js").then(
-      (m) => {
-        this.impl = new m.ChannelManager(client, {
-          setStatus: (s) => {
-            this.status = s;
-            client.obs?.channelStatus(s);
-            for (const fn of [...this.listeners]) fn();
-          },
-        });
-        for (const s of this.early) this.impl.attach(s);
-        this.early.clear();
-      },
-      (e: unknown) => client.diagnostic({ code: "channel_stream_unsupported", message: `channel code failed to load: ${(e as Error)?.message ?? e}` }),
-    );
-  }
-
-  getSnapshot = (): ChannelStatus => this.status;
-  subscribe = (fn: () => void): (() => void) => {
-    this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
-  };
-  attach(s: View): void {
-    if (this.impl) this.impl.attach(s);
-    else this.early.add(s);
-  }
-  detach(s: View): void {
-    if (this.impl) this.impl.detach(s);
-    else this.early.delete(s);
-  }
-  reconnect(): void {
-    this.impl?.reconnect();
-  }
-  close(): void {
-    this.impl?.close();
-  }
 }
 
 /** The catalog a client announces: its own, or one of its parts at the version it contains (catalog-format §4). */

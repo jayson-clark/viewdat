@@ -166,7 +166,9 @@ The client refreshes a view by itself when it may be out of sync with the server
 
 ## Navigation
 
-Pass an adapter for your router to `<ViewdatProvider navigation>`, and render `ViewdatRouteScreen` for the routes that Viewdat serves. It takes the same props as `ViewdatView`, except `path`. For another router, write your own `NavigationAdapter`.
+Pass an adapter for your router to `<ViewdatProvider navigation>`, and render `ViewdatRouteScreen` for the routes that Viewdat serves. It takes the same props as `ViewdatView`, except `path`.
+
+For another router, write your own `NavigationAdapter`. On the web, give it `useScreenVisible: useDocumentVisible`, so views in a background tab count as hidden, and render the route's view in a `<RouteFrame path={path}>`, which is what `ViewdatRouteScreen` adds: the full height, safe areas, focus on navigation, and the page's head.
 
 ### React Router
 
@@ -196,7 +198,7 @@ The React Router and Next.js adapters take the same options:
 | `openUrl` | a new window | Opens external URLs. |
 | `Presenter` | `DialogPresenter` | Renders `modal` and `sheet` views. `false` navigates to them instead. |
 
-`DialogPresenter` is a native `<dialog>`. Escape, a backdrop click, and the browser's back button dismiss it, and the URL doesn't change.
+`DialogPresenter` is a native `<dialog>`. Escape, a backdrop click, and the browser's back button dismiss it, and the URL doesn't change. A `Presenter` of your own calls `usePresentationHistory(onDismiss)` for the same back button.
 
 ### Next.js (App Router)
 

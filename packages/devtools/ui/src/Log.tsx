@@ -1,13 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { VirtualList } from "./VirtualList.tsx";
 
-export interface Row<T> {
-  item: T;
-  key: number;
-  cells: ReactNode[];
-  error?: boolean;
-}
-
 /** A virtualized table: a header, rows built only for what is in view, and the selected row's JSON below. */
 export function Log<T>({
   items,
@@ -17,7 +10,6 @@ export function Log<T>({
   cols,
   header,
   detail,
-  follow = true,
   toolbar,
 }: {
   items: readonly T[];
@@ -27,7 +19,6 @@ export function Log<T>({
   cols: string;
   header: string[];
   detail: (t: T) => unknown;
-  follow?: boolean;
   toolbar?: ReactNode;
 }) {
   const [sel, setSel] = useState<number | null>(null);
@@ -47,7 +38,7 @@ export function Log<T>({
         <VirtualList
           items={items}
           keyOf={keyOf}
-          follow={follow}
+          follow
           render={(t) => (
             <button
               type="button"
