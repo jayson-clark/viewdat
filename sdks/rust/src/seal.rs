@@ -8,6 +8,34 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde_json::Value;
 use sha2::Sha256;
 
+/// The rule for a seal key (protocol §7.3.1) and a publish key (sections §8.4): a `kid` of 1 to 32 characters from
+/// `A-Za-z0-9_-`, and a secret of at least 32 bytes (UTF-8). `what` is the kind of key the message names. The message
+/// never has the secret, nor a malformed `kid`, which may be the secret in the wrong place.
+pub(crate) fn check_key(what: &str, kid: &str, secret: &str) -> Result<(), String> {
+    if !(1..=32).contains(&kid.len()) || !kid.bytes().all(is_b64url) {
+        return Err(format!(
+            "a {what} id must be 1 to 32 characters from A-Za-z0-9_-"
+        ));
+    }
+    if secret.len() < 32 {
+        return Err(format!(
+            "the secret of {what} {kid:?} must be at least 32 bytes (for example the base64 of 32 random bytes)"
+        ));
+    }
+    Ok(())
+}
+
+/// [`check_key`] for each of `keys`, none of which may have the `kid` of another.
+pub(crate) fn check_keys(what: &str, keys: &[(String, String)]) -> Result<(), String> {
+    for (i, (kid, secret)) in keys.iter().enumerate() {
+        check_key(what, kid, secret)?;
+        if keys[..i].iter().any(|(k, _)| k == kid) {
+            return Err(format!("{what} id {kid:?} is listed twice"));
+        }
+    }
+    Ok(())
+}
+
 struct Key {
     kid: String,
     secret: Vec<u8>,
@@ -17,33 +45,17 @@ struct Key {
 pub(crate) struct Keys(Vec<Key>);
 
 impl Keys {
-    /// Validates the keys: a non-empty list, `kid`s of 1 to 32 characters from `A-Za-z0-9_-` without duplicates, secrets of at least 32 bytes (UTF-8).
+    /// Validates the keys: at least one, each as [`check_keys`] says.
     pub(crate) fn new(keys: Vec<(String, String)>) -> Result<Keys, String> {
         if keys.is_empty() {
             return Err("seal_keys needs at least one key".into());
         }
-        let mut out: Vec<Key> = Vec::with_capacity(keys.len());
-        for (kid, secret) in keys {
-            let ok = (1..=32).contains(&kid.len()) && kid.bytes().all(is_b64url);
-            if !ok {
-                return Err(format!(
-                    "seal key id {kid:?} must be 1 to 32 characters from A-Za-z0-9_-"
-                ));
-            }
-            if out.iter().any(|k| k.kid == kid) {
-                return Err(format!("seal key id {kid:?} is listed twice"));
-            }
-            if secret.len() < 32 {
-                return Err(format!(
-                    "the secret of seal key {kid:?} must be at least 32 bytes (for example the base64 of 32 random bytes)"
-                ));
-            }
-            out.push(Key {
-                kid,
-                secret: secret.into_bytes(),
-            });
-        }
-        Ok(Keys(out))
+        check_keys("seal key", &keys)?;
+        let keys = keys.into_iter().map(|(kid, secret)| Key {
+            kid,
+            secret: secret.into_bytes(),
+        });
+        Ok(Keys(keys.collect()))
     }
 
     /// The `sealed` string for an action's event and args (`{}` when absent) on `path` (the routed path), made with the first key.

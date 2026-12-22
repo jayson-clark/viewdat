@@ -1,9 +1,13 @@
 //! The signature of a forwarded batch (sections §8.4).
 
+use crate::seal::check_key;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A forwarded batch's signature is accepted within this many seconds of the host's clock (sections §8.4).
 const SIGNATURE_WINDOW_S: u64 = 300;
+
+/// What the keys of batches are called in an error.
+pub(super) const PUBLISH_KEY: &str = "publish key";
 
 fn unix_seconds(t: SystemTime) -> i64 {
     match t.duration_since(UNIX_EPOCH) {
@@ -22,13 +26,19 @@ fn hmac_b64(secret: &str, t: i64, body: &[u8]) -> String {
 
 /// `Viewdat-Signature` for a forwarded batch (sections §8.4): `t=<unix seconds>,k=<kid>,v1=<base64url
 /// HMAC-SHA256 of "t.body">`, made at time `at`.
+///
+/// # Panics
+/// On a `kid` that isn't 1 to 32 characters from `A-Za-z0-9_-`, or a secret under 32 bytes.
 pub fn sign_batch(body: &[u8], kid: &str, secret: &str, at: SystemTime) -> String {
+    if let Err(e) = check_key(PUBLISH_KEY, kid, secret) {
+        panic!("viewdat: {e}");
+    }
     let t = unix_seconds(at);
     format!("t={t},k={kid},v1={}", hmac_b64(secret, t, body))
 }
 
 /// Whether `header` (a `Viewdat-Signature`) signs `body` with one of `keys` (`(kid, secret)` pairs), made within
-/// 300 seconds of `now` (sections §8.4).
+/// 300 seconds of `now` (sections §8.4). A key with a malformed `kid` or a secret under 32 bytes signs nothing.
 pub fn verify_signature<K: AsRef<str>, S: AsRef<str>>(
     header: Option<&str>,
     body: &[u8],
@@ -58,6 +68,9 @@ pub fn verify_signature<K: AsRef<str>, S: AsRef<str>>(
     let Some((_, secret)) = keys.iter().find(|(k, _)| k.as_ref() == kid) else {
         return false;
     };
+    if check_key(PUBLISH_KEY, kid, secret.as_ref()).is_err() {
+        return false;
+    }
     if unix_seconds(now).abs_diff(t) > SIGNATURE_WINDOW_S {
         return false;
     }
@@ -96,6 +109,34 @@ mod tests {
         for t in [i64::MIN, i64::MAX] {
             let header = format!("t={t},k=k1,v1=AAAA");
             assert!(!verify_signature(Some(&header), b"{}", &key, later));
+        }
+    }
+
+    #[test]
+    fn a_key_that_breaks_the_rule_never_signs_or_verifies() {
+        let at = UNIX_EPOCH + Duration::from_secs(1_766_000_000);
+        let secret = "remote-test-secret-0123456789abcdef0123456789";
+        let verifies = |kid: &str, secret: &str| {
+            let sig = format!(
+                "t=1766000000,k={kid},v1={}",
+                hmac_b64(secret, 1_766_000_000, b"{}")
+            );
+            verify_signature(Some(&sig), b"{}", &[(kid, secret)], at)
+        };
+        let two_byte = "é".repeat(16);
+        assert!(verifies("k1", secret) && verifies("k1", &two_byte));
+        for (kid, secret) in [
+            ("k1", ""),
+            ("k1", &secret[..31]),
+            ("", secret),
+            ("a.b", secret),
+            (&"x".repeat(33), secret),
+        ] {
+            assert!(!verifies(kid, secret), "{kid:?} {secret:?}");
+            assert!(
+                std::panic::catch_unwind(|| sign_batch(b"{}", kid, secret, at)).is_err(),
+                "{kid:?} {secret:?}"
+            );
         }
     }
 }

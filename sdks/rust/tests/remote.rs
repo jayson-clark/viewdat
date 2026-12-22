@@ -521,7 +521,13 @@ async fn refuses_a_batch_with_a_bad_or_old_signature() {
         }
     };
     let now = SystemTime::now();
-    let wrong = send(sign_batch(body.as_bytes(), "k1", "wrong", now)).await;
+    let wrong = send(sign_batch(
+        body.as_bytes(),
+        "k1",
+        &SECRET.replace("test", "wrong"),
+        now,
+    ))
+    .await;
     assert_eq!(wrong.status(), 401);
     assert_eq!(json_of(&wrong)["error"]["code"], "invalid_signature");
     let old = send(sign_batch(
@@ -542,6 +548,76 @@ async fn refuses_a_batch_with_a_bad_or_old_signature() {
         )
         .await;
     assert_eq!(get.status(), 405);
+}
+
+#[tokio::test]
+async fn publish_keys_follow_the_rule_of_seal_keys() {
+    // The message of the panic, or `None` when the keys are taken.
+    fn refusal(make: impl FnOnce() + std::panic::UnwindSafe) -> Option<String> {
+        let p = std::panic::catch_unwind(make).err()?;
+        Some(*p.downcast::<String>().expect("a message"))
+    }
+    fn remote(keys: &[(&str, &str)]) -> Option<String> {
+        let keys: Vec<(String, String)> = keys
+            .iter()
+            .map(|(k, s)| (k.to_string(), s.to_string()))
+            .collect();
+        refusal(|| {
+            let _ = Remote::new("acme", "https://menu.acme.test", "acme-menu").publish_keys(keys);
+        })
+    }
+    fn target(kid: &str, secret: &str) -> Option<String> {
+        refusal(|| {
+            let _ = ForwardTarget::new("https://shop.test/publish", kid, secret);
+        })
+    }
+    let (short, two_byte, long) = (&SECRET[..31], "é".repeat(16), "x".repeat(33));
+    for (kid, secret, why) in [
+        ("k1", "", "at least 32 bytes"),
+        ("k1", short, "at least 32 bytes"),
+        ("k1", &"é".repeat(15), "at least 32 bytes"),
+        ("", SECRET, "1 to 32 characters"),
+        ("a.b", SECRET, "1 to 32 characters"),
+        ("é", SECRET, "1 to 32 characters"),
+        (&long, SECRET, "1 to 32 characters"),
+        // The two the wrong way round.
+        (
+            "the+secret/in+the/place+of+the+id=",
+            "k1",
+            "1 to 32 characters",
+        ),
+    ] {
+        for said in [remote(&[(kid, secret)]), target(kid, secret)] {
+            let said = said.unwrap_or_else(|| panic!("{kid:?} {secret:?} was taken"));
+            assert!(said.contains("publish key") && said.contains(why), "{said}");
+            assert!(secret.is_empty() || secret == "k1" || !said.contains(secret));
+            assert!(!said.contains("the+secret"), "{said}");
+        }
+    }
+    let twice = remote(&[("k1", SECRET), ("k2", SECRET), ("k1", &two_byte)]);
+    assert!(
+        twice
+            .unwrap()
+            .contains("publish key id \"k1\" is listed twice")
+    );
+    assert_eq!(remote(&[("k1", &two_byte), ("k_1-A", SECRET)]), None);
+    assert_eq!(target("k1", &two_byte), None);
+    // A remote without keys is allowed, and takes no batch.
+    let app = App::new(shop_catalog())
+        .logger(Lines::default())
+        .remote(Remote::new("acme", "https://menu.acme.test", "acme-menu"))
+        .build();
+    let body = json!({ "channel": "menu:5", "ops": [] }).to_string();
+    let sig = sign_batch(body.as_bytes(), "k1", SECRET, SystemTime::now());
+    let res = app
+        .handle_bytes(
+            http::Request::post("/_viewdat/remote/acme/publish")
+                .header("Viewdat-Signature", sig)
+                .body(Bytes::from(body))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(res.status(), 401);
 }
 
 // ── Nothing to show, failures, and varies ───────────────────────────────────

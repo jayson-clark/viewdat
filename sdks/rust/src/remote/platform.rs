@@ -5,7 +5,7 @@ use super::rewrite::{
     MAX_OPS, Rewriter, check_batch, invalid, is_platform_path, not_a_platform_path,
     split_section_id,
 };
-use super::signature::verify_signature;
+use super::signature::{PUBLISH_KEY, verify_signature};
 use super::transport::{DEFAULT_TIMEOUT, RemoteTransport, header_name, header_value, send};
 use crate::app::{AppHandle, Dimension};
 use crate::ctx::Ctx;
@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::http::EventRequest;
 use crate::node::Node;
 use crate::ops::Op;
+use crate::seal::check_keys;
 use crate::value::Object;
 use bytes::Bytes;
 use futures::FutureExt;
@@ -124,15 +125,23 @@ impl Remote {
     }
 
     /// The keys the platform signs forwarded channel batches with (sections §8.4), as `(kid, secret)` pairs: any
-    /// of them is accepted. Without them, the publish endpoint refuses everything.
+    /// of them is accepted. A `kid` is 1 to 32 characters from `A-Za-z0-9_-`; a secret is at least 32 bytes (UTF-8)
+    /// of high-entropy text (the base64 of 32 random bytes, say). Without keys, the publish endpoint refuses everything.
+    ///
+    /// # Panics
+    /// On a malformed or duplicate `kid`, or a short secret.
     pub fn publish_keys<K: Into<String>, S: Into<String>>(
         mut self,
         keys: impl IntoIterator<Item = (K, S)>,
     ) -> Self {
-        self.publish_keys = keys
+        let keys: Vec<(String, String)> = keys
             .into_iter()
             .map(|(k, s)| (k.into(), s.into()))
             .collect();
+        if let Err(e) = check_keys(PUBLISH_KEY, &keys) {
+            panic!("viewdat: {e}");
+        }
+        self.publish_keys = keys.into();
         self
     }
 

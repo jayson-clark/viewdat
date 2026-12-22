@@ -1,11 +1,12 @@
 //! Forwarding a platform's published batches to its hosts (sections §8.4).
 
 use super::failed;
-use super::signature::sign_batch;
+use super::signature::{PUBLISH_KEY, sign_batch};
 use super::transport::{DEFAULT_TIMEOUT, RemoteTransport, send};
 use crate::app::AppHandle;
 use crate::error::Error;
 use crate::ops::Op;
+use crate::seal::check_key;
 use bytes::Bytes;
 use futures::FutureExt;
 use http::header::CONTENT_TYPE;
@@ -51,12 +52,20 @@ impl std::fmt::Debug for ForwardTarget {
 
 impl ForwardTarget {
     /// The host's publish endpoint (`{host base URL}/_viewdat/remote/{ns}/publish`), and the key to sign with
-    /// (the host lists it in the remote's `publish_keys`).
+    /// (the host lists it in the remote's `publish_keys`): a `kid` of 1 to 32 characters from `A-Za-z0-9_-`, and a
+    /// secret of at least 32 bytes (UTF-8) of high-entropy text.
+    ///
+    /// # Panics
+    /// On a malformed `kid`, or a short secret.
     pub fn new(url: impl Into<String>, kid: impl Into<String>, secret: impl Into<String>) -> Self {
+        let (kid, secret) = (kid.into(), secret.into());
+        if let Err(e) = check_key(PUBLISH_KEY, &kid, &secret) {
+            panic!("viewdat: {e}");
+        }
         ForwardTarget {
             url: url.into().into(),
-            kid: kid.into().into(),
-            secret: secret.into().into(),
+            kid: kid.into(),
+            secret: secret.into(),
             channels: None,
             path: None,
             timeout: DEFAULT_TIMEOUT,
