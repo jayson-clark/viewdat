@@ -5,11 +5,6 @@ import { testClient } from "@viewdat/server/testing";
 import { logs, settle, until } from "./helpers.js";
 import { shop } from "./shop.js";
 
-const sse = (path: string, user = "u1", headers: Record<string, string> = {}) => ({
-  headers: { Accept: "text/event-stream", Authorization: user, ...headers },
-  url: `http://x/_viewdat/stream${path}`,
-});
-
 function streamApp(stream: StreamOptions = {}, extra: Partial<Parameters<typeof createApp>[0]> = {}) {
   const { lines, errors, logger } = logs();
   const app = createApp({
@@ -29,8 +24,8 @@ function streamApp(stream: StreamOptions = {}, extra: Partial<Parameters<typeof 
 
 async function open(app: ReturnType<typeof streamApp>["app"], path: string, user = "u1") {
   const ac = new AbortController();
-  const { url, headers } = sse(path, user);
-  const res = await app.fetch(new Request(url, { headers, signal: ac.signal }));
+  const headers = { Accept: "text/event-stream", Authorization: user };
+  const res = await app.fetch(new Request(`http://x/_viewdat/stream${path}`, { headers, signal: ac.signal }));
   return { res, ac };
 }
 
