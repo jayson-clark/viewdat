@@ -9,6 +9,7 @@ from typing import Any
 
 from .._errors import Logger
 from .._http import dumps
+from .._keys import check_key
 from .._types import Op
 from .signature import RemoteKey, sign_batch
 from .transport import DEFAULT_TIMEOUT, Transport, send_request, shared_transport
@@ -32,6 +33,9 @@ class ForwardTarget:
     path: Callable[[str], str] | None = None
     timeout: float = DEFAULT_TIMEOUT
     transport: Transport | None = None
+
+    def __post_init__(self) -> None:
+        check_key("publish key", self.key)
 
     def takes(self, channel: str) -> bool:
         """Whether this target takes ``channel``: listed by name, or by a prefix ending in

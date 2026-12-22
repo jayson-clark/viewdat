@@ -15,10 +15,9 @@ from typing import Any
 from . import _json
 from ._errors import ViewdatError
 from ._http import decode_component
+from ._keys import check_keys
 
-_KID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 _SEALED = re.compile(r"([A-Za-z0-9_-]{1,32})\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})")
-_MIN_SECRET = 32
 
 
 class Unsealable(ValueError):
@@ -68,20 +67,9 @@ class SealKeys:
     def __init__(self, keys: Sequence[tuple[str, str]]) -> None:
         if isinstance(keys, (str, bytes, Mapping)):
             raise TypeError("seal_keys is a list of (kid, secret) tuples")
-        items = list(keys)
-        if not items:
+        self._all = check_keys("seal key", keys)
+        if not self._all:
             raise ValueError("seal_keys is empty")
-        self._all: dict[str, bytes] = {}
-        for kid, secret in items:
-            if not isinstance(kid, str) or not _KID.fullmatch(kid):
-                raise ValueError(f"seal key id {kid!r} must be 1 to 32 of A-Za-z0-9_-")
-            if kid in self._all:
-                raise ValueError(f'seal key id "{kid}" is used twice')
-            if not isinstance(secret, str) or len(secret.encode()) < _MIN_SECRET:
-                raise ValueError(
-                    f'the secret of seal key "{kid}" must be at least {_MIN_SECRET} bytes (UTF-8)'
-                )
-            self._all[kid] = secret.encode()
         self.kid, self._secret = next(iter(self._all.items()))
 
     def seal(self, event: str, args: Any, path: str) -> str:

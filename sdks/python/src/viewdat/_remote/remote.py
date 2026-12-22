@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from .. import _json
 from .._errors import ViewdatError
 from .._http import CONTENT_TYPE, decode_component, dumps
+from .._keys import check_keys
 from .._probe import unguarded
 from .._sse import valid_channel
 from .._tasks import maybe
@@ -71,7 +72,8 @@ class Remote:
         #: Seconds a request to the platform may take.
         self.timeout: float = timeout
         self._headers = headers
-        self._keys = [RemoteKey(*k) for k in publish_keys]
+        self._keys = tuple(publish_keys)
+        check_keys("publish key", self._keys)
         if transport is None:
             transport = (
                 shared_transport() if timeout == DEFAULT_TIMEOUT else default_transport(timeout)

@@ -420,9 +420,9 @@ class App:
         gets the visitor's version of it. ``headers(ctx)`` (sync or async) adds headers to every
         request to the platform, typically a short-lived token for the visitor (sections §8.5).
         ``publish_keys`` (``[(kid, secret), ...]``) are the keys the platform signs forwarded
-        batches with; without them the publish endpoint refuses everything. ``timeout`` is in
-        seconds; ``transport`` sends the requests (default: ``viewdat.remote.default_transport``,
-        the standard library's ``urllib``)."""
+        batches with, under the same rule as ``seal_keys``; without them the publish endpoint
+        refuses everything. ``timeout`` is in seconds; ``transport`` sends the requests (default:
+        ``viewdat.remote.default_transport``, the standard library's ``urllib``)."""
         if ns in self._remotes:
             raise ValueError(f'remote "{ns}" is registered twice')
         r = Remote(
