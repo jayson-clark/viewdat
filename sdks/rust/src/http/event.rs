@@ -176,16 +176,10 @@ impl AppHandle {
         call: crate::app::EventFuture,
         force_validate: bool,
     ) -> Result<String> {
-        let expand = async |ops: Vec<Op>| -> Result<Vec<Op>> {
-            let mut ops = expand_ops(ops, ctx).await?;
-            // A remote section re-rendered here adds its state and channels after (sections §8.1).
-            ctx.push_remote_ops(&mut ops);
-            Ok(ops)
-        };
         let outcome = match call.await {
-            Ok(ops) => Ok(expand(ops).await?),
+            Ok(ops) => Ok(expand_ops(ops, ctx).await?),
             Err(mut e) if !e.0.ops.is_empty() => {
-                e.0.ops = expand(std::mem::take(&mut e.0.ops)).await?;
+                e.0.ops = expand_ops(std::mem::take(&mut e.0.ops), ctx).await?;
                 Err(e)
             }
             Err(e) => Err(e),

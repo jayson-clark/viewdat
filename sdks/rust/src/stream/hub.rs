@@ -1087,8 +1087,7 @@ impl Hub {
             .catch_unwind()
             .await
         {
-            Ok(Ok(mut ops)) => {
-                ctx.push_remote_ops(&mut ops);
+            Ok(Ok(ops)) => {
                 // What the platform answers vary on is this render's too; a no-store one makes it per
                 // subscriber (sections §8.1).
                 track.fetch_or(ctx.remote_varies(), Ordering::Relaxed);
@@ -1107,16 +1106,13 @@ impl Hub {
                 Vec::new()
             }
         };
-        // Production rules for every subscriber: failures are removed, too-new output stripped (streaming §2.2.2).
         let logger = Prefixed {
             label: &label,
             inner: &*app.logger,
         };
         let a = crate::AppHandle { inner: app.clone() };
         let encoded = a
-            .encoder(conn.ctx.client_info(), false)
-            .mode(Mode::Production)
-            .validate(a.should_validate(false))
+            .batch_encoder(conn.ctx.client_info())
             .logger(&logger)
             .ops(&ops)
             .unwrap_or_else(|e| {

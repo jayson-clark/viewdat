@@ -16,8 +16,8 @@ use support::{HandleBytes, Lines, fixtures};
 use viewdat::__private::{Rewriter, is_platform_path, jcs, split_section_id};
 use viewdat::{
     App, AppHandle, Catalog, Ctx, Dimension, Document, Error, ForwardTarget, Mode, Op,
-    PublishedBatch, Remote, Route, SectionDef, node, ops, sealed, section, server, sign_batch,
-    state, verify_signature,
+    PublishedBatch, Remote, Route, SectionDef, Validate, node, ops, sealed, section, server,
+    sign_batch, state, verify_signature,
 };
 
 const SECRET: &str = "remote-test-secret-0123456789abcdef0123456789";
@@ -501,6 +501,89 @@ async fn publishes_a_platforms_signed_batches_on_the_hosts_channel_rewritten() {
             } }
         ])
     );
+}
+
+#[tokio::test]
+async fn a_forwarded_batch_carries_what_its_own_remote_sections_add() {
+    let posted: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let log = posted.clone();
+    // The shop shows the menu's view as a section, and forwards its batches to a mall that shows the shop's.
+    let shop = host_with(&platform(None, false), |a| {
+        a.forward_publishes(
+            ForwardTarget::new("https://mall.test/publish", "k1", SECRET).transport(
+                move |req: http::Request<Bytes>| {
+                    let body = serde_json::from_slice(req.body()).unwrap();
+                    log.lock().unwrap().push(body);
+                    async { Ok::<_, Infallible>(http::Response::new(Bytes::new())) }
+                },
+            ),
+        )
+    });
+    let menu = section("menu", json!({ "store": "5" })).with_id("menu");
+    shop.publish("home", vec![ops::insert("page", [menu])])
+        .await
+        .unwrap();
+    for _ in 0..100 {
+        if !posted.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let posted = posted.lock().unwrap();
+    assert_eq!(posted.len(), 1);
+    let ops = posted[0]["ops"].as_array().unwrap();
+    assert_eq!(ops.len(), 3, "{ops:?}");
+    let list = &ops[0]["nodes"][0];
+    assert_eq!(
+        (&ops[0]["op"], &list["type"]),
+        (&json!("insert"), &json!("MenuList"))
+    );
+    assert_eq!(
+        list["children"][0]["props"]["label"],
+        json!({ "$state": "acme/label" })
+    );
+    assert_eq!(
+        ops[1..],
+        [
+            json!({ "op": "setState", "values": { "acme/label": "Tea (5)" } }),
+            json!({ "op": "subscribe", "channel": "acme/menu:5" }),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_forwarded_batch_is_validated_as_the_apps_other_output_is() {
+    for (validate, reports) in [(Validate::Always, 1), (Validate::Never, 0)] {
+        let lines = Lines::default();
+        let posted = Arc::new(AtomicBool::new(false));
+        let done = posted.clone();
+        let app = App::new(menu_catalog())
+            .mode(Mode::Production)
+            .logger(lines.clone())
+            .validate_output(validate)
+            .forward_publishes(
+                ForwardTarget::new("https://shop.test/publish", "k1", SECRET).transport(
+                    move |_: http::Request<Bytes>| {
+                        done.store(true, Ordering::SeqCst);
+                        async { Ok::<_, Infallible>(http::Response::new(Bytes::new())) }
+                    },
+                ),
+            )
+            .build();
+        let wrong = node("MenuItem").with_id("i9").with_prop("label", 5);
+        app.publish("menu:5", vec![ops::insert("list", [wrong])])
+            .await
+            .unwrap();
+        for _ in 0..100 {
+            if posted.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(posted.load(Ordering::SeqCst));
+        let log = lines.joined();
+        assert_eq!(log.matches("invalid output").count(), reports, "{log}");
+    }
 }
 
 #[tokio::test]

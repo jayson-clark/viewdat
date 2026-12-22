@@ -208,8 +208,15 @@ pub(crate) async fn expand_document(mut doc: Document, ctx: &Ctx, stamp: bool) -
     }
 }
 
-/// Expands references in `replace.node`, `root.node`, and `insert.nodes`. Ops left empty are dropped.
-pub(crate) async fn expand_ops(mut ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
+/// Expands the ops of an event's answer or a batch: references in `replace.node`, `root.node`, and `insert.nodes`. Ops
+/// left empty are dropped. What the response's remote sections add, their state and channels, comes after (sections §8.1).
+pub(crate) async fn expand_ops(ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
+    let mut ops = expand_op_nodes(ops, ctx).await?;
+    ctx.push_remote_ops(&mut ops);
+    Ok(ops)
+}
+
+async fn expand_op_nodes(mut ops: Vec<Op>, ctx: &Ctx) -> Result<Vec<Op>> {
     ids::own_ops(ctx, &mut ops);
     let needs = ops.iter().any(|o| match o {
         Op::Replace { node, .. } => node_has_refs(node),

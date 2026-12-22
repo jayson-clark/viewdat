@@ -81,6 +81,14 @@ impl AppHandle {
             .logger(&*self.inner.logger)
     }
 
+    /// The encoder of a published batch, for a stream connection or another host: production rules in every mode
+    /// (failures are removed, too-new output is stripped, streaming §2.2.2), validated as the app's other output is.
+    pub(crate) fn batch_encoder(&self, client: &ParsedClient) -> Encoder<'_> {
+        self.encoder(client, false)
+            .mode(Mode::Production)
+            .validate(self.should_validate(false))
+    }
+
     /// The request's context, after the app's auth hook (or with `user` in its place).
     pub(crate) async fn context(
         &self,

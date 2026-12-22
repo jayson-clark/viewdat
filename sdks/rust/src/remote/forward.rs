@@ -180,9 +180,7 @@ impl AppHandle {
                     ..Default::default()
                 })));
             let ops = crate::expand::expand_ops(ops, &ctx).await?;
-            self.encoder(ctx.client_info(), false)
-                .mode(crate::Mode::Production)
-                .ops(&ops)
+            self.batch_encoder(ctx.client_info()).ops(&ops)
         }
         .await;
         match encoded {
