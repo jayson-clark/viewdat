@@ -12,10 +12,10 @@ from types import CoroutineType
 from typing import TYPE_CHECKING, Any
 
 from ._errors import Logger, ViewdatError
+from ._nodes import to_ops
 from ._probe import check, probe
 from ._tasks import gather, in_thread
 from ._types import DIMENSIONS, Dimension, Node, Op, SrcMark
-from .nodes import to_ops
 
 if TYPE_CHECKING:
     from ._remote import RemoteIds

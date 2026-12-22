@@ -26,6 +26,7 @@ from ._http import (
     dumps,
 )
 from ._identity import IdentityError, default_identity
+from ._nodes import to_ops
 from ._pipeline import Pipeline
 from ._plan import (
     UNSET,
@@ -49,7 +50,6 @@ from ._sse import (
 from ._stream import StreamHub, StreamMetrics, StreamOptions
 from ._types import Dimension, Mode
 from .channels import ChannelBackend, MemoryBackend
-from .nodes import to_ops
 from .remote import DEFAULT_TIMEOUT, ForwardTarget, Remote, RemoteKey, Transport
 
 _SECTION_NAME = re.compile(r"[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*")

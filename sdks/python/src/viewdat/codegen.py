@@ -4,6 +4,6 @@ only in a generator of your own."""
 
 from __future__ import annotations
 
-from .nodes import build_node
+from ._nodes import build_node
 
 __all__ = ["build_node"]

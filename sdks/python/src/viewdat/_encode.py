@@ -9,9 +9,9 @@ from typing import Any
 
 from ._catalog import CatalogInfo, CompView, VersionView, load_catalog
 from ._errors import Logger, ViewdatError, default_logger
+from ._nodes import to_ops
 from ._seal import Sealing, Unsealable
 from ._types import Action, Mode, Node, Op, SrcMark
-from .nodes import to_ops
 
 #: The version this server speaks: the `viewdat` of every document and the `Viewdat-Protocol` of
 #: every response, whatever the client advertised (protocol §8).

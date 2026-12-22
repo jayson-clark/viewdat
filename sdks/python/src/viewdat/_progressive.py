@@ -24,10 +24,10 @@ from ._expand import (
     stamp_node,
 )
 from ._http import NDJSON_CONTENT_TYPE, LineCompressor, dumps, pick_encoding
+from ._nodes import find_node
 from ._remote import RemoteSink, with_sink, with_sink_ops
 from ._request import Response
 from ._types import Node
-from .nodes import find_node
 
 #: Builds an encoder for one response; the argument is the view path seals are bound to
 #: (``None``: a document uses its own).
