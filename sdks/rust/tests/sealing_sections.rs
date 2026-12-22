@@ -425,3 +425,39 @@ async fn a_sealed_action_inside_a_deferred_part_is_sealed_with_the_documents_pat
     assert_eq!(lines.len(), 2, "the part line arrives: {text}");
     assert_eq!(lines[1]["ops"][0]["node"]["on"]["press"]["sealed"], want);
 }
+
+#[tokio::test]
+async fn a_client_that_accepts_ndjson_gets_the_same_seals() {
+    let button = |id: &str| {
+        node("Button")
+            .with_id(id)
+            .with_on("press", server("x.y").seal())
+    };
+    let app = App::new(shop_catalog())
+        .logger(Lines::default())
+        .seal_keys([("k1", SECRET)])
+        .view("/", move |ctx: Ctx| async move {
+            let mut root = node("Stack").with_child(button("now"));
+            if ctx.query("defer").is_some() {
+                let late = async move { Ok(button("late")) };
+                root = root.with_child(viewdat::defer("late", node("Text"), late));
+            }
+            Document::new(root)
+        })
+        .build();
+    let load = async |url: &str, accept: &str| {
+        let req = http::Request::get(url).header("Accept", accept);
+        let res = app.handle_bytes(req.body(Bytes::new()).unwrap()).await;
+        assert_eq!(res.status(), 200, "{url} {accept}");
+        let text = String::from_utf8(res.body().to_vec()).unwrap();
+        serde_json::from_str::<Value>(text.lines().next().unwrap()).unwrap()
+    };
+    let json = "application/vnd.viewdat+json";
+    let ndjson = "application/vnd.viewdat+ndjson, application/vnd.viewdat+json";
+    let plain = load("/", json).await;
+    assert!(plain["root"]["children"][0]["on"]["press"]["sealed"].is_string());
+    assert_eq!(load("/", ndjson).await, plain);
+    let first = load("/?defer=1", ndjson).await;
+    assert_eq!(first["deferred"], json!(["late"]));
+    assert!(first["root"]["children"][0]["on"]["press"]["sealed"].is_string());
+}

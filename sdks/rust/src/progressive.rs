@@ -281,7 +281,7 @@ pub(crate) async fn render(
         }
     };
     let ids = parts.ids();
-    let mut enc = app.encoder(ctx.client_info(), validate).watch(ids.clone());
+    let mut enc = app.encoder_for(ctx, validate).watch(ids.clone());
     let json = match enc.document(&doc) {
         Ok(j) => j,
         Err(e) => {
