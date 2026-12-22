@@ -151,7 +151,7 @@ class Pipeline:
                 _, out = await self.run_event(request, body, UNSET, idempotency_key, None)
                 return await self.respond(request, 200, out, _EVENT_HEADERS)
             raise method_not_allowed(method, "GET, HEAD, POST")
-        except Exception as e:  # noqa: BLE001 - every failure becomes an error envelope
+        except Exception as e:  # every failure becomes an error envelope
             return await self._error_response(request, e, label)
 
     async def _remote_publish(self, request: Request, remote: Remote) -> Response:
@@ -653,7 +653,7 @@ class Pipeline:
             return
         try:
             await call(dedupe.set, key, ctx, answer, thread=self.app._in_thread(dedupe.set))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             # The event ran: failing it now would invite the user to run it again.
             self.app.logger.error(f'dedupe.set failed for event "{ctx.event}"', exc_info=e)
 
@@ -743,6 +743,6 @@ def _error_body(err: ViewdatError, dev: bool) -> bytes:
     if err.ops:
         try:
             out["ops"] = Encoder().ops(err.ops)  # canonical form (already encoded from events)
-        except Exception:  # noqa: BLE001 - malformed recovery ops: send the error alone
+        except Exception:  # malformed recovery ops: send the error alone
             pass
     return dumps(out)

@@ -82,7 +82,7 @@ async def _admit(
         ok = await call(authorize, ctx, thread=app._in_thread(authorize))
     except ViewdatError:
         raise
-    except Exception as e:  # noqa: BLE001 - a failing authorize is not an allow
+    except Exception as e:  # a failing authorize is not an allow
         raise ViewdatError("internal", f"sections authorize raised: {e}", status=500) from e
     if not ok:
         raise ViewdatError("forbidden", "not allowed to use the section endpoints", status=403)

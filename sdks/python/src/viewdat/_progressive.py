@@ -251,7 +251,7 @@ async def _render_part(
         if not isinstance(r, ViewdatError):
             return line(r)
         error: Exception = r
-    except Exception as e:  # noqa: BLE001 - becomes the fallback or a deferred id
+    except Exception as e:  # becomes the fallback or a deferred id
         error = e
     if env.ids is not None:
         env.ids.dropped()
@@ -267,7 +267,7 @@ async def _render_part(
                 fb = await fb
             if fb:
                 return line(fb)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if env.ids is not None:
                 env.ids.dropped()
             logger.error(
@@ -303,7 +303,7 @@ def respond(
                 yield z.write(line) if z else line
             if z:
                 yield z.end()
-        except Exception as e:  # noqa: BLE001 - the response has started
+        except Exception as e:  # the response has started
             logger.error("progressive response failed", exc_info=e)
         finally:
             cancel()

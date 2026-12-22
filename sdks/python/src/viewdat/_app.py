@@ -669,7 +669,7 @@ class App:
                 except RuntimeError:  # the loop closed in between
                     pass
             hub.close_all()
-        except Exception:  # noqa: BLE001 - a shutdown hook must not stop the shutdown
+        except Exception:  # a shutdown hook must not stop the shutdown
             self.logger.error("drain_streams: closing the stream connections failed", exc_info=True)
 
     def lifespan(self, _app: object = None) -> contextlib.AbstractAsyncContextManager[None]:

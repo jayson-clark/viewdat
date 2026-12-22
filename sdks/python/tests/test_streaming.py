@@ -400,7 +400,7 @@ def test_close_streams_from_a_callback_on_the_loop_thread_closes_promptly() -> N
         def handler() -> None:
             try:
                 app.drain_streams()
-            except BaseException as e:  # noqa: BLE001
+            except BaseException as e:
                 errors.append(e)
 
         loop.call_soon(handler)

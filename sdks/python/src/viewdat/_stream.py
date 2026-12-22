@@ -550,7 +550,7 @@ class StreamHub:
                 if conn.closed:
                     return False
                 return bool(await self._authorize(conn, ch))
-        except Exception as e:  # noqa: BLE001 - treated as forbidden
+        except Exception as e:  # treated as forbidden
             self.logger.error(
                 f'channel "{ch}": authorization raised; treated as forbidden', exc_info=e
             )
@@ -573,7 +573,7 @@ class StreamHub:
         while not st.closed:
             try:
                 un = await self.backend.listen(ch, lambda b: self._deliver(st, b))
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 self.logger.error(
                     f'channel "{ch}": the backend failed to listen; retrying', exc_info=e
                 )
@@ -663,11 +663,11 @@ class StreamHub:
         if prev is not None and not prev.done():
             try:
                 await asyncio.shield(prev)
-            except Exception:  # noqa: BLE001 - logged by its own task
+            except Exception:  # logged by its own task
                 pass
         try:
             parts = await asyncio.shield(assigned)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.logger.error(
                 f'channel "{plan.channel}" seq {plan.seq}: delivery failed',
                 exc_info=e,
@@ -729,7 +729,7 @@ class StreamHub:
         if cb is not None:
             try:
                 cb(DeliveryInfo(channel, seq, plan.renders, variants, written, seconds))
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 self.logger.error("on_delivered raised", exc_info=e)
 
     def _plan(self, batch: PublishedBatch) -> _Plan:
@@ -828,7 +828,7 @@ class StreamHub:
                 v = plan.local.get(key) or await self._render(plan, conn, dims)
             else:
                 v = await self.backend.expansion(key, lambda: self._render(plan, conn, dims))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.logger.error(
                 f'channel "{channel}" seq {seq}: the expansion cache failed', exc_info=e
             )
@@ -858,7 +858,7 @@ class StreamHub:
         varies: set[VariantKey] = set()
         try:
             ops, varies = await self._render_fn(conn, plan.ops, label)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.logger.error(f"{label}: expansion failed; sending an empty batch", exc_info=e)
         msg = "M" + _json.dumps({"channel": channel, "seq": seq, "ops": ops}).decode()
         wide = _ordered(set(dims) | varies)

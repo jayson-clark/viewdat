@@ -42,7 +42,7 @@ def hints(fn: Callable[..., Any], names: Iterable[str], what: str) -> dict[str, 
     try:
         resolved = typing.get_type_hints(target, include_extras=True)
         return {n: resolved[n] for n in wanted if n in resolved}
-    except Exception:  # noqa: BLE001 - resolved one by one below, for a precise error
+    except Exception:  # resolved one by one below, for a precise error
         pass
     try:
         raw = inspect.get_annotations(target)
@@ -63,7 +63,7 @@ def hints(fn: Callable[..., Any], names: Iterable[str], what: str) -> dict[str, 
             if not isinstance(a, str):
                 break
             try:
-                a = eval(a, globalns, localns)  # noqa: S307 - the app's own annotation
+                a = eval(a, globalns, localns)  # the app's own annotation
             except Exception as e:
                 raise TypeError(
                     f'{what}: the type annotation of "{n}" ({raw[n]!r}) does not resolve '

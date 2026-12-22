@@ -87,7 +87,7 @@ class Forwarder:
     async def _encoded(self, channel: str, ops: Sequence[Any]) -> list[Op] | None:
         try:
             return await self._encode(ops)
-        except Exception as e:  # noqa: BLE001 - logged: publish() has already returned
+        except Exception as e:  # logged: publish() has already returned
             self._logger.error(f'forwarding a batch of "{channel}" failed', exc_info=e)
             return None
 
@@ -119,5 +119,5 @@ class Forwarder:
             res = await send_request(transport, left, "POST", t.url, headers, body)
             if not 200 <= res.status < 300:
                 self._logger.error(f'forwarding a batch of "{channel}" to {t.url}: {res.status}')
-        except Exception as e:  # noqa: BLE001 - one host failing doesn't fail the others
+        except Exception as e:  # one host failing doesn't fail the others
             self._logger.error(f'forwarding a batch of "{channel}" to {t.url} failed', exc_info=e)

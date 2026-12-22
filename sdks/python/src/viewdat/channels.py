@@ -237,7 +237,7 @@ class MemoryBackend:
         for deliver in list(lg.listeners):
             try:
                 deliver(batch)
-            except Exception:  # noqa: BLE001 - a listener's failure is its own
+            except Exception:  # a listener's failure is its own
                 pass
         return batch.seq
 
