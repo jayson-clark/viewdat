@@ -11,14 +11,13 @@ import hmac
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import unquote_to_bytes
 
 from . import _json
 from ._errors import ViewdatError
+from ._http import decode_component
 
 _KID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 _SEALED = re.compile(r"([A-Za-z0-9_-]{1,32})\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})")
-_BAD_PCT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _MIN_SECRET = 32
 
 
@@ -30,14 +29,10 @@ def routed_path(path: str) -> str:
     """The routed path of ``path``, a percent-encoded path relative to the mount: the query
     removed, percent-decoded as UTF-8 once. Raises ``Unsealable`` for an invalid percent
     sequence, bytes that aren't UTF-8, or a path that doesn't start with ``/``."""
-    p = path.partition("?")[0]
-    if "%" in p:
-        if _BAD_PCT.search(p):
-            raise Unsealable(f"the path {path!r} has an invalid percent sequence")
-        try:
-            p = unquote_to_bytes(p).decode("utf-8")
-        except UnicodeDecodeError:
-            raise Unsealable(f"the path {path!r} is not valid UTF-8") from None
+    try:
+        p = decode_component(path.partition("?")[0])
+    except ValueError:
+        raise Unsealable(f"the path {path!r} isn't valid percent-encoding") from None
     if not p.startswith("/"):
         raise Unsealable(f"the path {path!r} does not start with /")
     return p

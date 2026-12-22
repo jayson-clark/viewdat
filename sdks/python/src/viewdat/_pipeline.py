@@ -31,6 +31,7 @@ from ._http import (
     accepts_gzip,
     cache_headers,
     compress_body,
+    decode_component,
     dumps,
     etag_of,
     matches_etag,
@@ -43,7 +44,7 @@ from ._progressive import respond as respond_progressive
 from ._remote import RemoteIds, RemoteSink, merged_cache, send_request, with_sink, with_sink_ops
 from ._request import Context, Request, Response, too_large
 from ._seal import Sealing, open_request
-from ._sse import decode_component, parse_channels, parse_last_event_id, raw_query_param
+from ._sse import parse_channels, parse_last_event_id, raw_query_param
 from ._tasks import call
 from ._types import DIMENSIONS, Dimension, Op, VariantKey, as_source_document
 from .remote import ForwardTarget, Remote, shared_transport, sign_batch

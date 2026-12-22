@@ -9,11 +9,11 @@ import re
 from collections.abc import Awaitable, Callable, Collection, Container, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypeGuard
-from urllib.parse import quote, unquote_to_bytes
+from urllib.parse import quote
 
 from ._encode import OPTIMISTIC_OPS, sends_event
 from ._errors import Logger, ViewdatError
-from ._http import dumps
+from ._http import decode_component, dumps
 from ._sse import valid_channel
 from ._types import Dimension, Op
 
@@ -667,8 +667,6 @@ _OP_NAMES: dict[Any, tuple[str, ...]] = {
 # ── Platform paths (sections §8) ────────────────────────────────────────────
 
 _BAD_PATH = re.compile(r"[\\#\x00-\x1f\x7f]")
-#: A ``%`` that doesn't start an escape: refused, as a strict decoder would.
-_BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _SEGMENTS = re.compile(r"[/\\]")
 
 
@@ -685,12 +683,9 @@ def is_platform_path(path: Any) -> bool:
         or _BAD_PATH.search(path)
     ):
         return False
-    p = path.partition("?")[0]
-    if _BAD_ESCAPE.search(p):
-        return False
     try:
-        decoded = unquote_to_bytes(p).decode("utf-8")
-    except UnicodeDecodeError:
+        decoded = decode_component(path.partition("?")[0])
+    except ValueError:
         return False
     return not any(s == "." or s == ".." for s in _SEGMENTS.split(decoded))
 
