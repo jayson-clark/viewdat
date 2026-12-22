@@ -903,7 +903,7 @@ impl Hub {
     }
 
     pub(super) fn plan(&self, batch: PublishedBatch) -> Arc<Plan> {
-        let ops = match parse_ops(&batch.ops) {
+        let ops: Vec<Op> = match serde_json::from_str(&batch.ops) {
             Ok(ops) => ops,
             Err(e) => {
                 // The seq is still sent, so clients' ordering stays intact (streaming §2.2.2).
@@ -1339,16 +1339,6 @@ pub(super) fn dims_of<'a>(names: impl IntoIterator<Item = &'a str>) -> u8 {
             None => 0,
         })
         .fold(0, |b, bit| b | bit)
-}
-
-pub(super) fn parse_ops(json: &str) -> Result<Vec<Op>, String> {
-    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    let serde_json::Value::Array(list) = v else {
-        return Err("not an array".into());
-    };
-    list.iter()
-        .map(|o| Op::from_json(o).map_err(|e| e.to_string()))
-        .collect()
 }
 
 /// A logger that prefixes every message (channel, seq, variant).

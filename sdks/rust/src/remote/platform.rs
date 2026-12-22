@@ -307,6 +307,18 @@ impl Remote {
                 ),
             ));
         };
+        headers.insert(ACCEPT, HeaderValue::from_static(crate::http::CONTENT_TYPE));
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        if let Some(k) = idempotency_key {
+            headers.insert("viewdat-idempotency-key", header_value(k)?);
+        }
+        let body = self.event_body(req, at.section_id);
+        let res = self.request(Method::POST, &at.path, headers, body).await?;
+        self.event_answer(&at.path, &res)
+    }
+
+    /// The platform's own event request: without the namespace, and with only its part of the state.
+    fn event_body(&self, req: &EventRequest, section_id: Option<String>) -> Bytes {
         let prefix = format!("{}/", self.ns);
         let state: Object = req
             .state
@@ -331,18 +343,15 @@ impl Remote {
             }
             None => {}
         }
-        if let Some(sid) = &at.section_id {
-            body.insert("sectionId".into(), Value::from(sid.as_str()));
+        if let Some(sid) = section_id {
+            body.insert("sectionId".into(), Value::from(sid));
         }
-        headers.insert(ACCEPT, HeaderValue::from_static(crate::http::CONTENT_TYPE));
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        if let Some(k) = idempotency_key {
-            headers.insert("viewdat-idempotency-key", header_value(k)?);
-        }
-        let body = Bytes::from(Value::Object(body).to_string());
-        let res = self.request(Method::POST, &at.path, headers, body).await?;
+        Bytes::from(Value::Object(body).to_string())
+    }
+
+    /// The ops of the platform's answer to an event posted to `path`, rewritten, or its error.
+    fn event_answer(&self, path: &str, res: &http::Response<Bytes>) -> Result<Vec<Op>> {
         let status = res.status();
-        let path = &at.path;
         if status.is_redirection() || status.is_informational() {
             return Err(failed(format!(
                 "POST {path} answered a redirect ({}), which isn't followed",
@@ -360,18 +369,14 @@ impl Remote {
                 status.as_u16()
             ))
         })?;
-        let rw = Rewriter::new(&*self.ns, path.as_str());
+        let rw = Rewriter::new(&*self.ns, path);
         let ops = match answer.get_mut("ops").map(Value::take) {
             Some(Value::Array(list)) => Some(list),
             _ => None,
         };
         if status.is_success() {
             let ops = ops.ok_or_else(|| failed(format!("POST {path} answered without ops")))?;
-            return rw
-                .batch(ops)?
-                .iter()
-                .map(Op::from_json)
-                .collect::<std::result::Result<_, _>>()
+            return serde_json::from_value(Value::Array(rw.batch(ops)?))
                 .map_err(|e| failed(format!("POST {path} answered ops that don't parse: {e}")));
         }
         // The platform's error is answered as it is: malformed ops of it are left out.
@@ -434,10 +439,8 @@ impl Remote {
         };
         let ops = Rewriter::new(&*self.ns, path)
             .batch(ops)
-            .map_err(|e| invalid(&format!("the batch's ops: {}", e.message())))?
-            .iter()
-            .map(Op::from_json)
-            .collect::<std::result::Result<_, _>>()
+            .map_err(|e| invalid(&format!("the batch's ops: {}", e.message())))?;
+        let ops = serde_json::from_value(Value::Array(ops))
             .map_err(|e| invalid(&format!("the batch's ops: {e}")))?;
         Ok((channel, ops))
     }
