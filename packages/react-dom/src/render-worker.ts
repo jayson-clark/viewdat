@@ -2,7 +2,7 @@ import { isSnapshot } from "@viewdat/client";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import { documentScript, type PageSnapshot } from "./document-script.js";
 import { headTags } from "./head.js";
-import { needsClient } from "@viewdat/react/internal";
+import { needsClient } from "./needs-client.js";
 import { renderDocumentToString, type RenderDocumentOptions } from "./render.js";
 
 /** The app's fixed render setup: `RenderDocumentOptions` without what changes per page. */

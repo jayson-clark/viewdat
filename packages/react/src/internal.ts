@@ -13,7 +13,6 @@ export { ThemeContext, RouteScreenContext, type RouteScreen } from "./context.js
 export { isInViewport, appearTransition, type Rect } from "./appear.js";
 export { createAnimator, animationHint, type AnimationHint } from "./animation.js";
 export { PresentationStack } from "./runtime.js";
-export { needsClient, type ClientNeed } from "./needs-client.js";
 export { NestedView } from "./nested.js";
 export { isFrameworkError } from "./guard.js";
 export { useLatest } from "./latest.js";

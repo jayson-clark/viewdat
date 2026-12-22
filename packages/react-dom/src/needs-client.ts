@@ -1,7 +1,7 @@
 import type { Document, Node } from "@viewdat/protocol";
 import type { UrlAllowList } from "@viewdat/client";
 import { isLinkUrl, isViewPath, urlAllowed } from "@viewdat/client/internal";
-import type { ViewdatRegistry } from "./types.js";
+import type { ViewdatRegistry } from "@viewdat/react";
 
 /** Whether a server-rendered page needs the client, and why (`needsClient`). */
 export interface ClientNeed {
