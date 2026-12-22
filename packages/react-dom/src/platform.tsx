@@ -72,6 +72,16 @@ function Region({ onViewport, children }: { onViewport(inViewport: boolean): voi
 
 // ── Fonts ──
 
+/** The files of a theme's fonts, each with the weight and style its key names (`700italic`). */
+function fontFiles(fonts: Readonly<Record<string, ThemeFont>>) {
+  return Object.values(fonts).flatMap(({ family, files }) =>
+    Object.entries(files).flatMap(([key, url]) => {
+      const match = /^(\d00)(italic)?$/.exec(key);
+      return match ? [{ family, key, url, weight: match[1]!, style: match[2] ?? "normal" }] : [];
+    }),
+  );
+}
+
 const registered = new Set<string>();
 
 function loadFonts(fonts: Readonly<Record<string, ThemeFont>>, report: Parameters<NonNullable<ViewdatPlatform["loadFonts"]>>[1]): void {
@@ -80,22 +90,18 @@ function loadFonts(fonts: Readonly<Record<string, ThemeFont>>, report: Parameter
     report({ code: "font_unsupported", message: "this browser can't load theme fonts (no FontFace)" });
     return;
   }
-  for (const font of Object.values(fonts)) {
-    for (const [key, url] of Object.entries(font.files)) {
-      const id = `${font.family}|${key}|${url}`;
-      if (registered.has(id)) continue;
-      registered.add(id);
-      const match = /^(\d00)(italic)?$/.exec(key);
-      if (!match) continue;
-      const face = new FontFace(font.family, `url(${JSON.stringify(url)})`, { weight: match[1]!, style: match[2] ? "italic" : "normal", display: "swap" });
-      face.load().then(
-        () => void document.fonts.add(face),
-        (e: unknown) => {
-          registered.delete(id);
-          report({ code: "font_failed", message: `theme font ${JSON.stringify(font.family)} ${key}: ${(e as Error)?.message ?? String(e)}`, detail: { url } });
-        },
-      );
-    }
+  for (const { family, key, url, weight, style } of fontFiles(fonts)) {
+    const id = `${family}|${key}|${url}`;
+    if (registered.has(id)) continue;
+    registered.add(id);
+    const face = new FontFace(family, `url(${JSON.stringify(url)})`, { weight, style, display: "swap" });
+    face.load().then(
+      () => void document.fonts.add(face),
+      (e: unknown) => {
+        registered.delete(id);
+        report({ code: "font_failed", message: `theme font ${JSON.stringify(family)} ${key}: ${(e as Error)?.message ?? String(e)}`, detail: { url } });
+      },
+    );
   }
 }
 
@@ -104,17 +110,12 @@ const cssString = (s: string) => `"${s.replace(/["\\<\n\r\f]/g, (c) => `\\${c.ch
 /** `@font-face` rules in server-rendered markup, so the browser loads a theme's fonts with the page. */
 function serverFonts(fonts: Readonly<Record<string, ThemeFont>>) {
   if (hasWindow()) return null;
-  const css: string[] = [];
-  for (const font of Object.values(fonts)) {
-    for (const [key, url] of Object.entries(font.files)) {
-      const match = /^(\d00)(italic)?$/.exec(key);
-      if (match)
-        css.push(
-          `@font-face{font-family:${cssString(font.family)};src:url(${cssString(url)});font-weight:${match[1]};font-style:${match[2] ?? "normal"};font-display:swap}`,
-        );
-    }
-  }
-  const text = css.join("");
+  const text = fontFiles(fonts)
+    .map(
+      ({ family, url, weight, style }) =>
+        `@font-face{font-family:${cssString(family)};src:url(${cssString(url)});font-weight:${weight};font-style:${style};font-display:swap}`,
+    )
+    .join("");
   return (
     <style href={`viewdat-fonts-${text.replace(/[^A-Za-z0-9]+/g, "-")}`} precedence="viewdat">
       {text}

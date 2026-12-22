@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import type { Json } from "@viewdat/protocol";
 import { isObj } from "@viewdat/client/internal";
 import { metaTitle, useViewSelector } from "@viewdat/react/internal";
-import { escapeJsonForScript } from "./document-script.js";
+import { escapeAttr, escapeJsonForScript, escapeText } from "./escape.js";
 
 /** The attribute that marks the tags Viewdat manages in `<head>`. */
 export const HEAD_ATTRIBUTE = "data-viewdat-head";
@@ -54,9 +54,6 @@ function headOf(meta: Readonly<Record<string, Json>> | undefined): Head {
   }
   return head;
 }
-
-const escapeText = (s: string) => s.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
-const escapeAttr = (s: string) => s.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /**
  * The `<head>` markup for a view's `meta.head` (and `meta.title`), for server rendering: `<title>` and the

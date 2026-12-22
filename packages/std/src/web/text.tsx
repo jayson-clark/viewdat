@@ -20,7 +20,7 @@ import {
 } from "../layout.js";
 import { useActionHref } from "@viewdat/react/internal";
 import { useLinkDispatch } from "../link.js";
-import { blockAlign, hasMark, HEADING_STYLES, headingLevel, listStart, runLook } from "../rich.js";
+import { blockAlign, hasMark, HEADING_STYLES, headingLevel, headingStyle, listStart, runLook } from "../rich.js";
 import type { Block, Inline } from "../schema.js";
 import { linkProps, useBox } from "./box.js";
 
@@ -127,15 +127,6 @@ function Runs({ runs, theme }: { runs: Inline[] | undefined; theme: ThemeValues 
   });
 }
 
-/**
- * A heading's style in rich text: its level's text style in the content's color, and in the content's family when the
- * `RichText` sets one (`ownFamily`), which it inherits.
- */
-function headingStyle(theme: ThemeValues, level: number, ownFamily: boolean): CSSProperties {
-  const { color: _, fontFamily, ...rest } = typography(theme, HEADING_STYLES[level - 1]);
-  return ownFamily || fontFamily === undefined ? rest : { ...rest, fontFamily };
-}
-
 /** A block's style with its own alignment over its `RichText`'s. */
 function aligned(style: CSSProperties, block: Block): CSSProperties {
   const align = blockAlign(block);
@@ -156,7 +147,7 @@ function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: Th
         const level = headingLevel(block.level);
         const Tag = `h${level}` as "h1";
         return (
-          <Tag key={key} style={aligned({ ...base, ...headingStyle(theme, level, ownFamily) }, block)}>
+          <Tag key={key} style={aligned({ ...base, ...headingStyle(typography(theme, HEADING_STYLES[level - 1]), ownFamily) }, block)}>
             <Runs runs={block.content} theme={theme} />
           </Tag>
         );

@@ -5,7 +5,7 @@ import { a11yProps } from "@viewdat/react-native";
 import type { PartProps } from "../components.js";
 import { at, radiusOf, sizeStyle, spacing, surfaceOf, textStyleOf, toneOf, useLook, withFont, type Level, type Props, type Style } from "../layout.js";
 import { useLinkDispatch } from "../link.js";
-import { blockAlign, bolder, hasMark, HEADING_STYLES, headingLevel, listStart, runLook } from "../rich.js";
+import { blockAlign, bolder, hasMark, HEADING_STYLES, headingLevel, headingStyle, listStart, runLook } from "../rich.js";
 import type { Block, Inline } from "../schema.js";
 import { usePlace } from "./box.js";
 
@@ -77,15 +77,6 @@ function Runs({ runs, theme, base }: { runs: Inline[] | undefined; theme: ThemeV
   });
 }
 
-/**
- * A heading's style in rich text: its level's text style in the content's color, and in the content's family when the
- * `RichText` sets one (`ownFamily`).
- */
-function headingStyle(theme: ThemeValues, level: number, ownFamily: boolean): TextStyle {
-  const { color: _, fontFamily, ...rest } = typography(theme, HEADING_STYLES[level - 1]);
-  return ownFamily || fontFamily === undefined ? rest : { ...rest, fontFamily };
-}
-
 /** A block's style with its own alignment over its `RichText`'s. */
 function aligned(style: TextStyle, block: Block): TextStyle {
   const align = blockAlign(block);
@@ -106,7 +97,7 @@ function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: Th
         );
       }
       case "heading": {
-        const style = aligned({ ...base, ...headingStyle(theme, headingLevel(block.level), ownFamily) }, block);
+        const style = aligned({ ...base, ...headingStyle(typography(theme, HEADING_STYLES[headingLevel(block.level) - 1]), ownFamily) }, block);
         return (
           <RNText key={key} accessibilityRole="header" style={style}>
             <Runs runs={block.content} theme={theme} base={style} />

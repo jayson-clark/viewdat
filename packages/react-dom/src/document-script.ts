@@ -3,6 +3,7 @@ import type { Document as ViewdatDocument } from "@viewdat/protocol";
 import { isSnapshot, type Snapshot } from "@viewdat/client";
 import type { RenderSetup } from "@viewdat/react/internal";
 import { devBuild } from "@viewdat/client/internal";
+import { escapeAttr, escapeJsonForScript } from "./escape.js";
 import { renderedWith, setRenderedWith, type RenderedWith } from "./rendered-with.js";
 
 /** What `documentScript` reads from the options the page was rendered with (`RenderDocumentOptions`). */
@@ -10,13 +11,6 @@ export type DocumentScriptRender = Omit<RenderSetup, "as" | "initialTheme"> & { 
 
 /** The id of the embedded snapshot `<script>`. */
 const DOCUMENT_SCRIPT_ID = "viewdat-doc";
-
-/** JSON that is safe inside a `<script>` element: `<` (so `</script` and `<!--` can't occur) and the line separators U+2028/U+2029. */
-export function escapeJsonForScript(json: string): string {
-  return json.replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-}
-
-const attr = (s: string) => s.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** A snapshot embedded in a page: it always holds a document (a page isn't rendered for an empty view). */
 export type PageSnapshot = Snapshot & { document: ViewdatDocument };
@@ -49,7 +43,7 @@ export function documentScript(
     catalog: info && `${info.name}@${info.version}`,
     theme: options.theme,
   };
-  const rendered = setup ? ` data-rendered="${attr(JSON.stringify(setup))}"` : "";
+  const rendered = setup ? ` data-rendered="${escapeAttr(JSON.stringify(setup))}"` : "";
   return `<script type="application/json" id="${DOCUMENT_SCRIPT_ID}"${rendered}>${escapeJsonForScript(JSON.stringify(snapshot))}</script>`;
 }
 

@@ -4,7 +4,8 @@
 
 const BASE83 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~";
 
-function decode83(text: string): number {
+/** A number in base 83, as blurhash writes them; NaN when a character isn't one of its digits. */
+export function decode83(text: string): number {
   let v = 0;
   for (const c of text) {
     const d = BASE83.indexOf(c);

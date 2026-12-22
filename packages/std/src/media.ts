@@ -1,4 +1,4 @@
-import { blurhashImage } from "./blurhash.js";
+import { blurhashImage, decode83 } from "./blurhash.js";
 import type { Media } from "./schema.js";
 
 /**
@@ -31,8 +31,6 @@ export function focalCrop(box: { width: number; height: number }, m: Media): { w
   return { width, height, left: place(m.focal?.[0] ?? 0.5, width, box.width), top: place(m.focal?.[1] ?? 0.5, height, box.height) };
 }
 
-const BASE83 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~";
-
 /** A CSS color. Production doesn't validate props, and a media value often holds stored content: no other CSS gets through. */
 const COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([\w\s.,%/+-]*\))$/i;
 
@@ -41,13 +39,8 @@ export function placeholderColor(m: Media): string | undefined {
   const p = m.placeholder;
   if (!p) return undefined;
   if ("color" in p) return typeof p.color === "string" && COLOR.test(p.color) ? p.color : undefined;
-  let v = 0;
-  for (const c of p.blurhash.slice(2, 6)) {
-    const d = BASE83.indexOf(c);
-    if (d < 0) return undefined;
-    v = v * 83 + d;
-  }
-  return p.blurhash.length < 6 ? undefined : `rgb(${v >> 16}, ${(v >> 8) & 255}, ${v & 255})`;
+  const v = decode83(p.blurhash.slice(2, 6));
+  return p.blurhash.length < 6 || Number.isNaN(v) ? undefined : `rgb(${v >> 16}, ${(v >> 8) & 255}, ${v & 255})`;
 }
 
 /**

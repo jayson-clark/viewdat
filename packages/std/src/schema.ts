@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { breakpointMap, token } from "@viewdat/catalog";
+import { FONT_FAMILY, HEX } from "./raw.js";
 
 // ── Sizing ─────────────────────────────────────────────────────────────────
 
@@ -50,7 +51,6 @@ export interface DefineStdOptions<R extends RawGroup = never> {
   raw?: readonly R[];
 }
 
-const HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const hex = z.string().regex(HEX);
 /** A raw color: a hex color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), the same in both schemes, or one per scheme. */
 export const rawColor = z.union([hex, z.object({ light: hex, dark: hex })]);
@@ -58,7 +58,7 @@ export const rawColor = z.union([hex, z.object({ light: hex, dark: hex })]);
 export type RawColor = string | { light: string; dark: string };
 
 /** A raw font family name (letters, digits, spaces, `_` and `-`), and a raw font weight. */
-export const fontFamily = z.string().regex(/^[A-Za-z0-9 _-]{1,64}$/);
+export const fontFamily = z.string().regex(FONT_FAMILY);
 export const fontWeight = z.enum(["100", "200", "300", "400", "500", "600", "700", "800", "900"]);
 /** A raw font weight, `"100"` to `"900"`. */
 export type FontWeight = z.infer<typeof fontWeight>;
