@@ -4,7 +4,7 @@ use super::failed;
 use super::signature::{PUBLISH_KEY, sign_batch};
 use super::transport::{DEFAULT_TIMEOUT, RemoteTransport, send};
 use crate::app::AppHandle;
-use crate::error::Error;
+use crate::error::{Error, Result};
 use crate::ops::Op;
 use crate::seal::check_key;
 use bytes::Bytes;
@@ -12,6 +12,7 @@ use futures::FutureExt;
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, Method};
 use serde_json::Value;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -177,9 +178,8 @@ impl AppHandle {
                 .for_batch(label.into(), None);
             let ops = crate::expand::expand_ops(ops, &ctx).await?;
             self.batch_encoder(ctx.client_info()).ops(&ops)
-        }
-        .await;
-        match encoded {
+        };
+        match caught(encoded).await {
             Ok(e) => Some(e.into()),
             Err(e) => {
                 self.inner
@@ -192,31 +192,32 @@ impl AppHandle {
 
     /// Posts an encoded batch to one host within `left`.
     async fn post_batch(&self, channel: &str, ops: &str, t: &ForwardTarget, left: Duration) {
-        let path = t
-            .path
-            .as_ref()
-            .map_or_else(|| "/".to_owned(), |p| p(channel));
-        let body = format!(
-            "{{\"channel\":{},\"ops\":{ops},\"path\":{}}}",
-            Value::from(channel),
-            Value::from(path)
-        );
-        let sig = sign_batch(body.as_bytes(), &t.kid, &t.secret, SystemTime::now());
-        let req = http::Request::builder()
-            .method(Method::POST)
-            .uri(&*t.url)
-            .header(CONTENT_TYPE, "application/json")
-            .header("viewdat-signature", sig)
-            .body(Bytes::from(body));
-        let res = match req {
-            _ if left.is_zero() => Err(failed(
-                "it waited too long behind the channel's earlier batches",
-            )),
-            Ok(req) => send(t.transport.as_ref(), left, req).await,
-            Err(e) => Err(failed(format!("{} isn't a URL: {e}", t.url))),
+        let posted = async {
+            if left.is_zero() {
+                let what = "it waited too long behind the channel's earlier batches";
+                return Err(failed(what));
+            }
+            let path = match &t.path {
+                Some(path) => path(channel),
+                None => "/".to_owned(),
+            };
+            let body = format!(
+                "{{\"channel\":{},\"ops\":{ops},\"path\":{}}}",
+                Value::from(channel),
+                Value::from(path)
+            );
+            let sig = sign_batch(body.as_bytes(), &t.kid, &t.secret, SystemTime::now());
+            let req = http::Request::builder()
+                .method(Method::POST)
+                .uri(&*t.url)
+                .header(CONTENT_TYPE, "application/json")
+                .header("viewdat-signature", sig)
+                .body(Bytes::from(body))
+                .map_err(|e| failed(format!("{} isn't a URL: {e}", t.url)))?;
+            send(t.transport.as_ref(), left, req).await
         };
         let logger = &self.inner.logger;
-        match res {
+        match caught(posted).await {
             Ok(r) if r.status().is_success() => {}
             Ok(r) => logger.error(&format!(
                 "forwarding a batch of \"{channel}\" to {}: {}",
@@ -230,6 +231,12 @@ impl AppHandle {
             )),
         }
     }
+}
+
+/// `f`, with a panic (in a section, a `path`, or a transport) as its error: nothing else would report it.
+async fn caught<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
+    let done = AssertUnwindSafe(f).catch_unwind().await;
+    done.unwrap_or_else(|_| Err(Error::internal("it panicked")))
 }
 
 /// The last forward of each host and channel, while it runs.

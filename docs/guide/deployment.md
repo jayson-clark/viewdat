@@ -92,7 +92,7 @@ Cache `/_viewdat/themes/*` at the CDN like static assets, keyed on the path alon
 
 ## Graceful shutdown
 
-Streams never end on their own, so a server that only stops accepting connections waits for them forever. On `SIGTERM` and `SIGINT`, close the streams first. `app.serve()` does this in every SDK. With your own server:
+Streams never end on their own, so a server that only stops accepting connections waits for them forever. On `SIGTERM` and `SIGINT`, close the streams first. `app.serve()` does this in every SDK, and cuts off responses that are still open 10 seconds later (`shutdownTimeout`, in ms; Python `shutdown_timeout`, in seconds; Rust `App::shutdown_timeout`). With your own server:
 
 1. Call `drainStreams()`. It ends every stream on this instance, and new ones get `503 shutting_down` with `Retry-After: 1`.
 2. Stop the HTTP server, which finishes the requests still running.

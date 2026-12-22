@@ -40,6 +40,8 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 - **Rust: `ctx.section(..).await`** gives a `Node`, not an `Option<Node>`. A section whose output failed without a fallback is an error in production too, as in the other SDKs.
 - **Rust: `App::forward_publishes_to`** is `forward_publishes`, as in the other SDKs.
+- **Rust: the test client** gives a progressive load of an empty view the status `204`. It was `304`.
+- **Rust: `IntoRoute`'s method** is `into_route`. It was `into_view_def`.
 - **Rust: the `sealing` feature is gone.** Sealed args are always there: remove it from your `features`.
 - **Python: `viewdat.nodes` is gone.** Generated builders import `build_node` from the new, documented `viewdat.codegen`: run `viewdat gen` again. `node`, `section` and `defer` are in `viewdat`, as before.
 - **Python: `app.serve()`** gives open responses 10 seconds at shutdown (`shutdown_timeout`), as the other SDKs do. It was 5.
@@ -66,6 +68,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 ### Fixed
 
 - **Rust:** a page with sealed actions was a 500 for clients that accept a progressive response.
+- **Rust:** a batch forwarded to other hosts is validated as `validate_output` says, and a panic while one is forwarded is logged.
 - **Rust:** the params of a section take `2.0` for an integer, as args and state do.
 - **Sealed actions in channel batches:** one that a deferred part of a section renders fails that part, whose `fallback` applies. TypeScript and Rust dropped the whole batch, and Python sent the action with plain `args`, which its handler refuses.
 - **Python:** a section registered with a plain function that returns a coroutine works when plain functions run in threads.

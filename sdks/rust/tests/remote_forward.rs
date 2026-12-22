@@ -15,8 +15,8 @@ use support::remote::{
 };
 use support::{HandleBytes, Lines, eventually, get, json_of};
 use viewdat::{
-    App, ForwardTarget, Mode, Op, PublishedBatch, Remote, Validate, node, ops, section, server,
-    sign_batch, verify_signature,
+    App, Ctx, Error, ForwardTarget, Mode, Op, PublishedBatch, Remote, SectionDef, Validate, node,
+    ops, section, server, sign_batch, verify_signature,
 };
 
 #[tokio::test]
@@ -128,6 +128,55 @@ async fn forwards_a_channels_batches_in_order() {
     gate.add_permits(3);
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(started.lock().unwrap()[2..], ["a 2"]);
+}
+
+#[tokio::test]
+async fn a_panic_while_a_batch_is_forwarded_is_logged_and_the_next_batch_goes_out() {
+    let (lines, posts) = (Lines::default(), Arc::new(Mutex::new(Vec::new())));
+    let sent = posts.clone();
+    let plat = App::new(menu_catalog())
+        .mode(Mode::Production)
+        .logger(lines.clone())
+        .section(
+            "broken",
+            SectionDef::new(|_ctx: Ctx| async {
+                if true {
+                    panic!("boom");
+                }
+                Ok::<_, Error>(node("MenuItem"))
+            }),
+        )
+        .forward_publishes(
+            ForwardTarget::new("https://shop.test/publish", "k1", SECRET)
+                .path(|channel: &str| channel.strip_prefix("menu:").unwrap().to_owned())
+                .transport(move |req: http::Request<Bytes>| {
+                    sent.lock().unwrap().push(req.into_body());
+                    async { Ok::<_, Infallible>(http::Response::new(Bytes::new())) }
+                }),
+        )
+        .build();
+    plat.publish("not a menu", vec![ops::remove("i1")])
+        .await
+        .unwrap();
+    let broken = ops::replace_with("i1", section("broken", ()));
+    plat.publish("menu:5", vec![broken]).await.unwrap();
+    plat.publish("menu:5", vec![ops::remove("i2")])
+        .await
+        .unwrap();
+    eventually("the second batch", || async {
+        !posts.lock().unwrap().is_empty()
+    })
+    .await;
+    let posts = posts.lock().unwrap();
+    assert_eq!(posts.len(), 1);
+    let ops = serde_json::from_slice::<Value>(&posts[0]).unwrap()["ops"].clone();
+    assert_eq!(ops, json!([{ "op": "remove", "id": "i2" }]));
+    let log = lines.joined();
+    for of in ["\"not a menu\" to https://shop.test/publish", "\"menu:5\""] {
+        let logged = format!("forwarding a batch of {of} failed: ");
+        let line = log.lines().find(|l| l.contains(&logged));
+        assert!(line.is_some_and(|l| l.ends_with("it panicked")), "{log}");
+    }
 }
 
 #[tokio::test]
