@@ -22,9 +22,7 @@ from remote_host import (
 )
 
 from viewdat import App, _json, defer, node
-from viewdat.remote import (
-    RemoteResponse,
-)
+from viewdat.remote import RemoteResponse
 from viewdat.testing import TestClient
 
 

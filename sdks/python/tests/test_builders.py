@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
-from helpers import canonicalize
+from helpers import canonicalize, shop_app
 from shop_components import CATALOG, List, Stack, Text, toast_show
 
-from viewdat import action, navigate, node, ops, refresh, sequence, server, state
+from viewdat import Document, action, defer, navigate, node, ops, refresh, sequence, server, state
 from viewdat._jcs import jcs
+from viewdat.testing import TestClient
 
 
 def test_jcs_sorts_keys_by_utf16_and_formats_numbers_like_es() -> None:
@@ -168,6 +171,23 @@ def test_document_fields_after_root_are_keyword_only() -> None:
     assert Document(node("Stack"), state={"a": 1}).state == {"a": 1}
     with pytest.raises(TypeError):
         Document(node("Stack"), {"a": 1})  # type: ignore[misc]
+
+
+def test_document_options_are_keyword_flags() -> None:
+    assert "options" not in Document(root=Text(text="x")).to_dict()
+    d = Document(root=Text(text="x"), refresh_on_focus=True, offline=True).to_dict()
+    assert d["options"] == {"refreshOnFocus": True, "offline": True}
+    app = shop_app()
+    app.route("/o").view(lambda ctx: Document(root=Text(text="x"), offline=True))
+    got = asyncio.run(TestClient(app).view("/o")).document
+    assert got is not None and got["options"] == {"offline": True}
+
+
+def test_defer_rejects_a_placeholder_with_another_id() -> None:
+    with pytest.raises(ValueError, match='the placeholder has the id "other"'):
+        defer("recs", Text(id="other", text="..."), lambda: Text(text="x"))
+    defer("recs", Text(id="recs", text="..."), lambda: Text(text="x"))
+    defer("recs", Text(text="..."), lambda: Text(text="x"))
 
 
 def test_form_errors_sets_the_given_errors_and_clears_the_rest() -> None:

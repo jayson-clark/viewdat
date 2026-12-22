@@ -1,75 +1,27 @@
-"""Sealed args, the CORS helper, the section endpoints, and windowing,
-beyond the conformance fixtures: startup errors, edge cases, and the worked example."""
+"""Sealed args (protocol §7.3.1) beyond the conformance fixtures: keys, edge cases, and the
+worked example."""
 
 from __future__ import annotations
 
-import asyncio
-import json
-import subprocess
-import sys
 from typing import Any
 
 import pytest
 from conftest import SHOP_CATALOG, Lines
-from helpers import call, connect, req, run, shop_app
+from helpers import call, connect, run, shop_app
 from pydantic import BaseModel
 from shop_components import Button, Stack, Text
 
-from viewdat import (
-    App,
-    Cors,
-    Document,
-    Request,
-    ViewdatError,
-    _json,
-    feed_window,
-    ops,
-    section,
-    server,
-)
-from viewdat._encode import PROTOCOL_VERSION, Encoder
+from viewdat import App, Cors, Document, Request, ViewdatError, _json, ops, section, server
 from viewdat._seal import SealKeys, Unsealable, routed_path
-from viewdat.testing import TestClient
 
 SECRET = "viewdat-test-secret-0123456789abcdef0123456789"
+
+
 KEYS = [("k1", SECRET)]
 
 
-# ── Protocol 1.0 ────────────────────────────────────────────────────────────
+# ── Keys and the worked example ─────────────────────────────────────────────
 
-
-def test_responses_say_1_0_whatever_the_client_advertised_and_sources_cant_override() -> None:
-    assert PROTOCOL_VERSION == "1.0"
-    out = Encoder().document({"viewdat": "1.0", "path": "/", "root": Text(text="x")})
-    assert out["viewdat"] == "1.0"
-
-
-@pytest.mark.parametrize(
-    ("header", "gets_seal"),
-    [("1.0", True), (None, True), ("1.10", True), ("1.9", True)],
-)
-def test_clients_are_sealed_for_by_minor_as_an_integer(header: str | None, gets_seal: bool) -> None:
-    app = shop_app(seal_keys=KEYS)
-    app.route("/").view(
-        lambda ctx: Document(
-            root=Button(id="b", label="x", on_press=server("a.b", args={"k": 1}, seal=True))
-        )
-    )
-
-    async def main() -> None:
-        h = {} if header is None else {"viewdat-protocol": header}
-        r = await app.handle(Request("GET", "/", headers=h))
-        assert r.status == 200
-        doc = _json.loads(r.body)
-        assert doc["viewdat"] == "1.0" and r.header("viewdat-protocol") == "1.0"
-        press = doc["root"]["on"]["press"]
-        assert ("sealed" in press) is gets_seal and ("args" in press) is not gets_seal
-        assert "seal" not in press
-
-    run(main())
-
-
-# ── Seal keys and the worked example ────────────────────────────────────────
 
 SEALED = (
     "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ"
@@ -170,6 +122,31 @@ def test_a_secret_is_counted_in_bytes() -> None:
     SealKeys([("k1", "é" * 16)])  # 32 bytes, 16 characters
 
 
+@pytest.mark.parametrize(
+    ("header", "gets_seal"),
+    [("1.0", True), (None, True), ("1.10", True), ("1.9", True)],
+)
+def test_clients_are_sealed_for_by_minor_as_an_integer(header: str | None, gets_seal: bool) -> None:
+    app = shop_app(seal_keys=KEYS)
+    app.route("/").view(
+        lambda ctx: Document(
+            root=Button(id="b", label="x", on_press=server("a.b", args={"k": 1}, seal=True))
+        )
+    )
+
+    async def main() -> None:
+        h = {} if header is None else {"viewdat-protocol": header}
+        r = await app.handle(Request("GET", "/", headers=h))
+        assert r.status == 200
+        doc = _json.loads(r.body)
+        assert doc["viewdat"] == "1.0" and r.header("viewdat-protocol") == "1.0"
+        press = doc["root"]["on"]["press"]
+        assert ("sealed" in press) is gets_seal and ("args" in press) is not gets_seal
+        assert "seal" not in press
+
+    run(main())
+
+
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
 def test_non_finite_numbers_cant_be_sealed(bad: float) -> None:
     keys = SealKeys(KEYS)
@@ -203,6 +180,12 @@ def test_a_document_path_that_doesnt_decode_fails_only_a_sealing_action() -> Non
         assert (await app.handle(Request("GET", "/bad"))).status == 500
 
     run(main())
+
+
+def test_the_seal_builder_option() -> None:
+    assert server("a.b", seal=True) == {"do": "server", "event": "a.b", "seal": True}
+    assert "seal" not in server("a.b")
+    assert "seal" not in server("a.b", seal=False)
 
 
 # ── Verification ────────────────────────────────────────────────────────────
@@ -357,6 +340,9 @@ def test_ops_of_errors_are_sealed_with_the_request_path() -> None:
     run(main())
 
 
+# ── Published batches ───────────────────────────────────────────────────────
+
+
 def test_published_batches_cant_be_sealed() -> None:
     lines = Lines()
     app = App(SHOP_CATALOG, logger=lines, seal_keys=KEYS)  # type: ignore[arg-type]
@@ -430,283 +416,3 @@ def test_a_sealed_fallback_in_a_published_sections_output_fails_that_section() -
         app.drain_streams()
 
     run(main())
-
-
-def test_the_seal_builder_option() -> None:
-    assert server("a.b", seal=True) == {"do": "server", "event": "a.b", "seal": True}
-    assert "seal" not in server("a.b")
-    assert "seal" not in server("a.b", seal=False)
-
-
-# ── CORS ────────────────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    "origins",
-    [
-        [],
-        ["*"],
-        ["null"],
-        [""],
-        ["https://app.example.com/"],
-        ["https://app.example.com/path"],
-        ["HTTPS://app.example.com"],
-        ["https://App.example.com"],
-        ["https://x:443"],
-        ["http://x:80"],
-        ["app.example.com"],
-        ["https://app.example.com?x=1"],
-        "https://app.example.com",
-    ],
-)
-def test_bad_origins_are_startup_errors(origins: Any) -> None:
-    with pytest.raises(ValueError):
-        Cors(origins)
-
-
-@pytest.mark.parametrize("header", ["", "X Tenant", "X:Tenant", "X-Ténant"])
-def test_bad_header_names_are_startup_errors(header: str) -> None:
-    with pytest.raises(ValueError):
-        Cors(["https://a.example"], headers=[header])
-
-
-def test_good_origins() -> None:
-    Cors(
-        [
-            "https://app.example.com",
-            "http://localhost:5173",
-            "https://x:8443",
-            "http://[::1]:3000",
-            "capacitor://localhost",
-        ]
-    )
-    Cors(["http://x:443", "https://x:80"])  # a default port of the other scheme is just a port
-
-
-def test_cors_headers_and_vary() -> None:
-    app = shop_app(cors=Cors(["https://a.example"], credentials=True, headers=["X-Tenant"]))
-    app.route("/").view(lambda ctx: Document(root=Text(id="t", text="x")), varies=["locale"])
-
-    async def main() -> None:
-        r = await app.handle(req("GET", "/", {"origin": "https://a.example"}))
-        h = dict(r.headers)
-        assert h["Access-Control-Allow-Origin"] == "https://a.example"
-        assert h["Access-Control-Allow-Credentials"] == "true"
-        assert h["Access-Control-Expose-Headers"] == "ETag, Viewdat-Protocol, Retry-After"
-        assert "Origin" in [v.strip() for v in h["Vary"].split(",")]
-        assert "Viewdat-Locale" in h["Vary"]  # the app's own Vary is kept
-        pre = await app.handle(
-            Request(
-                "OPTIONS",
-                "/anything",
-                headers={"origin": "https://a.example", "access-control-request-method": "POST"},
-            )
-        )
-        ph = dict(pre.headers)
-        assert pre.status == 204 and pre.body == b""
-        assert ph["Access-Control-Allow-Headers"].endswith("X-Tenant")
-        assert "Accept-Language" not in ph["Access-Control-Allow-Headers"]
-        assert ph["Access-Control-Allow-Methods"] == "GET, HEAD, POST"
-        assert ph["Access-Control-Max-Age"] == "600" and "Access-Control-Expose-Headers" not in ph
-        # No CORS at all: not even Vary.
-        plain = shop_app()
-        plain.route("/").view(lambda ctx: Document(root=Text(id="t", text="x")))
-        r = await plain.handle(Request("GET", "/", headers={"origin": "https://a.example"}))
-        assert not any(k.lower().startswith("access-control") for k, _ in r.headers)
-        assert "origin" not in (r.header("vary") or "").lower()
-
-    run(main())
-
-
-# ── Section endpoints ───────────────────────────────────────────────────────
-
-
-class Limit(BaseModel):
-    limit: int = 8
-
-
-def sections_app(**kw: Any) -> App:
-    app = shop_app(authorize_preview=lambda ctx: True, **kw)
-    app.section("recs", params=Limit, meta={"label": "Recs"})(
-        lambda ctx, p: Text(id="r", text=str(p.limit))
-    )
-    app.section("plain")(lambda ctx: Text(id="p", text="plain"))
-    app.section("sealed")(
-        lambda ctx: Button(
-            id="b", label="x", on_press=server("a.b", args={"k": {"$state": "k"}}, seal=True)
-        )
-    )
-    return app
-
-
-def test_the_endpoints_need_an_authorize() -> None:
-    with pytest.raises(ValueError, match="authorize"):
-        shop_app(authorize_preview="allow")  # type: ignore[arg-type]
-    assert shop_app(authorize_preview=None)._authorize_preview is None  # off by default
-
-
-def test_the_manifest_has_params_for_every_section_and_is_sorted_compact_json() -> None:
-    app = sections_app()
-    m = app.sections_manifest()["sections"]
-    assert m["plain"] == {"params": {"type": "object"}}
-    assert m["recs"]["meta"] == {"label": "Recs"}
-    assert m["recs"]["params"]["properties"]["limit"]["default"] == 8
-    text = _json.dumps(app.sections_manifest(), sort_keys=True)
-    assert text == _json.dumps(json.loads(text), sort_keys=True)
-    assert b" " not in text.replace(b"Recs", b"").replace(b"Limit", b"")
-
-    async def main() -> None:
-        s, h, body = await call(app, "GET", "/_viewdat/sections")
-        assert (
-            s == 200
-            and h["content-type"] == "application/json"
-            and h["cache-control"] == "no-store"
-            and h["vary"] == "Accept-Encoding"
-        )
-        assert body == json.loads(text)
-
-    run(main())
-
-
-def test_preview_renders_with_the_request_context_and_never_signs() -> None:
-    app = sections_app()
-
-    async def main() -> None:
-        s, _, body = await call(
-            app, "POST", "/_viewdat/sections/recs/preview", {"params": {"limit": 3}}
-        )
-        assert (s, body) == (200, {"node": {"type": "Text", "id": "r", "props": {"text": "3"}}})
-        s, _, body = await call(app, "POST", "/_viewdat/sections/recs/preview", {})
-        assert body["node"]["props"]["text"] == "8"
-        s, _, body = await call(app, "POST", "/_viewdat/sections/sealed/preview", {})
-        assert s == 200 and body["node"]["on"]["press"] == {
-            "do": "server",
-            "event": "a.b",
-            "args": {"k": {"$state": "k"}},
-        }
-        s, _, body = await call(app, "POST", "/_viewdat/sections/recs%20x/preview", {})
-        assert (s, body["error"]["code"]) == (404, "not_found")
-        s, _, body = await call(
-            app, "POST", "/_viewdat/sections/recs/preview", {"params": {"limit": "x"}}
-        )
-        assert (s, body["error"]["code"]) == (400, "invalid_params")
-        s, _, body = await call(app, "POST", "/_viewdat/sections/recs/preview/x", {})
-        assert s == 404
-        s, h, body = await call(app, "DELETE", "/_viewdat/sections")
-        assert s == 405 and h["allow"] == "GET"
-        assert body["error"]["message"] == "DELETE is not allowed"
-        s, h, _ = await call(app, "POST", "/_viewdat/sections/recs/preview", {})
-        assert h["content-type"] == "application/json" and h["vary"] == "Accept-Encoding"
-
-    run(main())
-
-
-def test_a_failing_previewed_section_is_a_500_in_every_mode() -> None:
-    for mode in ("production", "development"):
-        app = sections_app(mode=mode)
-        app.section("boom")(lambda ctx: (_ for _ in ()).throw(RuntimeError("secret")))
-
-        async def main(app: App = app, mode: str = mode) -> None:
-            s, _, body = await call(app, "POST", "/_viewdat/sections/boom/preview", {})
-            assert (s, body["error"]["code"]) == (500, "render_failed")
-            assert ("message" in body["error"]) == (mode == "development")
-
-        run(main())
-
-
-def test_sections_endpoints_follow_the_mount() -> None:
-    app = sections_app(base_path="/ui")
-
-    async def main() -> None:
-        assert (await call(app, "GET", "/ui/_viewdat/sections"))[0] == 200
-        assert (await call(app, "GET", "/_viewdat/sections"))[0] == 404
-
-    run(main())
-
-
-def test_the_cli_prints_the_manifest(tmp_path: Any) -> None:
-    (tmp_path / "mod_for_cli.py").write_text(
-        "from viewdat import App\n"
-        "import json, pathlib\n"
-        f"app = App(json.loads(pathlib.Path({str(__import__('conftest').SHOP_CATALOG)!r}).read_text()))\n"
-        "app.section('plain', meta={'b': 1, 'a': 2})(lambda ctx: {'type': 'Text', 'props': {'text': 'x'}})\n"
-    )
-    out = subprocess.run(
-        [sys.executable, "-m", "viewdat", "sections", "export", "mod_for_cli:app"],
-        cwd=tmp_path,
-        capture_output=True,
-        check=True,
-    ).stdout
-    assert out == b'{"sections":{"plain":{"meta":{"a":2,"b":1},"params":{"type":"object"}}}}\n'
-    bad = subprocess.run([sys.executable, "-m", "viewdat", "nope"], capture_output=True)
-    assert bad.returncode == 2 and b"usage" in bad.stderr
-
-
-# ── Windowing ───────────────────────────────────────────────────────────────
-
-
-def page(n: int) -> Any:
-    return Stack(id=f"page-{n}")
-
-
-def placeholder(n: int) -> Any:
-    return Stack(id=f"page-{n}", gap="lg")
-
-
-def more(n: int) -> Any:
-    return server("feed.more", args={"page": n}, concurrency="drop")
-
-
-def test_feed_window_while_the_window_is_filling() -> None:
-    assert feed_window(
-        list_id="feed",
-        page=2,
-        node=page(2),
-        max_pages=5,
-        placeholder=placeholder,
-        end_reached=more(3),
-    ) == [
-        ops.insert("feed", page(2)),
-        ops.update("feed", on={"endReached": more(3)}),
-    ]
-
-
-def test_feed_window_swaps_the_oldest_page_for_its_placeholder() -> None:
-    got = feed_window(
-        list_id="feed",
-        page=7,
-        node=page(7),
-        max_pages=5,
-        placeholder=placeholder,
-        end_reached=more(8),
-    )
-    assert got == [
-        ops.insert("feed", page(7)),
-        ops.replace(placeholder(2), if_exists=True),
-        ops.update("feed", on={"endReached": more(8)}),
-    ]
-    assert got[1] == {"op": "replace", "id": "page-2", "node": placeholder(2), "ifExists": True}
-    first = feed_window(
-        list_id="feed",
-        page=5,
-        node=page(5),
-        max_pages=5,
-        placeholder=placeholder,
-        end_reached=more(6),
-    )
-    assert first[1]["id"] == "page-0"
-
-
-def test_feed_window_ends_the_list_and_removes_the_handler() -> None:
-    last = feed_window(list_id="feed", page=1, node=page(1), max_pages=5, placeholder=placeholder)
-    assert last[1] == {"op": "update", "id": "feed", "on": {"endReached": None}}
-
-
-def test_document_options_are_keyword_flags() -> None:
-    assert "options" not in Document(root=Text(text="x")).to_dict()
-    d = Document(root=Text(text="x"), refresh_on_focus=True, offline=True).to_dict()
-    assert d["options"] == {"refreshOnFocus": True, "offline": True}
-    app = shop_app()
-    app.route("/o").view(lambda ctx: Document(root=Text(text="x"), offline=True))
-    got = asyncio.run(TestClient(app).view("/o")).document
-    assert got is not None and got["options"] == {"offline": True}

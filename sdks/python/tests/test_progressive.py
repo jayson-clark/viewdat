@@ -5,16 +5,18 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import zlib
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 from asgi_driver import Exchange, request
 from conftest import SHOP_CATALOG, Lines
-from helpers import req
+from helpers import req, run
 from shop_components import Stack, Text
 
-from viewdat import App, Document, _json, defer, section
+from viewdat import App, Document, _json, defer, ops, section
+from viewdat.testing import TestClient
 
 ND = {"Accept": "application/vnd.viewdat+ndjson, application/vnd.viewdat+json;q=0.9"}
 
@@ -258,3 +260,119 @@ async def test_a_part_whose_placeholder_isnt_in_the_document_is_dropped(finished
     await p.finish("kept")
     await ex.done()
     assert sent(ex) == [["kept"], ("kept", "kept")]
+
+
+def prog_app(**kw: Any) -> tuple[App, dict[str, Any]]:
+    state: dict[str, Any] = {"cancelled": False}
+    app = App(SHOP_CATALOG, logger=Lines(), **kw)
+
+    async def slow() -> Any:
+        try:
+            await asyncio.sleep(0.2)
+        except asyncio.CancelledError:
+            state["cancelled"] = True
+            raise
+        return Text(text="slow")
+
+    @app.route("/home").view
+    def home(ctx: Any) -> Any:
+        return Document(
+            root=Stack(
+                id="root",
+                children=[
+                    Text(id="hdr", text="x" * 2000),
+                    defer("fast", Text(text="..."), lambda: Text(text="fast")),
+                    defer("slow", Text(text="..."), slow),
+                ],
+            )
+        )
+
+    return app, state
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "br"])
+def test_ndjson_compressed_and_flushed_per_line(encoding: str) -> None:
+    import brotli
+
+    async def main() -> None:
+        app, _ = prog_app()
+        ex = await request(app.asgi(), "GET", "/home", headers={**ND, "Accept-Encoding": encoding})
+        assert ex.headers["content-encoding"] == encoding
+        assert "etag" not in ex.headers
+        await ex.done()
+        d: Any = zlib.decompressobj(31) if encoding == "gzip" else brotli.Decompressor()
+        decoded = []
+        for chunk in ex.chunks:
+            out = d.decompress(chunk) if encoding == "gzip" else d.process(chunk)
+            decoded.append(out)
+        lines = [ln for c in decoded for ln in c.split(b"\n") if ln]
+        assert _json.loads(lines[0])["deferred"] == ["fast", "slow"]
+        assert [_json.loads(ln)["ops"][0]["id"] for ln in lines[1:]] == ["fast", "slow"]
+        # Every line decoded as soon as its chunk arrived.
+        assert all(c.endswith(b"\n") for c in decoded if c)
+
+    run(main())
+
+
+def test_ndjson_cancels_renders_when_the_client_goes_away() -> None:
+    async def main() -> None:
+        app, state = prog_app()
+        ex = await request(app.asgi(), "GET", "/home", headers=ND)
+        await ex.changed(0.5)
+        await asyncio.sleep(0.02)
+        ex.disconnect()
+        await ex.done()
+        await asyncio.sleep(0.01)
+        assert state["cancelled"]
+
+    run(main())
+
+
+def test_ndjson_etag_only_from_a_version_function() -> None:
+    async def main() -> None:
+        app = App(SHOP_CATALOG, logger=Lines())
+
+        @app.route("/v").view(version=lambda ctx: 7, varies=["catalog"])
+        def v(ctx: Any) -> Any:
+            return Document(
+                root=Stack(children=[defer("d", Text(text="."), lambda: Text(text="d"))])
+            )
+
+        ex = await request(app.asgi(), "GET", "/v", headers=ND)
+        await ex.done()
+        tag = ex.headers["etag"]
+        ex = await request(app.asgi(), "GET", "/v", headers={**ND, "If-None-Match": tag})
+        await ex.done()
+        assert ex.status == 304
+
+    run(main())
+
+
+def test_test_progressive_helper_and_plain_inlining() -> None:
+    app, _ = prog_app()
+    res = asyncio.run(TestClient(app).progressive("/home"))
+    assert res.content_type == "application/vnd.viewdat+ndjson"
+    assert res.lines[0]["deferred"] == ["fast", "slow"]
+    assert [ln["ops"][0]["node"]["props"]["text"] for ln in res.lines[1:]] == ["fast", "slow"]
+    doc = asyncio.run(TestClient(app).view("/home")).document
+    assert doc is not None
+    assert [c["props"]["text"] for c in doc["root"]["children"][1:]] == ["fast", "slow"]
+
+
+def test_defer_in_event_response_is_awaited_inline_and_coroutine_objects_work() -> None:
+    app = App(SHOP_CATALOG, logger=Lines())
+
+    async def node() -> Any:
+        return Text(text="later")
+
+    @app.route("/x").event("x.go")
+    def go(ctx: Any) -> Any:
+        return [ops.replace("d", defer("d", Text(text="..."), node()))]
+
+    assert asyncio.run(TestClient(app).event("/x", "x.go")) == [
+        {
+            "op": "replace",
+            "id": "d",
+            "node": {"type": "Text", "id": "d", "props": {"text": "later"}},
+        }
+    ]
