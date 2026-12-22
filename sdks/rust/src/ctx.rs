@@ -4,7 +4,7 @@ use crate::app::{AppHandle, Dimension, Inner, PathParams};
 use crate::client::{ClientInfo, ParsedClient};
 use crate::encode::Mode;
 use crate::error::{Error, Result};
-use crate::expand::{At, Env, Shown, dimension_bit, expand_ref};
+use crate::expand::{At, Env, dimension_bit, expand_one};
 use crate::node::{Element, Node, SectionRef, section};
 use crate::remote::{RemoteIds, SinkRef};
 use crate::user::ViewdatUser;
@@ -456,10 +456,7 @@ impl IntoFuture for SectionCall {
                 sid: self.ctx.section_id.clone(),
                 ..At::default()
             };
-            match expand_ref(self.r, at, self.ctx, true).await? {
-                Shown::Node(e) => Ok(Node::Element(e)),
-                Shown::Nothing | Shown::Removed => unreachable!("strict: a node or an error"),
-            }
+            expand_one(self.r, at, self.ctx).await.map(Node::Element)
         })
     }
 }

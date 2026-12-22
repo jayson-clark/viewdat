@@ -580,14 +580,17 @@ fn expand_element(mut e: Element, at: At, ctx: Ctx) -> BoxFuture<'static, Result
 
 const CHANNEL_SECTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Expands one reference. `strict` (for `ctx.section`) gives a node or an error: a failure without a fallback is one in
+/// Expands one reference on its own (`ctx.section()`, a section's preview) into its node.
+pub(crate) async fn expand_one(r: SectionRef, at: At, ctx: Ctx) -> Result<Element> {
+    match expand_ref(r, at, ctx, true).await? {
+        Shown::Node(e) => Ok(e),
+        Shown::Nothing | Shown::Removed => unreachable!("strict: a node or an error"),
+    }
+}
+
+/// Expands one reference. `strict` (for [`expand_one`]) gives a node or an error: a failure without a fallback is one in
 /// production too, and so is nothing to show.
-pub(crate) fn expand_ref(
-    r: SectionRef,
-    at: At,
-    ctx: Ctx,
-    strict: bool,
-) -> BoxFuture<'static, Result<Shown>> {
+fn expand_ref(r: SectionRef, at: At, ctx: Ctx, strict: bool) -> BoxFuture<'static, Result<Shown>> {
     async move {
         let ctx = if strict {
             Ctx { ids: None, ..ctx }

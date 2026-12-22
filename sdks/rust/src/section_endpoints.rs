@@ -3,7 +3,7 @@
 use crate::app::AppHandle;
 use crate::document::Document;
 use crate::error::{Error, Result};
-use crate::expand::{At, Shown, expand_document, expand_ref};
+use crate::expand::{At, expand_document, expand_one};
 use crate::http::respond;
 use crate::http::{Body, check_body_size, check_event_headers, method_not_allowed};
 use crate::json::jcs;
@@ -120,15 +120,12 @@ impl AppHandle {
             return Err(Error::not_found(format!("no section \"{name}\"")));
         }
         let r = crate::node::section(name, params);
-        let node = match expand_ref(r, At::default(), ctx.clone(), true).await {
-            Ok(Shown::Node(n)) => n,
-            Ok(Shown::Nothing | Shown::Removed) => {
-                return Err(Error::new("render_failed")
-                    .with_message("the section's root failed and has no fallback"));
-            }
-            Err(e) if e.code() == "invalid_params" => return Err(e.with_status(400)),
-            Err(e) => return Err(e),
-        };
+        let node = expand_one(r, At::default(), ctx.clone())
+            .await
+            .map_err(|e| match e.code() {
+                "invalid_params" => e.with_status(400),
+                _ => e,
+            })?;
         // No event is ever posted from a preview: sealed actions keep their plain `args`.
         let json = self
             .encoder(ctx.client_info(), false)
