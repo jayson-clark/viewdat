@@ -140,6 +140,30 @@ describe("SSE parser", () => {
   it("treats a field without a colon as an empty value and keeps colons inside values", () => {
     expect(run(["data\n\n", "data: a:b\n\n"]).data).toEqual(["", "a:b"]);
   });
+
+  it("a line without a newline, or an event's data, past maxBytes stops it with onError", () => {
+    const errors: string[] = [];
+    const data: string[] = [];
+    const p = new SseParser({ maxBytes: 16, onData: (d) => data.push(d), onError: (m) => errors.push(m) });
+    for (let i = 0; i < 10; i++) p.push("xx"); // a field line that never ends
+    expect(errors).toEqual(["SSE line exceeds 16 bytes"]);
+    p.push("\n\ndata: late\n\n");
+    expect(data).toEqual([]); // ignored after the error
+    const q = new SseParser({ maxBytes: 16, onData: (d) => data.push(d), onError: (m) => errors.push(m) });
+    q.push("data: 12345678\ndata: 12345678\n\n");
+    expect(errors.at(-1)).toBe("SSE event exceeds 16 bytes");
+  });
+
+  it("is linear in the stream however it is chunked", () => {
+    const data: string[] = [];
+    const p = new SseParser({ maxBytes: 2 * 1024 * 1024, onData: (d) => data.push(d) });
+    const t = performance.now();
+    p.push("data: ");
+    for (let i = 0; i < 20_000; i++) p.push("x".repeat(50)); // one 1 MB line in 50-byte chunks
+    p.push("\n\n");
+    expect(data[0]!.length).toBe(1_000_000);
+    expect(performance.now() - t).toBeLessThan(1500);
+  });
 });
 
 describe("channel names on the wire", () => {
@@ -486,32 +510,6 @@ describe("channel connection", () => {
     await e.client.channels!.ready;
     await e.clock.advance(0);
     expect(e.streams).toHaveLength(1);
-  });
-});
-
-describe("channel hardening", () => {
-  it("SSE parser: a line without a newline, or an event's data, past maxBytes stops it with onError", () => {
-    const errors: string[] = [];
-    const data: string[] = [];
-    const p = new SseParser({ maxBytes: 16, onData: (d) => data.push(d), onError: (m) => errors.push(m) });
-    for (let i = 0; i < 10; i++) p.push("xx"); // a field line that never ends
-    expect(errors).toEqual(["SSE line exceeds 16 bytes"]);
-    p.push("\n\ndata: late\n\n");
-    expect(data).toEqual([]); // ignored after the error
-    const q = new SseParser({ maxBytes: 16, onData: (d) => data.push(d), onError: (m) => errors.push(m) });
-    q.push("data: 12345678\ndata: 12345678\n\n");
-    expect(errors.at(-1)).toBe("SSE event exceeds 16 bytes");
-  });
-
-  it("SSE parser is linear in the stream however it is chunked", () => {
-    const data: string[] = [];
-    const p = new SseParser({ maxBytes: 2 * 1024 * 1024, onData: (d) => data.push(d) });
-    const t = performance.now();
-    p.push("data: ");
-    for (let i = 0; i < 20_000; i++) p.push("x".repeat(50)); // one 1 MB line in 50-byte chunks
-    p.push("\n\n");
-    expect(data[0]!.length).toBe(1_000_000);
-    expect(performance.now() - t).toBeLessThan(1500);
   });
 
   it("drops a connection whose stream passes the payload limit without a newline, and reconnects", async () => {

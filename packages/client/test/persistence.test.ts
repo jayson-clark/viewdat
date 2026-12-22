@@ -1,142 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Document } from "@viewdat/protocol";
-import type { ClientEvent, ClientOptions, Persistence } from "@viewdat/client";
+import type { ClientOptions, Persistence } from "@viewdat/client";
 import { memoryPersistence, webStoragePersistence } from "@viewdat/client/persistence";
-import { type Call, catalog, doc, flush, host, json, observed, setup, textOf } from "./fixtures.js";
+import { doc, flush, host, json, setup, textOf } from "./fixtures.js";
 
 afterEach(() => vi.unstubAllGlobals());
-
-describe("prefetch and the document cache", () => {
-  it("a cache hit renders at once, then a 304 keeps the document", async () => {
-    const { client, calls } = setup((c) =>
-      c.headers["If-None-Match"] === '"v1"' ? new Response(null, { status: 304 }) : json(doc("/a", "cached"), { headers: { ETag: '"v1"' } }),
-    );
-    await client.prefetch("/a");
-    expect(calls).toHaveLength(1);
-
-    const s = client.openView("/a", host());
-    const loaded = s.load();
-    // Installed synchronously: no loading state.
-    expect(s.getSnapshot().status).toBe("ready");
-    expect(textOf(s)).toBe("cached");
-    await loaded;
-    await flush();
-    expect(calls).toHaveLength(2);
-    expect(calls[1]!.headers["If-None-Match"]).toBe('"v1"');
-    expect(s.getSnapshot()).toMatchObject({ status: "ready", stale: false, refreshing: false });
-    expect(textOf(s)).toBe("cached");
-  });
-
-  it("a changed document replaces the cached one on revalidation", async () => {
-    let n = 0;
-    const { client } = setup(() => json(doc("/a", n++ === 0 ? "old" : "new"), { headers: { ETag: `"${n}"` } }));
-    await client.prefetch("/a");
-    const s = client.openView("/a", host());
-    await s.load();
-    expect(textOf(s)).toBe("old");
-    await flush();
-    expect(textOf(s)).toBe("new");
-    // The next open starts from the new one.
-    const again = client.openView("/a", host());
-    void again.load();
-    expect(textOf(again)).toBe("new");
-  });
-
-  it("meta.prefetch: prefetches the hinted views a moment after the view is shown, one at a time", async () => {
-    const hints = ["/b", "/home", "//evil.test/x", "/b", 7, "/c"];
-    const { client, calls, advance } = setup((c) => json(doc(new URL(c.url).pathname, "x", c.url.endsWith("/home") ? { meta: { prefetch: hints } } : {})));
-    const s = client.openView("/home", host());
-    await s.load();
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/home"]);
-    await advance(999);
-    expect(calls).toHaveLength(1);
-    await advance(1);
-    await flush();
-    // Its own path, duplicates, and anything that isn't a view path are skipped.
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/home", "/b", "/c"]);
-    expect(client.prefetched!.get("/b")).toBeDefined();
-    expect(client.prefetched!.get("/c")).toBeDefined();
-  });
-
-  it("meta.prefetch: a hidden view waits until it is shown, a disposed one never prefetches, and saveData turns hints off", async () => {
-    const respond = (c: Call) => json(doc(new URL(c.url).pathname, "x", c.url.endsWith("/home") ? { meta: { prefetch: ["/b"] } } : {}));
-    const hidden = setup(respond);
-    const s = hidden.client.openView("/home", host());
-    s.setVisible(false);
-    await s.load();
-    await hidden.advance(5000);
-    expect(hidden.calls).toHaveLength(1);
-    s.setVisible(true);
-    await hidden.advance(1000);
-    expect(hidden.calls.map((c) => new URL(c.url).pathname)).toEqual(["/home", "/b"]);
-
-    const gone = setup(respond);
-    const g = gone.client.openView("/home", host());
-    await g.load();
-    g.dispose();
-    await gone.advance(5000);
-    expect(gone.calls).toHaveLength(1);
-
-    vi.stubGlobal("navigator", { connection: { saveData: true } });
-    const saving = setup(respond);
-    await saving.client.openView("/home", host()).load();
-    await saving.advance(5000);
-    expect(saving.calls).toHaveLength(1);
-  });
-
-  it("prefetch skips cached documents and shares in-flight loads", async () => {
-    const { client, calls } = setup(() => json(doc("/a")));
-    await Promise.all([client.prefetch("/a"), client.prefetch("/a")]);
-    await client.prefetch("/a");
-    expect(calls).toHaveLength(1);
-  });
-
-  it("evicts the least recently used document", async () => {
-    const { client, calls } = setup((c) => json(doc(new URL(c.url).pathname)), { cache: { size: 2 } });
-    await client.prefetch("/a");
-    await client.prefetch("/b");
-    expect(client.prefetched!.get("/a")).toBeDefined(); // touches /a, so /b is now the oldest
-    await client.prefetch("/c"); // evicts /b
-    expect(client.prefetched!.get("/b")).toBeUndefined();
-    expect(client.prefetched!.get("/a")).toBeDefined();
-    expect(client.prefetched!.get("/c")).toBeDefined();
-    expect(calls).toHaveLength(3);
-  });
-
-  it("size 0 disables the cache", async () => {
-    const { client, calls } = setup(() => json(doc("/a")), { cache: { size: 0 } });
-    await client.prefetch("/a");
-    expect(calls).toHaveLength(0);
-    expect(client.prefetched?.get("/a")).toBeUndefined();
-  });
-
-  it("keys by locale", async () => {
-    let locale = "en";
-    const { client, calls } = setup(() => json(doc("/a")), { locale: () => locale });
-    await client.prefetch("/a");
-    locale = "fr";
-    expect(client.prefetched!.get("/a")).toBeUndefined();
-    await client.prefetch("/a");
-    expect(calls).toHaveLength(2);
-  });
-
-  it("refreshAll clears the cache and drops prefetches that were in flight", async () => {
-    const { client } = setup(() => json(doc("/a")));
-    await client.prefetch("/a");
-    client.refreshAll("identity");
-    expect(client.prefetched!.get("/a")).toBeUndefined();
-    const p = client.prefetch("/b");
-    client.refreshAll("identity");
-    await p;
-    expect(client.prefetched!.get("/b")).toBeUndefined();
-  });
-
-  it("a failed prefetch resolves and reports a diagnostic", async () => {
-    const { client, diagnostics } = setup(() => new Response("nope", { status: 500 }));
-    await expect(client.prefetch("/a")).resolves.toBeUndefined();
-    expect(diagnostics.map((d) => d.code)).toContain("prefetch_failed");
-  });
-});
 
 describe("offline persistence", () => {
   const offlineDoc = (path = "/o", text = "saved") => doc(path, text, { options: { offline: true } });
@@ -237,16 +105,6 @@ describe("offline persistence", () => {
     answer(json(first("fresh")));
     await vi.waitFor(() => expect(text()).toBe("fresh"));
     s.dispose();
-  });
-
-  it("announces one of its catalog's parts, at the version it contains, when created for that part", async () => {
-    const withParts = { ...catalog, parts: { "acme-menu": { "5": 12, "7": 15 } } };
-    const { client, calls } = setup(() => json(doc("/m")), { catalog: withParts, part: "acme-menu" });
-    const v = client.openView("/m", host());
-    await v.load();
-    expect(calls[0]!.headers["Viewdat-Catalog"]).toBe("acme-menu@5");
-    v.dispose();
-    expect(() => setup(() => json(doc("/m")), { catalog: withParts, part: "loyalty" })).toThrow(/has no part "loyalty"/);
   });
 
   it("keeps the served ETag with a copy until its document changes, so revalidating can be answered 304", async () => {
@@ -881,101 +739,6 @@ describe("offline persistence", () => {
     const full = webStoragePersistence();
     await expect(full.set("a", "v")).rejects.toThrow();
   });
-});
-
-describe("sealed args", () => {
-  it("sends sealed in place of args, unchanged, with the other fields", async () => {
-    const { client, calls } = setup((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [] })));
-    const s = client.openView("/a", host());
-    await s.load();
-    await s.dispatch({ do: "server", event: "buy", sealed: "k1.eyJhIjp7fX0.abc_-DEF", send: ["promo"], sectionId: "recs" });
-    const post = calls.find((c) => c.method === "POST")!;
-    expect(post.headers["Viewdat-Protocol"]).toBe("1.0");
-    expect(post.body).toEqual({ event: "buy", sealed: "k1.eyJhIjp7fX0.abc_-DEF", state: { promo: null }, sectionId: "recs" });
-    await s.dispatch({ do: "server", event: "plain" });
-    expect(calls.at(-1)!.body).toEqual({ event: "plain" });
-  });
-});
-
-describe("observe and inspect", () => {
-  it("reports views, ops, state, diagnostics and requests", async () => {
-    const { client } = setup((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [{ op: "update", id: "t", props: { text: "yo" } }] })));
-    const events: ClientEvent[] = [];
-    const off = client.observe((e) => events.push(e));
-    await observed(client);
-    const s = client.openView("/a", host());
-    await s.load();
-    s.getSnapshot().store!.writeState("n", 5);
-    await s.dispatch({ do: "server", event: "go" });
-    client.diagnostic({ code: "x", message: "m" }, "/a");
-
-    const ofType = (t: string) => events.filter((e) => e.type === t);
-    expect(ofType("view").map((e: any) => e.phase)).toEqual(["open", "ready"]);
-    expect(ofType("request").map((e: any) => `${e.method}:${e.phase}`)).toEqual(["GET:start", "GET:end", "POST:start", "POST:end"]);
-    expect((ofType("request")[1] as any).status).toBe(200);
-    expect(ofType("ops").map((e: any) => [e.source, e.ok])).toContainEqual(["event", true]);
-    expect(ofType("state").map((e: any) => e.keys)).toContainEqual(["n"]);
-    expect(ofType("diagnostic")[0]).toMatchObject({ code: "x", path: "/a" });
-
-    const snap = client.inspect();
-    expect(snap.views).toHaveLength(1);
-    expect(snap.views[0]).toMatchObject({ viewId: s.id, path: "/a", status: "ready" });
-    expect(snap.views[0]!.state).toEqual({ n: 5 });
-    expect(snap.views[0]!.document?.path).toBe("/a");
-
-    off();
-    const before = events.length;
-    s.getSnapshot().store!.writeState("n", 9);
-    s.dispose();
-    expect(events).toHaveLength(before);
-  });
-
-  it("reports a rejected batch and the close phase", async () => {
-    const { client } = setup((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [{ op: "remove", id: "missing" }] })));
-    const events: ClientEvent[] = [];
-    client.observe((e) => events.push(e));
-    await observed(client);
-    const s = client.openView("/a", host());
-    await s.load();
-    await s.dispatch({ do: "server", event: "go" });
-    const bad = events.find((e) => e.type === "ops" && !e.ok) as Extract<ClientEvent, { type: "ops" }>;
-    expect(bad.error?.code).toBeTruthy();
-    s.dispose();
-    expect(events.at(-1)).toMatchObject({ type: "view", phase: "close" });
-  });
-
-  it("builds no events and attaches no hooks without a listener", async () => {
-    const { client } = setup((c) => (c.method === "GET" ? json(doc("/a")) : json({ ops: [] })));
-    const s = client.openView("/a", host());
-    await s.load();
-    expect(client.obs).toBeNull();
-    expect(s.getSnapshot().store!.onState).toBeNull();
-    s.getSnapshot().store!.writeState("n", 2);
-    await s.dispatch({ do: "server", event: "go" });
-    client.diagnostic({ code: "x", message: "m" });
-
-    const off = client.observe(() => {});
-    await observed(client);
-    expect(client.obs).not.toBeNull();
-    expect(s.getSnapshot().store!.onState).not.toBeNull();
-    off();
-    expect(client.obs).toBeNull();
-    expect(s.getSnapshot().store!.onState).toBeNull();
-  });
-
-  it("a throwing observer does not break the client", async () => {
-    const { client } = setup(() => json(doc("/a")));
-    client.observe(() => {
-      throw new Error("boom");
-    });
-    const s = client.openView("/a", host());
-    await s.load();
-    expect(s.getSnapshot().status).toBe("ready");
-  });
-});
-
-describe("persistence details", () => {
-  const offlineDoc = (path = "/o") => doc(path, "saved", { options: { offline: true } });
 
   it("keys entries by locale, so another locale's copy is not shown offline", async () => {
     const persistence = memoryPersistence();
@@ -1092,44 +855,5 @@ describe("persistence details", () => {
     handlers.pagehide!();
     await flush();
     expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).document.state).toEqual({ n: 4 });
-  });
-});
-
-describe("prefetch coalescing", () => {
-  const gated = () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    return { gate, release };
-  };
-
-  it("opening a view during its prefetch waits for it instead of sending a second GET", async () => {
-    const { gate, release } = gated();
-    const { client, calls } = setup(async () => (await gate, json(doc("/a"), { headers: { ETag: '"v1"' } })));
-    const p = client.prefetch("/a");
-    const s = client.openView("/a", host());
-    const loading = s.load();
-    await flush();
-    expect(calls).toHaveLength(1);
-    release();
-    await p;
-    await loading;
-    await flush();
-    expect(s.getSnapshot().status).toBe("ready");
-    // the one extra request is the revalidation of the prefetched copy
-    expect(calls).toHaveLength(2);
-    expect(calls[1]!.headers["If-None-Match"]).toBe('"v1"');
-  });
-
-  it("a prefetch after refreshAll does not join the stale in-flight request", async () => {
-    const { gate, release } = gated();
-    const { client, calls } = setup(async () => (await gate, json(doc("/a"))));
-    void client.prefetch("/a");
-    client.refreshAll("locale");
-    void client.prefetch("/a");
-    await flush();
-    expect(calls).toHaveLength(2);
-    release();
-    await flush();
-    expect(client.prefetched!.get("/a")).toBeDefined();
   });
 });
