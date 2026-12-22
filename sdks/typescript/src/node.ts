@@ -156,7 +156,8 @@ export function toNodeListener(
       }
       const response = await fetchFn(request);
       setHead(res, response);
-      if (response.body && isStreamed(response.headers.get("content-type"))) return await pipe(response.body, res);
+      if (response.body && isStreamed(response.headers.get("content-type")))
+        return await pipe(response.body, res, !response.headers.get("content-type")!.startsWith(NDJSON_MEDIA_TYPE));
       // One write for headers and body: the app's responses are complete in memory.
       res.end(response.body ? new Uint8Array(await response.arrayBuffer()) : undefined);
     } catch (e) {
@@ -171,13 +172,13 @@ export function toNodeListener(
   };
 }
 
-/** How long a client has to take the end of a streamed response. */
+/** How long a client has to take the end of an event stream, or may read nothing of the end of a document. */
 const CLOSE_GRACE_MS = 10_000;
 
 const isStreamed = (ct: string | null) => !!ct && (ct.startsWith("text/event-stream") || ct.startsWith(NDJSON_MEDIA_TYPE));
 
 /** Writes a streamed body chunk by chunk, honoring backpressure; cancels it if the client disconnects. */
-async function pipe(body: ReadableStream<Uint8Array>, res: ServerResponse): Promise<void> {
+async function pipe(body: ReadableStream<Uint8Array>, res: ServerResponse, events: boolean): Promise<void> {
   res.flushHeaders();
   res.socket?.setNoDelay(true);
   const reader = body.getReader();
@@ -191,8 +192,10 @@ async function pipe(body: ReadableStream<Uint8Array>, res: ServerResponse): Prom
     failed = true;
     res.destroy();
   };
-  // Ended with the last chunks still in the socket: a client that doesn't read them can't hold it for long.
+  // Ended with the last chunks still in the socket: a client that doesn't read them can't hold it for long. A document's
+  // last part may be large, and the client slow: it only has to keep reading (the socket's timeout sees it do so).
   const ended = () => {
+    if (!events) return void res.setTimeout(CLOSE_GRACE_MS, () => res.destroy());
     const t = setTimeout(() => res.destroy(), CLOSE_GRACE_MS);
     t.unref();
     res.once("close", () => clearTimeout(t));

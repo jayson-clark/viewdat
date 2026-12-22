@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { get as httpGet } from "node:http";
 import { createGunzip, constants as zc } from "node:zlib";
 import { components, createApp, defer } from "@viewdat/server";
@@ -199,6 +199,31 @@ describe("toNodeListener streaming", () => {
       text += new TextDecoder().decode(value);
     }
     expect(text.split("\n")).toEqual([expect.any(String), `{"ops":[{"op":"replace","id":"a","node":{"type":"Text","id":"a","props":{"text":"A"}}}]}`, ""]);
+  });
+
+  it("lets a slow client read a large last part to the end", async () => {
+    const app = createApp({ catalog: shop, mode: "production", compress: false });
+    const { Stack, Text } = components(shop);
+    const text = "x".repeat(20_000_000); // more than the sockets hold
+    app.view("/", () => ({ root: Stack({ id: "root", children: [defer("a", Text({ text: "." }), async () => Text({ text }))] }) }));
+    const base = await listen(app.fetch);
+    const req = httpGet(`${base}/`, { headers: { Accept: "application/vnd.viewdat+ndjson" } });
+    const res = await new Promise<import("node:http").IncomingMessage>((r) => req.on("response", r));
+    res.pause();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await new Promise<void>((r) => setImmediate(r));
+      for (let i = 0; i < 20; i++) {
+        await vi.advanceTimersByTimeAsync(5000);
+        await new Promise<void>((r) => setImmediate(r));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    let got = 0;
+    for await (const chunk of res) got += (chunk as Buffer).length;
+    expect(got).toBeGreaterThan(text.length);
+    expect(res.complete).toBe(true);
   });
 
   it("applies backpressure: a client that stops reading is eventually disconnected", async () => {
