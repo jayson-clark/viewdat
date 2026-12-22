@@ -56,12 +56,10 @@ export class LazyChannels implements Channels {
   constructor(client: ClientRuntime) {
     this.ready = import("./channels.js").then(
       (m) => {
-        this.impl = new m.ChannelManager(client, {
-          setStatus: (status) => {
-            this.status = status;
-            client.obs?.channelStatus(status);
-            for (const fn of [...this.listeners]) fn();
-          },
+        this.impl = new m.ChannelManager(client, (status) => {
+          this.status = status;
+          client.obs?.channelStatus(status);
+          for (const fn of [...this.listeners]) fn();
         });
         for (const view of this.early) this.impl.attach(view);
         this.early.clear();

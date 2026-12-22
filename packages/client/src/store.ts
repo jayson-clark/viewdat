@@ -356,6 +356,10 @@ export class ViewStore {
   getBreakpoints(): readonly string[] {
     return this.opts.breakpoints ?? NO_BREAKPOINTS;
   }
+  /** `value` with its references resolved against the state and environment as they are now (§4). */
+  resolve(value: Value): Json {
+    return resolve(value, this.readState, this.getEnv(), this.getBreakpoints());
+  }
   size(): number {
     return this.nodeCount;
   }
@@ -444,19 +448,7 @@ export class ViewStore {
    * `null` deletes. No reference resolution; the value is stored as given.
    */
   writeState(key: string, value: Json): void {
-    if (this.shadow.size) this.release(key);
-    const prev = this.state.get(key);
-    if (value === null) {
-      if (prev === undefined) return;
-      this.state.delete(key);
-    } else {
-      if (prev === value) return;
-      this.state.set(key, value);
-    }
-    this.version++;
-    this.notify(this.stateListeners, key);
-    this.onState?.([key]);
-    this.notifyAll();
+    if (this.write(key, value)) this.wrote([key]);
   }
 
   /**
@@ -464,24 +456,24 @@ export class ViewStore {
    * Values are stored as given and never resolved again.
    */
   writeStateValues(values: Readonly<Record<string, Json>>): void {
-    const changed: string[] = [];
-    for (const k in values) {
-      const v = values[k] as Json;
-      if (this.shadow.size) this.release(k);
-      const prev = this.state.get(k);
-      if (v === null) {
-        if (prev === undefined) continue;
-        this.state.delete(k);
-      } else {
-        if (prev === v) continue;
-        this.state.set(k, v);
-      }
-      changed.push(k);
-    }
-    if (!changed.length) return;
+    const changed = Object.keys(values).filter((k) => this.write(k, values[k] as Json));
+    if (changed.length) this.wrote(changed);
+  }
+
+  /** Writes a key without notifying. Returns whether its value changed. */
+  private write(key: string, value: Json): boolean {
+    if (this.shadow.size) this.release(key);
+    const next = value === null ? undefined : value;
+    if (next === this.state.get(key)) return false;
+    if (next === undefined) this.state.delete(key);
+    else this.state.set(key, next);
+    return true;
+  }
+
+  private wrote(keys: readonly string[]): void {
     this.version++;
-    for (const k of changed) this.notify(this.stateListeners, k);
-    this.onState?.(changed);
+    for (const k of keys) this.notify(this.stateListeners, k);
+    this.onState?.(keys);
     this.notifyAll();
   }
 
@@ -695,7 +687,7 @@ export class ViewStore {
         if (sib === SKIP) return;
         const p = this.mut(d, pcell.node);
         const arr = this.ownArray(d, p, slot);
-        const pos = this.index_(arr, op.at, sib);
+        const pos = this.indexAt(arr, op.at, sib);
         const attached = op.nodes.map((n) => this.attach(d, n, pcell, slot, 0).node);
         if (pos === arr.length) for (const n of attached) arr.push(n);
         else arr.splice(pos, 0, ...attached);
@@ -725,7 +717,7 @@ export class ViewStore {
         this.unlink(d, cell);
         const p = this.mut(d, pcell.node);
         const arr = this.ownArray(d, p, slot);
-        arr.splice(this.index_(arr, op.at, sib), 0, cell.node);
+        arr.splice(this.indexAt(arr, op.at, sib), 0, cell.node);
         this.setCell(d, cell, pcell, slot);
         return;
       }
@@ -811,7 +803,7 @@ export class ViewStore {
     return sib;
   }
 
-  private index_(arr: Node[], at: Position | undefined, sib: Cell | null): number {
+  private indexAt(arr: Node[], at: Position | undefined, sib: Cell | null): number {
     if (!sib) return at === "start" ? 0 : arr.length;
     const i = arr.indexOf(sib.node);
     return typeof (at as { before?: string }).before === "string" ? i : i + 1;
@@ -917,23 +909,14 @@ export class ViewStore {
    * nodes are copied so a payload reused twice (an `apply` action) can't alias.
    */
   private attach(d: Draft, src: Node, parent: Cell | null, slot: string, depth: number): { node: Node; cell: Cell } {
-    if (this.opts.sourceMode && isSectionRef(src)) return this.attachRef(d, src, parent, slot);
+    // In source mode, a section reference is an opaque leaf: its params and fallback are data, not tree.
+    if (this.opts.sourceMode && isSectionRef(src)) return this.adopt(d, src, parent, slot);
     if (!isObj(src) || typeof src.type !== "string") {
       const isRef = isObj(src) && "section" in src;
       throw new Fail("invalid_op", isRef ? "section references are server-only" : "node requires a string `type`");
     }
     if (depth >= this.limits.depth) throw new Fail("limit_exceeded", `tree deeper than ${this.limits.depth}`, "depth");
-    const node: Node = { ...src };
-    d.owned.add(node);
-    const cell = this.newCell(d, src, node, parent, slot);
-    this.cellOf.set(node, cell);
-    d.nodeDelta++;
-    d.added++;
-    if (node.id !== undefined) {
-      if (typeof node.id !== "string" || node.id === "") throw new Fail("invalid_op", "node id must be a non-empty string");
-      if (this.index.has(node.id)) throw new Fail("duplicate_id", `duplicate id ${JSON.stringify(node.id)}`);
-      this.indexSet(d, node.id, cell);
-    }
+    const { node, cell } = this.adopt(d, src, parent, slot);
     if (node.children !== undefined) {
       if (!Array.isArray(node.children)) throw new Fail("invalid_op", "children must be an array");
       if (node.children.length === 0) delete node.children;
@@ -970,9 +953,9 @@ export class ViewStore {
     return { node, cell };
   }
 
-  /** A section reference in source mode: an opaque leaf (its params and fallback are data, not tree). */
-  private attachRef(d: Draft, src: Node, parent: Cell | null, slot: string): { node: Node; cell: Cell } {
-    const node = { ...src } as Node;
+  /** Copies one incoming node under `parent`, without what is in it: creates its cell and indexes its id. */
+  private adopt(d: Draft, src: Node, parent: Cell | null, slot: string): { node: Node; cell: Cell } {
+    const node: Node = { ...src };
     d.owned.add(node);
     const cell = this.newCell(d, src, node, parent, slot);
     this.cellOf.set(node, cell);
