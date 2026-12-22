@@ -60,10 +60,7 @@ async def value_of(b: RedisBackend, key: str) -> bytes:
 
 
 async def keys_of(b: RedisBackend, kind: str) -> list[str]:
-    return [
-        k.decode()
-        async for k in b._client.scan_iter(match=f"{b._p}:{kind}:*", count=500)
-    ]
+    return [k.decode() async for k in b._client.scan_iter(match=f"{b._p}:{kind}:*", count=500)]
 
 
 def tup(batches: list[PublishedBatch] | None) -> list[tuple[str, int, str]] | None:

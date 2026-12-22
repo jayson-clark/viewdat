@@ -24,6 +24,7 @@ from ._http import (
     COMPRESS_THRESHOLD,
     CONTENT_TYPE,
     accepts_gzip,
+    accepts_ndjson,
     cache_headers,
     compress_body,
     dumps,
@@ -33,7 +34,7 @@ from ._http import (
 )
 from ._plan import UNSET, EventDef
 from ._probe import check, probe
-from ._progressive import ViewOut, accepts_ndjson, render_progressive
+from ._progressive import ViewOut, render_progressive
 from ._progressive import respond as respond_progressive
 from ._remote.ids import RemoteIds
 from ._remote.remote import Remote

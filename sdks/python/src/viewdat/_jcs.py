@@ -1,5 +1,5 @@
-"""RFC 8785 JSON Canonicalization Scheme, for byte-exact comparisons in tests (conformance
-``serialize`` fixtures). Not used on the wire: responses are encoded by _json."""
+"""RFC 8785 JSON Canonicalization Scheme: one text for equal values, for keys in Redis and
+for comparisons in tests. Responses are encoded by ``_json``."""
 
 from __future__ import annotations
 

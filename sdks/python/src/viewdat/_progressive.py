@@ -88,25 +88,6 @@ class _Lines:
             await w
 
 
-def accepts_ndjson(accept: str | None) -> bool:
-    """Whether an Accept header takes progressive documents (streaming §1.1)."""
-    if not accept or "ndjson" not in accept:
-        return False
-    for part in accept.lower().split(","):
-        t, *params = part.strip().split(";")
-        if t.strip() != NDJSON_CONTENT_TYPE:
-            continue
-        for p in params:
-            p = p.strip()
-            if p.startswith("q="):
-                try:
-                    return float(p[2:]) > 0
-                except ValueError:
-                    return False
-        return True
-    return False
-
-
 def deferred_ids(root: Mapping[str, Any], tasks: Mapping[str, Any]) -> list[str]:
     """The ids of ``tasks`` that are in the document, in document order."""
     return list(dict.fromkeys(n["id"] for n in walk(root) if n.get("id") in tasks))

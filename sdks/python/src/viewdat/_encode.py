@@ -871,22 +871,3 @@ def _describe(s: Any) -> str:
         if isinstance(s.get("section"), str):
             return f"section {s['section']}"
     return repr(s)
-
-
-def canonicalize(value: Any, as_: str = "Node") -> Any:
-    """Canonical wire form of a source value, with no catalog checks: defaults and empties
-    omitted (protocol §1). ``as_`` is ``"Node"``, ``"Document"``, ``"Op"``, ``"Batch"``, or
-    ``"Action"``."""
-    from ._types import as_source_document
-
-    e = Encoder(mode="development")
-    if as_ == "Document":
-        return e.document(as_source_document(value))
-    if as_ == "Op":
-        out = e.ops([value])
-        return out[0] if out else None
-    if as_ == "Batch":
-        return {"ops": e.ops(value["ops"] if isinstance(value, Mapping) else value)}
-    if as_ == "Action":
-        return e.action(value)
-    return e.node(value)

@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from conftest import SHOP_CATALOG, SPEC, load_fixtures
+from helpers import canonicalize
 from shop_components import (
     Button,
     LikeButton,
@@ -30,7 +31,7 @@ from viewdat import (
     server,
     state,
 )
-from viewdat._encode import Encoder, canonicalize
+from viewdat._encode import Encoder
 from viewdat._jcs import jcs
 
 FIXTURES = load_fixtures("serialize")

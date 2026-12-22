@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import pytest
+from helpers import canonicalize
 from shop_components import CATALOG, List, Stack, Text, toast_show
 
 from viewdat import action, navigate, node, ops, refresh, sequence, server, state
-from viewdat._encode import canonicalize
 from viewdat._jcs import jcs
 
 
