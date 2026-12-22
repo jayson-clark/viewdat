@@ -23,6 +23,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **Streams the server ended** (age limit, shutdown) are cut off after 10 seconds if the client doesn't read the rest, so such a client can't hold a socket outside the connection limits (TypeScript, Python).
 - **`viewdat gen --lang rust`** keeps names and values with line breaks inside their comments, and checking a theme's font URLs takes linear time.
 - **Remote sections (TypeScript):** at most 16 MiB of a platform's answer is read, as in Python and Rust.
+- **Too many channels:** a platform of a remote section could stop a host page's own live updates, by adding more channels than one connection takes, or a name that made the client throw. The channels a document lists are now requested first, a name a URL can't hold is dropped, and when the list is too long for a request (`414`, `431`) the client asks for fewer instead of retrying for good.
 
 ### Added
 

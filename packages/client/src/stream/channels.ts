@@ -210,6 +210,25 @@ export class ChannelManager {
     return [...this.wanted].filter((ch) => !this.denied.has(ch));
   }
 
+  /**
+   * The requested channels, most important first: the server takes a limited number, in order. The ones a view's
+   * document lists come before those that `subscribe` ops added, which can add up without end. Names a URL can't hold
+   * are dropped (§2.2.1).
+   */
+  private ordered(): string[] {
+    const list = this.requested().filter((ch) => {
+      try {
+        return enc(ch) !== "";
+      } catch {
+        this.deny(ch, "invalid_name");
+        return false;
+      }
+    });
+    const views = [...this.views.keys()];
+    const listed = new Set(list.filter((ch) => views.some((v) => v.getSnapshot().store?.listsChannel(ch))));
+    return [...listed, ...list.filter((ch) => !listed.has(ch))];
+  }
+
   /** Opens a connection with the full wanted set; lingering channels are dropped here (§2.2.1). */
   private connect(): void {
     if (this.conn || this.halted) return;
@@ -218,7 +237,7 @@ export class ChannelManager {
       this.drop(ch);
     }
     this.lingering.clear();
-    const list = this.requested();
+    const list = this.ordered();
     if (!list.length) {
       this.publish();
       return;
@@ -265,6 +284,11 @@ export class ChannelManager {
         this.diag("channel_stream_unsupported", "the server has no /_viewdat/stream (404); channels are off");
         this.publish();
         return;
+      }
+      // The URL (or `Last-Event-ID`) is too long for the server or a proxy: as it is, it always will be.
+      if (status === 414 || status === 431) {
+        const asked = [...c.held];
+        for (const ch of asked.slice(asked.length >> 1)) this.deny(ch, "too_many_channels");
       }
       const retryAfter = status === 429 || status === 503 ? parseRetryAfter(res.headers.get("Retry-After")) : undefined;
       return this.lost(c, `stream connect failed with ${status}`, retryAfter);
@@ -434,14 +458,18 @@ export class ChannelManager {
   }
 
   private reject(c: Conn, ch: string, code: string): void {
+    c.held.delete(ch);
+    this.deny(ch, code);
+    this.publish();
+  }
+
+  private deny(ch: string, code: string): void {
     // A late error for a channel the app no longer wants only drops it from the connection;
     // remembering it as denied would block a later, unrelated subscribe to the same channel.
     this.client.obs?.channel({ channel: ch, error: { code } });
     if (this.wanted.has(ch)) this.denied.add(ch);
-    c.held.delete(ch);
     this.forget(ch);
     this.diag(code === "forbidden" ? "channel_forbidden" : "channel_error", `channel ${ch} was rejected (${code}) and dropped`, { channel: ch, code });
-    this.publish();
   }
 
   // ── public ──

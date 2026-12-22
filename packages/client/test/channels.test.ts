@@ -598,6 +598,47 @@ describe("channel hardening", () => {
     expect(e.clock.pending()).toEqual([30_000]);
   });
 
+  it("drops a channel whose name a URL can't hold, and keeps the others", async () => {
+    const e = env({ "/a": page("/a", ["acme/\ud83d", "mine"]) });
+    await e.client.channels!.ready;
+    await e.open("/a");
+    expect(e.streams.map((s) => s.path)).toEqual(["/_viewdat/stream?channels=mine"]);
+    expect(e.diags.filter((d) => d.code === "channel_error")).toHaveLength(1);
+  });
+
+  it("asks for the channels documents list before the ones ops added", async () => {
+    const e = env({ "/a": page("/a", ["a"]), "/b": page("/b", ["b"]) });
+    await e.client.channels!.ready;
+    const a = await e.open("/a");
+    await a.applyBatch(
+      Array.from({ length: 3 }, (_, i) => ({ op: "subscribe" as const, channel: `x${i}` })),
+      "event",
+    );
+    await e.clock.advance(0);
+    await e.open("/b");
+    expect(e.streams.at(-1)!.path).toBe("/_viewdat/stream?channels=a,b,x0,x1,x2");
+  });
+
+  it("asks for half as many channels when they are too long for a request, never the same ones forever", async () => {
+    const e = env({ "/a": page("/a", ["a", "b", "c", "d", "e"]) });
+    e.hooks.open = (n) => (n < 2 ? { status: n ? 414 : 431 } : undefined);
+    await e.client.channels!.ready;
+    await e.open("/a");
+    await e.clock.advance(1000);
+    await e.clock.advance(2000);
+    expect(e.streams.map((s) => s.path.split("=")[1])).toEqual(["a,b,c,d,e", "a,b", "a"]);
+    e.hello(e.streams[2]!);
+    await flush();
+    expect(e.client.channels!.getSnapshot()).toEqual({ state: "open", channels: ["a"] });
+    // Not even one fits: it stops asking.
+    const none = env({ "/a": page("/a", ["a"]) });
+    none.hooks.open = () => ({ status: 431 });
+    await none.client.channels!.ready;
+    await none.open("/a");
+    await none.clock.advance(60_000);
+    expect(none.streams).toHaveLength(1);
+  });
+
   it("a late error for a channel released meanwhile doesn't block subscribing to it again", async () => {
     const e = env({ "/a": page("/a", ["a", "b"]), "/b": page("/b", ["b"]) });
     await e.client.channels!.ready;

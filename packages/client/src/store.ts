@@ -250,6 +250,8 @@ export class ViewStore {
   private state = new Map<string, Json>();
   private meta = new Map<string, Json>();
   private subscriptions: string[] = [];
+  /** The channels the document itself listed. */
+  private listed: ReadonlySet<string> = new Set();
   private nodeCount = 0;
   private reportedLarge = false;
   private version = 0;
@@ -344,6 +346,10 @@ export class ViewStore {
   }
   getSubscriptions(): readonly string[] {
     return this.subscriptions;
+  }
+  /** Whether the document itself listed `channel`; if not, a `subscribe` op added it. */
+  listsChannel(channel: string): boolean {
+    return this.listed.has(channel);
   }
   getOptions(): DocumentOptions | undefined {
     return this.options;
@@ -626,6 +632,7 @@ export class ViewStore {
     this.nodeCount = d.nodeDelta;
     this.reportedLarge = false;
     this.subscriptions = Array.isArray(doc.channels) ? [...doc.channels] : [];
+    this.listed = new Set(this.subscriptions);
     this.meta = new Map(isObj(doc.meta) ? Object.entries(doc.meta as Record<string, Json>) : []);
     this.state = state;
     this.checkSoftLimit();

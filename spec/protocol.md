@@ -657,7 +657,7 @@ Clients report problems to developers through **diagnostics**: a `code`, a messa
 | `channel_stream_unsupported` | The server has no stream endpoint (`404`), or the client has no streaming transport; channels are off ([streaming §4](streaming.md#4-optional-streaming)). |
 | `stream_buffer_limit` | A platform that buffers whole responses (React Native XHR) reached its cap and ended a streamed response: a progressive load ends there, and the channel stream reconnects. |
 | `channel_forbidden` | A channel was rejected as `forbidden` and dropped ([streaming §2.2](streaming.md#22-connection)). |
-| `channel_error` | A channel was rejected with another code (for example `too_many_channels`, [streaming §2.8](streaming.md#28-limits)) and dropped. |
+| `channel_error` | A channel was rejected with another code (for example `too_many_channels`, [streaming §2.8](streaming.md#28-limits)), or the client can't request it ([streaming §2.2.1](streaming.md#221-changing-the-channel-set)), and dropped. |
 | `theme_failed` | A theme resource couldn't be fetched or isn't a valid theme (§15.3). The view renders with the built-in theme. |
 | `theme_override_ignored` | A server theme set values the app doesn't allow it to override; they were ignored (§15.3). Reported once per theme id. |
 | `font_unsupported` | A theme names fonts, and the platform has no way to load them (§15.3). |
