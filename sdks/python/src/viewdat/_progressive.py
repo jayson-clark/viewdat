@@ -24,7 +24,7 @@ from ._expand import (
     stamp_node,
 )
 from ._http import NDJSON_CONTENT_TYPE, LineCompressor, dumps, pick_encoding
-from ._remote import RemoteSink, with_sink, with_sink_ops
+from ._remote.sink import RemoteSink, with_sink, with_sink_ops
 from ._request import Response
 from ._types import Node
 from ._walk import find_node, walk

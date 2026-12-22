@@ -13,13 +13,14 @@ import pydantic
 import pytest
 
 from viewdat import App, Request, ViewdatError, _json, defer, node, ops, server
-from viewdat._remote import Rewriter, is_platform_path, split_section_id
+from viewdat._remote.remote import is_platform_path, split_section_id
+from viewdat._remote.rewrite import Rewriter
+from viewdat._remote.transport import _pool
 from viewdat._sse import valid_channel
 from viewdat.remote import (
     ForwardTarget,
     RemoteKey,
     RemoteResponse,
-    _pool,
     default_transport,
     sign_batch,
     verify_signature,

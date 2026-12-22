@@ -19,7 +19,7 @@ from ._types import DIMENSIONS, Dimension, Node, Op, SrcMark, is_defer, is_node
 from ._walk import map_children, map_same, walk
 
 if TYPE_CHECKING:
-    from ._remote import RemoteIds
+    from ._remote.ids import RemoteIds
 
 #: A reference in the source is depth 1; a reference in its output depth 2; ... (sections §3).
 MAX_SECTION_DEPTH = 8

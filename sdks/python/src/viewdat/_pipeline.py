@@ -35,7 +35,12 @@ from ._plan import UNSET, EventDef
 from ._probe import check, probe
 from ._progressive import ViewOut, accepts_ndjson, render_progressive
 from ._progressive import respond as respond_progressive
-from ._remote import RemoteIds, RemoteSink, merged_cache, send_request, with_sink, with_sink_ops
+from ._remote.forward import ForwardTarget
+from ._remote.ids import RemoteIds
+from ._remote.remote import Remote
+from ._remote.signature import sign_batch
+from ._remote.sink import RemoteSink, merged_cache, with_sink, with_sink_ops
+from ._remote.transport import send_request, shared_transport
 from ._request import (
     Context,
     Request,
@@ -50,7 +55,6 @@ from ._sse import parse_channels, parse_last_event_id, raw_query_param
 from ._tasks import call
 from ._themes import handle_theme
 from ._types import DIMENSIONS, Dimension, Op, VariantKey, as_source_document
-from .remote import ForwardTarget, Remote, shared_transport, sign_batch
 
 if TYPE_CHECKING:
     from ._app import App
