@@ -54,6 +54,7 @@ async function start(name) {
   children.push(child);
   let exited = false;
   child.on("exit", () => (exited = true));
+  child.on("error", (e) => (console.error(`${name}: ${e.message}`), (exited = true))); // not installed: the others still get stopped
   const url = `http://127.0.0.1:${port}`;
   for (const end = Date.now() + 120_000; ; await sleep(100)) {
     assert(!exited, `${name}: the server exited`);
