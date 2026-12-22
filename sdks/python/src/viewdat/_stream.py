@@ -162,6 +162,17 @@ class _Sub:
         self.queue: list[PublishedBatch] | None = []
 
 
+@dataclass(slots=True)
+class _Start:
+    """Where a channel starts on a new connection: at ``seq``, or with the batches after it."""
+
+    sub: _Sub
+    seq: int
+    replay: Sequence[PublishedBatch] | None = None
+    #: How old ``seq`` is (``baseline_age``), when nothing was asked to be replayed.
+    age: int | None = None
+
+
 #: Numbers the connections of this process.
 _ids = itertools.count(1)
 
@@ -446,46 +457,19 @@ class StreamHub:
         cap = max(0, self.opts.max_channels_per_connection)
         channels, over = channels[:cap], channels[cap:]
         gate = self._gate(len(channels))
-        max_replay = self.opts.max_replay
-
-        # (channel, subscription, seq, replay, age)
-        async def init(
-            ch: str,
-        ) -> tuple[str, _Sub | None, int, Sequence[PublishedBatch] | None, int | None]:
-            if not await self._allowed(conn, ch, gate) or conn.closed:
-                return ch, None, 0, None, None
-            sub = self._attach(conn, ch)
-            await self._ready(ch)
-            after = last.get(ch)
-            if after is not None:
-                current = await self.backend.seq(ch)
-                batches = (
-                    await self.backend.replay(ch, after, max_replay)
-                    if 0 <= current - after <= max_replay
-                    else None
-                )
-                if batches is not None:
-                    self.m.replay_hits += 1
-                    return ch, sub, after, batches, None
-                self.m.replay_misses += 1
-                return ch, sub, current, None, None
-            # The age is read after the seq: a batch published in between makes the channel look
-            # fresher, never older.
-            seq = await self.backend.seq(ch)
-            return ch, sub, seq, None, baseline_age(await self.backend.age(ch))
-
-        inits = await gather(*(init(ch) for ch in channels))
+        starts = await gather(*(self._start(conn, ch, last.get(ch), gate) for ch in channels))
         replayed = 0
-        for i in inits:
+        for ch, start in zip(channels, starts, strict=True):
             if conn.closed:
                 return
-            ch, sub, seq, replay, age = i
-            if sub is None:
+            if start is None:
                 self._write(conn, _error_message(ch, "forbidden"))
-                continue
-            if replay is not None:
-                through = replay[-1].seq if replay else seq
-                msgs, replayed = await self._replay_messages(conn, replay, replayed)
+            elif start.replay is None:
+                self._write(conn, self._seq_message(ch, start.seq, start.age))
+                start.sub.baseline = start.seq
+            else:
+                through = start.replay[-1].seq if start.replay else start.seq
+                msgs, replayed = await self._replay_messages(conn, start.replay, replayed)
                 if conn.closed:
                     return
                 if msgs is None:
@@ -493,25 +477,50 @@ class StreamHub:
                     msgs = [Frame(sse_frame(gap))]
                 for msg in msgs:
                     self._write(conn, msg)
-                sub.baseline = through
-            else:
-                state = self._channels.get(ch)
-                initial = state.initial if state is not None else None
-                if initial is None or initial[:2] != (seq, age):
-                    body: dict[str, Any] = {"channel": ch, "seq": seq, "ops": []}
-                    if age is not None:
-                        body["age"] = age
-                    initial = (seq, age, Frame(sse_frame(_json.dumps(body))))
-                    if state is not None:
-                        state.initial = initial
-                self._write(conn, initial[2])
-                sub.baseline = seq
+                start.sub.baseline = through
         for ch in over:
             self._write(conn, _error_message(ch, "too_many_channels"))
         # Live batches that arrived meanwhile, after every initial message.
-        for i in inits:
-            if i[1] is not None:
-                await self._drain(conn, i[0], i[1])
+        for ch, start in zip(channels, starts, strict=True):
+            if start is not None:
+                await self._drain(conn, ch, start.sub)
+
+    async def _start(
+        self, conn: Connection, ch: str, after: int | None, gate: asyncio.Semaphore | None
+    ) -> _Start | None:
+        """Subscribes a new connection that has the batches up to ``after``. ``None`` when it may
+        not, or has closed."""
+        if not await self._allowed(conn, ch, gate) or conn.closed:
+            return None
+        sub = self._attach(conn, ch)
+        await self._ready(ch)
+        seq = await self.backend.seq(ch)
+        if after is None:
+            # The age is read after the seq: a batch published in between makes the channel look
+            # fresher, never older.
+            return _Start(sub, seq, age=baseline_age(await self.backend.age(ch)))
+        max_replay = self.opts.max_replay
+        if 0 <= seq - after <= max_replay:
+            replay = await self.backend.replay(ch, after, max_replay)
+            if replay is not None:
+                self.m.replay_hits += 1
+                return _Start(sub, after, replay)
+        self.m.replay_misses += 1
+        return _Start(sub, seq)
+
+    def _seq_message(self, ch: str, seq: int, age: int | None) -> Frame:
+        """The first message of a channel without a replay, shared by the connections that get the
+        same one."""
+        state = self._channels.get(ch)
+        initial = state.initial if state is not None else None
+        if initial is None or initial[:2] != (seq, age):
+            body: dict[str, Any] = {"channel": ch, "seq": seq, "ops": []}
+            if age is not None:
+                body["age"] = age
+            initial = (seq, age, Frame(sse_frame(_json.dumps(body))))
+            if state is not None:
+                state.initial = initial
+        return initial[2]
 
     async def _replay_messages(
         self, conn: Connection, batches: Sequence[PublishedBatch], sent: int
