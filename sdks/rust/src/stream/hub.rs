@@ -1296,8 +1296,8 @@ pub(super) fn widen_value(bits: u8) -> String {
 pub(super) fn dims_of<'a>(names: impl IntoIterator<Item = &'a str>) -> u8 {
     names
         .into_iter()
-        .map(|n| match DIMS.iter().find(|(_, a)| *a == n) {
-            Some((v, _)) => dimension_bit(*v),
+        .map(|n| match DIMS.iter().find(|v| v.name() == n) {
+            Some(v) => dimension_bit(*v),
             None if n == "guest" => GUEST_BIT,
             None => 0,
         })

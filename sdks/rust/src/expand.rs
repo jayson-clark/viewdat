@@ -157,13 +157,7 @@ pub(crate) fn check_varies(
     let names: Vec<&str> = ALL_DIMENSIONS
         .iter()
         .filter(|v| extra & dimension_bit(**v) != 0)
-        .map(|v| match v {
-            Dimension::Locale => "locale",
-            Dimension::Timezone => "timezone",
-            Dimension::Platform => "platform",
-            Dimension::Catalog => "catalog",
-            Dimension::User => "user",
-        })
+        .map(|v| v.name())
         .collect();
     Err(Error::new("undeclared_varies").with_message(format!(
         "{what} read {} but its `varies` doesn't declare it: add it to `varies`, or stop reading it (http.md §7)",

@@ -33,20 +33,20 @@ impl Out {
     }
 }
 
-/// The variant dimensions by name, in alphabetical order (that of the keys in a JCS object, and of a `W` value).
-pub(super) const DIMS: [(Dimension, &str); 5] = [
-    (Dimension::Catalog, "catalog"),
-    (Dimension::Locale, "locale"),
-    (Dimension::Platform, "platform"),
-    (Dimension::Timezone, "timezone"),
-    (Dimension::User, "user"),
+/// The variant dimensions in the order of their names (that of the keys in a JCS object, and of a `W` value).
+pub(super) const DIMS: [Dimension; 5] = [
+    Dimension::Catalog,
+    Dimension::Locale,
+    Dimension::Platform,
+    Dimension::Timezone,
+    Dimension::User,
 ];
 
 /// The names of the dimensions in a bit set.
 pub(super) fn dim_names(bits: u8) -> impl Iterator<Item = &'static str> {
     DIMS.into_iter()
-        .filter(move |(v, _)| bits & dimension_bit(*v) != 0)
-        .map(|(_, name)| name)
+        .filter(move |v| bits & dimension_bit(*v) != 0)
+        .map(Dimension::name)
 }
 
 /// One open stream.
@@ -91,11 +91,11 @@ impl Conn {
         let mut w = crate::json::Writer::with_capacity(64);
         w.byte(b'{');
         let mut first = true;
-        for (v, name) in DIMS {
+        for v in DIMS {
             if dims & dimension_bit(v) == 0 {
                 continue;
             }
-            w.member(&mut first, name);
+            w.member(&mut first, v.name());
             match v {
                 Dimension::Catalog => w.str(&format!(
                     "{}@{}",

@@ -45,6 +45,18 @@ pub enum Dimension {
     User,
 }
 
+impl Dimension {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Dimension::Locale => "locale",
+            Dimension::Timezone => "timezone",
+            Dimension::Platform => "platform",
+            Dimension::Catalog => "catalog",
+            Dimension::User => "user",
+        }
+    }
+}
+
 pub(crate) const ALL_DIMENSIONS: [Dimension; 5] = [
     Dimension::Locale,
     Dimension::Timezone,
