@@ -18,7 +18,7 @@ import type { Env } from "@viewdat/client";
 import { collectRefKeys, resolve, truthy, type PreviousTree, type ViewStore, type StateReader } from "@viewdat/client/internal";
 import { EditorContext, useViewdatContext, useViewContext, type EditorSeam, type ViewContextValue } from "./context.js";
 import { hiddenIn } from "./env.js";
-import { GuardContext, NodeGuard, ViewGuard } from "./guard.js";
+import { GuardContext, NodeGuard, ViewGuard, watched } from "./guard.js";
 import { actionHref } from "./href.js";
 import type { Runtime } from "./runtime.js";
 import type { NodeInfo } from "./types.js";
@@ -402,19 +402,11 @@ function useNodeElement(node: RNode | undefined, path: string | undefined): Reac
   const fallbackOf = () => (node.fallback ? renderChild(node.fallback, path === undefined ? undefined : `${path}/fallback`, "fallback") : null);
   if (entry) {
     const key = instanceKey(store, node);
-    element = createElement(entry.impl, {
-      key,
-      props: resolved.props,
-      bind,
-      events,
-      links,
-      children,
-      slots,
-      node: info,
-    });
+    const implProps = { props: resolved.props, bind, events, links, children, slots, node: info };
     // A server renderer has no error boundaries, but renders the fallback of a `Suspense` whose content throws.
-    if (rt.guarded) element = createElement(Suspense, { key, fallback: fallbackOf() }, element);
-    else if (guard) {
+    if (rt.guarded) element = createElement(Suspense, { key, fallback: fallbackOf() }, watched(entry.impl, implProps, rt.guarded));
+    else element = createElement(entry.impl, { key, ...implProps });
+    if (guard && !rt.guarded) {
       const onError = (e: unknown) =>
         rt.diagnostic(
           { code: "render_error", message: `${type}${id !== undefined ? `#${id}` : ""}: ${(e as Error)?.message ?? String(e)}`, detail: e },

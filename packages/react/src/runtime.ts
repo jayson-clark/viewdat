@@ -74,7 +74,7 @@ export class Runtime {
   /** The environment server rendering and hydration use for `$env` references (fixed at creation). */
   initialEnv: Env | undefined;
   /** Server rendering a view one of whose components threw: each node is guarded (`CoreProviderProps.guarded`). */
-  guarded = false;
+  guarded: ((error: unknown) => void) | undefined;
   /** The URL allowlist where there is no client (fixed at creation). */
   allowUrls: UrlAllowList | undefined;
   /** The provider's `theme` and `breakpoints` (fixed at creation), for the development hydration check. */

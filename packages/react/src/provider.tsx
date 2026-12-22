@@ -56,8 +56,9 @@ export interface ViewdatProviderProps {
 
 export interface CoreProviderProps extends ViewdatProviderProps {
   platform?: ViewdatPlatform;
-  /** Server rendering's second try, after a component threw: each node in a `Suspense` with its fallback (see `ViewGuard`). */
-  guarded?: boolean;
+  /** Server rendering's second try, after a component threw: each node in a `Suspense` with its fallback (see `ViewGuard`).
+   *  Called with what components throw. */
+  guarded?: (error: unknown) => void;
 }
 
 function applyFacts(env: EnvStore, facts: EnvFacts): void {
@@ -109,7 +110,7 @@ export function CoreProvider(props: CoreProviderProps): ReactNode {
     rt.View = ViewdatView;
     rt.platform = props.platform;
     rt.initialEnv = props.initialEnv;
-    rt.guarded = props.guarded === true;
+    rt.guarded = props.guarded;
     rt.allowUrls = props.allowUrls;
     rt.hydrationSetup = { theme: props.theme, breakpoints: props.breakpoints };
     rt.ownEnv = new EnvStore(props.breakpoints);

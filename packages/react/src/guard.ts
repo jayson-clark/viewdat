@@ -1,4 +1,4 @@
-import { Component, createContext, createElement, type ReactNode } from "react";
+import { Component, createContext, createElement, type ComponentType, type ReactNode } from "react";
 import type { Json, Node as RNode } from "@viewdat/protocol";
 
 /**
@@ -11,6 +11,28 @@ export const GuardContext = createContext(false);
 
 /** Errors the framework around the app throws to itself (Next's `notFound()` and `redirect()`) carry a `digest`. */
 export const isForeign = (e: unknown): boolean => typeof (e as { digest?: unknown } | null)?.digest === "string";
+
+interface WatchedProps {
+  impl: (props: object) => ReactNode;
+  props: object;
+  onError: (error: unknown) => void;
+}
+
+/** Server rendering: tells `onError` what a component throws, which React's `renderToString` tells nobody inside a `Suspense`. */
+function Watched({ impl, props, onError }: WatchedProps): ReactNode {
+  try {
+    return impl(props);
+  } catch (e) {
+    onError(e);
+    throw e;
+  }
+}
+
+/** The element of `impl`, watched when it is a function React would call the same way. */
+export function watched(impl: ComponentType<any>, props: object, onError: (error: unknown) => void): ReactNode {
+  const plain = typeof impl === "function" && !(impl.prototype as { isReactComponent?: unknown } | undefined)?.isReactComponent;
+  return plain ? createElement(Watched, { impl: impl as WatchedProps["impl"], props, onError }) : createElement(impl, props);
+}
 
 interface Caught {
   error: unknown;

@@ -87,6 +87,11 @@ describe("a component that throws on the server", () => {
     const options = { registry: all, onDiagnostic };
     expect(() => renderDocumentToString(page(), options)).toThrow(redirect);
     await expect(renderDocumentToStream(page(), { ...options, onError: () => {} })).rejects.toBe(redirect);
+    // Also when another node throws first.
+    const mixed = createRegistry(catalog, new Proxy({}, { get: (_, type) => (type === "Button" ? Redirects : registry.get(type as never)!.impl) }) as never);
+    const both = doc({ type: "Stack", id: "root", children: [text({ a: 1 }), { type: "Button", props: { label: "x" } }] } as NonNullable<Document["root"]>);
+    expect(() => renderDocumentToString(both, { registry: mixed, onDiagnostic })).toThrow(redirect);
+    await expect(renderDocumentToStream(both, { registry: mixed, onDiagnostic, onError: () => {} })).rejects.toBe(redirect);
     expect(onDiagnostic).not.toHaveBeenCalled();
   });
 
