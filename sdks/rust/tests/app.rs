@@ -1181,7 +1181,7 @@ async fn ctx_query_and_path_borrow_the_parsed_request() {
     );
 }
 
-/// P7: a retry that arrives while the first attempt is still running waits for it and gets its result.
+/// A retry that arrives while the first attempt is still running waits for it and gets its result.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_retries_with_one_event_id_run_the_handler_once() {
     let calls = Arc::new(AtomicUsize::new(0));

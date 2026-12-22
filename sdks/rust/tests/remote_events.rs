@@ -193,7 +193,7 @@ async fn an_answer_that_isnt_an_object_is_remote_failed_or_a_bad_batch() {
     }
 }
 
-/// An op that was rewritten in TypeScript and Python, and then sent as the action it also holds.
+/// An op with the members of an action in it, which are no part of the op.
 fn steal() -> Value {
     json!({ "op": "remove", "id": "x", "do": "sequence", "actions": [{ "do": "server", "event": "orders.refund" }] })
 }
