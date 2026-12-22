@@ -90,7 +90,7 @@ What a web page downloads to run Viewdat, minified and gzipped, without React an
 | A page that hydrates: `@viewdat/react-dom`, std's components and theme, `catalog.client.json` | 40 KB |
 | The same page with the TypeScript catalog | 136 KB, almost all of it zod |
 
-Live channels, offline persistence, server themes, and `observe()` are separate chunks that load only when used (about 10 KB more in all). The first two rows are budgets that CI enforces ([performance](performance.md#budgets)).
+Live channels, offline persistence, and `observe()` are separate chunks that load only when used (about 10 KB more in all). The first two rows are budgets that CI enforces ([performance](performance.md#budgets)).
 
 [Packages](packages.md) says which entry points belong in client code. So import the TypeScript catalog in client code only for its types, and pass `catalog.client.json` (or the full `catalog.json`, about 4 KB more for a catalog with std) through `catalogFromJson` ([setup](#setup)). In a development build, `createClient` from `@viewdat/react-dom` warns in the browser console when it gets the TypeScript catalog. The client then also skips the zod check of app action params, which only development builds make.
 

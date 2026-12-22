@@ -14,7 +14,7 @@ import type { Persister } from "./persister.js";
 import { snapshotFits, type Snapshot } from "./snapshot.js";
 import type { ClientEvent, ObserveHooks, ViewInspection } from "./observe.js";
 import { LazyChannels, type Channels } from "./stream/lazy-channels.js";
-import { ThemeCache } from "./theme-cache.js";
+import { ThemeCache, fetchTheme } from "./themes.js";
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -237,7 +237,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
   const client: ClientRuntime = {
     options,
     env,
-    themes: new ThemeCache((id) => import("./themes.js").then((m) => m.fetchTheme(client, id))),
+    themes: new ThemeCache((id) => fetchTheme(client, id)),
     prefetched: null,
     info,
     catalogId,

@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@viewdat/protocol": "workspace:*",
+    "@viewdat/catalog": "workspace:*",
     "@viewdat/client": "workspace:*",
     "ajv": "^8.20.0"
   },

@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Action, Document, EventRequest, Json, Node, Op } from "@viewdat/protocol";
 import { createClient, type EventResult, type Limits } from "@viewdat/client";
-import { Dispatcher, ViewStore, currentBreakpoint, deepEqual, resolve, type DispatchHost, type Scheduler } from "@viewdat/client/internal";
+import { currentBreakpoint } from "@viewdat/catalog/internal";
+import { Dispatcher, ViewStore, deepEqual, resolve, type DispatchHost, type Scheduler } from "@viewdat/client/internal";
 
 // ── Fixture loading ────────────────────────────────────────────────────────
 

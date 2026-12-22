@@ -29,12 +29,15 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **std:** `stdComponents()` returns the type `StdComponents`, so an app can build on its parts. `StdComponents` and `StdComponentProps` are exported from `@viewdat/std/web` and `@viewdat/std/native`.
 - **`ForwardTarget.timeout`** in `@viewdat/server`, in ms (10,000 by default), as in Python and Rust.
 - **std text runs** take their own `tone`, `highlight` (the tone's tint behind the words) and `textStyle`, and with `raw`, hex colors and font props. A link takes its run's tone.
 - **std `RichText`:** `align` and the raw font props of `Text`, a `divider` block (clients without it show nothing there), `start` on ordered lists, and `align` on paragraphs, headings and quotes.
 
 ### Changed
 
+- **React Native** apps no longer load modules that only pages rendered on a server need.
+- **Exports that apps don't need are gone:** `snapshotFits` (`@viewdat/client`), `escapeJsonForScript` and `DOCUMENT_SCRIPT_ID` (`@viewdat/react-dom/server`), `formatHtml` and `normalizeTree` (the `testing` entries), `PATH_PARAM` and `viewdatPathFromParams` (`@viewdat/react-native`).
 - **`@viewdat/server/redis`** no longer exports its Lua scripts (`PUBLISH_SCRIPT`, `READ_SCRIPT`, `AGE_SCRIPT`).
 - **ETags (TypeScript):** those of views with a `version` function change once after the upgrade.
 - **`405` answers (TypeScript)** of the stream and remote publish endpoints have a message.
@@ -54,6 +57,9 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **std:** `createRegistry(catalog, { ...stdComponents() })` was a type error for a catalog that uses `defineStd({ raw })`.
+- **React:** a prop bound to a reference with `not: false` gets no setter, as protocol §5.1 says.
+- **Devtools:** the ops filter has optimistic batches.
 - **Remote sections:** a channel batch forwarded to other hosts has the state and channels that the app's own remote sections add, as one for its own visitors does.
 - **`viewdat gen --lang rust`:** two required props whose names map to one Rust name get different arguments.
 - **Sections in channel batches (TypeScript):** one that returns a thenable other than a `Promise` has the 10-second limit too.
