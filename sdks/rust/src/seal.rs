@@ -9,28 +9,28 @@ use serde_json::Value;
 use sha2::Sha256;
 
 /// The rule for a seal key (protocol §7.3.1) and a publish key (sections §8.4): a `kid` of 1 to 32 characters from
-/// `A-Za-z0-9_-`, and a secret of at least 32 bytes (UTF-8). `what` is the kind of key the message names. The message
-/// never has the secret, nor a malformed `kid`, which may be the secret in the wrong place.
-pub(crate) fn check_key(what: &str, kid: &str, secret: &str) -> Result<(), String> {
+/// `A-Za-z0-9_-`, and a secret of at least 32 bytes (UTF-8). The error is about `name` and has neither of the two: when
+/// they are the wrong way round, the `kid` is the secret.
+pub(crate) fn check_key(name: &str, kid: &str, secret: &str) -> Result<(), String> {
     if !(1..=32).contains(&kid.len()) || !kid.bytes().all(is_b64url) {
-        return Err(format!(
-            "a {what} id must be 1 to 32 characters from A-Za-z0-9_-"
-        ));
+        return Err(format!("{name}: its kid must be 1 to 32 of A-Za-z0-9_-"));
     }
     if secret.len() < 32 {
         return Err(format!(
-            "the secret of {what} {kid:?} must be at least 32 bytes (for example the base64 of 32 random bytes)"
+            "{name}: its secret must be at least 32 bytes (UTF-8)"
         ));
     }
     Ok(())
 }
 
-/// [`check_key`] for each of `keys`, none of which may have the `kid` of another.
-pub(crate) fn check_keys(what: &str, keys: &[(String, String)]) -> Result<(), String> {
+/// [`check_key`] for each of `keys`, none of which may have the `kid` of another. An error names a key by its place:
+/// `seal key 2`.
+pub(crate) fn check_keys(kind: &str, keys: &[(String, String)]) -> Result<(), String> {
     for (i, (kid, secret)) in keys.iter().enumerate() {
-        check_key(what, kid, secret)?;
+        let name = format!("{kind} {}", i + 1);
+        check_key(&name, kid, secret)?;
         if keys[..i].iter().any(|(k, _)| k == kid) {
-            return Err(format!("{what} id {kid:?} is listed twice"));
+            return Err(format!("{name}: its kid {kid:?} is used twice"));
         }
     }
     Ok(())

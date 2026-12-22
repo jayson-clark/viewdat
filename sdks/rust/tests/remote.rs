@@ -655,33 +655,39 @@ async fn publish_keys_follow_the_rule_of_seal_keys() {
         })
     }
     let (short, two_byte, long) = (&SECRET[..31], "é".repeat(16), "x".repeat(33));
+    let (bad_kid, bad_secret) = (
+        "its kid must be 1 to 32 of A-Za-z0-9_-",
+        "its secret must be at least 32 bytes (UTF-8)",
+    );
     for (kid, secret, why) in [
-        ("k1", "", "at least 32 bytes"),
-        ("k1", short, "at least 32 bytes"),
-        ("k1", &"é".repeat(15), "at least 32 bytes"),
-        ("", SECRET, "1 to 32 characters"),
-        ("a.b", SECRET, "1 to 32 characters"),
-        ("é", SECRET, "1 to 32 characters"),
-        (&long, SECRET, "1 to 32 characters"),
-        // The two the wrong way round.
-        (
-            "the+secret/in+the/place+of+the+id=",
-            "k1",
-            "1 to 32 characters",
-        ),
+        ("k1", "", bad_secret),
+        ("k1", short, bad_secret),
+        ("k1", &"é".repeat(15), bad_secret),
+        ("", SECRET, bad_kid),
+        ("a.b", SECRET, bad_kid),
+        ("é", SECRET, bad_kid),
+        (&long, SECRET, bad_kid),
+        // The two the wrong way round, so the `kid` is the secret: one that isn't a `kid`, and one that could be.
+        ("the+secret/in+the/place+of+the+id=", "k1", bad_kid),
+        ("0123456789abcdef0123456789abcdef", "k1", bad_secret),
     ] {
-        for said in [remote(&[(kid, secret)]), target(kid, secret)] {
-            let said = said.unwrap_or_else(|| panic!("{kid:?} {secret:?} was taken"));
-            assert!(said.contains("publish key") && said.contains(why), "{said}");
-            assert!(secret.is_empty() || secret == "k1" || !said.contains(secret));
-            assert!(!said.contains("the+secret"), "{said}");
-        }
+        // The whole message: neither of the two is in it.
+        assert_eq!(
+            remote(&[(kid, secret)]),
+            Some(format!("viewdat: publish key 1: {why}"))
+        );
+        assert_eq!(
+            remote(&[("ok", SECRET), (kid, secret)]),
+            Some(format!("viewdat: publish key 2: {why}"))
+        );
+        assert_eq!(
+            target(kid, secret),
+            Some(format!("viewdat: publish key: {why}"))
+        );
     }
-    let twice = remote(&[("k1", SECRET), ("k2", SECRET), ("k1", &two_byte)]);
-    assert!(
-        twice
-            .unwrap()
-            .contains("publish key id \"k1\" is listed twice")
+    assert_eq!(
+        remote(&[("k1", SECRET), ("k2", SECRET), ("k1", &two_byte)]).as_deref(),
+        Some("viewdat: publish key 3: its kid \"k1\" is used twice")
     );
     assert_eq!(remote(&[("k1", &two_byte), ("k_1-A", SECRET)]), None);
     assert_eq!(target("k1", &two_byte), None);

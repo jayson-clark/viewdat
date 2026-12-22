@@ -115,7 +115,7 @@ async fn sealing_without_keys_or_with_a_path_that_doesnt_decode_is_a_500_for_eve
 }
 
 #[test]
-#[should_panic(expected = "at least 32 bytes")]
+#[should_panic(expected = "seal key 1: its secret must be at least 32 bytes")]
 fn a_short_secret_is_a_startup_error() {
     let _ = App::new(shop_catalog())
         .seal_keys([("k1", "short")])
@@ -137,8 +137,20 @@ fn a_secret_of_15_two_byte_characters_is_too_short() {
         .build();
 }
 
+/// With a `kid` and a secret the wrong way round, the `kid` is the secret.
 #[test]
-#[should_panic(expected = "listed twice")]
+fn an_error_about_a_key_has_no_part_of_it() {
+    let secret = "0123456789abcdef0123456789abcdef";
+    let start = || App::new(shop_catalog()).seal_keys([("k1", SECRET), (secret, "k2")]);
+    let said = std::panic::catch_unwind(start).err().unwrap();
+    assert_eq!(
+        *said.downcast::<String>().unwrap(),
+        "viewdat: seal key 2: its secret must be at least 32 bytes (UTF-8)"
+    );
+}
+
+#[test]
+#[should_panic(expected = "seal key 2: its kid \"k1\" is used twice")]
 fn a_duplicate_kid_is_a_startup_error() {
     let _ = App::new(shop_catalog())
         .seal_keys([("k1", SECRET), ("k1", SECRET)])
