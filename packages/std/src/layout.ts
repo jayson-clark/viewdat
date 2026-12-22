@@ -11,7 +11,7 @@ import { stdTheme, type TextStyleValue, type ToneValue } from "./theme.js";
 
 export type Style = Record<string, string | number>;
 type Dir = "row" | "column" | "layers";
-type Props = Record<string, any>;
+export type Props = Record<string, any>;
 
 export interface BoxSize {
   width: number;
