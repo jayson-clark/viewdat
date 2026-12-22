@@ -1,23 +1,15 @@
 // @vitest-environment jsdom
 // biome-ignore-all lint/correctness/noComponentHookFactories: the registry's components close over the test's fixtures.
 // biome-ignore-all lint/correctness/noReactNativeRawText: react-native is mocked here; these elements render to the DOM.
-// `react-native` can't load under Node, so (as the other native tests do)
-// react-native is mocked with DOM elements; `render` turns what they render into the host tree.
+// `react-native` is mocked with DOM elements; `render` turns what they render into the host tree.
 import { cleanup, render as mount } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createElement, type ReactElement, type ReactNode } from "react";
+import { createElement, type ReactElement } from "react";
 import { defineTheme } from "@viewdat/catalog";
 import { createRegistry, useTheme } from "@viewdat/react";
 import { catalog, doc } from "../../react/test/fixtures.js";
 
-vi.mock("react-native", () => ({
-  Platform: { OS: "ios", select: (o: Record<string, unknown>) => o.ios ?? o.default },
-  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
-  Appearance: { getColorScheme: () => "light", addChangeListener: () => ({ remove: () => {} }) },
-  AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove: () => {} }) },
-  Dimensions: { get: () => ({ width: 400, height: 800 }), addEventListener: () => ({ remove: () => {} }) },
-  View: (p: { children?: ReactNode }) => createElement("div", null, p.children),
-}));
+vi.mock("react-native", async () => (await import("./react-native.mock.js")).reactNative);
 
 const { renderMatrixNative, snapshotName } = await import("@viewdat/react-native/testing");
 const { normalizeTree } = await import("../src/normalize-tree.js");

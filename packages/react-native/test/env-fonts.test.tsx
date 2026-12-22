@@ -1,46 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
 
-const rn = vi.hoisted(() => {
-  const dims = new Set<(e: { window: { width: number; height: number } }) => void>();
-  const scheme = new Set<(e: { colorScheme: string }) => void>();
-  const motion = new Set<(v: boolean) => void>();
-  return { dims, scheme, motion };
-});
+vi.mock("react-native", async () => (await import("./react-native.mock.js")).reactNative);
 
-vi.mock("react-native", async () => {
-  const { createElement } = await import("react");
-  return {
-    Platform: { OS: "ios" },
-    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
-    Dimensions: {
-      get: () => ({ width: 700, height: 900 }),
-      addEventListener: (_: string, fn: never) => {
-        rn.dims.add(fn);
-        return { remove: () => rn.dims.delete(fn) };
-      },
-    },
-    Appearance: {
-      getColorScheme: () => "dark",
-      addChangeListener: (fn: never) => {
-        rn.scheme.add(fn);
-        return { remove: () => rn.scheme.delete(fn) };
-      },
-    },
-    AccessibilityInfo: {
-      isReduceMotionEnabled: async () => true,
-      addEventListener: (_: string, fn: never) => {
-        rn.motion.add(fn);
-        return { remove: () => rn.motion.delete(fn) };
-      },
-    },
-    View: (p: { children?: ReactNode }) => createElement("div", null, p.children),
-    ScrollView: (p: { children?: ReactNode }) => createElement("div", null, p.children),
-  };
-});
-
+const { rn } = await import("./react-native.mock.js");
 const { ViewdatProvider, createClient } = await import("@viewdat/react-native");
 const { loadFonts } = await import("../src/platform.js");
 const { catalog, fakeTransport, registry } = await import("../../react/test/fixtures.js");
@@ -49,6 +13,7 @@ afterEach(cleanup);
 
 describe("environment", () => {
   it("feeds the window, Appearance and reduce motion into the client, and stops when the provider unmounts", async () => {
+    Object.assign(rn, { window: { width: 700, height: 900 }, colorScheme: "dark", reduceMotion: true });
     const { transport } = fakeTransport({});
     const client = createClient({ baseUrl: "https://x", catalog, transport, breakpoints: { sm: 0, md: 600, lg: 900 } });
     const r = render(
@@ -59,12 +24,12 @@ describe("environment", () => {
     expect(client.env.get()).toMatchObject({ breakpoint: "md", orientation: "portrait", colorScheme: "dark" });
     await waitFor(() => expect(client.env.get().reducedMotion).toBe(true));
     act(() => {
-      for (const fn of rn.dims) fn({ window: { width: 1000, height: 400 } });
-      for (const fn of rn.scheme) fn({ colorScheme: "light" });
+      rn.setWindow({ width: 1000, height: 400 });
+      rn.setColorScheme("light");
     });
     expect(client.env.get()).toMatchObject({ breakpoint: "lg", orientation: "landscape", colorScheme: "light" });
     r.unmount();
-    expect(rn.dims.size + rn.scheme.size + rn.motion.size).toBe(0);
+    expect(rn.listeners.window.size + rn.listeners.colorScheme.size + rn.listeners.reduceMotion.size).toBe(0);
   });
 });
 

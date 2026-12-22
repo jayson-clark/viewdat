@@ -1,91 +1,16 @@
 // @vitest-environment jsdom
 // biome-ignore-all lint/correctness/noComponentHookFactories: tests declare small components inside each test to close over its fixtures.
 // biome-ignore-all lint/correctness/noReactNativeRawText: react-native is mocked here; these elements render to the DOM.
-// React Native platform code under a mocked `react-native` and `expo-router`
-// (React Native itself can't load under Node). The mocks model only what the
-// package uses: Platform.OS, AppState, Dimensions, Linking, Modal.
+// React Native platform code under a mocked `react-native` and `expo-router`.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forwardRef, useRef, type ReactNode, type Ref } from "react";
+import { useRef } from "react";
 import type { Document } from "@viewdat/protocol";
 import type { LoadResult } from "@viewdat/client";
 import { runtimeOf } from "@viewdat/client/internal";
 import { actions, catalog, doc, fakeTransport, registry } from "../../react/test/fixtures.js";
 
-const rn = vi.hoisted(() => {
-  type Listener = (...args: unknown[]) => void;
-  const listeners = { appState: new Set<Listener>(), dimensions: new Set<Listener>() };
-  return {
-    os: "ios",
-    /** Where every mocked `View` is in the window. */
-    top: 0,
-    height: 100,
-    appState: "active" as string,
-    window: { width: 400, height: 800 },
-    listeners,
-    openURL: vi.fn(async (_url: string) => true),
-    modal: null as null | { presentationStyle?: string; onRequestClose?: () => void },
-    setAppState(s: string) {
-      this.appState = s;
-      for (const l of [...listeners.appState]) l(s);
-    },
-    setWindow(w: { width: number; height: number }) {
-      this.window = w;
-      for (const l of [...listeners.dimensions]) l({ window: w });
-    },
-  };
-});
-
-vi.mock("react-native", async () => {
-  const { createElement } = await import("react");
-  return {
-    Platform: {
-      get OS() {
-        return rn.os;
-      },
-      select: (o: Record<string, unknown>) => o[rn.os] ?? o.default,
-    },
-    AppState: {
-      get currentState() {
-        return rn.appState;
-      },
-      addEventListener: (_type: "change", fn: (s: string) => void) => {
-        rn.listeners.appState.add(fn as never);
-        return { remove: () => rn.listeners.appState.delete(fn as never) };
-      },
-    },
-    Appearance: { getColorScheme: () => "light", addChangeListener: () => ({ remove: () => {} }) },
-    AccessibilityInfo: { isReduceMotionEnabled: async () => false, addEventListener: () => ({ remove: () => {} }) },
-    View: forwardRef((p: { children?: ReactNode }, ref: Ref<unknown>) =>
-      createElement(
-        "div",
-        {
-          ref: (el: (HTMLDivElement & { measureInWindow?: unknown }) | null) => {
-            if (el) el.measureInWindow = (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, rn.top, 100, rn.height);
-            if (typeof ref === "function") ref(el);
-            else if (ref) (ref as { current: unknown }).current = el;
-          },
-        },
-        p.children,
-      ),
-    ),
-    ScrollView: forwardRef((p: { children?: ReactNode }, ref: Ref<unknown>) =>
-      createElement("div", { ref: ref as never, "data-testid": "rn-scroll" }, p.children),
-    ),
-    Dimensions: {
-      get: () => rn.window,
-      addEventListener: (_type: "change", fn: () => void) => {
-        rn.listeners.dimensions.add(fn);
-        return { remove: () => rn.listeners.dimensions.delete(fn) };
-      },
-    },
-    Linking: { openURL: rn.openURL },
-    Modal: (p: { presentationStyle?: string; onRequestClose?: () => void; children?: ReactNode }) => {
-      rn.modal = p;
-      return createElement("div", { "data-testid": "rn-modal", "data-style": p.presentationStyle }, p.children);
-    },
-  };
-});
+vi.mock("react-native", async () => (await import("./react-native.mock.js")).reactNative);
 
 const expo = vi.hoisted(() => ({
   router: { push: vi.fn(), replace: vi.fn(), back: vi.fn(), canGoBack: vi.fn(() => true) },
@@ -102,6 +27,7 @@ vi.mock("expo-router", () => ({
 }));
 
 // Imported after the mocks (vi.mock is hoisted above these).
+const { rn } = await import("./react-native.mock.js");
 const native = await import("@viewdat/react-native");
 const expoAdapter = await import("@viewdat/react-native/expo-router");
 const { ViewdatProvider, createClient, a11yProps, useAppear } = native;
@@ -115,8 +41,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  rn.appState = "active";
-  rn.window = { width: 400, height: 800 };
+  rn.reset();
   expo.focused = true;
   expo.params = {};
   vi.clearAllMocks();
