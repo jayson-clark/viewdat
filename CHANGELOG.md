@@ -6,6 +6,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Security
 
+- **Errors about seal keys and publish keys** name a key by its place in the list and never repeat its `kid`, which is the secret when the two are swapped.
 - **Remote sections: publish keys are checked at startup.** With an empty secret, such as an environment variable that isn't set, a Python or Rust host took channel batches from anybody. In all three SDKs a publish key now follows the rule for seal keys, on the host and on the platform: at least 32 bytes, or the app doesn't start.
 - **Remote sections: a platform could act as the host's own page.** It could have a visitor's client send the host's events, by adding a `do` to an op (TypeScript, Python) or by putting an action in a prop, such as a link in rich text (all SDKs), and could read the host's client state, by mixing `$state` with `$literal` or `$env`, or by using a literal that is resolved twice. Every `$state` and action a platform sends is now rewritten wherever it is, only an op's and a node's own members are kept, and other shapes are refused (sections §8.2). Sealed handlers were never reachable. Update if you use `app.remote`; every earlier version is affected.
 - **Remote sections: a platform could break the host's page.** A document or batch the client refuses (too many nodes, bytes, or ops, nested too deep, a reference under a `$literal` key of `state`) took the whole page with it, a long `path` or a long list of channels cost the host gigabytes or seconds of CPU, channels with odd names stopped the page's own live updates, and a `403` or `426` answer to an event signed the visitor out or asked for an app update. Such output now shows the section's `fallback`, within limits all three SDKs share (sections §8.2), and an event's error has a status that is about the event only (§8.3).
@@ -36,6 +37,9 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Changed
 
+- **Python: `viewdat.nodes` is gone.** Generated builders import `build_node` from the new, documented `viewdat.codegen`: run `viewdat gen` again. `node`, `section` and `defer` are in `viewdat`, as before.
+- **Python: `app.serve()`** gives open responses 10 seconds at shutdown (`shutdown_timeout`), as the other SDKs do. It was 5.
+- **Python: `viewdat.remote`** has only its documented names.
 - **React Native** apps no longer load modules that only pages rendered on a server need.
 - **Exports that apps don't need are gone:** `snapshotFits` (`@viewdat/client`), `escapeJsonForScript` and `DOCUMENT_SCRIPT_ID` (`@viewdat/react-dom/server`), `formatHtml` and `normalizeTree` (the `testing` entries), `PATH_PARAM` and `viewdatPathFromParams` (`@viewdat/react-native`).
 - **`@viewdat/server/redis`** no longer exports its Lua scripts (`PUBLISH_SCRIPT`, `READ_SCRIPT`, `AGE_SCRIPT`).
@@ -57,6 +61,8 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **Sealed actions in channel batches:** one that a deferred part of a section renders fails that part, whose `fallback` applies. TypeScript dropped the whole batch, and Python sent the action with plain `args`, which its handler refuses.
+- **Python:** a section registered with a plain function that returns a coroutine works when plain functions run in threads.
 - **std:** `createRegistry(catalog, { ...stdComponents() })` was a type error for a catalog that uses `defineStd({ raw })`.
 - **React:** a prop bound to a reference with `not: false` gets no setter, as protocol §5.1 says.
 - **Devtools:** the ops filter has optimistic batches.

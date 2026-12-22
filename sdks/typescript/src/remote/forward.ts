@@ -1,7 +1,7 @@
 /** Forwarding a platform's channel batches to the hosts that show its views (sections §8.4). */
 import type { Op } from "@viewdat/protocol";
 import type { Logger } from "../errors.js";
-import { checkKeys } from "../keys.js";
+import { checkKey } from "../keys.js";
 import type { SourceOp } from "../types.js";
 import { signBatch, type RemoteKey } from "./signature.js";
 
@@ -40,7 +40,7 @@ export class Forwarder {
     private readonly encode: (ops: SourceOp[]) => Promise<Op[]>,
     private readonly logger: Logger,
   ) {
-    for (const t of targets) checkKeys("publish key", [t.key]);
+    for (const t of targets) checkKey("publish key", t.key);
   }
 
   /**

@@ -339,6 +339,8 @@ async def resolve_defer(
         out = await run_defer(d, timeout, env.threaded)
         if not isinstance(out, Mapping):
             raise _defer_error(d, "returned no node")
+        if env.no_seal and (ev := sealed_event(out)) is not None:
+            raise _defer_error(d, _NO_SEAL.format(ev))
         if "type" in out:
             out = _named(out, d["defer"], env)
         if inline.ids is not None:
@@ -361,6 +363,8 @@ async def resolve_defer(
 def expand_defer_fallback(d: Mapping[str, Any], depth: int, sid: str | None, env: ExpandEnv) -> Any:
     """Expands a defer's fallback for its slot (id set): a node, ``None`` (it failed in
     production), or a coroutine of one."""
+    if env.no_seal and (ev := sealed_event(d["fallback"])) is not None:
+        raise _defer_error(d, "has a fallback that " + _NO_SEAL.format(ev))
     fb = _as_is(_with_id(d["fallback"], d["defer"]), env, d["defer"])
     return _expand_source(fb, depth, sid, inline_env(env), None, d["defer"])
 
@@ -619,8 +623,8 @@ _NO_SEAL = 'seals the action for event "{}", but a published batch has no view p
 
 def sealed_event(s: Any) -> str | None:
     """The event of the first ``seal: true`` server action in a node, action, or op, or
-    ``None``. A section reference counts for its fallback only: its rendering is checked when it
-    expands."""
+    ``None``. A section reference counts for its fallback only, and a defer not at all: what they
+    render is checked when it has."""
     return next(_sealed_events(s), None)
 
 

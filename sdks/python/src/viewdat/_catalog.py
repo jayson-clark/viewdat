@@ -248,7 +248,7 @@ def _breakpoints(data: Mapping[str, Any], group: Mapping[str, int] | None) -> tu
         or set(order) != set(group or ())
     ):
         raise ValueError(
-            f"catalog {data.get('catalog')!r}: breakpoints must list each value of the"
+            f"catalog {data.get('name')!r}: breakpoints must list each value of the"
             " breakpoint token group exactly once"
         )
     return tuple(order)

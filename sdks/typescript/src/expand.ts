@@ -78,6 +78,9 @@ export const DEFAULT_DEFER_TIMEOUT = 30_000;
 /** A reference in the source is depth 1; a reference in its output depth 2; ... (sections §3). */
 const MAX_SECTION_DEPTH = 8;
 
+/** Why a section or a deferred part of a published batch fails when `holdsSeal` says so. */
+const SEALS = "seals an action, which a published batch can't: it has no view path to bind (protocol §7.3.1)";
+
 type Maybe<T> = T | Promise<T>;
 const isPromise = <T>(v: Maybe<T>): v is Promise<T> => typeof (v as Promise<T> | null)?.then === "function";
 
@@ -211,6 +214,7 @@ export async function resolveDefer(d: DeferRef, depth: number, sid: string | und
   try {
     let out = await renderDefer(d, inline.defer.timeout, inline.defer.signal);
     if (out === null || typeof out !== "object") throw deferError(d, "returned no node");
+    if (env.published && holdsSeal(out)) throw deferError(d, SEALS);
     if (isNode(out)) out = named(out, d.defer, env);
     await inline.ids?.ready();
     if (inline.defer.signal?.aborted) throw deferError(d, "was cancelled"); // its placeholder isn't in the document
@@ -226,6 +230,7 @@ export async function resolveDefer(d: DeferRef, depth: number, sid: string | und
 
 /** Expands a defer's fallback for its slot (id set). Null if the fallback itself failed (production). */
 export function expandDeferFallback(d: DeferRef, depth: number, sid: string | undefined, env: ExpandEnv): Maybe<SourceNode | null> {
+  if (env.published && holdsSeal(d.fallback!)) throw deferError(d, `has a fallback that ${SEALS}`);
   const fb = shownAsIs(withId(d.fallback as SourceNode | SectionRef, d.defer), env, d.defer);
   return expandSource(fb, depth, sid, inlineEnv(env), undefined, d.defer);
 }
@@ -364,8 +369,7 @@ async function expandRef(
     // Nothing to show is not a failure (sections §2): no fallback, nothing in its place.
     if (out === null && !strict) return NOTHING;
     if (out === null || typeof out !== "object") throw sectionError("render_failed", ref, "returned no node");
-    if (env.published && holdsSeal(out))
-      throw sectionError("render_failed", ref, "seals an action, which a published batch can't: it has no view path to bind (protocol §7.3.1)");
+    if (env.published && holdsSeal(out)) throw sectionError("render_failed", ref, SEALS);
     if (as === undefined) {
       // The id it inherits below counts too.
       if (!isDeferRef(out) && out.id === undefined && env.ids?.isRemote(ref.id)) out = { ...out, id: ref.id };

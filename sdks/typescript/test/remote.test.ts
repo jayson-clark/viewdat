@@ -581,11 +581,13 @@ describe("batch signatures", () => {
     const target = (key: RemoteKey) => createApp({ catalog: shop, forwardPublishes: [{ url: "https://shop.test/publish", key }] });
     for (const app of [remote, target]) {
       expect(() => app({ kid: "k1", secret: "é".repeat(16) })).not.toThrow();
-      expect(() => app({ kid: "k1", secret: "" })).toThrow('publish key "k1": the secret must be at least 32 bytes');
+      expect(() => app({ kid: "k1", secret: "" })).toThrow(/^publish key( 1)?: its secret must be at least 32 bytes/);
       expect(() => app({ kid: "k1", secret: "é".repeat(15) })).toThrow(/32 bytes/);
       expect(() => app({ kid: "k1,v1", secret: SECRET })).toThrow(/1 to 32/);
     }
-    expect(() => remote(KEY, KEY)).toThrow('publish key id "k1" is listed twice');
+    expect(() => remote(KEY, KEY)).toThrow('publish key 2: its kid "k1" is used twice');
+    // Swapped, the kid is the secret: no error repeats it.
+    expect(() => remote(KEY, { kid: "0123456789abcdef0123456789abcdef", secret: "k2" })).toThrow(/^publish key 2: (?!.*0123)/);
     expect(() => remote()).not.toThrow();
   });
 });

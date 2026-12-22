@@ -100,7 +100,7 @@ function actionSeals(a: Action): boolean {
   }
 }
 
-/** Whether a tree holds a sealing action. A section reference counts for its fallback only: its rendering is checked when it expands. */
+/** Whether a tree holds a sealing action. A section reference counts for its fallback only, and a defer not at all: what they render is checked when it has. */
 export function holdsSeal(s: Source): boolean {
   return walk<SourceNode>(s, (n) => {
     if (n.on) for (const e in n.on) if (actionSeals(n.on[e]!)) return true;

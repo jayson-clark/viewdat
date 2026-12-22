@@ -1,6 +1,6 @@
 /** Signatures of forwarded channel batches (sections §8.4). */
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { checkKeys } from "../keys.js";
+import { checkKey } from "../keys.js";
 
 /** A key for publish signatures (sections §8.4): `kid` names it in `Viewdat-Signature`. */
 export interface RemoteKey {
@@ -15,7 +15,7 @@ const WINDOW_S = 300;
 
 function mac(key: RemoteKey, t: number, body: string): Buffer {
   // Anybody could sign with an empty secret (an environment variable that isn't set, say).
-  checkKeys("publish key", [key]);
+  checkKey("publish key", key);
   return createHmac("sha256", key.secret).update(`${t}.${body}`).digest();
 }
 

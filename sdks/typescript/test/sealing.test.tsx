@@ -1,7 +1,7 @@
 /** @jsxImportSource @viewdat/server */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { type ViewdatError, components, createApp, event, ops, section, sequence, server } from "@viewdat/server";
+import { type Source, type ViewdatError, components, createApp, defer, event, ops, section, sequence, server } from "@viewdat/server";
 import { Sealer, Unsealable, routedPath } from "../src/seal.js";
 import { parseClient } from "../src/client.js";
 import { testClient } from "@viewdat/server/testing";
@@ -287,6 +287,29 @@ describe("sealing in published batches", () => {
     await s.next();
     await app.publish("c", [ops.insert("root", { section: "outer", fallback: { type: "Text", props: { text: "fb" } } })]);
     expect((await s.next()).ops).toEqual([{ op: "insert", parent: "root", nodes: [{ type: "Text", props: { text: "fb" } }] }]);
+    s.close();
+  });
+
+  it("a deferred part of a section that seals fails as render_failed of that part: its fallback is used, else it is removed", async () => {
+    const lines: string[] = [];
+    const app = createApp({ catalog: shop, mode: "production", sealKeys: KEYS, logger: { warn: () => {}, error: (m) => lines.push(m) } });
+    app.channel("*", () => true);
+    const text = (t: string) => ({ type: "Text", props: { text: t } });
+    const part = (id: string, fallback?: Source) => defer(id, text("…"), () => sealed, fallback === undefined ? {} : { fallback });
+    app.section("parts", { render: () => <Stack id="s">{[part("one", text("fb")), part("two"), <Text2 />]}</Stack> });
+    app.section("twice", { render: () => <Stack id="s">{part("three", sealed)}</Stack> });
+    const s = await testClient(app).stream({ channels: ["c"] });
+    await s.next();
+    await app.publish("c", [
+      ops.insert("root", { section: "parts" }),
+      // The part's fallback seals too: the section fails.
+      ops.insert("root", { section: "twice", fallback: text("section") }),
+    ]);
+    const m = JSON.stringify((await s.next()).ops);
+    expect(m).toContain('"id":"one","props":{"text":"fb"}');
+    expect(m).toContain('"text":"section"');
+    for (const gone of ["x.y", '"two"', '"three"']) expect(m).not.toContain(gone);
+    for (const id of ["one", "two"]) expect(lines.some((l) => new RegExp(`defer "${id}".*seals an action`).test(l))).toBe(true);
     s.close();
   });
 

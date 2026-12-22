@@ -11,7 +11,18 @@ from helpers import call, connect, run, shop_app
 from pydantic import BaseModel
 from shop_components import Button, Stack, Text
 
-from viewdat import App, Cors, Document, Request, ViewdatError, _json, ops, section, server
+from viewdat import (
+    App,
+    Cors,
+    Document,
+    Request,
+    ViewdatError,
+    _json,
+    defer,
+    ops,
+    section,
+    server,
+)
 from viewdat._seal import SealKeys, Unsealable, routed_path
 
 SECRET = "viewdat-test-secret-0123456789abcdef0123456789"
@@ -391,6 +402,42 @@ def test_a_sealed_action_in_a_published_section_fails_that_section() -> None:
         msg = (await r.take(1))[0]
         assert [o["node"]["props"]["text"] for o in msg["ops"]] == ["-", "fine"]
         assert any("render_failed" in ln and "no view path" in ln for ln in lines)
+        app.drain_streams()
+
+    run(main())
+
+
+def test_a_sealed_action_in_a_deferred_part_of_a_published_section_fails_that_part() -> None:
+    async def main() -> None:
+        lines = Lines()
+        app = shop_app(seal_keys=KEYS, mode="production")
+        app.logger = lines
+        app.channel("c")(lambda ctx: True)
+        sealed = Button(label="x", on_press=server("a.b", seal=True))
+
+        def part(did: str, fallback: Any = None) -> Any:
+            return defer(did, Text(text="..."), lambda: sealed, fallback=fallback)
+
+        app.section("parts")(
+            lambda ctx: Stack(children=[part("one", Text(text="fb")), part("two"), Text(text="t")])
+        )
+        app.section("twice")(lambda ctx: Stack(children=[part("three", sealed)]))
+        r = await connect(app, "c")
+        await r.take(2)
+        batch = [
+            ops.replace(section("parts", id="p")),
+            # The part's fallback seals too: the section fails.
+            ops.replace(section("twice", id="s", fallback=Text(text="section"))),
+        ]
+        await app.publish("c", batch)
+        parts, twice = (o["node"] for o in (await r.take(1))[0]["ops"])
+        assert parts["children"] == [
+            {"type": "Text", "id": "one", "props": {"text": "fb"}},
+            {"type": "Text", "props": {"text": "t"}},
+        ]
+        assert twice == {"type": "Text", "id": "s", "props": {"text": "section"}}
+        for did in ("one", "two"):
+            assert any(f'defer "{did}"' in ln and "no view path" in ln for ln in lines)
         app.drain_streams()
 
     run(main())
