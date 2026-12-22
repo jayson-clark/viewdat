@@ -4,11 +4,10 @@ The Rust server SDK for [Viewdat](https://github.com/jayson-clark/viewdat), a se
 
 ## Install
 
-```toml
-[dependencies]
-viewdat = { version = "1.0", features = ["axum"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-serde = { version = "1", features = ["derive"] }
+```sh
+cargo add viewdat --features axum
+cargo add tokio --features macros,rt-multi-thread
+cargo add serde --features derive
 ```
 
 Requires Rust 1.88 or newer, and tokio.

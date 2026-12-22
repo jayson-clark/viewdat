@@ -187,7 +187,7 @@ A view that isn't personalized can be shared-cached. It declares what its output
 
 ## 8. Compression and encodings
 
-- **Compression is required.** Clients send `Accept-Encoding` (usually set by the platform, §2). Servers MUST compress responses larger than 1 KiB with an encoding the request accepts (brotli or gzip, honoring `q=0`), and send responses of 1 KiB or less uncompressed. The official SDKs use gzip below 4 KiB and brotli (quality 4) from 4 KiB, each falling back to the other when it isn't accepted. Progressive responses are the exception ([streaming §1.1](streaming.md#11-request-and-response)).
+- **Compression is required.** Clients send `Accept-Encoding` (usually set by the platform, §2). Servers MUST compress responses larger than 1 KiB with an encoding the request accepts (brotli or gzip, honoring `q=0`), and send responses of 1 KiB or less uncompressed. The official SDKs use gzip below 4 KiB and brotli (quality 3) from 4 KiB, each falling back to the other when it isn't accepted. Progressive responses are the exception ([streaming §1.1](streaming.md#11-request-and-response)).
 - **JSON** (`application/vnd.viewdat+json`, `+ndjson`) is the only encoding every client and server MUST support.
 - **Other encodings MAY be negotiated** through `Accept` using the `+<encoding>` suffix convention (for example `application/vnd.viewdat+cbor`), if they represent the same data model losslessly. Conformance fixtures are defined on the data model, so they apply unchanged. Protocol 1.0 defines none ([why](../docs/guide/design.md#json-on-the-wire-with-negotiable-encodings)).
 

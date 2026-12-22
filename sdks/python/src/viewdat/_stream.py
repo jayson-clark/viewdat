@@ -952,7 +952,8 @@ class StreamHub:
             conn.writer.abort()
         else:
             conn.writer.close()
-            # A client that doesn't read the rest can't hold the socket for long.
+            # The rest is dropped after a while. What the socket already holds stays the ASGI
+            # server's (or a proxy's) to give up on: an app can't close it.
             asyncio.get_running_loop().call_later(CLOSE_GRACE, conn.writer.abort)
         self._conns.discard(conn)
         if not self._conns:

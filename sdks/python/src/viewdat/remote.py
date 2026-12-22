@@ -147,19 +147,28 @@ def _urlopen(
     method: str, url: str, headers: dict[str, str], body: bytes | None, timeout: float
 ) -> RemoteResponse:
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    # urllib's timeout is per read: without a limit on the whole, a server that sends a byte at a
+    # time would hold this thread (and the process's exit) long after the SDK gave up on it.
+    end = time.monotonic() + timeout
     try:
         with _OPENER.open(req, timeout=timeout) as r:
-            return RemoteResponse(r.status, _lower(r.headers.items()), _read(r))
+            return RemoteResponse(r.status, _lower(r.headers.items()), _read(r, end))
     except urllib.error.HTTPError as e:  # a non-2xx answer is still an answer
         with e:
-            return RemoteResponse(e.code, _lower(e.headers.items()), _read(e))
+            return RemoteResponse(e.code, _lower(e.headers.items()), _read(e, end))
 
 
-def _read(r: HTTPResponse | urllib.error.HTTPError) -> bytes:
-    data = r.read(MAX_ANSWER_BYTES + 1)
-    if len(data) > MAX_ANSWER_BYTES:
-        raise ValueError(f"the answer is larger than {MAX_ANSWER_BYTES} bytes")
-    return data
+def _read(r: HTTPResponse | urllib.error.HTTPError, end: float) -> bytes:
+    data = bytearray()
+    while chunk := r.read1(65536):
+        data += chunk
+        if len(data) > MAX_ANSWER_BYTES:
+            raise ValueError(f"the answer is larger than {MAX_ANSWER_BYTES} bytes")
+        if time.monotonic() > end:
+            raise TimeoutError("the answer took too long")
+    if r.length:
+        raise ValueError("the answer was cut off")
+    return bytes(data)
 
 
 def _lower(items: Iterable[tuple[str, str]]) -> dict[str, str]:

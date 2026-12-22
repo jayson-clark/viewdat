@@ -75,11 +75,14 @@ server {
     proxy_set_header Host $host;
     proxy_buffering off;
     proxy_read_timeout 75s;                  # above the 20 s ping
+    send_timeout 60s;                        # a client that stopped reading
   }
 
   location / { proxy_pass http://viewdat_request; }   # the request tier
 }
 ```
+
+A client that stops reading is dropped by the SDK once its backlog is too large, but in Python and Rust the socket itself belongs to the HTTP server, which has no write timeout. Let the proxy close such connections (`send_timeout` in nginx) rather than serving streams to the internet directly.
 
 On a managed load balancer, set the idle timeout to at least 60 s and enable HTTP/2 on the listener.
 

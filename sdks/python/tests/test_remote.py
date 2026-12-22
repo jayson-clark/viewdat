@@ -552,6 +552,19 @@ async def test_the_default_transport_answers_every_status() -> None:
         def do_POST(self) -> None:
             n = int(self.headers["content-length"])
             data = self.rfile.read(n)
+            if self.path == "/drip":
+                self.send_response(200)
+                self.end_headers()
+                for _ in range(100):
+                    self.wfile.write(b" ")
+                    time.sleep(0.05)
+                return
+            if self.path == "/short":
+                self.send_response(200)
+                self.send_header("Content-Length", "10")
+                self.end_headers()
+                self.wfile.write(b"{}")
+                return
             status = 200 if self.path == "/ok" else 409
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -571,6 +584,12 @@ async def test_the_default_transport_answers_every_status() -> None:
         assert (ok.status, ok.headers["x-got"], ok.body) == (200, "a", b'{"x":1}')
         no = await send("POST", f"{base}/no", {"X-In": "b"}, b"{}")
         assert (no.status, no.headers["x-got"], no.body) == (409, "b", b"{}")
+        with pytest.raises(ValueError, match="cut off"):
+            await send("POST", f"{base}/short", {}, b"{}")
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            await default_transport(0.3)("POST", f"{base}/drip", {}, b"{}")
+        assert time.monotonic() - started < 2
     finally:
         server_.shutdown()
         server_.server_close()

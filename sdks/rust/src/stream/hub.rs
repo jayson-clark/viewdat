@@ -1228,7 +1228,8 @@ impl Hub {
                 "stream {}: the client stopped reading ({backlog} bytes unread); dropping them and closing",
                 conn.id
             ));
-            // The queued bytes are dropped and the body ends at once, freeing the socket.
+            // The queued bytes are dropped and the body ends at once. What the socket already holds stays the HTTP
+            // server's (or a proxy's) to give up on: hyper has no write timeout.
             lock(&conn.out).drop_queued();
             self.close(conn);
         }
