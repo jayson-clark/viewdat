@@ -2,6 +2,8 @@
 
 #[cfg(feature = "schema")]
 pub mod http_app;
+#[cfg(feature = "remote")]
+pub mod remote;
 pub mod shop;
 pub mod streaming;
 
