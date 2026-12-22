@@ -1,7 +1,7 @@
 //! Handler traits: what a view, event, section, version, or authorize
 //! function may return, and how a function becomes a registered handler.
 
-use crate::ctx::{Ctx, deserialize};
+use crate::ctx::{Ctx, deserialize, from_json};
 use crate::document::Document;
 #[cfg(feature = "schema")]
 #[cfg(feature = "schema")]
@@ -392,23 +392,12 @@ where
     fn into_render(self) -> RenderEntry {
         RenderEntry {
             render: Box::new(move |ctx, params| {
-                let p: P = params_of(&params)?;
+                let p: P = from_json(&params)?;
                 Ok(self(ctx, p).map(IntoSection::into_section).boxed())
             }),
             schema: None,
         }
     }
-}
-
-fn params_of<P: DeserializeOwned>(params: &Value) -> std::result::Result<P, String> {
-    serde_path_to_error::deserialize(params).map_err(|e| {
-        let path = e.path().to_string();
-        if path == "." {
-            e.inner().to_string()
-        } else {
-            format!("{path}: {}", e.inner())
-        }
-    })
 }
 
 #[cfg(feature = "schema")]
@@ -425,7 +414,7 @@ where
         RenderEntry {
             render: Box::new(move |ctx, params| {
                 crate::schema::validate_schema(&checked, &params).map_err(|i| i.join("; "))?;
-                let p: P = params_of(&params)?;
+                let p: P = from_json(&params)?;
                 Ok(self(ctx, SectionParams(p))
                     .map(IntoSection::into_section)
                     .boxed())

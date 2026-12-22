@@ -431,16 +431,21 @@ fn integral(v: &Value) -> std::borrow::Cow<'_, Value> {
     std::borrow::Cow::Owned(v)
 }
 
-pub(crate) fn deserialize<T: DeserializeOwned>(v: &Value, code: &str, what: &str) -> Result<T> {
+/// `v` as a `T` (numbers by value, see [`integral`]), or where and why it doesn't fit (`items[0].qty: invalid type: ..`).
+pub(crate) fn from_json<T: DeserializeOwned>(v: &Value) -> std::result::Result<T, String> {
     serde_path_to_error::deserialize(&*integral(v)).map_err(|e| {
         let path = e.path().to_string();
-        let detail = if path == "." {
+        if path == "." {
             e.inner().to_string()
         } else {
             format!("{path}: {}", e.inner())
-        };
-        Error::bad_request(code, format!("invalid {what}: {detail}"))
+        }
     })
+}
+
+/// [`from_json`] for the args and state of an event: what doesn't fit is a 400 `code`.
+pub(crate) fn deserialize<T: DeserializeOwned>(v: &Value, code: &str, what: &str) -> Result<T> {
+    from_json(v).map_err(|detail| Error::bad_request(code, format!("invalid {what}: {detail}")))
 }
 
 /// A pending [`Ctx::section`] call; `.await` it.
