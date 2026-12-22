@@ -33,6 +33,19 @@ export interface SourceNode {
 /** `$src` (protocol §3.3). */
 export type SourceMap = { section: string; ref?: string; path: string };
 
+/** A `$src` the SDK made. The encoder writes only these: any other one in a source is stale, and is dropped. */
+export class SrcMark implements SourceMap {
+  readonly section: string;
+  readonly ref?: string;
+  readonly path: string;
+
+  constructor(ref: SectionRef, path: string) {
+    this.section = ref.section;
+    if (ref.id !== undefined) this.ref = ref.id;
+    this.path = path;
+  }
+}
+
 /**
  * A deferred part of a progressive document (streaming §1.3), built with
  * `defer(id, placeholder, render)`. Server-only, like a section reference: the

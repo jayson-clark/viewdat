@@ -6,6 +6,7 @@ use crate::ctx::{Ctx, EventInfo};
 use crate::error::{Error, Result};
 use crate::expand::expand_ops;
 use crate::http::request::{EventRequest, User};
+use crate::ops::Op;
 use crate::util::lock;
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
@@ -100,19 +101,8 @@ impl AppHandle {
             let ctx = self
                 .context(parts, rel, PathParams::new(), user, req.section_id.clone())
                 .await?;
-            return match remote.forward(&ctx, &req, idempotency_key.as_deref()).await {
-                Ok(ops) => {
-                    let encoded = self.encoder_for(&ctx, force_validate).ops(&ops)?;
-                    Ok(format!("{{\"ops\":{encoded}}}"))
-                }
-                Err(mut e) => {
-                    if !e.0.ops.is_empty() {
-                        let ops = std::mem::take(&mut e.0.ops);
-                        e.0.encoded_ops = Some(self.encoder_for(&ctx, force_validate).ops(&ops)?);
-                    }
-                    Err(e)
-                }
-            };
+            let outcome = remote.forward(&ctx, &req, idempotency_key.as_deref()).await;
+            return self.event_body(&ctx, outcome, force_validate);
         }
         let Some((entry, params)) = self.route_event(rel, &req.event) else {
             return Err(Error::bad_request(
@@ -125,22 +115,19 @@ impl AppHandle {
         let ctx = self
             .context(parts, rel.clone(), params, user, req.section_id)
             .await?;
-        #[cfg(feature = "sealing")]
         let args = if entry.sealed {
             self.open_seal(&rel, &req.event, req.sealed.as_deref())?
         } else if req.sealed.is_some() {
             return Err(Error::bad_request(
                 "invalid_seal",
                 format!(
-                    "the event \"{}\" carries a sealed, but its handler is not registered sealed",
+                    "the event \"{}\" has sealed args, but its handler is not registered sealed",
                     req.event
                 ),
             ));
         } else {
             req.args
         };
-        #[cfg(not(feature = "sealing"))]
-        let args = req.args;
         let info = ctx.inner.event.get_or_init(|| EventInfo {
             name: req.event,
             args,
@@ -182,35 +169,48 @@ impl AppHandle {
         }
     }
 
-    /// Runs the handler and encodes its ops for this client.
+    /// Runs the handler, and expands and encodes its ops for this client.
     async fn run_handler(
         &self,
         ctx: &Ctx,
         call: crate::app::EventFuture,
         force_validate: bool,
     ) -> Result<String> {
-        let list = match call.await {
-            Ok(list) => list,
+        let outcome = match call.await {
+            Ok(ops) => Ok(expand_ops(ops, ctx).await?),
+            Err(mut e) if !e.0.ops.is_empty() => {
+                e.0.ops = expand_ops(std::mem::take(&mut e.0.ops), ctx).await?;
+                Err(e)
+            }
+            Err(e) => Err(e),
+        };
+        self.event_body(ctx, outcome, force_validate)
+    }
+
+    /// The response body of an event's expanded ops, or its error with the recovery ops encoded for this client.
+    fn event_body(
+        &self,
+        ctx: &Ctx,
+        outcome: Result<Vec<Op>>,
+        force_validate: bool,
+    ) -> Result<String> {
+        match outcome {
+            Ok(ops) => {
+                let encoded = self.encoder_for(ctx, force_validate).ops(&ops)?;
+                Ok(format!("{{\"ops\":{encoded}}}"))
+            }
             Err(mut e) => {
-                // Encode recovery ops in this client's context too.
                 if !e.0.ops.is_empty() {
-                    let mut ops = expand_ops(std::mem::take(&mut e.0.ops), ctx).await?;
-                    // A remote section re-rendered here adds its state and channels after (sections §8.1).
-                    ctx.push_remote_ops(&mut ops);
+                    let ops = std::mem::take(&mut e.0.ops);
                     e.0.encoded_ops = Some(self.encoder_for(ctx, force_validate).ops(&ops)?);
                 }
-                return Err(e);
+                Err(e)
             }
-        };
-        let mut ops = expand_ops(list, ctx).await?;
-        ctx.push_remote_ops(&mut ops);
-        let encoded = self.encoder_for(ctx, force_validate).ops(&ops)?;
-        Ok(format!("{{\"ops\":{encoded}}}"))
+        }
     }
 
     /// The checks of a sealed handler (protocol §7.3.1, http.md §4): the seal is genuine and made
     /// for this event and path (`400 invalid_seal`). Returns the sealed args.
-    #[cfg(feature = "sealing")]
     fn open_seal(&self, rel: &str, event: &str, sealed: Option<&str>) -> Result<serde_json::Value> {
         let invalid = || {
             Error::bad_request(

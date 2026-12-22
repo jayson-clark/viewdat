@@ -2,10 +2,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { createGunzip, gunzipSync, constants as zc } from "node:zlib";
 import { z } from "zod";
-import { ViewdatError, components, createApp, defer, ops, section, type Logger, type StreamOptions } from "@viewdat/server";
+import { ViewdatError, components, createApp, defer, ops, section, type StreamOptions } from "@viewdat/server";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { parseChannels, parseLastEventId } from "../src/stream.js";
+import { parseChannels, parseLastEventId } from "../src/sse.js";
 import { testClient } from "@viewdat/server/testing";
+import { logs, sleep, until } from "./helpers.js";
 import { shop } from "./shop.js";
 
 const { Stack, Text, Carousel } = components(shop);
@@ -13,22 +14,6 @@ const { Stack, Text, Carousel } = components(shop);
 interface User {
   id: string;
 }
-
-function logs() {
-  const lines: string[] = [];
-  const logger: Logger = { warn: (m) => lines.push(`warn: ${m}`), error: (m) => lines.push(`error: ${m}`) };
-  return { lines, logger };
-}
-
-const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
-/** Waits for a condition (checked every few ms), not for a fixed time. */
-const until = async (cond: () => boolean, ms = 5000) => {
-  const end = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > end) throw new Error("timed out waiting for a condition");
-    await tick(2);
-  }
-};
 
 function makeApp(o: { mode?: "development" | "production"; backend?: MemoryBackend; stream?: StreamOptions; channels?: boolean } = {}) {
   const { lines: log, logger } = logs();
@@ -116,7 +101,7 @@ describe("GET /_viewdat/stream", () => {
         `data: {"channel":"odd/x:y","seq":0,"ops":[]}\n\n`,
     );
     ac.abort();
-    await tick();
+    await sleep();
     expect(app.streamMetrics()).toMatchObject({ connections: 0, channels: 0 });
   });
 
@@ -220,7 +205,7 @@ describe("GET /_viewdat/stream", () => {
       { channel: "order/2", seq: 0, ops: [] },
       { channel: "order/1", seq: 2, ops: [{ op: "remove", id: "b" }] },
     ]);
-    await tick(10);
+    await sleep(10);
     expect(s.drain()).toEqual([]);
     s.close();
   });
@@ -228,7 +213,7 @@ describe("GET /_viewdat/stream", () => {
   it("pings idle connections", async () => {
     const { app } = makeApp({ stream: { pingInterval: 20 } });
     const s = await testClient(app).stream({ ...user("u1") });
-    await tick(70);
+    await sleep(70);
     expect(s.raw).toContain("\n\n: ping\n\n");
     s.close();
   });
@@ -347,7 +332,7 @@ describe("GET /_viewdat/stream", () => {
     expect(app.streamMetrics()).toMatchObject({ connections: 3, channels: 2 });
     expect(backend.stats().listeners).toBe(2);
     streams.forEach((s) => s.close());
-    await tick();
+    await sleep();
     expect(app.streamMetrics()).toMatchObject({ connections: 0, channels: 0 });
     expect(backend.stats().listeners).toBe(0);
     // Publishing to channels nobody holds anymore is harmless.
@@ -359,9 +344,9 @@ describe("GET /_viewdat/stream", () => {
     const ac = new AbortController();
     const res = await app.fetch(new Request(sse("?channels=order%2F1"), { signal: ac.signal }));
     expect(res.status).toBe(200);
-    await tick();
+    await sleep();
     for (let i = 0; i < 40; i++) await app.publish("order/1", [ops.update("s", { props: { n: i } })]);
-    await tick();
+    await sleep();
     expect(app.streamMetrics()).toMatchObject({ connections: 0, slowClosed: 1 });
     expect(log.some((l) => l.includes("stopped reading"))).toBe(true);
   });
@@ -376,7 +361,7 @@ describe("GET /_viewdat/stream", () => {
         render: async (_ctx, { n }) => {
           seen.renders++;
           seen.most = Math.max(seen.most, ++seen.now);
-          await tick(1);
+          await sleep(1);
           seen.now--;
           if (seen.renders === 8) during?.();
           return <Text text={`row ${n}`} />;
@@ -402,7 +387,7 @@ describe("GET /_viewdat/stream", () => {
     const gone = await run({}, () => ac.abort());
     await gone.app.fetch(new Request(sse("?channels=order%2F1", { "Last-Event-ID": "order%2F1:0" }), { signal: ac.signal }));
     await until(() => gone.app.streamMetrics().connections === 0 && gone.seen.renders > 0 && gone.seen.now === 0);
-    await tick(20);
+    await sleep(20);
     expect(gone.seen.renders).toBeLessThanOrEqual(16);
   });
 
@@ -410,7 +395,7 @@ describe("GET /_viewdat/stream", () => {
     const { app } = makeApp();
     const res = await app.fetch(sse("?channels=order%2F1"));
     await until(() => app.streamMetrics().connections === 1);
-    await tick(5);
+    await sleep(5);
     vi.useFakeTimers();
     try {
       app.drainStreams();
@@ -612,7 +597,7 @@ describe("per-subscriber expansion", () => {
     await Promise.all(streams.map((s) => s.next()));
     await app.publish("c", [ops.replace({ section: "mine", id: "m" })]);
     await Promise.all(streams.map((s) => s.next()));
-    await tick();
+    await sleep();
     expect(log.some((l) => l.includes(`channel "c" seq 1 rendered 51 variants (more than 50)`))).toBe(true);
     streams.forEach((s) => s.close());
   });
@@ -624,7 +609,7 @@ describe("per-subscriber expansion", () => {
     await s.next();
     await app.publish("order/1", [ops.remove("a")]);
     await s.next();
-    await tick();
+    await sleep();
     expect(infos).toEqual([expect.objectContaining({ channel: "order/1", seq: 1, renders: 1, variants: 1, subscribers: 1 })]);
     s.close();
   });
@@ -682,36 +667,13 @@ describe("publish", () => {
     await expect(app.publish("x".repeat(257), [])).rejects.toThrow(TypeError);
     await expect(app.publish("a", {} as never)).rejects.toThrow(TypeError);
   });
-});
 
-describe("MemoryBackend", () => {
-  it("assigns seqs from 1 and keeps the last N batches or the last M ms, whichever keeps more", async () => {
-    let now = 0;
-    const b = new MemoryBackend({ replay: { batches: 2, ms: 100 }, now: () => now });
-    expect(await b.seq("c")).toBe(0);
-    for (let i = 0; i < 5; i++) await b.publish("c", "[]");
-    expect(await b.seq("c")).toBe(5);
-    expect((await b.replay("c", 0))?.map((x) => x.seq)).toEqual([1, 2, 3, 4, 5]); // all younger than 100 ms
-    now = 200;
-    expect(await b.replay("c", 2)).toBeNull();
-    expect((await b.replay("c", 3))?.map((x) => x.seq)).toEqual([4, 5]);
-    expect(await b.replay("c", 5)).toEqual([]);
-    expect(await b.replay("c", 6)).toBeNull();
-    expect(await b.replay("never", 0)).toEqual([]);
-  });
-
-  it("single-flights expansions and expires them", async () => {
-    let now = 0;
-    const b = new MemoryBackend({ cache: { ttl: 10 }, now: () => now });
-    let runs = 0;
-    const compute = async () => (runs++, await tick(), "v");
-    expect(await Promise.all([b.expansion("k", compute), b.expansion("k", compute)])).toEqual(["v", "v"]);
-    expect(runs).toBe(1);
-    now = 20;
-    await b.expansion("k", compute);
-    expect(runs).toBe(2);
-    await expect(b.expansion("bad", async () => Promise.reject(new Error("x")))).rejects.toThrow("x");
-    expect(await b.expansion("bad", async () => "ok")).toBe("ok");
+  it("publish checks op shapes in development, before any subscriber renders them", async () => {
+    const app = createApp({ catalog: shop, mode: "development", logger: logs().logger });
+    await expect(app.publish("c", [{ op: "replace", id: "x" } as never])).rejects.toThrow(/ops\[0\]: replace needs a node/);
+    await expect(app.publish("c", [{ op: "nope" } as never])).rejects.toThrow(/unknown op "nope"/);
+    await expect(app.publish("c", [{ op: "update" } as never])).rejects.toThrow(/needs a string "id"/);
+    expect(await app.publish("c", [ops.remove("x")])).toBe(1);
   });
 });
 

@@ -103,5 +103,5 @@ it("a batch copies each node at most once", () => {
   const r = store.apply(ops);
   if (!r.ok) throw new Error(r.error.message);
   // feed and root are copied once each, however many inserts there are.
-  expect(r.stats.copied).toBe(2);
+  expect(r.copied).toBe(2);
 });

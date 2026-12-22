@@ -503,6 +503,9 @@ importers:
 
   packages/conformance:
     dependencies:
+      '@viewdat/catalog':
+        specifier: workspace:*
+        version: link:../catalog
       '@viewdat/client':
         specifier: workspace:*
         version: link:../client

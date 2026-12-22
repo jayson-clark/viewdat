@@ -1,24 +1,28 @@
 import type { Json } from "@viewdat/protocol";
-import { Remote, takesChannel, type ForwardTarget, type RemoteOptions } from "./remote.js";
-import { infoOf, isClientCatalog, type Catalog } from "@viewdat/catalog";
+import type { ForwardTarget } from "./remote/forward.js";
+import { Remote, type RemoteOptions } from "./remote/remote.js";
+import { infoOf, isClientCatalog } from "@viewdat/catalog/internal";
+import type { Catalog } from "@viewdat/catalog";
 import type { z } from "zod";
-import type { ChannelBackend } from "./memory-backend.js";
+import type { ChannelBackend } from "./channel-backend.js";
 import type { ClientInfo } from "./client.js";
 import { processEnv, resolveMode } from "./config.js";
 import type { Cors } from "./cors.js";
 import type { Mode } from "./encode.js";
 import { consoleLogger, type Logger } from "./errors.js";
-import { DEFAULT_DEFER_TIMEOUT, type SectionDef, type Dimension } from "./expand.js";
+import { DEFAULT_DEFER_TIMEOUT, type SectionDef } from "./expand.js";
 import { internals } from "./internal.js";
 import type { ServeHandle, ServeOptions } from "./node.js";
-import { Pipeline, type EventDef, type Registry } from "./pipeline.js";
-import { prepareBatch, type PublishHost } from "./publish.js";
-import { add as addRoute } from "./routes.js";
+import { Pipeline } from "./pipeline.js";
+import { prepareBatch } from "./publish.js";
+import type { EventDef, Registry } from "./registry.js";
+import { add as addRoute, addChannel, validChannel } from "./routes.js";
 import { sectionsManifest, type SectionsManifest } from "./section-endpoints.js";
 import type { ThemeResolver } from "./themes.js";
 import { Sealer, type SealKey } from "./seal.js";
-import { validChannel, type StreamMetrics, type StreamOptions } from "./stream.js";
+import type { StreamMetrics, StreamOptions } from "./stream.js";
 import type { OpList, Source, SourceDocument, SourceNode } from "./types.js";
+import type { Dimension } from "./varies.js";
 
 // ── Public types ────────────────────────────────────────────────────────────
 
@@ -253,7 +257,6 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
   readonly deferTimeout: number;
   private readonly registry: Registry;
   private readonly pipeline: Pipeline;
-  private readonly publishHost: PublishHost;
 
   constructor(opts: AppOptions<Cat, U>) {
     this.catalog = opts.catalog;
@@ -288,13 +291,12 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
       views: [],
       globalEvents: new Map(),
       sections: new Map(),
-      channelRoutes: [],
+      channels: [],
       themes: undefined,
       remotes: new Map(),
       publish: (channel, ops) => this.publish(channel, ops),
     };
     this.pipeline = new Pipeline(this.registry);
-    this.publishHost = { dev, logger, info, deferTimeout };
     internals.set(this, this.pipeline);
   }
 
@@ -392,24 +394,7 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
    * Registering a channel turns on the `/_viewdat/stream` endpoint.
    */
   channel<P extends string>(pattern: P, authorize: ChannelAuthorize<U, ChannelParams<P>, Cat>): this {
-    if (typeof pattern !== "string" || !pattern) throw new Error("channel pattern must be a non-empty string");
-    if (this.registry.channelRoutes.some((r) => r.pattern === pattern)) throw new Error(`channel "${pattern}" is registered twice`);
-    const keys: string[] = [];
-    const segs = pattern.split("/");
-    const src = segs
-      .map((seg, i) => {
-        if (seg.startsWith(":") && seg.length > 1) {
-          keys.push(seg.slice(1));
-          return "([^/]+)";
-        }
-        if (seg === "*" && i === segs.length - 1) {
-          keys.push("*");
-          return "(.+)";
-        }
-        return seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      })
-      .join("/");
-    this.registry.channelRoutes.push({ pattern, re: new RegExp(`^${src}$`), keys, authorize });
+    addChannel(this.registry.channels, pattern, authorize);
     return this;
   }
 
@@ -428,11 +413,10 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
    */
   async publish(channel: string, list: OpList): Promise<number> {
     if (!validChannel(channel)) throw new TypeError(`publish: the channel must be a string of 1 to 256 characters`);
-    const ops = await prepareBatch(this.publishHost, channel, list);
+    const ops = await prepareBatch(this.registry, channel, list);
     const seq = await this.backend.publish(channel, JSON.stringify(ops));
-    const targets = this.registry.opts.forwardPublishes?.filter((t) => takesChannel(t, channel));
     // Not awaited: hosts that are slow to answer mustn't hold up publish() (sections §8.4); it never rejects.
-    if (targets?.length) void this.pipeline.forwardBatch(channel, ops, targets);
+    void this.pipeline.forwarder?.forward(channel, ops);
     return seq;
   }
 

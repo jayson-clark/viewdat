@@ -511,7 +511,7 @@ The action on the wire is then `{ "do": "server", "event": "cart.remove", "seale
 1. An SDK seals a `server` action only when the author asked for it (in the SDK's builder, and in a source document as `seal: true` on the action, [sections §1](sections.md#1-shape)).
 2. `seal` is a source-only field: it MUST NOT appear on the wire. The protocol schema forbids it, and clients reject an action that carries it. A sealed action has `sealed` and no `args`.
 3. Actions are sealed wherever they appear in the output: in a node's `on`, in the steps of a `sequence`, in an `onError`, and in the ops of an event response (sealed with that event request's routed path).
-4. A published channel batch has no view path to bind. A sealed action there is an encoding failure: reported as `render_failed` of the section being expanded ([sections §3](sections.md#3-expansion-rules)), or, when the action isn't inside any section, a failure of the `publish` call itself (it throws or rejects in every SDK, and nothing is published).
+4. A published channel batch has no view path to bind. A sealed action there is an encoding failure: reported as `render_failed` of the section being expanded ([sections §3](sections.md#3-expansion-rules)), or, when the action isn't inside any section, a failure of the `publish` call itself (it throws or rejects in every SDK, and nothing is published). The `fallback` of a section reference counts as part of what holds the reference, so it is checked at the same time, whether or not it is ever shown. A deferred part ([streaming §1.3](streaming.md#13-deferred-parts-in-the-sdks)) in a section's output is checked once it has rendered: a sealed action there is `render_failed` of that part, so the part's own `fallback` applies, which is checked when it is used.
 5. **Previews.** In a section preview ([sections §6.2](sections.md#62-endpoints)) no event is ever posted, so a sealed action is encoded with its plain `args`. This is the only place that happens.
 
 **Verification (server).** A handler registered as sealed rejects an event as follows, after the request is parsed and routed ([HTTP §4](http.md#4-events)) and before its `args` are validated against the handler's schema:
@@ -636,10 +636,13 @@ Clients report problems to developers through **diagnostics**: a `code`, a messa
 | `optimistic_conflict` | A pending preview no longer applied over the confirmed view after a batch, and was discarded (§7.3.2). |
 | `invalid_action_params` | An app action's params failed the catalog's schema for that action. |
 | `action_failed` | An app action threw or its promise rejected. |
-| `bad_request` | The server answered an event with `400`: the client sent something the server rejected. |
+| `event_rejected` | The server answered an event with `400`: the client sent something the server rejected. |
 | `recovery_refresh` | The client began a recovery refresh (§6.10), with the cause. |
 | `schema_violation` | Development builds only: an incoming document, batch, or channel message does not match the protocol JSON Schema. Advisory; the client's behavior is unchanged. Detail carries the JSON-pointer paths and messages. |
 | `view_error` | A view failed to load or its document was invalid; the view shows its error UI. |
+| `refresh_failed` | A refresh failed, and the view keeps showing the document it had. |
+| `prefetch_failed` | A document couldn't be prefetched; the view loads as usual when it is opened. |
+| `persist_failed` | An offline copy of a view couldn't be read or saved (§10). |
 | `unknown_type` | A node's `type` is not in the client's registry (§3.1). |
 | `invalid_props` | A node's props failed the component's schema and were rendered best-effort or dropped. |
 | `render_error` | A component threw while rendering (for example on a prop of the wrong type); its node shows its `fallback`, or nothing, as one of an unknown type does (§3.1). |
@@ -665,6 +668,9 @@ Clients report problems to developers through **diagnostics**: a `code`, a messa
 | `font_failed` | A font file of a theme failed to load; the platform's font is used for it (§15.3). |
 | `nested_view_refused` | A nested view (std's `Region`) wasn't loaded: its path isn't a view path, it is inside itself, or it is more than four views deep. |
 | `hydration_mismatch` | Web, development builds only: a server-rendered document hydrates under a setup (`initialEnv`, breakpoints, themes, `allowUrls`, registry, route or region) other than the one the server recorded, so its markup may not match. |
+| `listener_error` | A listener that the app registered with the client threw. |
+| `menu_ignored` | Items or icons of the server's app menu break the app's rules and were dropped. |
+| `provider_prop_changed` | Development builds only: a prop that the client library reads once was changed after the start, which has no effect. |
 
 ## 13. Development and production modes
 

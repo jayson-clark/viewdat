@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ._catalog import CatalogInfo, CompView, VersionView, load_catalog
 from ._errors import Logger, ViewdatError, default_logger
+from ._nodes import to_ops
 from ._seal import Sealing, Unsealable
-from ._types import Action, Mode, Node, Op, SrcMark
-from .nodes import to_ops
+from ._types import Action, Mode, Node, Op, SrcMark, is_theme_id
+from ._validate import validate_shape, warn_if_no_jsonschema
 
 #: The version this server speaks: the `viewdat` of every document and the `Viewdat-Protocol` of
 #: every response, whatever the client advertised (protocol §8).
@@ -46,8 +46,6 @@ def sends_event(a: Any) -> bool:
     return isinstance(steps, (list, tuple)) and any(sends_event(s) for s in steps)
 
 
-#: A theme id (protocol §2).
-_THEME_ID = re.compile(r"[A-Za-z0-9._@-]{1,128}")
 #: The facts an ``$env`` reference may read, and the values ``eq`` may compare with (§4.4).
 _ENV_DOMAINS: dict[str, frozenset[str] | type[bool] | None] = {
     "breakpoint": None,  # the catalog's breakpoint group
@@ -57,7 +55,6 @@ _ENV_DOMAINS: dict[str, frozenset[str] | type[bool] | None] = {
 }
 
 _MISSING: Any = object()
-_SKIP: Any = object()
 
 
 def _seg(s: Any) -> str:
@@ -106,8 +103,8 @@ class Encoder:
         #: Whether ``$src`` marks the SDK computed are written (development, previews).
         self._src: bool = self.dev if src is None else src
         self.logger: Logger = logger if logger is not None else default_logger
-        if self.dev and self.validate and self.info is not None and not _warned_no_jsonschema:
-            _warn_if_no_jsonschema(self.logger)
+        if self.dev and self.validate and self.info is not None:
+            warn_if_no_jsonschema(self.logger)
         self._has_transitions = bool(self.info and "transition" in self.info.tokens)
         # > 0 while encoding a subtree the client never renders (unknown type with a fallback).
         self._unchecked = 0
@@ -228,12 +225,7 @@ class Encoder:
                         self._unchecked -= 1
                     out["fallback"] = fb
                     return out
-            self._reject(
-                f"unknown component {t}"
-                if since is None
-                else f"component {t} needs {self._at(since)}",
-                "and has no valid fallback",
-            )
+            self._reject_name(f"component {t}", since, "and has no valid fallback")
             return None
         return self._body(n, cv)
 
@@ -272,11 +264,7 @@ class Encoder:
                     tok = allowed.get(k, _MISSING)
                     if tok is _MISSING:
                         since = self.info.prop_since(t, k)  # type: ignore[union-attr]
-                        self._reject(
-                            f"unknown prop {t}.{k}"
-                            if since is None
-                            else f"prop {t}.{k} needs {self._at(since)}"
-                        )
+                        self._reject_name(f"prop {t}.{k}", since)
                         dirty = True
                         continue
                     if k in cv.maps and isinstance(v, Mapping) and "base" in v:
@@ -313,11 +301,7 @@ class Encoder:
                     continue
                 if cv is not None and s not in cv.slots and s != "children":
                     since = self.info.slot_since(t, s)  # type: ignore[union-attr]
-                    self._reject(
-                        f"unknown slot {t}.{s}"
-                        if since is None
-                        else f"slot {t}.{s} needs {self._at(since)}"
-                    )
+                    self._reject_name(f"slot {t}.{s}", since)
                     continue
                 types = self._allowed_types(t, s, cv) if self.validate else None
                 lst = self._list(arr, "slots." + s, types)
@@ -335,11 +319,7 @@ class Encoder:
                     continue
                 if cv is not None and e not in cv.events:
                     since = self.info.event_since(t, e)  # type: ignore[union-attr]
-                    self._reject(
-                        f"unknown event {t}.{e}"
-                        if since is None
-                        else f"event {t}.{e} needs {self._at(since)}"
-                    )
+                    self._reject_name(f"event {t}.{e}", since)
                     continue
                 self._path.append("on." + e)
                 act = self._action(a)
@@ -529,11 +509,7 @@ class Encoder:
             allowed = view.actions.get(d)  # type: ignore[union-attr]
             if allowed is None:
                 since = self.info.action_since(d)  # type: ignore[union-attr]
-                self._reject(
-                    f"unknown app action {d}"
-                    if since is None
-                    else f"app action {d} needs {self._at(since)}"
-                )
+                self._reject_name(f"app action {d}", since)
                 return None
         elif d in BUILTIN_ACTIONS:
             return dict(a)  # a built-in this encoder doesn't list (a future minor version)
@@ -545,11 +521,7 @@ class Encoder:
                 tok = allowed.get(k, _MISSING)
                 if tok is _MISSING:
                     since = self.info.param_since(d, k)  # type: ignore[union-attr]
-                    self._reject(
-                        f"unknown param {d}.{k}"
-                        if since is None
-                        else f"param {d}.{k} needs {self._at(since)}"
-                    )
+                    self._reject_name(f"param {d}.{k}", since)
                     continue
                 if tok is not None and not self._token_ok(tok, v, d, k, True):
                     continue
@@ -680,12 +652,7 @@ class Encoder:
                     out["animate"] = a
                 else:
                     since = self.info.token_since("transition", a)  # type: ignore[union-attr]
-                    self._reject(
-                        f'unknown transition "{a}"'
-                        if since is None
-                        else f'transition "{a}" needs {self._at(since)}',
-                        "(using the default animation)",
-                    )
+                    self._reject_name(f'transition "{a}"', since, "(using the default animation)")
                     out["animate"] = True
             else:
                 out["animate"] = a
@@ -696,7 +663,7 @@ class Encoder:
     # ── Checks ────────────────────────────────────────────────────────────
 
     def _theme_id(self, tid: Any) -> None:
-        if self.dev and not (type(tid) is str and _THEME_ID.fullmatch(tid)):
+        if self.dev and not is_theme_id(tid):
             raise self._fail(
                 "invalid_output", f"theme id {tid!r} must be 1 to 128 characters of A-Za-z0-9._@-"
             )
@@ -761,7 +728,7 @@ class Encoder:
         if view is None or self._unchecked or name in view.tokens.get("breakpoint", ()):
             return
         since = self.info.token_since("breakpoint", name)  # type: ignore[union-attr]
-        self._reject(f"$env breakpoint {name} needs {self._at(since or 0)}")
+        self._reject_name(f"$env breakpoint {name}", since)
 
     def _breakpoint_map(
         self, v: Mapping[str, Any], tok: frozenset[str] | None, t: str, k: str
@@ -776,10 +743,10 @@ class Encoder:
         for key in v:
             if key != "base" and key not in bps:
                 since = self.info.token_since("breakpoint", key)  # type: ignore[union-attr]
-                self._reject(
-                    f'{t}.{k}: "{key}" is not a breakpoint token'
-                    if since is None
-                    else f"{t}.{k}: breakpoint {key} needs {self._at(since)}"
+                self._reject_name(
+                    f"{t}.{k}: breakpoint {key}",
+                    since,
+                    unknown=f'{t}.{k}: "{key}" is not a breakpoint token',
                 )
                 out = {b: x for b, x in v.items() if b == "base" or b in bps}
                 break
@@ -810,11 +777,10 @@ class Encoder:
         else:
             group = info.components[owner].props.token.get(key, "?")
         since = info.token_since(group, value)
-        subject = f"{owner}.{key}"
-        self._reject(
-            f'{subject}: "{value}" is not a {group} token'
-            if since is None
-            else f"{subject}: token {group}.{value} needs {self._at(since)}"
+        self._reject_name(
+            f"{owner}.{key}: token {group}.{value}",
+            since,
+            unknown=f'{owner}.{key}: "{value}" is not a {group} token',
         )
         return False
 
@@ -824,7 +790,7 @@ class Encoder:
         c = info.components.get(t)
         if c is None:
             return
-        _validate_shape(
+        validate_shape(
             info, ("components", t, "props"), c.props.required, props or {}, t, self._invalid
         )
 
@@ -835,11 +801,21 @@ class Encoder:
         if a is None:
             return
         rest = {k: v for k, v in params.items() if k != "do"}
-        _validate_shape(
+        validate_shape(
             info, ("actions", name, "params"), a.params.required, rest, name, self._invalid
         )
 
     # ── Reporting ─────────────────────────────────────────────────────────
+
+    def _reject_name(
+        self, what: str, since: int | None, suffix: str = "", *, unknown: str | None = None
+    ) -> None:
+        """Rejects ``what``, which the client's catalog version doesn't have: it is new in
+        version ``since``, or ``None`` if no version has it (``unknown`` then says so)."""
+        if since is None:
+            self._reject(unknown or f"unknown {what}", suffix)
+        else:
+            self._reject(f"{what} needs {self._catalog_at(since)}", suffix)
 
     def _reject(self, what: str, suffix: str = "") -> None:
         """Something too new or unknown: raises in development, records for the log in
@@ -882,10 +858,10 @@ class Encoder:
         return ".".join(_seg(s) for s in self._path) or "(top)"
 
     def _client_name(self) -> str:
-        return f"{self.info.name if self.info else 'catalog'}@{self.version}"
+        return self._catalog_at(self.version)
 
-    def _at(self, since: int) -> str:
-        return f"{self.info.name if self.info else 'catalog'}@{since}"
+    def _catalog_at(self, version: int) -> str:
+        return f"{self.info.name if self.info else 'catalog'}@{version}"
 
 
 def _describe(s: Any) -> str:
@@ -895,129 +871,3 @@ def _describe(s: Any) -> str:
         if isinstance(s.get("section"), str):
             return f"section {s['section']}"
     return repr(s)
-
-
-# ── Validation (development, tests, sampled production) ─────────────────────
-
-
-def _plain(v: Any) -> Any:
-    """The value as the client would see it after resolution, or _SKIP if it holds a state
-    reference (references are resolved, and validated, by the client)."""
-    if isinstance(v, Mapping):
-        if "$state" in v or "$env" in v:
-            return _SKIP
-        if "$literal" in v:
-            return v["$literal"]
-        out = {}
-        for k, x in v.items():
-            p = _plain(x)
-            if p is _SKIP:
-                return _SKIP
-            out[k] = p
-        return out
-    if isinstance(v, (list, tuple)):
-        lst = []
-        for x in v:
-            p = _plain(x)
-            if p is _SKIP:
-                return _SKIP
-            lst.append(p)
-        return lst
-    return v
-
-
-_jsonschema: Any = None
-
-
-_warned_no_jsonschema = False
-
-
-def _load_jsonschema() -> Any:
-    global _jsonschema
-    if _jsonschema is None:
-        try:
-            import jsonschema
-
-            _jsonschema = jsonschema
-        except ImportError:
-            _jsonschema = False
-    return _jsonschema
-
-
-def _warn_if_no_jsonschema(logger: Logger) -> None:
-    """Logs once (development mode) that full JSON Schema validation of props is off."""
-    global _warned_no_jsonschema
-    if _warned_no_jsonschema:
-        return
-    _warned_no_jsonschema = True
-    if _load_jsonschema() is False:
-        logger.warning(
-            "jsonschema is not installed: props and app-action params are not fully validated "
-            "against the catalog's JSON Schemas (only required keys and structure are checked). "
-            "Install it with `pip install 'viewdat[validate]'`."
-        )
-
-
-def _schema_validator(info: CatalogInfo, where: tuple[str, ...], key: str) -> Any:
-    """A JSON Schema validator for one property, if ``jsonschema`` is installed (the
-    ``viewdat[validate]`` extra)."""
-    if _load_jsonschema() is False:
-        return None
-    # Cached on the catalog itself: it goes away with it (an id()-keyed global cache never
-    # would, and a recycled id could hand out another catalog's validator).
-    validators = info._validators
-    ck = (where, key)
-    v = validators.get(ck)
-    if v is None:
-        node: Any = info.json
-        for p in where:
-            node = (node or {}).get(p)
-        schema = ((node or {}).get("properties") or {}).get(key)
-        if not isinstance(schema, Mapping):
-            validators[ck] = False
-            return None
-        root = {**schema, "$defs": info.json.get("$defs") or {}}
-        v = validators[ck] = _jsonschema.Draft202012Validator(root)
-    return v or None
-
-
-def _validate_shape(
-    info: CatalogInfo,
-    where: tuple[str, ...],
-    required: Sequence[str],
-    values: Mapping[str, Any],
-    subject: str,
-    report: Any,
-) -> None:
-    for key in required:
-        if values.get(key) is None:
-            report(f"{subject}.{key} is required")
-    for key, v in values.items():
-        p = _plain(v)
-        if p is _SKIP:
-            continue
-        val = _schema_validator(info, where, key)
-        if val is None:
-            continue
-        errors = [e.message for e in val.iter_errors(p)]
-        if errors:
-            report(f"{subject}.{key}: {'; '.join(errors)}")
-
-
-def canonicalize(value: Any, as_: str = "Node") -> Any:
-    """Canonical wire form of a source value, with no catalog checks: defaults and empties
-    omitted (protocol §1). ``as_`` is ``"Node"``, ``"Document"``, ``"Op"``, ``"Batch"``, or
-    ``"Action"``."""
-    from ._types import as_source_document
-
-    e = Encoder(mode="development")
-    if as_ == "Document":
-        return e.document(as_source_document(value))
-    if as_ == "Op":
-        out = e.ops([value])
-        return out[0] if out else None
-    if as_ == "Batch":
-        return {"ops": e.ops(value["ops"] if isinstance(value, Mapping) else value)}
-    if as_ == "Action":
-        return e.action(value)
-    return e.node(value)

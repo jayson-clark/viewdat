@@ -1,4 +1,5 @@
 import type { CatalogJson, ComponentJson, JsonSchema } from "@viewdat/catalog";
+import { tokenRefGroup } from "@viewdat/catalog/internal";
 import type { GenOptions } from "./index.js";
 import { slimCatalog } from "./slim.js";
 
@@ -15,31 +16,8 @@ export function generatePython(catalog: CatalogJson, options: GenOptions): strin
   return new PyGen(catalog, options.sdk ?? "viewdat").run();
 }
 
-/** Marks a `Literal[...]` union member while members are collected (the name may be aliased). */
-const LIT = "\u0000L[";
-
-/** Splits `a, "b, c", d` at the top-level commas (outside string literals). */
-function splitTop(s: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let quote = "";
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i]!;
-    if (quote) {
-      cur += ch;
-      if (ch === "\\") cur += s[++i] ?? "";
-      else if (ch === quote) quote = "";
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-      cur += ch;
-    } else if (ch === ",") {
-      out.push(cur.trim());
-      cur = "";
-    } else cur += ch;
-  }
-  if (cur.trim()) out.push(cur.trim());
-  return out;
-}
+/** A member of a union type: a type, or the values it adds to the union's `Literal[...]`. */
+type Member = string | { literals: string[] };
 
 const KEYWORDS = new Set(
   "False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(
@@ -200,7 +178,7 @@ class PyGen {
       ["json", ["loads"]],
       ["typing", ["Any", "Final", "Literal", "TypedDict"]],
       [this.sdk, ["Action", "Child", "Node", "Ref", "Source", "action"]],
-      [`${this.sdk}.nodes`, ["build_node"]],
+      [`${this.sdk}.codegen`, ["build_node"]],
     ];
     const lines: string[] = [];
     for (const [mod, names] of groups) {
@@ -213,17 +191,20 @@ class PyGen {
     return lines;
   }
 
-  /** The Python type of a JSON Schema, without references. */
+  /**
+   * The Python type of a JSON Schema, without references: its members, each once. The literals merge into one
+   * `Literal[...]`, placed where the first ones were; `Any` absorbs the whole union.
+   */
   private type(s: JsonSchema | undefined): string {
-    return this.dedupe(this.members(s)).join(" | ");
+    const members = this.members(s);
+    const any = this.n("Any");
+    if (members.includes(any)) return any;
+    const literals = new Set(members.flatMap((m) => (typeof m === "string" ? [] : m.literals)));
+    return [...new Set(members.map((m) => (typeof m === "string" ? m : `${this.n("Literal")}[${[...literals].join(", ")}]`)))].join(" | ");
   }
 
-  /**
-   * The union members of a schema's type, flattened (nested unions, a `type` array, `enum`s,
-   * and `const`s all contribute) and deduplicated. `Literal` members merge into one
-   * `Literal[...]` placed where the first one was; `Any` absorbs the whole union.
-   */
-  private members(s: JsonSchema | undefined): string[] {
+  /** The union members of a schema's type, flattened: nested unions, a `type` array, `enum`s, and `const`s all contribute. */
+  private members(s: JsonSchema | undefined): Member[] {
     const any = this.n("Any");
     if (!s) return [any];
     if (s["x-viewdat-breakpoints"] === true && this.tokenNames.has("breakpoint")) {
@@ -231,13 +212,10 @@ class PyGen {
       this.usesLevels = true;
       return [...this.members(plain), `${this.n("Mapping")}[_Level, ${this.type(plain)}]`];
     }
-    const ref = s.$ref;
-    if (typeof ref === "string" && ref.startsWith("#/$defs/tokens.")) {
-      const name = this.tokenNames.get(ref.slice("#/$defs/tokens.".length));
-      if (name) return [name];
-    }
-    if (Array.isArray(s.enum)) return [`${LIT}${(s.enum as unknown[]).map((v) => pyValue(v)).join(", ")}]`];
-    if ("const" in s) return [`${LIT}${pyValue(s.const)}]`];
+    const tokens = this.tokenNames.get(tokenRefGroup(s) ?? "");
+    if (tokens) return [tokens];
+    if (Array.isArray(s.enum)) return [{ literals: s.enum.map(pyValue) }];
+    if ("const" in s) return [{ literals: [pyValue(s.const)] }];
     const union = (s.anyOf ?? s.oneOf) as JsonSchema[] | undefined;
     if (Array.isArray(union)) return union.flatMap((x) => this.members(x));
     const t = s.type;
@@ -260,22 +238,6 @@ class PyGen {
       default:
         return [any];
     }
-  }
-
-  private dedupe(members: string[]): string[] {
-    const any = this.n("Any");
-    if (members.includes(any)) return [any];
-    const out: string[] = [];
-    const lits: string[] = [];
-    let at = -1;
-    for (const m of members) {
-      if (m.startsWith(LIT)) {
-        if (at < 0) at = out.push("") - 1;
-        for (const v of splitTop(m.slice(LIT.length, -1))) if (!lits.includes(v)) lits.push(v);
-      } else if (!out.includes(m)) out.push(m);
-    }
-    if (at >= 0) out[at] = `${this.n("Literal")}[${lits.join(", ")}]`;
-    return out;
   }
 
   private usesLevels = false;

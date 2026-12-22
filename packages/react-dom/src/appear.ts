@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
-import { appearTransition } from "@viewdat/react/internal";
+import { useEffect, useRef, type RefObject } from "react";
+import { appearTransition, useLatest } from "@viewdat/react/internal";
 
 /**
  * The web `useAppear`: an IntersectionObserver on `ref.current`. Calls
@@ -9,10 +9,7 @@ import { appearTransition } from "@viewdat/react/internal";
  * IntersectionObserver is unavailable (SSR, old jsdom).
  */
 export function useWebAppear(ref: RefObject<unknown>, onAppear?: () => void, onDisappear?: () => void): void {
-  const handlers = useRef({ onAppear, onDisappear });
-  useLayoutEffect(() => {
-    handlers.current = { onAppear, onDisappear };
-  });
+  const handlers = useLatest({ onAppear, onDisappear });
   const active = onAppear !== undefined || onDisappear !== undefined;
   const observed = useRef<{ io: IntersectionObserver; el: Element } | null>(null);
   const visible = useRef(false);

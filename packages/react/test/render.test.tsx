@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode, useEffect, useState, type ReactNode } from "react";
-import type { Document } from "@viewdat/protocol";
+import type { Document, Value } from "@viewdat/protocol";
 import type { Diagnostic } from "@viewdat/client";
 import type { ViewStore } from "@viewdat/client/internal";
 import { createRegistry, ViewdatView, type ViewdatProviderProps } from "@viewdat/react";
@@ -146,6 +146,72 @@ describe("rendering", () => {
     act(() => void store.apply([{ op: "update", id: "never", visible: true }]));
     expect(screen.getByTestId("never")).toBeTruthy();
   });
+
+  it("reports unknown_type even when the client doesn't validate (production)", async () => {
+    const { createClient } = await import("@viewdat/client");
+    const { runtimeOf } = await import("@viewdat/client/internal");
+    const diags: Diagnostic[] = [];
+    const client = createClient({ baseUrl: "https://x", catalog, platform: "web", validate: "never" });
+    expect(runtimeOf(client).validate).toBe(false);
+    mount(doc({ type: "Carousel", id: "c" }), { client, onDiagnostic: (d) => diags.push(d) });
+    expect(diags.map((d) => d.code)).toContain("unknown_type");
+  });
+
+  describe("a component that throws", () => {
+    const bad = { a: 1 }; // not something React can show
+    const text = (id: string, value: unknown, fallback?: string) => ({
+      type: "Text",
+      id,
+      props: { text: value as string },
+      ...(fallback ? { fallback: { type: "Text", id: `${id}-fb`, props: { text: fallback } } } : {}),
+    });
+    const show = (children: Document["root"][], state: Document["state"] = {}) => {
+      vi.spyOn(console, "error").mockImplementation(() => {}); // React logs what a boundary catches
+      const diags: Diagnostic[] = [];
+      const r = mount(doc({ type: "Stack", id: "root", children: children as never }, state), { onDiagnostic: (d) => diags.push(d) });
+      return { ...r, thrown: () => diags.filter((d) => d.code === "render_error").map((d) => d.message.split(":")[0]) };
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it("is replaced by its fallback, or nothing, and the rest of the page stays", () => {
+      const { container, thrown } = show([text("a", "one"), text("b", bad, "instead"), text("c", bad), text("d", "two")]);
+      expect(container.textContent).toBe("oneinsteadtwo");
+      expect(thrown()).toEqual(["Text#b", "Text#c"]);
+    });
+
+    it("shows nothing when its fallback throws too", () => {
+      const { container } = show([{ ...text("a", bad), fallback: text("b", bad) }, text("c", "ok")]);
+      expect(container.textContent).toBe("ok");
+    });
+
+    it("throws later, from a state change, and is tried again when its props change", () => {
+      const { container, store, thrown } = show([text("a", { $state: "x" }, "instead"), text("b", { $state: "y" })], { x: "fine", y: "1" });
+      expect(container.textContent).toBe("fine1");
+      act(() => void store.apply([{ op: "setState", values: { x: bad } }]));
+      expect(container.textContent).toBe("instead1");
+      // Another node's change doesn't try it again.
+      act(() => void store.apply([{ op: "setState", values: { y: "2" } }]));
+      expect(container.textContent).toBe("instead2");
+      expect(thrown()).toEqual(["Text#a"]);
+      act(() => void store.apply([{ op: "setState", values: { x: "back" } }]));
+      expect(container.textContent).toBe("back2");
+      act(() => void store.apply([{ op: "update", id: "a", props: { text: bad as never } }]));
+      expect(container.textContent).toBe("instead2");
+      act(() => void store.apply([{ op: "replace", id: "a", node: { type: "Text", id: "a", props: { text: "new" } } }]));
+      expect(container.textContent).toBe("new2");
+    });
+
+    it("reaches the app's own boundary when it is the framework's (Next's notFound)", () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const reg = createRegistry(catalog, {
+        ...Object.fromEntries(["Stack", "Button", "TextField", "List"].map((t) => [t, registry.get(t)!.impl])),
+        Text: () => {
+          throw Object.assign(new Error("NEXT_NOT_FOUND"), { digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+        },
+      } as never);
+      expect(() => mount(doc(text("a", "x")), { registry: reg })).toThrow("NEXT_NOT_FOUND");
+    });
+  });
 });
 
 describe("fine-grained updates", () => {
@@ -211,6 +277,52 @@ describe("fine-grained updates", () => {
     const delta = [...renders].filter(([k, n]) => n !== (before.get(k) ?? 0)).map(([k]) => k);
     expect(delta.sort()).toEqual(["echo", "q"]);
   });
+
+  it("an inline sectionRefs object doesn't re-render every node", () => {
+    const source = {
+      viewdat: "1.0",
+      path: "/promo",
+      root: {
+        type: "Stack",
+        id: "root",
+        children: [
+          { type: "Text", id: "t", props: { text: "x" } },
+          { section: "recs", id: "recs" },
+        ],
+      },
+    } as unknown as Document;
+    let bump!: () => void;
+    function Host() {
+      const store = useEditorStore(source, { sourceMode: true });
+      const [n, setN] = useState(0);
+      bump = () => setN((x) => x + 1);
+      return <ViewdatEditorView store={store} sectionRefs={{ render: (ref) => <i data-testid={`ref-${ref.section}`}>{n}</i> }} />;
+    }
+    render(
+      <Provider>
+        <Host />
+      </Provider>,
+    );
+    const before = rendersOf("t");
+    act(() => bump());
+    act(() => bump());
+    expect(rendersOf("t")).toBe(before);
+  });
+
+  it("remounts a replaced node that has no props", () => {
+    let mounts = 0;
+    const List = () => {
+      useEffect(() => void mounts++, []);
+      return null;
+    };
+    const impls = Object.fromEntries(["Stack", "Text", "Button", "TextField"].map((t) => [t, registry.get(t)!.impl]));
+    const { store } = mount(doc({ type: "Stack", id: "r", children: [{ type: "List", id: "l" }] }), {
+      registry: createRegistry(catalog, { ...impls, List } as never),
+    });
+    expect(mounts).toBe(1);
+    act(() => void store.apply([{ op: "replace", id: "l", node: { type: "List", id: "l" } }]));
+    expect(mounts).toBe(2);
+  });
 });
 
 describe("events", () => {
@@ -219,6 +331,14 @@ describe("events", () => {
     fireEvent.change(screen.getByLabelText("Search"), { target: { value: "boots" } });
     await act(async () => fireEvent.click(screen.getByTestId("go")));
     expect(toasts).toEqual(["boots"]);
+  });
+
+  it("binds only a plain `{ $state }`: a reference with `not`, whatever its value, is read-only", () => {
+    const field = (id: string, value: object) => ({ type: "TextField", id, props: { value: value as Value, label: id } });
+    mount(doc({ type: "Stack", children: [field("plain", { $state: "q" }), field("not", { $state: "q", not: false })] }, { q: "hat" }));
+    const readOnly = (id: string) => (screen.getByLabelText(id) as HTMLInputElement).readOnly;
+    expect([readOnly("plain"), readOnly("not")]).toEqual([false, true]);
+    expect((screen.getByLabelText("not") as HTMLInputElement).value).toBe("hat");
   });
 
   it("interceptAction can handle an event instead of dispatching it", async () => {
@@ -417,105 +537,6 @@ describe("ViewdatView", () => {
       { section: "userGreeting", id: "hi" },
     ]);
   });
-});
-
-describe("hardening", () => {
-  it("reports unknown_type even when the client doesn't validate (production)", async () => {
-    const { createClient } = await import("@viewdat/client");
-    const { runtimeOf } = await import("@viewdat/client/internal");
-    const diags: Diagnostic[] = [];
-    const client = createClient({ baseUrl: "https://x", catalog, platform: "web", validate: "never" });
-    expect(runtimeOf(client).validate).toBe(false);
-    mount(doc({ type: "Carousel", id: "c" }), { client, onDiagnostic: (d) => diags.push(d) });
-    expect(diags.map((d) => d.code)).toContain("unknown_type");
-  });
-
-  describe("a component that throws", () => {
-    const bad = { a: 1 }; // not something React can show
-    const text = (id: string, value: unknown, fallback?: string) => ({
-      type: "Text",
-      id,
-      props: { text: value as string },
-      ...(fallback ? { fallback: { type: "Text", id: `${id}-fb`, props: { text: fallback } } } : {}),
-    });
-    const show = (children: Document["root"][], state: Document["state"] = {}) => {
-      vi.spyOn(console, "error").mockImplementation(() => {}); // React logs what a boundary catches
-      const diags: Diagnostic[] = [];
-      const r = mount(doc({ type: "Stack", id: "root", children: children as never }, state), { onDiagnostic: (d) => diags.push(d) });
-      return { ...r, thrown: () => diags.filter((d) => d.code === "render_error").map((d) => d.message.split(":")[0]) };
-    };
-    afterEach(() => vi.restoreAllMocks());
-
-    it("is replaced by its fallback, or nothing, and the rest of the page stays", () => {
-      const { container, thrown } = show([text("a", "one"), text("b", bad, "instead"), text("c", bad), text("d", "two")]);
-      expect(container.textContent).toBe("oneinsteadtwo");
-      expect(thrown()).toEqual(["Text#b", "Text#c"]);
-    });
-
-    it("shows nothing when its fallback throws too", () => {
-      const { container } = show([{ ...text("a", bad), fallback: text("b", bad) }, text("c", "ok")]);
-      expect(container.textContent).toBe("ok");
-    });
-
-    it("throws later, from a state change, and is tried again when its props change", () => {
-      const { container, store, thrown } = show([text("a", { $state: "x" }, "instead"), text("b", { $state: "y" })], { x: "fine", y: "1" });
-      expect(container.textContent).toBe("fine1");
-      act(() => void store.apply([{ op: "setState", values: { x: bad } }]));
-      expect(container.textContent).toBe("instead1");
-      // Another node's change doesn't try it again.
-      act(() => void store.apply([{ op: "setState", values: { y: "2" } }]));
-      expect(container.textContent).toBe("instead2");
-      expect(thrown()).toEqual(["Text#a"]);
-      act(() => void store.apply([{ op: "setState", values: { x: "back" } }]));
-      expect(container.textContent).toBe("back2");
-      act(() => void store.apply([{ op: "update", id: "a", props: { text: bad as never } }]));
-      expect(container.textContent).toBe("instead2");
-      act(() => void store.apply([{ op: "replace", id: "a", node: { type: "Text", id: "a", props: { text: "new" } } }]));
-      expect(container.textContent).toBe("new2");
-    });
-
-    it("reaches the app's own boundary when it is the framework's (Next's notFound)", () => {
-      vi.spyOn(console, "error").mockImplementation(() => {});
-      const reg = createRegistry(catalog, {
-        ...Object.fromEntries(["Stack", "Button", "TextField", "List"].map((t) => [t, registry.get(t)!.impl])),
-        Text: () => {
-          throw Object.assign(new Error("NEXT_NOT_FOUND"), { digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
-        },
-      } as never);
-      expect(() => mount(doc(text("a", "x")), { registry: reg })).toThrow("NEXT_NOT_FOUND");
-    });
-  });
-
-  it("an inline sectionRefs object doesn't re-render every node", () => {
-    const source = {
-      viewdat: "1.0",
-      path: "/promo",
-      root: {
-        type: "Stack",
-        id: "root",
-        children: [
-          { type: "Text", id: "t", props: { text: "x" } },
-          { section: "recs", id: "recs" },
-        ],
-      },
-    } as unknown as Document;
-    let bump!: () => void;
-    function Host() {
-      const store = useEditorStore(source, { sourceMode: true });
-      const [n, setN] = useState(0);
-      bump = () => setN((x) => x + 1);
-      return <ViewdatEditorView store={store} sectionRefs={{ render: (ref) => <i data-testid={`ref-${ref.section}`}>{n}</i> }} />;
-    }
-    render(
-      <Provider>
-        <Host />
-      </Provider>,
-    );
-    const before = rendersOf("t");
-    act(() => bump());
-    act(() => bump());
-    expect(rendersOf("t")).toBe(before);
-  });
 
   it("a new document reloads ViewdatView before paint, and diagnostics carry its path", () => {
     const diags: (Diagnostic & { path?: string })[] = [];
@@ -540,6 +561,27 @@ describe("hardening", () => {
     expect(screen.getByTestId("root")).toBeTruthy();
     expect(diags.find((d) => d.code === "unknown_type")?.path).toBe("/two");
   });
+});
+
+describe("registry", () => {
+  it("throws for a missing implementation in untyped code", () => {
+    expect(() => createRegistry(catalog, {} as never)).toThrow(/missing implementations for Stack, Text/);
+  });
+});
+
+describe("provider props", () => {
+  it("doesn't re-render nodes for inline viewDefaults", () => {
+    const d = doc({ type: "Text", id: "t", props: { text: "x" } });
+    const app = () => (
+      <Provider viewDefaults={{ loading: null }}>
+        <ViewdatView document={d} />
+      </Provider>
+    );
+    const { rerender } = render(app());
+    const before = rendersOf("t");
+    rerender(app());
+    expect(rendersOf("t")).toBe(before);
+  });
 
   it("the provider doesn't write props into the runtime during render (a discarded render leaves no trace)", () => {
     const calls: string[] = [];
@@ -562,41 +604,5 @@ describe("hardening", () => {
     );
     fireEvent.click(screen.getByTestId("b"));
     return new Promise<void>((r) => setTimeout(r, 0)).then(() => expect(calls).toEqual(["b"]));
-  });
-});
-
-describe("registry", () => {
-  it("throws for a missing implementation in untyped code", () => {
-    expect(() => createRegistry(catalog, {} as never)).toThrow(/missing implementations for Stack, Text/);
-  });
-});
-
-describe("provider props and replaced nodes", () => {
-  it("doesn't re-render nodes for inline viewDefaults", () => {
-    const d = doc({ type: "Text", id: "t", props: { text: "x" } });
-    const app = () => (
-      <Provider viewDefaults={{ loading: null }}>
-        <ViewdatView document={d} />
-      </Provider>
-    );
-    const { rerender } = render(app());
-    const before = rendersOf("t");
-    rerender(app());
-    expect(rendersOf("t")).toBe(before);
-  });
-
-  it("remounts a replaced node that has no props", () => {
-    let mounts = 0;
-    const List = () => {
-      useEffect(() => void mounts++, []);
-      return null;
-    };
-    const impls = Object.fromEntries(["Stack", "Text", "Button", "TextField"].map((t) => [t, registry.get(t)!.impl]));
-    const { store } = mount(doc({ type: "Stack", id: "r", children: [{ type: "List", id: "l" }] }), {
-      registry: createRegistry(catalog, { ...impls, List } as never),
-    });
-    expect(mounts).toBe(1);
-    act(() => void store.apply([{ op: "replace", id: "l", node: { type: "List", id: "l" } }]));
-    expect(mounts).toBe(2);
   });
 });

@@ -10,12 +10,14 @@ use crate::ctx::Ctx;
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::expand::{
-    Collect, Env, expand_defer_fallback, expand_document, inline, log_error, resolve_defer,
+    At, Collect, Env, expand_defer_fallback, expand_document, inline, log_error, resolve_defer,
     stamp_element,
 };
-use crate::ids::{self, Ids, Part, Placeholders};
 use crate::node::{Defer, Element, Node};
 use crate::ops::{Animate, Op};
+use crate::remote::RemoteIds;
+use crate::remote::ids::Placeholders;
+use crate::util::lock;
 use bytes::Bytes;
 use futures::FutureExt;
 use std::collections::{HashMap, HashSet};
@@ -31,50 +33,33 @@ pub const NDJSON_CONTENT_TYPE: &str = "application/vnd.viewdat+ndjson";
 /// A finished part: its id and line (`None`: the id stays unresolved).
 type Done = (String, Option<String>);
 
-/// How a part seals its actions (protocol §7.3.1): with the document's own path, like line 1.
-#[derive(Clone)]
-struct Seal {
-    #[cfg(feature = "sealing")]
-    path: Option<String>,
-}
-
 /// Collects a progressive document's defers and renders each on its own task.
 pub(crate) struct Parts {
     app: AppHandle,
     validate: bool,
-    seal: Seal,
+    /// The document's own routed path, which its parts are sealed with, like line 1 (protocol §7.3.1).
+    seal_path: Option<String>,
     tasks: Mutex<HashMap<String, AbortHandle>>,
     /// The remote ids each placeholder shows, once the document is expanded.
     placeholders: watch::Sender<Option<Arc<Placeholders>>>,
     tx: mpsc::UnboundedSender<Done>,
-    rx: Mutex<Option<mpsc::UnboundedReceiver<Done>>>,
 }
 
 impl Parts {
     fn abort_all(&self) {
-        for h in self
-            .tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-        {
+        for h in lock(&self.tasks).values() {
             h.abort();
         }
     }
 
     fn abort(&self, id: &str) {
-        if let Some(h) = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
+        if let Some(h) = lock(&self.tasks).get(id) {
             h.abort();
         }
     }
 
     fn ids(&self) -> HashSet<String> {
-        self.tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .cloned()
-            .collect()
+        lock(&self.tasks).keys().cloned().collect()
     }
 }
 
@@ -88,47 +73,45 @@ impl Drop for Parts {
 }
 
 impl Collect for Parts {
-    fn collect(&self, d: Defer, sid: Option<Arc<str>>, depth: u32, ctx: &Ctx) -> Result<()> {
-        let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+    fn collect(&self, d: Defer, at: At, ctx: &Ctx) -> Result<()> {
+        let mut tasks = lock(&self.tasks);
         if tasks.contains_key(&d.id) {
             return Err(Error::new("invalid_output")
                 .with_message(format!("two defers have the id \"{}\"", d.id)));
         }
         let id = d.id.clone();
         let mut ctx = inline(ctx);
-        if ids::active(&ctx) {
-            ctx = ctx.with_env(Some(Arc::new(Env {
-                ids: Ids::Part(Part::new(id.clone(), self.placeholders.subscribe())),
-                ..ctx.env.as_deref().cloned().unwrap_or_default()
-            })));
+        if let Some(ids) = &ctx.ids {
+            ctx.ids = Some(ids.for_part(id.clone(), self.placeholders.subscribe()));
         }
-        let (tx, app, validate, seal) = (
+        let (tx, app, validate, seal_path) = (
             self.tx.clone(),
             self.app.clone(),
             self.validate,
-            self.seal.clone(),
+            self.seal_path.clone(),
         );
         let task = tokio::spawn(async move {
             let id = d.id.clone();
-            let line = std::panic::AssertUnwindSafe(render_part(
-                &app, d, sid, depth, &ctx, validate, &seal,
-            ))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|_| {
-                log_error(
-                    &ctx,
-                    &format!("defer \"{id}\" panicked; the id stays unresolved"),
-                );
-                None
-            });
+            let line =
+                std::panic::AssertUnwindSafe(render_part(&app, d, at, &ctx, validate, seal_path))
+                    .catch_unwind()
+                    .await
+                    .unwrap_or_else(|_| {
+                        log_error(
+                            &ctx,
+                            &format!("defer \"{id}\" panicked; the id stays unresolved"),
+                        );
+                        None
+                    });
             let sent = line.is_some();
             let _ = tx.send((id, line));
             // Only now: another part that takes the placeholder's ids has to come after this one.
-            if sent {
-                ids::replaced(&ctx);
-            } else {
-                ids::dropped(&ctx);
+            if let Some(ids) = &ctx.ids {
+                if sent {
+                    ids.replaced();
+                } else {
+                    ids.dropped();
+                }
             }
         });
         tasks.insert(id, task.abort_handle());
@@ -141,14 +124,13 @@ impl Collect for Parts {
 async fn render_part(
     app: &AppHandle,
     d: Defer,
-    sid: Option<Arc<str>>,
-    depth: u32,
+    at: At,
     ctx: &Ctx,
     validate: bool,
-    #[cfg_attr(not(feature = "sealing"), allow(unused_variables))] seal: &Seal,
+    seal_path: Option<String>,
 ) -> Option<String> {
     let line = |mut node: Element| -> Result<String> {
-        if let Some(sid) = &sid {
+        if let Some(sid) = &at.sid {
             stamp_element(&mut node, sid);
         }
         let mut ops = vec![Op::Replace {
@@ -159,12 +141,10 @@ async fn render_part(
         }];
         // A remote section rendered in this part adds its state and channels after it (sections §8.1).
         ctx.push_remote_ops(&mut ops);
-        let mut enc = app.encoder(ctx.client_info(), validate);
-        #[cfg(feature = "sealing")]
-        {
-            enc = enc.sealing(app.inner.sealing.clone(), seal.path.clone());
-        }
-        let ops = enc.ops(&ops)?;
+        let ops = app
+            .encoder(ctx.client_info(), validate)
+            .sealing(app.inner.sealing.clone(), seal_path.clone())
+            .ops(&ops)?;
         if ops == "[]" {
             return Err(Error::new("catalog_incompatible").with_message(format!(
                 "defer \"{}\": the rendered node isn't available at the client's catalog",
@@ -173,31 +153,22 @@ async fn render_part(
         }
         Ok(format!("{{\"ops\":{ops}}}"))
     };
-    let error = match resolve_defer(&d, depth, sid.clone(), ctx).await {
+    let error = match resolve_defer(&d, &at, ctx).await {
         Ok(node) => match line(node) {
             Ok(l) => return Some(l),
             Err(e) => e,
         },
         Err(e) => e,
     };
-    ids::dropped(ctx);
+    if let Some(ids) = &ctx.ids {
+        ids.dropped();
+    }
     let msg = error.message().to_owned();
     if d.fallback.is_some() {
         log_error(ctx, &format!("{msg}; using its fallback"));
-        match expand_defer_fallback(&d, depth, sid.clone(), ctx).await {
-            Ok(Some(fb)) => match line(fb) {
-                Ok(l) => return Some(l),
-                Err(e) => {
-                    log_error(
-                        ctx,
-                        &format!(
-                            "defer \"{}\": its fallback failed too ({e}); the id stays unresolved",
-                            d.id
-                        ),
-                    );
-                    return None;
-                }
-            },
+        let fallback = expand_defer_fallback(&d, &at, ctx).await;
+        match fallback.and_then(|shown| shown.into_node().map(line).transpose()) {
+            Ok(Some(l)) => return Some(l),
             Ok(None) => {}
             Err(e) => {
                 log_error(
@@ -253,18 +224,13 @@ pub(crate) async fn render(
     validate: bool,
 ) -> Result<(String, Option<Progressive>)> {
     let (tx, rx) = mpsc::unbounded_channel();
-    let seal = Seal {
-        #[cfg(feature = "sealing")]
-        path: crate::seal::routed_path(doc.path.as_deref().unwrap_or("/")),
-    };
     let parts = Arc::new(Parts {
         app: app.clone(),
         validate,
-        seal,
+        seal_path: crate::seal::routed_path(doc.path.as_deref().unwrap_or("/")),
         tasks: Mutex::default(),
         placeholders: watch::Sender::new(None),
         tx,
-        rx: Mutex::new(Some(rx)),
     });
     let pctx = ctx.with_env(Some(Arc::new(Env {
         collect: Some(parts.clone()),
@@ -281,7 +247,7 @@ pub(crate) async fn render(
         }
     };
     let ids = parts.ids();
-    let mut enc = app.encoder(ctx.client_info(), validate).watch(ids.clone());
+    let mut enc = app.encoder_for(ctx, validate).watch(ids.clone());
     let json = match enc.document(&doc) {
         Ok(j) => j,
         Err(e) => {
@@ -303,36 +269,28 @@ pub(crate) async fn render(
             parts.abort(id);
         }
     }
-    if ids::active(ctx) {
-        let mut shown = Placeholders::new();
-        if let Some(root) = &doc.root {
-            placeholder_ids(ctx, root, &deferred, &mut shown);
-        }
+    if let Some(ids) = &ctx.ids {
+        let shown = match &doc.root {
+            Some(root) => placeholder_ids(ids, root, &deferred),
+            None => Placeholders::new(),
+        };
         parts.placeholders.send_replace(Some(Arc::new(shown)));
     }
     if deferred.is_empty() {
         return Ok((json, None));
     }
-    let mut first = String::with_capacity(json.len() + 32 * deferred.len());
-    first.push_str(&json[..json.len() - 1]);
-    first.push_str(",\"deferred\":[");
+    let mut first = crate::json::Writer::with_capacity(json.len() + 32 * deferred.len());
+    first.raw(&json[..json.len() - 1]);
+    first.raw(",\"deferred\":[");
     for (i, id) in deferred.iter().enumerate() {
         if i > 0 {
-            first.push(',');
+            first.byte(b',');
         }
-        let mut w = crate::json::Writer::with_capacity(id.len() + 2);
-        w.str(id);
-        first.push_str(&w.into_string());
+        first.str(id);
     }
-    first.push_str("]}");
-    let rx = parts
-        .rx
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .expect("taken once");
+    first.raw("]}");
     Ok((
-        first,
+        first.into_string(),
         Some(Progressive {
             deferred,
             parts,
@@ -341,17 +299,15 @@ pub(crate) async fn render(
     ))
 }
 
-/// The remote ids in each node of `n` that is a placeholder: one with an id of `defers`, the parts still to come.
-fn placeholder_ids(ctx: &Ctx, n: &Node, defers: &[String], out: &mut Placeholders) {
-    let Node::Element(e) = n else { return };
-    if let Some(id) = e.id.as_ref().filter(|id| defers.contains(*id)) {
-        let ids = out.entry(id.clone()).or_default();
-        ids::within(ctx, n, ids);
-    }
-    let slots = e.slots.iter().flat_map(|(_, list)| list);
-    for c in e.children.iter().chain(slots).chain(e.fallback.as_deref()) {
-        placeholder_ids(ctx, c, defers, out);
-    }
+/// The remote ids in each node of `root` that is a placeholder: one with an id of `defers`, the parts still to come.
+fn placeholder_ids(ids: &RemoteIds, root: &Node, defers: &[String]) -> Placeholders {
+    let mut out = Placeholders::new();
+    root.walk(&mut |n| {
+        if let Some(id) = n.id().filter(|id| defers.iter().any(|d| d == id)) {
+            out.entry(id.to_owned()).or_default().extend(ids.within(n));
+        }
+    });
+    out
 }
 
 /// Ids of `found` in document order: depth first, a node before its children, then its slots by name, then its fallback.

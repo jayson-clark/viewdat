@@ -46,7 +46,7 @@ Every package and entry point, what it's for, and where it runs. Each one has an
 | `@viewdat/server/channels` | servers | For writing a channel backend (Postgres, NATS, ...): the `ChannelBackend` contract and the in-memory backend. |
 | `@viewdat/server/redis` | servers | The Redis channel backend ([deployment](deployment.md#redis)). |
 | `@viewdat/server/testing` | tests | Loading views, sending events, and opening streams in-process. |
-| `viewdat` (PyPI) | Python | The Python server SDK, with `viewdat.ops`, `viewdat.channels`, `viewdat.testing`, `viewdat.redis`, and `viewdat.render_worker` (HTML pages from the render worker). |
+| `viewdat` (PyPI) | Python | The Python server SDK, with `viewdat.ops`, `viewdat.channels`, `viewdat.remote`, `viewdat.testing`, `viewdat.redis`, `viewdat.render_worker` (HTML pages from the render worker), and `viewdat.codegen` (what generated builders import). |
 | `viewdat` (crates.io) | Rust | The Rust server SDK ([docs.rs](https://docs.rs/viewdat)). Feature `render-worker` adds `viewdat::render_worker`. |
 
 ## Tools

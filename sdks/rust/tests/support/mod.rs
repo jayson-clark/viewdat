@@ -1,14 +1,19 @@
 #![allow(dead_code)]
 
-#[cfg(all(feature = "schema", feature = "sealing"))]
+#[cfg(feature = "schema")]
 pub mod http_app;
+#[cfg(feature = "remote")]
+pub mod remote;
 pub mod shop;
 pub mod streaming;
 
+use bytes::Bytes;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use viewdat::{Catalog, Ctx, Document, Logger, Route};
+use std::time::Duration;
+use viewdat::http::Body;
+use viewdat::{App, AppHandle, Catalog, Ctx, Document, Element, Error, Logger, Mode, Route, node};
 
 /// The repository root (the fixtures live in spec/conformance).
 pub fn repo() -> PathBuf {
@@ -18,17 +23,17 @@ pub fn repo() -> PathBuf {
 /// `AppHandle::handle` with the body collected (every test response here is complete or ends).
 #[allow(async_fn_in_trait)]
 pub trait HandleBytes {
-    async fn handle_bytes(&self, req: http::Request<bytes::Bytes>) -> http::Response<bytes::Bytes>;
+    async fn handle_bytes(&self, req: http::Request<Bytes>) -> http::Response<Bytes>;
 }
 
-impl HandleBytes for viewdat::AppHandle {
-    async fn handle_bytes(&self, req: http::Request<bytes::Bytes>) -> http::Response<bytes::Bytes> {
+impl HandleBytes for AppHandle {
+    async fn handle_bytes(&self, req: http::Request<Bytes>) -> http::Response<Bytes> {
         let (parts, body) = self.handle(req).await.into_parts();
         http::Response::from_parts(parts, body.collect_bytes().await)
     }
 }
 
-/// A view that answers 404, to hang events on: `.view("/cart", blank().event("cart.x", handler))`.
+/// An empty view to hang events on: `.view("/cart", blank().event("cart.x", handler))`.
 pub fn blank() -> Route {
     Route::new(|_ctx: Ctx| async { None::<Document> })
 }
@@ -107,6 +112,70 @@ impl Logger for Lines {
     fn error(&self, m: &str) {
         self.0.lock().unwrap().push(format!("error: {m}"));
     }
+}
+
+/// An app whose user is the `Authorization` header (`u1` without one; `nobody` is refused), and its log.
+pub fn base(mode: Mode) -> (App, Lines) {
+    let lines = Lines::default();
+    let app = App::new(shop_catalog())
+        .mode(mode)
+        .logger(lines.clone())
+        .auth(|ctx: Ctx| async move {
+            match ctx.header("authorization") {
+                Some("nobody") => Err(Error::unauthorized()),
+                Some(u) => Ok(u.to_owned()),
+                None => Ok("u1".to_owned()),
+            }
+        });
+    (app, lines)
+}
+
+pub fn text(t: &str) -> Element {
+    node("Text").with_prop("text", t)
+}
+
+pub fn get(path: &str, headers: &[(&str, &str)]) -> http::Request<Bytes> {
+    request("GET", path, headers, Bytes::new())
+}
+
+pub fn post(path: &str, headers: &[(&str, &str)], body: impl Into<Bytes>) -> http::Request<Bytes> {
+    request("POST", path, headers, body.into())
+}
+
+fn request(
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Bytes,
+) -> http::Request<Bytes> {
+    let req = http::Request::builder().method(method).uri(path);
+    let req = headers.iter().fold(req, |r, (k, v)| r.header(*k, *v));
+    req.body(body).unwrap()
+}
+
+/// A response that isn't a stream, with its body.
+pub fn whole(res: http::Response<Body>) -> http::Response<Bytes> {
+    res.map(|b| b.into_bytes().expect("a complete body"))
+}
+
+pub fn json_of(res: &http::Response<Bytes>) -> Value {
+    serde_json::from_slice(res.body())
+        .unwrap_or_else(|e| panic!("{e}: {:?}", String::from_utf8_lossy(res.body())))
+}
+
+pub fn header<'a, B>(res: &'a http::Response<B>, name: &str) -> Option<&'a str> {
+    res.headers().get(name).map(|v| v.to_str().unwrap())
+}
+
+/// Waits for what a task of its own does.
+pub async fn eventually<F: Future<Output = bool>>(what: &str, mut done: impl FnMut() -> F) {
+    for _ in 0..1000 {
+        if done().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("timed out waiting for: {what}");
 }
 
 /// Parses a fixture file. A Rust `String` can't hold a lone surrogate, so the escape of one

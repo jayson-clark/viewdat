@@ -1,13 +1,13 @@
 /** @jsxImportSource @viewdat/server */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { z } from "zod";
-import { ViewdatError, back, components, createApp, event, ops, refresh, section, server, state, type DedupeStore, type Logger } from "@viewdat/server";
+import { ViewdatError, back, components, createApp, event, ops, refresh, section, server, state, type DedupeStore } from "@viewdat/server";
 import { testClient } from "@viewdat/server/testing";
+import { logs, quiet, sleep } from "./helpers.js";
 import { shop } from "./shop.js";
 
 const { Stack, Text, Button, Carousel } = components(shop);
-const quiet: Logger = { warn: () => {}, error: () => {} };
 
 interface User {
   id: string;
@@ -250,6 +250,50 @@ describe("views over HTTP", () => {
     expect(r.status).toBe(426);
     expect((await r.json()).error.code).toBe("upgrade_required");
   });
+
+  it("answers malformed percent-encoding in a path parameter 400, not 500", async () => {
+    const app = createApp({ catalog: shop, mode: "production", logger: logs().logger });
+    app.view("/p/:slug", (_ctx, { slug }) => ({ root: <Text text={slug} /> }));
+    const res = await app.fetch(new Request("http://x/p/%E0%A4%A"));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("invalid_request");
+  });
+
+  it("405 is no-store with Allow; errors and compressed POSTs carry Vary: Accept-Encoding", async () => {
+    const app = createApp({ catalog: shop, mode: "production", logger: logs().logger });
+    app.event("big.one", () => [ops.setState({ blob: "x".repeat(5000) })]);
+    const r = await app.fetch(new Request("http://x/", { method: "PUT" }));
+    expect(r.status).toBe(405);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("allow")).toBe("GET, HEAD, POST");
+    expect(r.headers.get("vary")).toBe("Accept-Encoding");
+    const big = await app.fetch(
+      new Request("http://x/", {
+        method: "POST",
+        headers: { "Viewdat-Protocol": "1.0", "Content-Type": "application/json", "Accept-Encoding": "gzip" },
+        body: `{"event":"big.one"}`,
+      }),
+    );
+    expect(big.headers.get("content-encoding")).toBe("gzip");
+    expect(big.headers.get("vary")).toBe("Accept-Encoding");
+  });
+
+  it("ctx.section() throws, never resolves null, when the section's output fails without a fallback", async () => {
+    const app = createApp({ catalog: shop, mode: "production", logger: logs().logger });
+    app.section("inner", {
+      render: () => {
+        throw new Error("x");
+      },
+    });
+    app.section("outer", { render: () => section("inner") });
+    let got: unknown = "unset";
+    app.view("/", async (ctx) => {
+      got = await ctx.section("outer").catch((e: ViewdatError) => e.code);
+      return { root: <Text text="ok" /> };
+    });
+    await app.fetch(new Request("http://x/"));
+    expect(got).toBe("render_failed");
+  });
 });
 
 describe("events over HTTP", () => {
@@ -369,6 +413,15 @@ describe("events over HTTP", () => {
     const res = await app.fetch(new Request("https://h/x", { method: "POST", headers, body: '{"event":"x.pay"}' }));
     expect([res.status, await res.json()]).toEqual([200, { ops: [] }]);
   });
+
+  it("global events validate their args with the schema, and answer at any path", async () => {
+    const app = createApp({ catalog: shop, mode: "development", logger: logs().logger });
+    app.event("recs.dismiss", { args: z.object({ sku: z.string() }), handler: (_ctx, { sku }) => [ops.remove(`rec-${sku.toLowerCase()}`)] });
+    app.event("recs.old", () => []);
+    expect(await testClient(app).event("/", "recs.dismiss", { args: { sku: "A" } })).toEqual([{ op: "remove", id: "rec-a" }]);
+    expect(await testClient(app).event("/anywhere", "recs.old")).toEqual([]);
+    await expect(testClient(app).event("/", "recs.dismiss", { args: { sku: 1 as never } })).rejects.toMatchObject({ code: "invalid_args" });
+  });
 });
 
 describe("registration", () => {
@@ -415,5 +468,189 @@ describe("test helpers", () => {
     app.view("/bad", () => ({ root: { type: "Badge", props: { count: "three" } } }));
     await testClient(app).view("/bad");
     expect(errors.join()).toMatch(/Badge\.count/);
+  });
+
+  it("TestView narrows on status: a 304 has no document", async () => {
+    const app = createApp({ catalog: shop, mode: "development", logger: logs().logger });
+    app.view("/", { version: () => "v1", render: () => ({ root: <Text id="t" text="hi" /> }) });
+    const first = await testClient(app).view("/");
+    if (first.status !== 200) throw new Error("expected 200");
+    expect(first.document.root!.type).toBe("Text");
+    const again = await testClient(app).view("/", { headers: { "If-None-Match": first.etag } });
+    expect(again.status).toBe(304);
+    expect(again.document).toBeUndefined();
+    expect(again.find("t")).toBeUndefined();
+  });
+});
+
+describe("5xx messages", () => {
+  function make(mode: "development" | "production") {
+    const { lines, errors, logger } = logs();
+    const app = createApp({ catalog: shop, mode, logger });
+    app.section("boom", {
+      render: () => {
+        throw new Error("password=hunter2 at db.internal:5432");
+      },
+    });
+    app.view("/s", () => ({ root: section("boom") }));
+    app.event("cart.crash", () => {
+      throw new Error("secret detail");
+    });
+    app.event("cart.unavailable", () => {
+      throw new ViewdatError("cart.down", { status: 503, message: "db host db1 is down" });
+    });
+    app.event("cart.notFound", () => {
+      throw new ViewdatError("cart.not_found", { status: 404, message: "no such cart" });
+    });
+    return { app, lines, errors };
+  }
+  const post = (event: string) =>
+    new Request("http://x/cart?q=1", {
+      method: "POST",
+      headers: { "Viewdat-Protocol": "1.0", "Content-Type": "application/json" },
+      body: JSON.stringify({ event }),
+    });
+
+  it("production sends only the code for any 5xx, and logs the text with method, path, and event", async () => {
+    const { app, lines, errors } = make("production");
+    const s = await app.fetch(new Request("http://x/s"));
+    expect(s.status).toBe(500);
+    expect(await s.json()).toEqual({ error: { code: "render_failed" } });
+    expect(lines.some((l) => l.includes("GET /s: 500 render_failed"))).toBe(true);
+    expect(lines.some((l) => l.includes(`section "boom" threw: password=hunter2`))).toBe(true);
+
+    const e = await app.fetch(post("cart.crash"));
+    expect(await e.json()).toEqual({ error: { code: "internal" } });
+    expect(lines.some((l) => l.startsWith(`error: POST /cart?q=1 event "cart.crash": 500 internal: secret detail`))).toBe(true);
+    expect(errors.some((x) => (x as Error)?.message === "secret detail")).toBe(true);
+
+    const u = await app.fetch(post("cart.unavailable"));
+    expect(u.status).toBe(503);
+    expect(await u.json()).toEqual({ error: { code: "cart.down" } });
+
+    const n = await app.fetch(post("cart.notFound"));
+    expect(await n.json()).toEqual({ error: { code: "cart.not_found", message: "no such cart" } });
+  });
+
+  it("development sends everything", async () => {
+    const { app } = make("development");
+    const s = await (await app.fetch(new Request("http://x/s"))).json();
+    expect(s.error.message).toContain("hunter2");
+    const u = await (await app.fetch(post("cart.unavailable"))).json();
+    expect(u.error.message).toBe("db host db1 is down");
+  });
+});
+
+describe("node fallbacks (protocol §3.1)", () => {
+  it("keeps a too-new component that has a fallback for an old client to substitute, and removes one without", async () => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    app.view("/", () => ({
+      root: (
+        <Stack id="root">
+          <Carousel id="bare">
+            <Text text="inside" />
+          </Carousel>
+          <Carousel id="guarded" fallback={<Text id="guarded" text="Update the app" />}>
+            <Text text="inside" />
+          </Carousel>
+        </Stack>
+      ),
+    }));
+    const old = (await testClient(app).view("/", { client: { catalog: 2 } })).document!;
+    const ids = (old.root!.children ?? []).map((c) => `${c.type}:${c.id}`);
+    expect(ids).toEqual(["Carousel:guarded"]); // "bare" has no fallback: removed
+    expect((old.root!.children![0] as { fallback?: { props: { text: string } } }).fallback?.props.text).toBe("Update the app");
+    const current = (await testClient(app).view("/")).document!;
+    expect((current.root!.children ?? []).map((c) => c.id)).toEqual(["bare", "guarded"]);
+  });
+});
+
+describe("single-flight events (http.md §5)", () => {
+  it("runs a retry of an in-flight event once, for the same user and idempotency key", async () => {
+    let runs = 0;
+    const stored = new Map<string, string>();
+    const app = createApp({
+      catalog: shop,
+      mode: "production",
+      logger: quiet,
+      auth: (req) => ({ id: req.headers.get("authorization") ?? "u1" }),
+      dedupe: { get: (id, ctx) => stored.get(`${ctx.user.id}/${id}`), set: (id, ctx, body) => void stored.set(`${ctx.user.id}/${id}`, body) },
+    });
+    app.event("x.go", async () => {
+      runs++;
+      await sleep(30);
+      return [ops.remove("a")];
+    });
+    const send = (body: unknown, headers: Record<string, string>) =>
+      app.fetch(
+        new Request("http://x/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Viewdat-Protocol": "1.0", ...headers },
+          body: JSON.stringify(body),
+        }),
+      );
+    const h = { "Viewdat-Idempotency-Key": "e1" };
+    const [a, b] = await Promise.all([send({ event: "x.go" }, h), send({ event: "x.go" }, h)]);
+    expect(await a.text()).toBe(await b.text());
+    expect(runs).toBe(1);
+    // Another user's identical idempotency key is a different event.
+    await send({ event: "x.go" }, { ...h, Authorization: "u2" });
+    expect(runs).toBe(2);
+  });
+});
+
+describe("app.serve()", () => {
+  let handle: Awaited<ReturnType<ReturnType<typeof createApp>["serve"]>> | undefined;
+  afterEach(async () => void (await handle?.close()));
+
+  it("listens on 127.0.0.1 and the given port, serves requests, and closes gracefully", async () => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    app.view("/", () => ({ root: <Text id="t" text="hi" /> }));
+    handle = await app.serve({ port: 0 });
+    expect(handle.host).toBe("127.0.0.1");
+    const res = await fetch(`http://127.0.0.1:${handle.port}/`, { headers: { Accept: "application/vnd.viewdat+json", "Viewdat-Protocol": "1.0" } });
+    expect(res.status).toBe(200);
+    await handle.close();
+    await expect(fetch(`http://127.0.0.1:${handle.port}/`)).rejects.toThrow();
+    handle = undefined;
+  });
+});
+
+describe("the dev-only varies check", () => {
+  it("fails a view that reads an undeclared dimension in development, and not in production", async () => {
+    const make = (mode: "development" | "production") => {
+      const app = createApp({ catalog: shop, mode, logger: quiet, auth: () => ({ id: "u" }) });
+      app.view("/", { varies: ["locale"], render: (ctx) => ({ root: <Text id="t" text={ctx.user.id} /> }) });
+      return app;
+    };
+    const dev = await make("development").fetch(new Request("http://x/", { headers: { "Viewdat-Protocol": "1.0" } }));
+    expect(dev.status).toBe(500);
+    expect((await dev.json()).error.code).toBe("undeclared_varies");
+    expect((await make("production").fetch(new Request("http://x/", { headers: { "Viewdat-Protocol": "1.0" } }))).status).toBe(200);
+  });
+});
+
+describe("typed events", () => {
+  it("ctx.state and args follow the schemas", async () => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    app.view("/", {
+      render: () => ({ root: <Stack id="r" /> }),
+      events: {
+        "a.go": event({
+          args: z.object({ n: z.number() }),
+          state: z.object({ s: z.string() }),
+          handler: (ctx, { n }) => [ops.setState({ v: `${ctx.state.s}${n}` })],
+        }),
+      },
+    });
+    expect(await testClient(app).event("/", "a.go", { args: { n: 2 }, state: { s: "x" } })).toEqual([{ op: "setState", values: { v: "x2" } }]);
+  });
+});
+
+describe("portability", () => {
+  it("the built SDK runs through app.fetch alone (the Bun/Deno smoke script, here under Node)", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const out = execFileSync(process.execPath, [new URL("./runtimes/smoke.mjs", import.meta.url).pathname], { encoding: "utf8" });
+    expect(out).toMatch(/^smoke ok/);
   });
 });

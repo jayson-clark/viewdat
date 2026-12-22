@@ -11,7 +11,6 @@ export interface XhrLike {
   readonly readyState: number;
   readonly status: number;
   readonly responseText: string;
-  readonly responseURL?: string;
   responseType: string;
   onreadystatechange: (() => void) | null;
   onprogress: (() => void) | null;
@@ -110,7 +109,7 @@ export function xhrTextStream(options: XhrTextStreamOptions = {}): StreamFetch {
       const start = () => {
         if (started) return;
         started = true;
-        resolve({ status: xhr.status, headers: { get: (n) => xhr.getResponseHeader(n) }, url: xhr.responseURL || url, body: body() });
+        resolve({ status: xhr.status, headers: { get: (n) => xhr.getResponseHeader(n) }, body: body() });
       };
       const fail = (err: Error) => {
         if (!started) {

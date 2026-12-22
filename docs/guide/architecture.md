@@ -106,7 +106,7 @@ The client core is a small store with three pieces of state per view:
 
 ## Client bundle
 
-The client's main chunk holds what every app needs: the store, the dispatcher, and the HTTP transport. The rest loads on demand, so apps that don't use it don't download it: live channels, offline persistence, server themes, and `observe()`. The schema validator is in development builds only, and an app built with `catalog.json` ships no zod. Budget tests enforce the size.
+The client's main chunk holds what every app needs: the store, the dispatcher, and the HTTP transport. The rest loads on demand, so apps that don't use it don't download it: live channels, offline persistence, and `observe()`. The schema validator is in development builds only, and an app built with `catalog.json` ships no zod. Budget tests enforce the size.
 
 ## Navigation
 

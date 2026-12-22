@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
+import { useLatest } from "@viewdat/react/internal";
 
 /**
  * Browser-history integration for presented views (modal/sheet).
@@ -146,10 +147,7 @@ export function collapsePresentationHistory(): Promise<void> {
  */
 export function usePresentationHistory(onDismiss: () => void): void {
   const id = useRef(0);
-  const latest = useRef(onDismiss);
-  useLayoutEffect(() => {
-    latest.current = onDismiss;
-  });
+  const latest = useLatest(onDismiss);
   useEffect(() => {
     if (!hasWindow()) return;
     id.current ||= nextId++;

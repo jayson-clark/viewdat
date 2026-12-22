@@ -802,5 +802,84 @@
         }
       }
     }
+  },
+  {
+    "kind": "expand",
+    "description": "development: a $src anywhere in the fallback of a failed section, the fallback's own `fallback` included, is dropped",
+    "mode": "development",
+    "sections": {
+      "boom": {
+        "error": "render_failed"
+      }
+    },
+    "source": {
+      "viewdat": "1.0",
+      "path": "/",
+      "root": {
+        "type": "Stack",
+        "children": [
+          {
+            "section": "boom",
+            "fallback": {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "in"
+                  },
+                  "$src": {
+                    "section": "old",
+                    "path": "root"
+                  }
+                }
+              ],
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "older app"
+                },
+                "$src": {
+                  "section": "old",
+                  "path": "root"
+                }
+              },
+              "$src": {
+                "section": "old",
+                "path": "root"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "expect": {
+      "document": {
+        "viewdat": "1.0",
+        "path": "/",
+        "root": {
+          "type": "Stack",
+          "children": [
+            {
+              "type": "Stack",
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "text": "in"
+                  }
+                }
+              ],
+              "fallback": {
+                "type": "Text",
+                "props": {
+                  "text": "older app"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
   }
 ]

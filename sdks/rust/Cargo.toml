@@ -18,7 +18,7 @@ include = ["src/**/*.rs", "Cargo.toml", "README.md", "LICENSE"]
 all-features = true
 
 [features]
-default = ["compression", "schema", "sealing"]
+default = ["compression", "schema"]
 ## gzip/brotli for responses over 1 KiB (http.md §8): gzip below 4 KiB, brotli from 4 KiB. Turn off when a proxy compresses.
 ## SSE compresses against shared history (streaming §2.6), which needs flate2's `zlib` feature.
 compression = ["dep:flate2", "dep:brotli"]
@@ -27,18 +27,15 @@ compression = ["dep:flate2", "dep:brotli"]
 schema = ["dep:schemars"]
 ## `AppHandle::serve` (graceful shutdown on ctrl-c/SIGTERM), `into_service()` and `into_router()` for axum 0.8.
 axum = ["dep:axum", "dep:tower", "tokio/net", "tokio/signal", "tokio/macros"]
-## Sealed args (protocol §7.3.1): `server(event).seal()`, `App::seal_keys`, and `sealed(handler)`.
-## HMAC-SHA256 through the `hmac` and `sha2` crates.
-sealing = ["dep:hmac", "dep:sha2"]
 ## `RedisBackend`, the Redis channel backend of streaming Appendix A, through the `redis` crate (tokio, connection manager).
-redis = ["dep:redis", "dep:sha2", "tokio/macros"]
+redis = ["dep:redis", "tokio/macros"]
 ## `RenderWorker`: HTML pages from the app's render worker process (`viewdat render-worker init`), over stdin and stdout.
 render-worker = ["tokio/process", "tokio/io-util"]
 ## Remote sections (sections §8): `App::remote`, `Remote` (show another Viewdat server's views as sections, forward
-## their events, publish their signed channel batches) and `App::forward_publishes_to` (the platform side). Needs
-## `sealing` (HMAC-SHA256 signatures). The default transport is `reqwest` (rustls, no default features); set
+## their events, publish their signed channel batches) and `App::forward_publishes` (the platform side). The default
+## transport is `reqwest` (rustls, no default features); set
 ## `Remote::transport` / `ForwardTarget::transport` to use another client (or to route requests in-process in tests).
-remote = ["sealing", "dep:reqwest"]
+remote = ["dep:reqwest"]
 ## `RedisBackend::reconnect_subscriber`, which drops the subscriber connection as if Redis had gone away (for tests).
 test-util = []
 
@@ -59,8 +56,8 @@ http-body = "1.1.0"
 getrandom = "0.4.3"
 axum = { version = "0.8.9", optional = true, default-features = false, features = ["tokio", "http1"] }
 tower = { version = "0.5.3", optional = true, default-features = false }
-hmac = { version = "0.13.0", optional = true }
-sha2 = { version = "0.11.3", optional = true }
+hmac = "0.13.0"
+sha2 = "0.11.3"
 reqwest = { version = "0.12.28", optional = true, default-features = false, features = ["rustls-tls"] }
 redis = { version = "1.8.3", optional = true, default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
 

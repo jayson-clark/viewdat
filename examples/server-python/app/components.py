@@ -10,7 +10,7 @@ from json import loads
 from typing import Any, Final, Literal, TypedDict
 
 from viewdat import Action, Child, Node, Ref, Source, action
-from viewdat.nodes import build_node
+from viewdat.codegen import build_node
 
 __all__ = ["Badge", "Breakpoint", "Button", "CATALOG", "Card", "Checkbox", "DateField", "Divider", "Elevation", "Embed", "Gradient", "Icon", "Image", "List", "ListItem", "PagePlaceholder", "ProductCard", "Radius", "Region", "RichText", "Screen", "Scroll", "Select", "Shadow", "Skeleton", "Space", "Spacer", "Stack", "Surface", "Switch", "Text", "TextField", "TextStyle", "Tone", "Video", "toast_show"]
 

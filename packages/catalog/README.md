@@ -25,7 +25,7 @@ export const catalog = defineCatalog({
 - `exportCatalog(catalog)` returns the [`catalog.json`](https://jayson-clark.github.io/viewdat/spec/catalog-format) that other languages read.
 - `checkCatalog(json)` and `checkCatalogCompat(old, next)` find mistakes and breaking changes. The [`viewdat` CLI](https://www.npmjs.com/package/@viewdat/cli) wraps all three.
 - `defineTheme(catalog, values)` type-checks a theme.
-- `@viewdat/catalog/runtime` has what clients need, without zod: `catalogFromJson`, `defineTheme`, and the helpers for breakpoint maps (`isBreakpointMap`, `valueAtLevel`, `levelOf`, `levelsIn`).
+- `@viewdat/catalog/runtime` has what clients need, without zod: `catalogFromJson`, `defineTheme`, and the helpers for breakpoint maps (`isBreakpointMap`, `valueAtLevel`, `levelOf`, `levelsIn`). `@viewdat/catalog/internal` is for the other Viewdat packages, with no stability promise.
 
 See the [catalogs guide](https://jayson-clark.github.io/viewdat/guide/catalogs).
 

@@ -2,7 +2,7 @@ import { createContext, useContext, type ComponentType, type ReactElement, type 
 import type { Action, Node as RNode } from "@viewdat/protocol";
 import type { Origin, Outcome, ViewdatClient, View } from "@viewdat/client";
 import type { ClientRuntime, EnvStore, ViewStore } from "@viewdat/client/internal";
-import type { BreakpointTable } from "./env.js";
+import type { BreakpointTable } from "./breakpoints.js";
 import type { Runtime } from "./runtime.js";
 import type { MergedTheme, ThemeHost } from "./theme.js";
 import type { NavigationAdapter, ViewdatRegistry, ViewDefaults } from "./types.js";

@@ -25,7 +25,7 @@ export function breakpointsOf(schema: z.ZodType): z.ZodType | undefined {
   return undefined;
 }
 
-const WRAPPERS = new Set(["optional", "nullable", "default", "prefault", "readonly", "catch", "nonoptional"]);
+export const WRAPPERS = new Set(["optional", "nullable", "default", "prefault", "readonly", "catch", "nonoptional"]);
 type AnyDef = { type: string; innerType?: z.ZodType } & Record<string, unknown>;
 export const defOf = (s: unknown): AnyDef | undefined => (s as { _zod?: { def?: AnyDef } } | null)?._zod?.def;
 

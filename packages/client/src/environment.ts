@@ -1,4 +1,4 @@
-import { currentBreakpoint } from "@viewdat/catalog/runtime";
+import { currentBreakpoint } from "@viewdat/catalog/internal";
 import type { EnvKey, Env } from "./values.js";
 
 /**

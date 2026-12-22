@@ -1,284 +1,19 @@
-//! Progressive documents and live channels beyond the conformance fixtures:
-//! framing, cancellation, compression, disconnects, slow clients, the
-//! subscription-change endpoint, single-flight fan-out, and the backend.
+//! Live channels (streaming §2) beyond the conformance fixtures: framing, compression, disconnects, slow clients,
+//! single-flight fan-out, and replay.
 
 mod support;
 
-use bytes::Bytes;
 use futures::StreamExt;
 use serde_json::Value;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use support::{Lines, shop_catalog};
+use support::{Lines, base, get, json_of, post, shop_catalog, text, whole};
 use viewdat::http::Body;
 use viewdat::{
-    App, AppHandle, ChannelBackend, ChannelParams, Ctx, Dimension, Document, Error, MemoryBackend,
-    Mode, Route, SectionDef, StreamOptions, defer, json, node, ops, section,
+    App, AppHandle, ChannelBackend, ChannelParams, Ctx, Dimension, Error, MemoryBackend, Mode,
+    SectionDef, StreamOptions, defer, json, node, ops, section,
 };
-
-const NDJSON: &str = "application/vnd.viewdat+ndjson, application/vnd.viewdat+json;q=0.9";
-
-fn base(mode: Mode) -> (App, Lines) {
-    let lines = Lines::default();
-    let app = App::new(shop_catalog())
-        .mode(mode)
-        .logger(lines.clone())
-        .auth(|ctx: Ctx| async move {
-            match ctx.header("authorization") {
-                Some("nobody") => Err(Error::unauthorized()),
-                Some(u) => Ok(u.to_owned()),
-                None => Ok("u1".to_owned()),
-            }
-        });
-    (app, lines)
-}
-
-fn text(t: &str) -> viewdat::Element {
-    node("Text").with_prop("text", t)
-}
-
-async fn send(app: &AppHandle, req: http::Request<Bytes>) -> http::Response<Body> {
-    app.handle(req).await
-}
-
-fn get(path: &str) -> http::request::Builder {
-    http::Request::get(path)
-}
-
-async fn collect(body: Body) -> Vec<Bytes> {
-    body.collect::<Vec<_>>().await
-}
-
-fn json_of(res: http::Response<Body>) -> (u16, Value) {
-    let status = res.status().as_u16();
-    let b = res.into_body().into_bytes().expect("a complete body");
-    (status, serde_json::from_slice(&b).unwrap_or(Value::Null))
-}
-
-// ── Progressive documents ───────────────────────────────────────────────────
-
-fn progressive_app(cancelled: Arc<AtomicBool>) -> AppHandle {
-    let (app, _) = base(Mode::Development);
-    app.view(
-        "/home",
-        Route::new(move |_ctx: Ctx| {
-            let cancelled = cancelled.clone();
-            async move {
-                struct Guard(Arc<AtomicBool>);
-                impl Drop for Guard {
-                    fn drop(&mut self) {
-                        self.0.store(true, Ordering::SeqCst);
-                    }
-                }
-                Document::new(
-                    node("Stack")
-                        .with_id("root")
-                        .with_child(text("Hi").with_id("hdr"))
-                        .with_child(defer("recs", text("..."), async move {
-                            let _g = Guard(cancelled);
-                            tokio::time::sleep(Duration::from_millis(40)).await;
-                            Ok(text("Recs ".repeat(400).as_str()))
-                        })),
-                )
-            }
-        }),
-    )
-    .view(
-        "/versioned",
-        Route::new(|_ctx: Ctx| async move {
-            Document::new(node("Stack").with_id("root").with_child(defer(
-                "p",
-                text("..."),
-                async { Ok(text("P")) },
-            )))
-        })
-        .version(|_ctx: Ctx| async { "v1" }),
-    )
-    .build()
-}
-
-#[tokio::test(start_paused = true)]
-async fn progressive_responses_stream_ndjson_with_deferred_and_no_content_hash_etag() {
-    let app = progressive_app(Arc::default());
-    let res = send(
-        &app,
-        get("/home")
-            .header("Accept", NDJSON)
-            .body(Bytes::new())
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(res.status(), 200);
-    assert_eq!(
-        res.headers()["content-type"],
-        "application/vnd.viewdat+ndjson"
-    );
-    assert!(res.headers().get("etag").is_none());
-    let chunks = collect(res.into_body()).await;
-    assert_eq!(chunks.len(), 2, "one chunk per line");
-    let first: Value = serde_json::from_slice(&chunks[0]).unwrap();
-    assert_eq!(first["deferred"], json!(["recs"]));
-    assert!(chunks.iter().all(|c| c.ends_with(b"\n")));
-
-    // Plain JSON clients get everything inline, with a content-hash ETag.
-    let res = send(&app, get("/home").body(Bytes::new()).unwrap()).await;
-    assert!(res.headers().get("etag").is_some());
-    let (_, doc) = json_of(res);
-    assert_eq!(doc["root"]["children"][1]["id"], "recs");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_version_function_gives_progressive_responses_an_etag_and_answers_304_before_rendering() {
-    let app = progressive_app(Arc::default());
-    let res = send(
-        &app,
-        get("/versioned")
-            .header("Accept", NDJSON)
-            .body(Bytes::new())
-            .unwrap(),
-    )
-    .await;
-    let etag = res.headers()["etag"].to_str().unwrap().to_owned();
-    assert_eq!(
-        res.headers()["content-type"],
-        "application/vnd.viewdat+ndjson"
-    );
-    let res = send(
-        &app,
-        get("/versioned")
-            .header("Accept", NDJSON)
-            .header("If-None-Match", &etag)
-            .body(Bytes::new())
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(res.status(), 304);
-}
-
-#[tokio::test(start_paused = true)]
-async fn dropping_the_body_cancels_deferred_renders() {
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let app = progressive_app(cancelled.clone());
-    let res = send(
-        &app,
-        get("/home")
-            .header("Accept", NDJSON)
-            .body(Bytes::new())
-            .unwrap(),
-    )
-    .await;
-    let mut body = res.into_body();
-    let _first = body.next().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    assert!(!cancelled.load(Ordering::SeqCst));
-    drop(body); // the client went away
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    assert!(
-        cancelled.load(Ordering::SeqCst),
-        "the render's future was dropped"
-    );
-}
-
-#[cfg(feature = "compression")]
-#[tokio::test(start_paused = true)]
-async fn ndjson_is_compressed_and_flushed_after_every_line() {
-    for encoding in ["gzip", "br"] {
-        let app = progressive_app(Arc::default());
-        let res = send(
-            &app,
-            get("/home")
-                .header("Accept", NDJSON)
-                .header("Accept-Encoding", encoding)
-                .body(Bytes::new())
-                .unwrap(),
-        )
-        .await;
-        let want = if encoding == "br" { "br" } else { "gzip" };
-        assert_eq!(res.headers()["content-encoding"], want);
-        let chunks = collect(res.into_body()).await;
-        // Each chunk decodes on arrival: the bytes so far always hold whole lines.
-        let mut all = Vec::new();
-        let mut lines_seen = 0;
-        for c in &chunks {
-            all.extend_from_slice(c);
-            let text = decode_prefix(encoding, &all);
-            if !text.is_empty() {
-                assert!(text.ends_with('\n'), "{encoding}: a chunk ended mid-line");
-                lines_seen = text.lines().count();
-            }
-        }
-        assert_eq!(lines_seen, 2, "{encoding}");
-    }
-}
-
-/// Decodes as much of a (possibly unfinished) gzip or brotli stream as possible.
-#[cfg(feature = "compression")]
-fn decode_prefix(encoding: &str, bytes: &[u8]) -> String {
-    use std::io::Read;
-    let mut out = Vec::new();
-    if encoding == "gzip" {
-        let mut d = flate2::Decompress::new(false);
-        let mut buf = vec![0u8; 1 << 20];
-        let _ = d.decompress(&bytes[10..], &mut buf, flate2::FlushDecompress::Sync);
-        out.extend_from_slice(&buf[..d.total_out() as usize]);
-    } else {
-        let mut r = brotli::Decompressor::new(bytes, 4096);
-        let mut buf = [0u8; 4096];
-        while let Ok(n) = r.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            out.extend_from_slice(&buf[..n]);
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-#[tokio::test(start_paused = true)]
-async fn defers_are_awaited_inline_in_event_responses_and_time_out_per_defer() {
-    let (app, lines) = base(Mode::Production);
-    let app = app
-        .view(
-            "/x",
-            support::blank().event("x.go", |_ctx: Ctx| async move {
-                vec![
-                    ops::replace(defer("a", text("..."), async { Ok(text("A")) })),
-                    ops::replace(
-                        defer("b", text("..."), async {
-                            std::future::pending::<()>().await;
-                            Ok(text("never"))
-                        })
-                        .with_timeout(Duration::from_millis(20))
-                        .with_fallback(text("late")),
-                    ),
-                ]
-            }),
-        )
-        .build();
-    let ops = app.test().event("/x", "x.go").await.unwrap();
-    assert_eq!(
-        ops[0]["node"],
-        json!({ "type": "Text", "id": "a", "props": { "text": "A" } })
-    );
-    assert_eq!(ops[1]["node"]["props"]["text"], "late");
-    assert!(
-        lines.joined().contains("timed out after 20 ms"),
-        "{}",
-        lines.joined()
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn test_progressive_returns_every_line() {
-    let app = progressive_app(Arc::default());
-    let r = app.test().progressive("/home").await.unwrap();
-    assert_eq!(r.content_type, "application/vnd.viewdat+ndjson");
-    assert_eq!(r.lines.len(), 2);
-    assert_eq!(r.lines[1]["ops"][0]["id"], "recs");
-}
-
-// ── Stream connections ──────────────────────────────────────────────────────
 
 fn stream_app(options: StreamOptions) -> (App, Lines, MemoryBackend) {
     let backend = MemoryBackend::new();
@@ -303,11 +38,10 @@ fn stream_app(options: StreamOptions) -> (App, Lines, MemoryBackend) {
 
 /// Opens a stream through the HTTP core and returns the response.
 async fn connect(app: &AppHandle, query: &str, headers: &[(&str, &str)]) -> http::Response<Body> {
-    let mut b = get(&format!("/_viewdat/stream{query}")).header("Accept", "text/event-stream");
-    for (k, v) in headers {
-        b = b.header(*k, *v);
-    }
-    send(app, b.body(Bytes::new()).unwrap()).await
+    let mut all = vec![("Accept", "text/event-stream")];
+    all.extend_from_slice(headers);
+    app.handle(get(&format!("/_viewdat/stream{query}"), &all))
+        .await
 }
 
 /// Reads SSE text until it contains `n` blank-line-terminated blocks (or a second passes).
@@ -325,8 +59,7 @@ async fn read_blocks(body: &mut Body, text: &mut String, n: usize) {
 async fn without_channels_the_stream_endpoint_is_404() {
     let (app, _) = base(Mode::Development);
     let app = app.build();
-    let (status, _) = json_of(connect(&app, "", &[]).await);
-    assert_eq!(status, 404);
+    assert_eq!(connect(&app, "", &[]).await.status(), 404);
 }
 
 #[tokio::test(start_paused = true)]
@@ -356,24 +89,13 @@ async fn frames_exactly_retry_hello_then_one_message_per_channel() {
 async fn authenticates_before_the_response_starts_and_rejects_bad_channel_encoding() {
     let (app, _, _) = stream_app(StreamOptions::new());
     let app = app.build();
-    let (status, body) =
-        json_of(connect(&app, "?channels=a", &[("Authorization", "nobody")]).await);
-    assert_eq!(
-        (status, body["error"]["code"].as_str()),
-        (401, Some("unauthorized"))
-    );
-    let (status, body) = json_of(connect(&app, "?channels=%E0%A4%A", &[]).await);
-    assert_eq!(
-        (status, body["error"]["code"].as_str()),
-        (400, Some("invalid_request"))
-    );
-    let res = send(
-        &app,
-        http::Request::post("/_viewdat/stream")
-            .body(Bytes::new())
-            .unwrap(),
-    )
-    .await;
+    let res = whole(connect(&app, "?channels=a", &[("Authorization", "nobody")]).await);
+    assert_eq!(res.status(), 401);
+    assert_eq!(json_of(&res)["error"]["code"], "unauthorized");
+    let res = whole(connect(&app, "?channels=%E0%A4%A", &[]).await);
+    assert_eq!(res.status(), 400);
+    assert_eq!(json_of(&res)["error"]["code"], "invalid_request");
+    let res = app.handle(post("/_viewdat/stream", &[], "")).await;
     assert_eq!(res.status(), 405);
     assert_eq!(res.headers()["allow"], "GET");
 }
@@ -533,7 +255,7 @@ async fn gzip_subscribers_get_the_same_bytes_for_a_published_batch_and_each_stre
         let res = connect(&app, "?channels=order%2F1", &[("Accept-Encoding", "gzip")]).await;
         bodies.push(res.into_body());
     }
-    let mut chunks: Vec<Vec<Bytes>> = vec![Vec::new(); 3];
+    let mut chunks: Vec<Vec<bytes::Bytes>> = vec![Vec::new(); 3];
     // The header, the hello, and the initial message.
     for (body, got) in bodies.iter_mut().zip(&mut chunks) {
         for _ in 0..3 {
@@ -700,7 +422,7 @@ async fn a_nested_section_varying_on_more_splits_the_group_and_widens_later_publ
                 async move {
                     // Nested through ctx.section(), not a reference in the output.
                     let inner = ctx.section("hello", ()).await?;
-                    Ok::<_, Error>(node("Stack").with_children(inner))
+                    Ok::<_, Error>(node("Stack").with_child(inner))
                 }
             })
             .varies([Dimension::Locale]),
@@ -887,6 +609,39 @@ async fn renders_a_long_replay_a_few_batches_at_a_time_and_stops_early() {
     assert!(seen.0.load(Ordering::SeqCst) < 100);
 }
 
+/// A section rendered for a channel delivery may publish (re-entrantly) without deadlocking.
+#[tokio::test(start_paused = true)]
+async fn a_section_render_may_publish() {
+    let app = App::new(shop_catalog())
+        .logger(Lines::default())
+        .channel("*", |_ctx: Ctx, _p: ChannelParams| async { true })
+        .section(
+            "echo",
+            SectionDef::new(|ctx: Ctx| async move {
+                ctx.app()
+                    .publish("audit", vec![ops::update("log").prop("n", 1)])
+                    .await?;
+                Ok::<_, Error>(node("Text").with_prop("text", "hi"))
+            }),
+        )
+        .build();
+    let main = app
+        .test()
+        .stream()
+        .channels(["main", "audit"])
+        .await
+        .unwrap();
+    main.take(2).await;
+    app.publish("main", vec![ops::replace(section("echo", ()).with_id("e"))])
+        .await
+        .unwrap();
+    let a = main.next_within(Duration::from_secs(1)).await.unwrap();
+    let b = main.next_within(Duration::from_secs(1)).await.unwrap();
+    let mut channels = [a["channel"].clone(), b["channel"].clone()];
+    channels.sort_by_key(|c| c.to_string());
+    assert_eq!(channels, [json!("audit"), json!("main")]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_hung_section_holds_its_channel_up_only_so_long() {
     let (app, _, _) = stream_app(StreamOptions::new());
@@ -918,51 +673,6 @@ async fn a_hung_section_holds_its_channel_up_only_so_long() {
         one < out.find("\"n\":2").expect("the second batch"),
         "{out}"
     );
-}
-
-// ── The backend ─────────────────────────────────────────────────────────────
-
-#[tokio::test(start_paused = true)]
-async fn memory_backend_keeps_the_last_n_or_the_last_ttl_whichever_keeps_more() {
-    let b = MemoryBackend::new().replay_retention(2, Duration::from_secs(60), 100);
-    for _ in 0..5 {
-        b.publish("c", "[]".into()).await.unwrap();
-    }
-    // All five are younger than a minute.
-    assert_eq!(b.replay("c", 0, 1000).await.unwrap().unwrap().len(), 5);
-    assert_eq!(b.age("other").await.unwrap(), None);
-    tokio::time::advance(Duration::from_secs(61)).await;
-    assert_eq!(b.age("c").await.unwrap(), Some(61_000));
-    assert!(b.replay("c", 0, 1000).await.unwrap().is_none());
-    let kept = b.replay("c", 3, 1000).await.unwrap().unwrap();
-    assert_eq!(kept.iter().map(|x| x.seq).collect::<Vec<_>>(), vec![4, 5]);
-    assert_eq!(b.replay("c", 5, 1000).await.unwrap().unwrap().len(), 0);
-    assert!(b.replay("c", 6, 1000).await.unwrap().is_none());
-    assert_eq!(b.seq("never").await.unwrap(), 0);
-}
-
-#[tokio::test(start_paused = true)]
-async fn memory_backend_single_flights_expansions_and_expires_them() {
-    let b = MemoryBackend::new().expansion_cache(Duration::from_secs(30), 10);
-    let calls = Arc::new(AtomicUsize::new(0));
-    let compute = |calls: Arc<AtomicUsize>| {
-        Box::pin(async move {
-            calls.fetch_add(1, Ordering::SeqCst);
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            "v".to_owned()
-        }) as futures::future::BoxFuture<'static, String>
-    };
-    let (x, y) = tokio::join!(
-        b.expansion("k".into(), compute(calls.clone())),
-        b.expansion("k".into(), compute(calls.clone()))
-    );
-    assert_eq!((&*x.unwrap(), &*y.unwrap()), ("v", "v"));
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    tokio::time::advance(Duration::from_secs(31)).await;
-    b.expansion("k".into(), compute(calls.clone()))
-        .await
-        .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 #[test]

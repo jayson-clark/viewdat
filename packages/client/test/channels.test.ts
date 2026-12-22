@@ -1,60 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Document } from "@viewdat/protocol";
-import type { ClientEvent, ClientOptions, ViewHost, StreamingResponse, Transport } from "@viewdat/client";
+import type { ClientEvent, ClientOptions, StreamingResponse, Transport } from "@viewdat/client";
 import { createRuntime } from "@viewdat/client/internal";
 import { SseParser } from "../src/stream/sse.js";
 import { channelsParam, lastEventId } from "../src/stream/channels.js";
-
-const catalogJson = {
-  name: "shop",
-  version: 14,
-  minProtocol: "1.0",
-  components: {
-    Stack: { since: 1, props: { type: "object" }, children: true },
-    Text: { since: 1, props: { type: "object" } },
-    TextField: { since: 1, props: { type: "object" }, bindable: ["value"] },
-  },
-};
-
-const host = (): ViewHost => ({ navigate: () => {}, back: () => {}, openUrl: () => {}, hasAppAction: () => false, runAppAction: () => {} });
-
-const flush = async () => {
-  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
-};
-
-function clock() {
-  let t = 0;
-  const timers: { at: number; ms: number; fn: () => void }[] = [];
-  return {
-    timers,
-    scheduler: {
-      setTimeout: (fn: () => void, ms: number) => {
-        const timer = { at: t + ms, ms, fn };
-        timers.push(timer);
-        return timer;
-      },
-      clearTimeout: (h: unknown) => {
-        const i = timers.indexOf(h as never);
-        if (i >= 0) timers.splice(i, 1);
-      },
-    },
-    /** Delays of pending timers, without zero-delay flushes and the silence watchdog. */
-    pending: () => timers.filter((x) => x.ms > 0 && x.ms !== 45_000).map((x) => x.ms),
-    async advance(ms: number) {
-      const end = t + ms;
-      for (;;) {
-        await flush();
-        const due = timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0];
-        if (!due) break;
-        timers.splice(timers.indexOf(due), 1);
-        t = Math.max(t, due.at);
-        due.fn();
-      }
-      t = end;
-      await flush();
-    },
-  };
-}
+import { catalog, clock, flush, host } from "./fixtures.js";
 
 /** A text body the test writes to; aborting the request ends it with an AbortError. */
 function pipe(signal: AbortSignal) {
@@ -106,6 +56,8 @@ type Stream = ReturnType<typeof pipe> & { path: string; headers: Record<string, 
 
 function env(docs: Record<string, Document>, options: Partial<ClientOptions> = {}) {
   const c = clock();
+  /** Delays of pending timers, without zero-delay flushes and the silence watchdog. */
+  const pending = () => c.timers.filter((x) => x.ms > 0 && x.ms !== 45_000).map((x) => x.ms);
   const rnd = { value: 0.5 };
   const streams: Stream[] = [];
   const loads: string[] = [];
@@ -131,7 +83,7 @@ function env(docs: Record<string, Document>, options: Partial<ClientOptions> = {
   const events: ClientEvent[] = [];
   const client = createRuntime({
     baseUrl: "https://api.test",
-    catalog: catalogJson,
+    catalog,
     platform: "web",
     transport,
     scheduler: c.scheduler,
@@ -157,7 +109,7 @@ function env(docs: Record<string, Document>, options: Partial<ClientOptions> = {
   };
   const hello = (s: Stream, extra: Record<string, unknown> = {}, retry = 1000) => s.push(`retry: ${retry}\n\ndata: ${JSON.stringify(extra)}\n\n`);
   const send = (s: Stream, msg: unknown) => s.push(`data: ${JSON.stringify(msg)}\n\n`);
-  return { client, clock: c, rnd, streams, loads, hooks, diags, events, channelOps, open, hello, send };
+  return { client, clock: { ...c, pending }, rnd, streams, loads, hooks, diags, events, channelOps, open, hello, send };
 }
 
 describe("SSE parser", () => {
@@ -187,6 +139,30 @@ describe("SSE parser", () => {
 
   it("treats a field without a colon as an empty value and keeps colons inside values", () => {
     expect(run(["data\n\n", "data: a:b\n\n"]).data).toEqual(["", "a:b"]);
+  });
+
+  it("a line without a newline, or an event's data, past maxBytes stops it with onError", () => {
+    const errors: string[] = [];
+    const data: string[] = [];
+    const p = new SseParser({ maxBytes: 16, onData: (d) => data.push(d), onError: (m) => errors.push(m) });
+    for (let i = 0; i < 10; i++) p.push("xx"); // a field line that never ends
+    expect(errors).toEqual(["SSE line exceeds 16 bytes"]);
+    p.push("\n\ndata: late\n\n");
+    expect(data).toEqual([]); // ignored after the error
+    const q = new SseParser({ maxBytes: 16, onData: (d) => data.push(d), onError: (m) => errors.push(m) });
+    q.push("data: 12345678\ndata: 12345678\n\n");
+    expect(errors.at(-1)).toBe("SSE event exceeds 16 bytes");
+  });
+
+  it("is linear in the stream however it is chunked", () => {
+    const data: string[] = [];
+    const p = new SseParser({ maxBytes: 2 * 1024 * 1024, onData: (d) => data.push(d) });
+    const t = performance.now();
+    p.push("data: ");
+    for (let i = 0; i < 20_000; i++) p.push("x".repeat(50)); // one 1 MB line in 50-byte chunks
+    p.push("\n\n");
+    expect(data[0]!.length).toBe(1_000_000);
+    expect(performance.now() - t).toBeLessThan(1500);
   });
 });
 
@@ -526,7 +502,7 @@ describe("channel connection", () => {
   });
 
   it("is null when channels are off, and views attached before the code loads are handed over", async () => {
-    const off = createRuntime({ baseUrl: "https://x", catalog: catalogJson, platform: "web", transport: {} as Transport });
+    const off = createRuntime({ baseUrl: "https://x", catalog, platform: "web", transport: {} as Transport });
     expect(off.channels).toBeNull();
     const e = env({ "/a": page("/a", ["a"]) });
     const s = e.client.openView("/a", host());
@@ -534,32 +510,6 @@ describe("channel connection", () => {
     await e.client.channels!.ready;
     await e.clock.advance(0);
     expect(e.streams).toHaveLength(1);
-  });
-});
-
-describe("channel hardening", () => {
-  it("SSE parser: a line without a newline, or an event's data, past maxBytes stops it with onError", () => {
-    const errors: string[] = [];
-    const data: string[] = [];
-    const p = new SseParser({ maxBytes: 16, onData: (d) => data.push(d), onError: (m) => errors.push(m) });
-    for (let i = 0; i < 10; i++) p.push("xx"); // a field line that never ends
-    expect(errors).toEqual(["SSE line exceeds 16 bytes"]);
-    p.push("\n\ndata: late\n\n");
-    expect(data).toEqual([]); // ignored after the error
-    const q = new SseParser({ maxBytes: 16, onData: (d) => data.push(d), onError: (m) => errors.push(m) });
-    q.push("data: 12345678\ndata: 12345678\n\n");
-    expect(errors.at(-1)).toBe("SSE event exceeds 16 bytes");
-  });
-
-  it("SSE parser is linear in the stream however it is chunked", () => {
-    const data: string[] = [];
-    const p = new SseParser({ maxBytes: 2 * 1024 * 1024, onData: (d) => data.push(d) });
-    const t = performance.now();
-    p.push("data: ");
-    for (let i = 0; i < 20_000; i++) p.push("x".repeat(50)); // one 1 MB line in 50-byte chunks
-    p.push("\n\n");
-    expect(data[0]!.length).toBe(1_000_000);
-    expect(performance.now() - t).toBeLessThan(1500);
   });
 
   it("drops a connection whose stream passes the payload limit without a newline, and reconnects", async () => {

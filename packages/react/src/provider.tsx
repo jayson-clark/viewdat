@@ -1,13 +1,12 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { Env, UrlAllowList, ViewdatClient } from "@viewdat/client";
 import type { ThemeValues } from "@viewdat/catalog/runtime";
-import { EnvStore, runtimeOf } from "@viewdat/client/internal";
+import { EnvStore, devBuild, runtimeOf } from "@viewdat/client/internal";
 import { PresentedContext, ViewSettingsContext, ViewdatContext, useViewdatContext, type ViewdatContextValue } from "./context.js";
 import type { Animator } from "./animation.js";
-import { breakpointTable } from "./env.js";
+import { breakpointTable } from "./breakpoints.js";
 import type { EnvFacts, ViewdatPlatform } from "./platform.js";
 import { ThemeHost } from "./theme.js";
-import { devBuild } from "@viewdat/client/internal";
 import { Runtime } from "./runtime.js";
 import { ViewdatView } from "./view.js";
 import type { AppActions, DiagnosticHandler, NavigationAdapter, ViewdatRegistry, ViewDefaults } from "./types.js";
@@ -56,9 +55,11 @@ export interface ViewdatProviderProps {
 
 export interface CoreProviderProps extends ViewdatProviderProps {
   platform?: ViewdatPlatform;
-  /** Server rendering's second try, after a component threw: each node in a `Suspense` with its fallback (see `ViewGuard`).
-   *  Called with what components throw. */
-  guarded?: (error: unknown) => void;
+  /**
+   * Server rendering's second try, after a component threw: called with what components throw. Each node is in a
+   * `Suspense` with its fallback, as error boundaries don't run on the server (see `ViewGuard`).
+   */
+  onComponentError?: (error: unknown) => void;
 }
 
 function applyFacts(env: EnvStore, facts: EnvFacts): void {
@@ -92,7 +93,6 @@ function watchEnv(env: EnvStore, platform: ViewdatPlatform): () => void {
 /** Fields read in effects and event handlers: written after commit, so a render React discards never leaks. */
 function syncCommitted(rt: Runtime, props: CoreProviderProps): void {
   rt.client = props.client ? runtimeOf(props.client) : null;
-  rt.registry = props.registry;
   rt.actions = props.actions;
   rt.navigation = props.navigation;
   rt.onDiagnostic = props.onDiagnostic;
@@ -110,9 +110,8 @@ export function CoreProvider(props: CoreProviderProps): ReactNode {
     rt.View = ViewdatView;
     rt.platform = props.platform;
     rt.initialEnv = props.initialEnv;
-    rt.guarded = props.guarded;
+    rt.onComponentError = props.onComponentError;
     rt.allowUrls = props.allowUrls;
-    rt.hydrationSetup = { theme: props.theme, breakpoints: props.breakpoints };
     rt.ownEnv = new EnvStore(props.breakpoints);
     if (props.initialEnv) rt.ownEnv.set(props.initialEnv);
     rtRef.current = rt;

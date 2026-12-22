@@ -1,4 +1,5 @@
 import type { CatalogJson, JsonSchema } from "@viewdat/catalog";
+import { tokenRefGroup } from "@viewdat/catalog/internal";
 import type { GenOptions } from "./index.js";
 import { slimCatalog } from "./slim.js";
 
@@ -55,8 +56,6 @@ const RESERVED_TYPES = new Set([
   "Iterator",
   "ToString",
 ]);
-/** Builder methods every component has. */
-const COMPONENT_METHODS = ["new", "id", "visible", "fallback", "into_element"];
 
 function words(name: string): string[] {
   return name
@@ -119,9 +118,29 @@ interface EnumDef {
   doc: string;
 }
 
-interface PropType {
-  /** The `T` in `Prop<T>`. */
-  rust: string;
+/** A prop of a component, or a param of an app action. */
+interface Field {
+  name: string;
+  /** The `T` in its `Prop<T>`. */
+  type: string;
+  doc: string | undefined;
+  since: number | undefined;
+  /** Its setter. A required field has none: `new` takes it. */
+  method: string | undefined;
+}
+
+/** Gives out names that don't clash; `suffix` tells a name apart from one that is taken. */
+type UniqueNames = (base: string, suffix: string) => string;
+
+function uniqueNames(fixed: string[]): UniqueNames {
+  const taken = new Set(fixed);
+  return (base, suffix) => {
+    let m = ident(base);
+    if (taken.has(m)) m = ident(`${base}_${suffix}`);
+    for (let i = 2; taken.has(m); i++) m = ident(`${base}_${suffix}${i}`);
+    taken.add(m);
+    return m;
+  };
 }
 
 class RustGen {
@@ -130,10 +149,6 @@ class RustGen {
   private readonly tokenEnums = new Map<string, EnumDef>();
   private readonly inlineEnums: EnumDef[] = [];
   private readonly componentNames = new Map<string, string>();
-  private readonly actionNames = new Map<string, string>();
-
-  /** Generated code always says `viewdat::`; another SDK path is aliased to that name. */
-  private readonly sdk = "viewdat";
 
   constructor(
     private readonly catalog: CatalogJson,
@@ -183,6 +198,7 @@ class RustGen {
       "#![allow(dead_code, clippy::all, clippy::pedantic)]",
       "#![cfg_attr(rustfmt, rustfmt_skip)]",
     );
+    // Generated code always says "viewdat::".
     if (this.sdkPath !== "viewdat") this.emit("", `use ${this.sdkPath} as viewdat;`);
     this.catalogFn();
 
@@ -251,7 +267,6 @@ class RustGen {
   }
 
   private enumDef(e: EnumDef) {
-    const sdk = this.sdk;
     this.emit("", `/// ${e.doc}`, "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]");
     if (!e.values.length) {
       this.emit(`pub enum ${e.name} {}`);
@@ -264,7 +279,7 @@ class RustGen {
       }
       this.emit("}");
     }
-    this.emit("", `impl ${sdk}::Token for ${e.name} {`, `    const GROUP: &'static str = ${rustStr(e.group)};`, "", "    fn as_str(self) -> &'static str {");
+    this.emit("", `impl viewdat::Token for ${e.name} {`, `    const GROUP: &'static str = ${rustStr(e.group)};`, "", "    fn as_str(self) -> &'static str {");
     if (!e.values.length) this.emit("        match self {}");
     else {
       this.emit("        match self {");
@@ -272,24 +287,20 @@ class RustGen {
       this.emit("        }");
     }
     this.emit("    }", "}", "");
-    this.emit(`impl From<${e.name}> for ${sdk}::Value {`, `    fn from(value: ${e.name}) -> Self {`);
-    this.emit(`        ${sdk}::Value::from(${sdk}::Token::as_str(value))`, "    }", "}");
+    this.emit(`impl From<${e.name}> for viewdat::Value {`, `    fn from(value: ${e.name}) -> Self {`);
+    this.emit("        viewdat::Value::from(viewdat::Token::as_str(value))", "    }", "}");
   }
 
   /** The `T` of `Prop<T>` for a prop or param schema; registers inline enums as needed. */
-  private propType(schema: JsonSchema | undefined, owner: string, prop: string): PropType {
-    const sdk = this.sdk;
-    if (!schema) return { rust: `${sdk}::Value` };
+  private propType(schema: JsonSchema | undefined, owner: string, prop: string): string {
+    if (!schema) return "viewdat::Value";
     const breakpoint = this.tokenEnums.get("breakpoint");
     if (schema["x-viewdat-breakpoints"] === true && breakpoint) {
       const plain = this.propType((schema.anyOf as JsonSchema[])[0], owner, prop);
-      return { rust: `${sdk}::Responsive<${plain.rust}, ${breakpoint.name}>` };
+      return `viewdat::Responsive<${plain}, ${breakpoint.name}>`;
     }
-    const ref = schema.$ref;
-    if (typeof ref === "string" && ref.startsWith("#/$defs/tokens.")) {
-      const e = this.tokenEnums.get(ref.slice("#/$defs/tokens.".length));
-      if (e) return { rust: e.name };
-    }
+    const tokens = this.tokenEnums.get(tokenRefGroup(schema) ?? "");
+    if (tokens) return tokens.name;
     const en = schema.enum;
     if (Array.isArray(en) && en.length && en.every((v) => typeof v === "string")) {
       const name = this.claim(`${pascal(owner)}${pascal(prop)}`, "Enum");
@@ -299,83 +310,108 @@ class RustGen {
         values: this.variants((en as string[]).map((value) => ({ value }))),
         doc: `Values of \`${owner}.${prop}\`.`,
       });
-      return { rust: name };
+      return name;
     }
     switch (schema.type) {
       case "string":
-        return { rust: "String" };
+        return "String";
       case "integer":
-        return { rust: "i64" };
+        return "i64";
       case "number":
-        return { rust: "f64" };
+        return "f64";
       case "boolean":
-        return { rust: "bool" };
+        return "bool";
       default:
-        return { rust: `${sdk}::Value` };
+        return "viewdat::Value";
     }
   }
 
+  /** The props or params of `schema`. `method` names the setters of the optional ones, and `suffix` tells one apart from a name that is taken. */
+  private fields(schema: JsonSchema | undefined, owner: string, method: UniqueNames, suffix: string): Field[] {
+    const required = new Set((schema?.required as string[] | undefined) ?? []);
+    return Object.entries((schema?.properties ?? {}) as Record<string, JsonSchema>).map(([name, s]) => {
+      const since = s["x-viewdat-since"];
+      return {
+        name,
+        type: this.propType(s, owner, name),
+        doc: s.description as string | undefined,
+        since: typeof since === "number" ? since : undefined,
+        method: required.has(name) ? undefined : method(snake(name), suffix),
+      };
+    });
+  }
+
+  /** The struct of a component or an app action, a newtype of `inner`, up to the start of its `impl`. `what` starts its last doc line. */
+  private struct(rust: string, inner: string, what: string, def: { description?: string; since: number; deprecated?: { since: number; use?: string } }) {
+    this.emit("");
+    const lines = doc(def.description, "");
+    if (lines.length) this.emit(...lines, "///");
+    this.emit(`/// ${what}, since catalog version ${def.since}.`);
+    if (def.deprecated) this.emit("///", `/// Deprecated since version ${def.deprecated.since}${def.deprecated.use ? `: use \`${def.deprecated.use}\`` : ""}.`);
+    this.emit("#[derive(Debug, Clone, PartialEq)]", "#[must_use]", `pub struct ${rust}(${inner});`, "", `impl ${rust} {`);
+  }
+
+  /** `new(...)` with the required fields: `make` creates the inner value, whose method `set` sets each. */
+  private newFn(fields: Field[], make: string, set: string) {
+    const name = uniqueNames(["this"]);
+    const params = fields.filter((f) => f.method === undefined).map((f) => ({ ...f, param: name(snake(f.name), "arg") }));
+    this.fnHead(
+      "    ",
+      "pub fn new",
+      params.map((p) => `${p.param}: impl Into<viewdat::Prop<${p.type}>>`),
+      "Self",
+    );
+    if (!params.length) this.emit(`        Self(${make})`);
+    else {
+      this.emit(`        let mut this = Self(${make});`);
+      for (const p of params) this.emit(`        this.0.${set}(${rustStr(p.name)}, ${p.param}.into().into_value());`);
+      this.emit("        this");
+    }
+    this.emit("    }");
+  }
+
+  /** The setters of the optional fields; `notes` are said of a field in its doc. */
+  private setters(fields: Field[], set: string, notes: (f: Field) => string[] = () => []) {
+    for (const f of fields) {
+      if (f.method === undefined) continue;
+      this.emit("");
+      const d = doc(f.doc, "    ");
+      const all = [...(f.since !== undefined ? [`since catalog version ${f.since}`] : []), ...notes(f)];
+      this.emit(...d);
+      if (d.length && all.length) this.emit("    ///");
+      if (all.length) this.emit(`    /// \`${f.name}\`: ${all.join("; ")}.`);
+      this.fnHead("    ", `pub fn ${f.method}`, ["mut self", `value: impl Into<viewdat::Prop<${f.type}>>`], "Self");
+      this.emit(`        self.0.${set}(${rustStr(f.name)}, value.into().into_value());`, "        self", "    }");
+    }
+  }
+
+  /** `Default`, for a struct whose `new` takes nothing. */
+  private defaultImpl(rust: string, fields: Field[]) {
+    if (fields.some((f) => f.method === undefined)) return;
+    this.emit("", `impl Default for ${rust} {`, "    fn default() -> Self {", "        Self::new()", "    }", "}");
+  }
+
+  private fromImpl(rust: string, target: string, value: string) {
+    this.emit("", `impl From<${rust}> for ${target} {`, `    fn from(value: ${rust}) -> Self {`, `        ${value}`, "    }", "}");
+  }
+
   private component(name: string) {
-    const sdk = this.sdk;
     const def = this.catalog.components[name]!;
     const rust = this.componentNames.get(name)!;
-    const properties = (def.props?.properties ?? {}) as Record<string, JsonSchema>;
-    const required = new Set((def.props?.required as string[] | undefined) ?? []);
     const bindable = new Set(def.bindable ?? []);
     const events = Object.entries(def.events ?? {});
     const slots = Object.entries(def.slots ?? {});
     const children = def.children !== undefined && def.children !== false;
 
     // Method names: fixed ones first, then props, events, slots.
-    const methods = new Set<string>(COMPONENT_METHODS);
-    if (children) methods.add("child").add("children");
-    const method = (base: string, suffix: string) => {
-      let m = ident(base);
-      if (methods.has(m)) m = ident(`${base}_${suffix}`);
-      for (let i = 2; methods.has(m); i++) m = ident(`${base}_${suffix}${i}`);
-      methods.add(m);
-      return m;
-    };
-    const props = Object.entries(properties).map(([p, s]) => ({
-      name: p,
-      schema: s,
-      type: this.propType(s, name, p),
-      required: required.has(p),
-      since: typeof s["x-viewdat-since"] === "number" ? (s["x-viewdat-since"] as number) : undefined,
-      method: required.has(p) ? "" : method(snake(p), "prop"),
-    }));
+    const method = uniqueNames(["new", "id", "visible", "fallback", "into_element", ...(children ? ["child", "children"] : [])]);
+    const props = this.fields(def.props, name, method, "prop");
     const eventMethods = events.map(([e, v]) => ({ name: e, since: v.since, method: method(`on_${snake(e)}`, "event") }));
     const slotMethods = slots.map(([s, v]) => ({ name: s, since: v.since, one: method(snake(s), "slot"), many: method(`${snake(s)}_nodes`, "slot") }));
 
-    // Docs.
-    this.emit("");
-    const lines = doc(def.description, "");
-    if (lines.length) this.emit(...lines, "///");
-    this.emit(`/// Component \`${name}\`, since catalog version ${def.since}.`);
-    if (def.deprecated) this.emit("///", `/// Deprecated since version ${def.deprecated.since}${def.deprecated.use ? `: use \`${def.deprecated.use}\`` : ""}.`);
-    this.emit("#[derive(Debug, Clone, PartialEq)]", "#[must_use]", `pub struct ${rust}(${sdk}::Element);`, "", `impl ${rust} {`);
+    this.struct(rust, "viewdat::Element", `Component \`${name}\``, def);
     this.emit(`    pub const TYPE: &'static str = ${rustStr(name)};`, `    pub const SINCE: u32 = ${def.since};`, "");
-
-    // new(required props)
-    const req = props.filter((p) => p.required);
-    const params = req.map((p) => {
-      let pn = ident(snake(p.name));
-      if (pn === "this") pn = "this_";
-      return { p, param: pn };
-    });
-    this.fnHead(
-      "    ",
-      "pub fn new",
-      params.map(({ p, param }) => `${param}: impl Into<${sdk}::Prop<${p.type.rust}>>`),
-      "Self",
-    );
-    if (!params.length) this.emit(`        Self(${sdk}::Element::new(Self::TYPE))`);
-    else {
-      this.emit(`        let mut this = Self(${sdk}::Element::new(Self::TYPE));`);
-      for (const { p, param } of params) this.emit(`        this.0.set_prop(${rustStr(p.name)}, ${param}.into().into_value());`);
-      this.emit("        this");
-    }
-    this.emit("    }");
+    this.newFn(props, "viewdat::Element::new(Self::TYPE)", "set_prop");
 
     // Common node fields.
     this.emit(
@@ -387,7 +423,7 @@ class RustGen {
       "",
       "    /// `true`, `false`, or a state reference (protocol §3).",
     );
-    this.fnHead("    ", "pub fn visible", ["mut self", `visible: impl Into<${sdk}::Prop<bool>>`], "Self");
+    this.fnHead("    ", "pub fn visible", ["mut self", "visible: impl Into<viewdat::Prop<bool>>"], "Self");
     this.emit(
       "        self.0.set_visible(visible.into().into_value());",
       "        self",
@@ -395,26 +431,10 @@ class RustGen {
       "",
       "    /// Rendered by clients that don't know this component (protocol §3.1).",
     );
-    this.fnHead("    ", "pub fn fallback", ["mut self", `node: impl Into<${sdk}::Node>`], "Self");
+    this.fnHead("    ", "pub fn fallback", ["mut self", "node: impl Into<viewdat::Node>"], "Self");
     this.emit("        self.0.set_fallback(node);", "        self", "    }");
 
-    // Optional props.
-    for (const p of props.filter((x) => !x.required)) {
-      this.emit("");
-      const d = doc(p.schema.description as string | undefined, "    ");
-      const notes: string[] = [];
-      if (p.since !== undefined) notes.push(`since catalog version ${p.since}`);
-      if (bindable.has(p.name)) notes.push("bindable: pass `state(key)` for two-way binding");
-      if (d.length) this.emit(...d);
-      if (notes.length) {
-        if (d.length) this.emit("    ///");
-        this.emit(`    /// \`${p.name}\`: ${notes.join("; ")}.`);
-      }
-      this.fnHead("    ", `pub fn ${p.method}`, ["mut self", `value: impl Into<${sdk}::Prop<${p.type.rust}>>`], "Self");
-      this.emit(`        self.0.set_prop(${rustStr(p.name)}, value.into().into_value());`);
-      this.emit("        self", "    }");
-    }
-    // Required props can be changed after new() too, but they're set there; bindable notes go on new's params.
+    this.setters(props, "set_prop", (p) => (bindable.has(p.name) ? ["bindable: pass `state(key)` for two-way binding"] : []));
 
     // Children.
     if (children) {
@@ -422,9 +442,9 @@ class RustGen {
       this.emit("");
       if (types) this.emit(`    /// Appends a child (allowed types: ${types.map((t) => `\`${t}\``).join(", ")}).`);
       else this.emit("    /// Appends a child.");
-      this.fnHead("    ", "pub fn child", ["mut self", `node: impl Into<${sdk}::Node>`], "Self");
+      this.fnHead("    ", "pub fn child", ["mut self", "node: impl Into<viewdat::Node>"], "Self");
       this.emit("        self.0.push_child(node);", "        self", "    }", "", "    /// Appends children.");
-      this.fnHead("    ", `pub fn children<N: Into<${sdk}::Node>>`, ["mut self", "nodes: impl IntoIterator<Item = N>"], "Self");
+      this.fnHead("    ", "pub fn children<N: Into<viewdat::Node>>", ["mut self", "nodes: impl IntoIterator<Item = N>"], "Self");
       this.emit("        for node in nodes {", "            self.0.push_child(node);", "        }", "        self", "    }");
     }
 
@@ -432,10 +452,10 @@ class RustGen {
     for (const s of slotMethods) {
       const key = rustStr(s.name);
       this.emit("", `    /// Appends a node to slot \`${s.name}\` (since catalog version ${s.since}).`);
-      this.fnHead("    ", `pub fn ${s.one}`, ["mut self", `node: impl Into<${sdk}::Node>`], "Self");
+      this.fnHead("    ", `pub fn ${s.one}`, ["mut self", "node: impl Into<viewdat::Node>"], "Self");
       this.emit(`        self.0.push_slot(${key}, node);`);
       this.emit("        self", "    }", "", `    /// Appends nodes to slot \`${s.name}\`.`);
-      this.fnHead("    ", `pub fn ${s.many}<N: Into<${sdk}::Node>>`, ["mut self", "nodes: impl IntoIterator<Item = N>"], "Self");
+      this.fnHead("    ", `pub fn ${s.many}<N: Into<viewdat::Node>>`, ["mut self", "nodes: impl IntoIterator<Item = N>"], "Self");
       this.emit("        for node in nodes {");
       this.emit(`            self.0.push_slot(${key}, node);`);
       this.emit("        }", "        self", "    }");
@@ -444,93 +464,25 @@ class RustGen {
     // Events.
     for (const e of eventMethods) {
       this.emit("", `    /// Event \`${e.name}\` (since catalog version ${e.since}).`);
-      this.fnHead("    ", `pub fn ${e.method}`, ["mut self", `action: impl Into<${sdk}::Action>`], "Self");
+      this.fnHead("    ", `pub fn ${e.method}`, ["mut self", "action: impl Into<viewdat::Action>"], "Self");
       this.emit(`        self.0.set_on(${rustStr(e.name)}, action);`);
       this.emit("        self", "    }");
     }
 
-    this.emit("", `    pub fn into_element(self) -> ${sdk}::Element {`, "        self.0", "    }", "}");
-    if (!params.length) this.emit("", `impl Default for ${rust} {`, "    fn default() -> Self {", "        Self::new()", "    }", "}");
-    this.emit(
-      "",
-      `impl From<${rust}> for ${sdk}::Element {`,
-      `    fn from(value: ${rust}) -> Self {`,
-      "        value.0",
-      "    }",
-      "}",
-      "",
-      `impl From<${rust}> for ${sdk}::Node {`,
-      `    fn from(value: ${rust}) -> Self {`,
-      `        ${sdk}::Node::Element(value.0)`,
-      "    }",
-      "}",
-    );
+    this.emit("", "    pub fn into_element(self) -> viewdat::Element {", "        self.0", "    }", "}");
+    this.defaultImpl(rust, props);
+    this.fromImpl(rust, "viewdat::Element", "value.0");
+    this.fromImpl(rust, "viewdat::Node", "viewdat::Node::Element(value.0)");
   }
 
   private action(name: string) {
-    const sdk = this.sdk;
     const def = this.catalog.actions![name]!;
     const rust = this.claim(pascal(name), "Action");
-    this.actionNames.set(name, rust);
-    const properties = (def.params?.properties ?? {}) as Record<string, JsonSchema>;
-    const required = new Set((def.params?.required as string[] | undefined) ?? []);
-    const methods = new Set<string>(["new", "once", "into_action"]);
-    const params = Object.entries(properties).map(([p, s]) => {
-      let m = "";
-      if (!required.has(p)) {
-        m = ident(snake(p));
-        if (methods.has(m)) m = ident(`${snake(p)}_param`);
-        methods.add(m);
-      }
-      return {
-        name: p,
-        schema: s,
-        type: this.propType(s, name, p),
-        required: required.has(p),
-        since: typeof s["x-viewdat-since"] === "number" ? (s["x-viewdat-since"] as number) : undefined,
-        method: m,
-      };
-    });
-
-    this.emit("");
-    const lines = doc(def.description, "");
-    if (lines.length) this.emit(...lines, "///");
-    this.emit(`/// App action \`${name}\`, since catalog version ${def.since}.`);
-    if (def.deprecated) this.emit("///", `/// Deprecated since version ${def.deprecated.since}${def.deprecated.use ? `: use \`${def.deprecated.use}\`` : ""}.`);
-    this.emit("#[derive(Debug, Clone, PartialEq)]", "#[must_use]", `pub struct ${rust}(${sdk}::AppAction);`, "", `impl ${rust} {`);
+    const params = this.fields(def.params, name, uniqueNames(["new", "once", "into_action"]), "param");
+    this.struct(rust, "viewdat::AppAction", `App action \`${name}\``, def);
     this.emit(`    pub const NAME: &'static str = ${rustStr(name)};`, `    pub const SINCE: u32 = ${def.since};`, "");
-    const req = params
-      .filter((p) => p.required)
-      .map((p) => {
-        let pn = ident(snake(p.name));
-        if (pn === "this") pn = "this_";
-        return { p, param: pn };
-      });
-    this.fnHead(
-      "    ",
-      "pub fn new",
-      req.map(({ p, param }) => `${param}: impl Into<${sdk}::Prop<${p.type.rust}>>`),
-      "Self",
-    );
-    if (!req.length) this.emit(`        Self(${sdk}::action(Self::NAME))`);
-    else {
-      this.emit(`        let mut this = Self(${sdk}::action(Self::NAME));`);
-      for (const { p, param } of req) this.emit(`        this.0.set_param(${rustStr(p.name)}, ${param}.into().into_value());`);
-      this.emit("        this");
-    }
-    this.emit("    }");
-    for (const p of params.filter((x) => !x.required)) {
-      this.emit("");
-      const d = doc(p.schema.description as string | undefined, "    ");
-      if (d.length) this.emit(...d);
-      if (p.since !== undefined) {
-        if (d.length) this.emit("    ///");
-        this.emit(`    /// \`${p.name}\`: since catalog version ${p.since}.`);
-      }
-      this.fnHead("    ", `pub fn ${p.method}`, ["mut self", `value: impl Into<${sdk}::Prop<${p.type.rust}>>`], "Self");
-      this.emit(`        self.0.set_param(${rustStr(p.name)}, value.into().into_value());`);
-      this.emit("        self", "    }");
-    }
+    this.newFn(params, "viewdat::action(Self::NAME)", "set_param");
+    this.setters(params, "set_param");
     this.emit(
       "",
       "    /// Fire at most once per node instance (protocol §7).",
@@ -538,12 +490,12 @@ class RustGen {
       "        Self(self.0.once())",
       "    }",
       "",
-      `    pub fn into_action(self) -> ${sdk}::Action {`,
+      "    pub fn into_action(self) -> viewdat::Action {",
       "        self.0.into()",
       "    }",
       "}",
     );
-    if (!req.length) this.emit("", `impl Default for ${rust} {`, "    fn default() -> Self {", "        Self::new()", "    }", "}");
-    this.emit("", `impl From<${rust}> for ${sdk}::Action {`, `    fn from(value: ${rust}) -> Self {`, "        value.0.into()", "    }", "}");
+    this.defaultImpl(rust, params);
+    this.fromImpl(rust, "viewdat::Action", "value.0.into()");
   }
 }

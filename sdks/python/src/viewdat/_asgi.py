@@ -74,7 +74,7 @@ def asgi_app(app: App) -> Callable[[Scope, Receive, Send], Awaitable[None]]:
                 if msg["type"] == "lifespan.startup":
                     try:
                         await lifespan.__aenter__()
-                    except Exception as e:  # noqa: BLE001 - the server reports it and exits
+                    except Exception as e:  # the server reports it and exits
                         await send({"type": "lifespan.startup.failed", "message": str(e)})
                         return
                     await send({"type": "lifespan.startup.complete"})

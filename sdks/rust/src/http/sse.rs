@@ -61,10 +61,6 @@ impl AppHandle {
             header::CONTENT_TYPE,
             HeaderValue::from_static("text/event-stream"),
         );
-        h.insert(
-            respond::VIEWDAT_PROTOCOL,
-            HeaderValue::from_static(crate::PROTOCOL_VERSION),
-        );
         // Proxies like nginx would otherwise hold messages back.
         h.insert("x-accel-buffering", HeaderValue::from_static("no"));
         if compress {

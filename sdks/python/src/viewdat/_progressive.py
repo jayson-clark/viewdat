@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import inspect
-from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -24,10 +23,10 @@ from ._expand import (
     stamp_node,
 )
 from ._http import NDJSON_CONTENT_TYPE, LineCompressor, dumps, pick_encoding
-from ._remote import RemoteSink, with_sink, with_sink_ops
+from ._remote.sink import RemoteSink, with_sink, with_sink_ops
 from ._request import Response
 from ._types import Node
-from .nodes import find_node
+from ._walk import find_node, walk
 
 #: Builds an encoder for one response; the argument is the view path seals are bound to
 #: (``None``: a document uses its own).
@@ -49,86 +48,9 @@ class ViewOut:
     cancel: Callable[[], None] | None = None
 
 
-@dataclass(slots=True)
-class _Part:
-    task: asyncio.Future[bytes | None]
-    line: bytes | None = None
-    order: int | None = None
-    on_done: Callable[[bytes | None], None] | None = None
-
-
-class _Lines:
-    """Lines in the order their parts settle; ends when every deferred part has settled."""
-
-    __slots__ = ("_lines", "_remaining", "_waiter")
-
-    def __init__(self, remaining: int) -> None:
-        self._lines: deque[bytes] = deque()
-        self._remaining = remaining
-        self._waiter: asyncio.Future[None] | None = None
-
-    def settle(self, line: bytes | None) -> None:
-        self._remaining -= 1
-        if line is not None:
-            self._lines.append(line)
-        w = self._waiter
-        if w is not None:
-            self._waiter = None
-            if not w.done():
-                w.set_result(None)
-
-    async def iterate(self) -> AsyncIterator[bytes]:
-        while True:
-            if self._lines:
-                yield self._lines.popleft()
-                continue
-            if self._remaining <= 0:
-                return
-            w = self._waiter = asyncio.get_running_loop().create_future()
-            await w
-
-
-def accepts_ndjson(accept: str | None) -> bool:
-    """Whether an Accept header takes progressive documents (streaming §1.1)."""
-    if not accept or "ndjson" not in accept:
-        return False
-    for part in accept.lower().split(","):
-        t, *params = part.strip().split(";")
-        if t.strip() != NDJSON_CONTENT_TYPE:
-            continue
-        for p in params:
-            p = p.strip()
-            if p.startswith("q="):
-                try:
-                    return float(p[2:]) > 0
-                except ValueError:
-                    return False
-        return True
-    return False
-
-
 def deferred_ids(root: Mapping[str, Any], tasks: Mapping[str, Any]) -> list[str]:
-    """Ids of ``tasks`` in document order: depth first, a node before its children, then its
-    slots by name, then its fallback."""
-    out: dict[str, None] = {}
-
-    def walk(n: Mapping[str, Any]) -> None:
-        nid = n.get("id")
-        if nid is not None and nid in tasks:
-            out[nid] = None
-        for c in n.get("children") or ():
-            walk(c)
-        slots = n.get("slots")
-        if slots:
-            for k in sorted(slots):
-                for c in slots[k]:
-                    walk(c)
-        fb = n.get("fallback")
-        if fb:
-            walk(fb)
-
-    walk(root)
-    return list(out)
+    """The ids of ``tasks`` that are in the document, in document order."""
+    return list(dict.fromkeys(n["id"] for n in walk(root) if n.get("id") in tasks))
 
 
 async def render_progressive(
@@ -144,8 +66,9 @@ async def render_progressive(
     """Expands a view for a progressive response: defers are collected and started as they're
     met, the document is encoded with their placeholders, and each part becomes one line as it
     completes. Without deferred parts the document is returned alone."""
-    tasks: dict[str, _Part] = {}
-    finished = [0]
+    tasks: dict[str, asyncio.Future[bytes | None]] = {}
+    #: The parts that ended, in that order, each with its line (``None``: its id stays deferred).
+    ended: asyncio.Queue[tuple[str, bytes | None]] = asyncio.Queue()
     part_env = dataclasses.replace(env, defer=DeferEnv(defer_timeout))
     expanded = asyncio.Event()
     tree: Any = None
@@ -156,41 +79,33 @@ async def render_progressive(
 
         async def placeholder() -> list[str]:
             await expanded.wait()
-            return ids.within(find_node(tree, did)) if tree is not None else []
+            return ids.remote_ids_in(find_node(tree, did)) if tree is not None else []
 
-        return dataclasses.replace(part_env, ids=ids.over(placeholder))
+        return dataclasses.replace(part_env, ids=ids.for_part(placeholder))
 
     def cancel() -> None:
         for t in tasks.values():
-            t.task.cancel()
+            t.cancel()
 
     def collect(d: Mapping[str, Any], sid: str | None, depth: int) -> None:
         did = d["defer"]
         if did in tasks:
             raise ViewdatError("invalid_output", f'two defers have the id "{did}"', status=500)
-        part = _Part(
-            asyncio.ensure_future(
-                _render_part(d, sid, depth, env_of(did), encoder, source["path"], logger, sink)
-            )
+        tasks[did] = asyncio.ensure_future(
+            _render_part(d, sid, depth, env_of(did), encoder, source["path"], logger, sink)
         )
-        tasks[did] = part
 
         def done(t: asyncio.Future[bytes | None]) -> None:
+            line = None
             if t.cancelled():
                 close_unstarted(d)
-                line = None
+            elif (e := t.exception()) is not None:
+                logger.error(f'defer "{did}" failed', exc_info=e)
             else:
-                e = t.exception()
-                if e is not None:
-                    logger.error(f'defer "{did}" failed', exc_info=e)
-                line = None if e is not None else t.result()
-            part.line = line
-            part.order = finished[0]
-            finished[0] += 1
-            if part.on_done is not None:
-                part.on_done(line)
+                line = t.result()
+            ended.put_nowait((did, line))
 
-        part.task.add_done_callback(done)
+        tasks[did].add_done_callback(done)
 
     penv = dataclasses.replace(env, defer=DeferEnv(defer_timeout, collect))
     try:
@@ -205,23 +120,21 @@ async def render_progressive(
     # is cancelled.
     root = document["root"]
     deferred = deferred_ids(root, tasks) if root is not None else []
-    kept = set(deferred)
     for did, t in tasks.items():
-        if did not in kept:
-            t.task.cancel()
+        if did not in deferred:
+            t.cancel()
     if not deferred:
         return ViewOut(200, "", {}, document)
-    lines = _Lines(len(deferred))
-    done = sorted(
-        (tasks[i] for i in deferred if tasks[i].order is not None),
-        key=lambda t: t.order,  # type: ignore[arg-type,return-value]
-    )
-    for t in done:
-        lines.settle(t.line)
-    for i in deferred:
-        t = tasks[i]
-        if t.order is None:
-            t.on_done = lines.settle
+
+    async def lines() -> AsyncIterator[bytes]:
+        left = set(deferred)
+        while left:
+            did, line = await ended.get()
+            if did in left:
+                left.remove(did)
+                if line is not None:
+                    yield line
+
     document["deferred"] = deferred
     return ViewOut(
         200,
@@ -229,7 +142,7 @@ async def render_progressive(
         {},
         document,
         dumps(document) + b"\n",
-        parts=lines.iterate(),
+        parts=lines(),
         cancel=cancel,
     )
 
@@ -270,7 +183,7 @@ async def _render_part(
         if not isinstance(r, ViewdatError):
             return line(r)
         error: Exception = r
-    except Exception as e:  # noqa: BLE001 - becomes the fallback or a deferred id
+    except Exception as e:  # becomes the fallback or a deferred id
         error = e
     if env.ids is not None:
         env.ids.dropped()
@@ -286,7 +199,7 @@ async def _render_part(
                 fb = await fb
             if fb:
                 return line(fb)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if env.ids is not None:
                 env.ids.dropped()
             logger.error(
@@ -322,7 +235,7 @@ def respond(
                 yield z.write(line) if z else line
             if z:
                 yield z.end()
-        except Exception as e:  # noqa: BLE001 - the response has started
+        except Exception as e:  # the response has started
             logger.error("progressive response failed", exc_info=e)
         finally:
             cancel()

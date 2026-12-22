@@ -1,11 +1,11 @@
 /** @jsxImportSource @viewdat/server */
 import { describe, expect, it } from "vitest";
-import { createApp, env, ops, section, setState, state, type Logger } from "@viewdat/server";
+import { createApp, env, ops, section, setState, state } from "@viewdat/server";
 import { testClient } from "@viewdat/server/testing";
 import { Encoder } from "../src/encode.js";
+import { quiet } from "./helpers.js";
 import { themed } from "./http-fixtures.js";
 
-const quiet: Logger = { warn: () => {}, error: () => {} };
 const dev = (cat = themed) => new Encoder({ catalog: cat, mode: "development", logger: quiet });
 const prod = () => new Encoder({ catalog: themed, mode: "production", logger: quiet });
 
@@ -94,8 +94,10 @@ describe("$src", () => {
     });
     const stale = { section: "old", path: "root" };
     const fallback = { type: "Stack", $src: stale, children: [{ type: "Text", props: { text: "x" }, $src: stale }] };
-    const doc = await testClient(app).expand({ path: "/", root: { type: "Stack", children: [section("boom", undefined, { fallback } as never)] } } as never);
-    expect(JSON.stringify(doc)).not.toContain('"old"');
+    app.view("/", () => ({ root: { type: "Stack", children: [section("boom", undefined, { fallback } as never)] } }));
+    const { document } = await testClient(app).view("/");
+    expect(document!.root!.children![0]!.type).toBe("Stack");
+    expect(JSON.stringify(document)).not.toContain('"old"');
   });
 });
 

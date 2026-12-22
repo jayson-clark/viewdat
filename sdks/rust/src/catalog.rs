@@ -1,7 +1,8 @@
 //! catalog.json (spec/catalog-format.md): loading, the precompiled `since`
-//! lookup tables used by version checks, and a small JSON Schema validator for
-//! development-mode output validation.
+//! lookup tables used by version checks, and the development-mode validation of
+//! props and params against its schemas.
 
+use crate::schema::check;
 use serde_json::{Map, Value};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -63,7 +64,7 @@ impl Hasher for FxHasher {
 pub struct Catalog {
     name: String,
     version: u32,
-    viewdat: String,
+    min_protocol: String,
     json: Value,
     components: HashMap<String, ComponentInfo>,
     actions: HashMap<String, ActionInfo>,
@@ -71,22 +72,15 @@ pub struct Catalog {
     breakpoints: Vec<String>,
 }
 
+/// A prop of a component, or a param of an app action.
 #[derive(Debug, Clone)]
-struct PropInfo {
-    since: u32,
+pub(crate) struct PropInfo {
+    pub(crate) since: u32,
     /// The token group of the value (for a breakpoint map prop: of each value in the map).
-    token: Option<String>,
+    pub(crate) token: Option<String>,
     /// Marked `x-viewdat-breakpoints: true`: takes a plain value or a breakpoint map
     /// (catalog-format §2).
-    breakpoints: bool,
-}
-
-/// What the encoder needs about a prop or param, in one lookup.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct PropCheck<'a> {
-    pub since: u32,
-    pub token: Option<&'a str>,
-    pub breakpoints: bool,
+    pub(crate) breakpoints: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -245,7 +239,7 @@ impl Catalog {
             .get("version")
             .and_then(Value::as_u64)
             .ok_or_else(|| err("missing integer `version`"))? as u32;
-        let viewdat = json
+        let min_protocol = json
             .get("minProtocol")
             .and_then(Value::as_str)
             .unwrap_or("1.0")
@@ -344,7 +338,7 @@ impl Catalog {
         Ok(Catalog {
             name,
             version,
-            viewdat,
+            min_protocol,
             json,
             components,
             actions,
@@ -363,7 +357,7 @@ impl Catalog {
     }
     /// The protocol version the catalog targets.
     pub fn protocol(&self) -> &str {
-        &self.viewdat
+        &self.min_protocol
     }
     /// The catalog.json this was built from.
     pub fn json(&self) -> &Value {
@@ -407,7 +401,7 @@ impl Catalog {
     }
     /// `x-viewdat-since` of a prop, or the component's since.
     pub fn prop_since(&self, type_: &str, prop: &str) -> Option<u32> {
-        self.components.get(type_)?.props.get(prop).map(|p| p.since)
+        self.prop_info(type_, prop).map(|p| p.since)
     }
     /// The catalog version that added the component's event.
     pub fn event_since(&self, type_: &str, event: &str) -> Option<u32> {
@@ -428,7 +422,7 @@ impl Catalog {
     }
     /// The catalog version that added the app action's param.
     pub fn param_since(&self, action: &str, param: &str) -> Option<u32> {
-        self.actions.get(action)?.params.get(param).map(|p| p.since)
+        self.param_info(action, param).map(|p| p.since)
     }
     /// The catalog version that added the token value.
     pub fn token_since(&self, group: &str, value: &str) -> Option<u32> {
@@ -445,35 +439,19 @@ impl Catalog {
     }
     /// Token group of a top-level prop (or of its array items), if token-typed.
     pub fn prop_token_group(&self, type_: &str, prop: &str) -> Option<&str> {
-        self.components
-            .get(type_)?
-            .props
-            .get(prop)?
-            .token
-            .as_deref()
+        self.prop_info(type_, prop)?.token.as_deref()
     }
-    /// A prop's `since`, token group, and breakpoint-map mark, in one lookup (the encoder's hot path).
-    pub(crate) fn prop_info(&self, type_: &str, prop: &str) -> Option<PropCheck<'_>> {
-        let p = self.components.get(type_)?.props.get(prop)?;
-        Some(PropCheck {
-            since: p.since,
-            token: p.token.as_deref(),
-            breakpoints: p.breakpoints,
-        })
+    /// What the catalog says of a prop, in one lookup (the encoder's hot path).
+    pub(crate) fn prop_info(&self, type_: &str, prop: &str) -> Option<&PropInfo> {
+        self.components.get(type_)?.props.get(prop)
     }
-    /// An app-action param's `since` and token group, in one lookup.
-    pub(crate) fn param_info(&self, action: &str, param: &str) -> Option<(u32, Option<&str>)> {
-        let p = self.actions.get(action)?.params.get(param)?;
-        Some((p.since, p.token.as_deref()))
+    /// What the catalog says of an app action's param, in one lookup.
+    pub(crate) fn param_info(&self, action: &str, param: &str) -> Option<&PropInfo> {
+        self.actions.get(action)?.params.get(param)
     }
     /// The token group an app action param takes, if any.
     pub fn param_token_group(&self, action: &str, param: &str) -> Option<&str> {
-        self.actions
-            .get(action)?
-            .params
-            .get(param)?
-            .token
-            .as_deref()
+        self.param_info(action, param)?.token.as_deref()
     }
     /// Child types allowed in a slot, when the catalog restricts them.
     pub(crate) fn allowed_types(&self, type_: &str, slot: &str) -> Option<&HashSet<String>> {
@@ -554,58 +532,6 @@ impl Catalog {
     }
 }
 
-fn type_ok(t: &str, v: &Value) -> bool {
-    match t {
-        "string" => v.is_string(),
-        "number" => v.is_number(),
-        "integer" => {
-            v.as_i64().is_some()
-                || v.as_u64().is_some()
-                || v.as_f64().is_some_and(|f| f.fract() == 0.0)
-        }
-        "boolean" => v.is_boolean(),
-        "array" => v.is_array(),
-        "object" => v.is_object(),
-        "null" => v.is_null(),
-        _ => true,
-    }
-}
-
-fn type_name(t: &Value) -> String {
-    match t {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
-}
-
-fn json_type(v: &Value) -> &'static str {
-    match v {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(n) if n.is_f64() => "number",
-        Value::Number(_) => "integer",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
-}
-
-/// JSON deep equality with numbers compared by value.
-pub(crate) fn json_eq(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| json_eq(a, b))
-        }
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(k, v)| y.get(k).is_some_and(|w| json_eq(v, w)))
-        }
-        _ => a == b,
-    }
-}
-
 /// The value as the client would see it after resolution, or None if it holds a state reference.
 fn plain(v: &Value) -> Option<Value> {
     match v {
@@ -628,181 +554,5 @@ fn plain(v: &Value) -> Option<Value> {
             .collect::<Option<Vec<_>>>()
             .map(Value::Array),
         other => Some(other.clone()),
-    }
-}
-
-/// A JSON Schema 2020-12 subset: $ref, type, enum, const, properties,
-/// required, additionalProperties, propertyNames, items, numeric and length bounds,
-/// anyOf/oneOf/allOf, `pattern`, and `format`. Other keywords are ignored.
-pub(crate) fn check(
-    root: &Value,
-    s: &Value,
-    v: &Value,
-    at: &str,
-    out: &mut Vec<String>,
-    depth: u32,
-) {
-    let Value::Object(s) = s else { return };
-    if depth > 32 {
-        return;
-    }
-    let here = |m: String| {
-        if at.is_empty() {
-            m
-        } else {
-            format!("{at}: {m}")
-        }
-    };
-    if let Some(r) = s.get("$ref").and_then(Value::as_str) {
-        match r.strip_prefix('#').and_then(|p| root.pointer(p)) {
-            Some(target) => check(root, target, v, at, out, depth + 1),
-            None => out.push(here(format!("unresolvable $ref {r}"))),
-        }
-    }
-    if let Some(t) = s.get("type") {
-        let ok = match t {
-            Value::String(t) => type_ok(t, v),
-            Value::Array(ts) => ts.iter().filter_map(Value::as_str).any(|t| type_ok(t, v)),
-            _ => true,
-        };
-        if !ok {
-            out.push(here(format!(
-                "expected {}, got {}",
-                type_name(t),
-                json_type(v)
-            )));
-            return;
-        }
-    }
-    if let Some(Value::Array(e)) = s.get("enum")
-        && !e.iter().any(|x| json_eq(x, v))
-    {
-        out.push(here(format!("expected one of {}", Value::Array(e.clone()))));
-    }
-    if let Some(c) = s.get("const")
-        && !json_eq(c, v)
-    {
-        out.push(here(format!("expected {c}")));
-    }
-    if let Some(n) = v.as_f64() {
-        let num = |k: &str| s.get(k).and_then(Value::as_f64);
-        if let Some(m) = num("minimum").filter(|m| n < *m) {
-            out.push(here(format!("expected >= {m}")));
-        }
-        if let Some(m) = num("maximum").filter(|m| n > *m) {
-            out.push(here(format!("expected <= {m}")));
-        }
-        if let Some(m) = num("exclusiveMinimum").filter(|m| n <= *m) {
-            out.push(here(format!("expected > {m}")));
-        }
-        if let Some(m) = num("exclusiveMaximum").filter(|m| n >= *m) {
-            out.push(here(format!("expected < {m}")));
-        }
-    }
-    if let Value::String(st) = v {
-        let len = st.encode_utf16().count() as u64;
-        if let Some(m) = s
-            .get("minLength")
-            .and_then(Value::as_u64)
-            .filter(|m| len < *m)
-        {
-            out.push(here(format!("expected at least {m} characters")));
-        }
-        if let Some(m) = s
-            .get("maxLength")
-            .and_then(Value::as_u64)
-            .filter(|m| len > *m)
-        {
-            out.push(here(format!("expected at most {m} characters")));
-        }
-        if let Some(Value::String(p)) = s.get("pattern")
-            && !crate::schema::pattern_ok(p, st)
-        {
-            out.push(here(format!("doesn't match pattern {p}")));
-        }
-        if let Some(Value::String(f)) = s.get("format")
-            && !crate::schema::format_ok(f, st)
-        {
-            out.push(here(format!("expected a valid {f}")));
-        }
-    }
-    if let Value::Array(items) = v {
-        if let Some(is) = s.get("items") {
-            for (i, x) in items.iter().enumerate() {
-                check(root, is, x, &format!("{at}[{i}]"), out, depth + 1);
-            }
-        }
-        if let Some(m) = s
-            .get("minItems")
-            .and_then(Value::as_u64)
-            .filter(|m| (items.len() as u64) < *m)
-        {
-            out.push(here(format!("expected at least {m} items")));
-        }
-        if let Some(m) = s
-            .get("maxItems")
-            .and_then(Value::as_u64)
-            .filter(|m| (items.len() as u64) > *m)
-        {
-            out.push(here(format!("expected at most {m} items")));
-        }
-    }
-    if let Value::Object(obj) = v {
-        let props = s.get("properties").and_then(Value::as_object);
-        if let Some(Value::Array(req)) = s.get("required") {
-            for k in req.iter().filter_map(Value::as_str) {
-                if !obj.contains_key(k) {
-                    out.push(here(format!("missing {k}")));
-                }
-            }
-        }
-        for (k, x) in obj {
-            if let Some(pn) = s.get("propertyNames") {
-                let mut tmp = Vec::new();
-                check(root, pn, &Value::String(k.clone()), at, &mut tmp, depth + 1);
-                if !tmp.is_empty() {
-                    out.push(here(format!("unexpected key {k}")));
-                }
-            }
-            let sub = if at.is_empty() {
-                k.clone()
-            } else {
-                format!("{at}.{k}")
-            };
-            if let Some(ps) = props.and_then(|p| p.get(k)) {
-                check(root, ps, x, &sub, out, depth + 1);
-            } else {
-                match s.get("additionalProperties") {
-                    Some(Value::Bool(false)) => out.push(here(format!("unexpected key {k}"))),
-                    Some(ap @ Value::Object(_)) => check(root, ap, x, &sub, out, depth + 1),
-                    _ => {}
-                }
-            }
-        }
-    }
-    if let Some(Value::Array(all)) = s.get("allOf") {
-        for sub in all {
-            check(root, sub, v, at, out, depth + 1);
-        }
-    }
-    for key in ["anyOf", "oneOf"] {
-        if let Some(Value::Array(any)) = s.get(key) {
-            let matches = any
-                .iter()
-                .filter(|sub| {
-                    let mut tmp = Vec::new();
-                    check(root, sub, v, at, &mut tmp, depth + 1);
-                    tmp.is_empty()
-                })
-                .count();
-            let ok = if key == "anyOf" {
-                matches > 0
-            } else {
-                matches == 1
-            };
-            if !ok {
-                out.push(here(format!("doesn't match {key}")));
-            }
-        }
     }
 }

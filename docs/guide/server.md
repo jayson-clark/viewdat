@@ -341,11 +341,9 @@ def promo_banner(ctx):
 ```
 
 ```rust
-async fn promo_banner(ctx: Ctx) -> viewdat::Result<Document> {
-    Ok(match promos::for_user(ctx.identity()?).await? {
-        Some(promo) => Document::new(Banner::new(promo)),
-        None => Document::empty(),     // 204; an Option<Document> of None is 404
-    })
+async fn promo_banner(ctx: Ctx) -> viewdat::Result<Option<Document>> {
+    let promo = promos::for_user(ctx.identity()?).await?;
+    Ok(promo.map(|p| Document::new(Banner::new(p))))   // None is 204; return an Error for a 404
 }
 ```
 
@@ -454,7 +452,7 @@ app.section("recommendedProducts", SectionDef::new(recommended_products))     //
 
 In code, `section("recommendedProducts", { limit: 6 }, ...)` builds a reference, and `ctx.section(...)` renders one right away. The SDK expands references before sending, so the client never sees them. Events sent from a section's output are best registered as global events, since the section can appear on any view. See [sections](../../spec/sections.md) for the full rules.
 
-A section's `render` may return `null` (`None` in Python) to show nothing. That isn't a failure, so the reference's `fallback` isn't used. A view whose root is such a section is [empty](#empty-views), and an op that renders one again removes what it showed.
+A section's `render` may return `null` (`None` in Python and Rust) to show nothing. That isn't a failure, so the reference's `fallback` isn't used. A view whose root is such a section is [empty](#empty-views), and an op that renders one again removes what it showed.
 
 ### Sections from another server
 
@@ -525,7 +523,7 @@ const app = createApp({
 });
 ```
 
-In Python the platform passes `forward_publishes=[ForwardTarget(url=..., key=RemoteKey("k1", ...), channels=["menu:*"])]` to `App`, and in Rust it calls `.forward_publishes_to(ForwardTarget::new(url, kid, secret).channels(["menu:*"]))`. A target's `channels` are names, or prefixes ending in `*`.
+In Python the platform passes `forward_publishes=[ForwardTarget(url=..., key=RemoteKey("k1", ...), channels=["menu:*"])]` to `App`, and in Rust it calls `.forward_publishes(ForwardTarget::new(url, kid, secret).channels(["menu:*"]))`. A key's secret is at least 32 random bytes, as for [seal keys](security.md#sealed-args), or the app doesn't start. A target's `channels` are names, or prefixes ending in `*`. A batch that doesn't reach your server within the target's `timeout` (10 seconds by default) is dropped, and the failure is logged.
 
 The platform expands a forwarded batch once, for no user, so per-user content goes in a `refresh` instead. Your channel rules decide who may subscribe: a remote's channels are refused until you register a pattern for them, such as `app.channel("acme/:channel", (ctx, { channel }) => channel.startsWith("menu:"))` for menus every visitor may see.
 

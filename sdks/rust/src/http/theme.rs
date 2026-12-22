@@ -87,10 +87,6 @@ impl AppHandle {
         h.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         if matches_etag(inm.as_deref(), etag.to_str().unwrap_or_default()) {
             h.remove(CONTENT_TYPE);
-            h.insert(
-                respond::VIEWDAT_PROTOCOL,
-                HeaderValue::from_static(crate::PROTOCOL_VERSION),
-            );
             if self.inner.compress && cfg!(feature = "compression") {
                 h.insert(VARY, HeaderValue::from_static("Accept-Encoding"));
             }

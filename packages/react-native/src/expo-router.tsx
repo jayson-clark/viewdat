@@ -5,7 +5,7 @@ import { isExternalUrl } from "@viewdat/client/internal";
 import { ViewdatView, type NavigationAdapter } from "@viewdat/react";
 import type { ViewdatRouteScreenProps } from "@viewdat/react/internal";
 import { useRouteVisible } from "./app-state.js";
-import { DEFAULT_PRESENTATION_ROUTES, expoNavigation, viewdatPathFromParams, type ExpoHref, type PresentationRoutes } from "./logic.js";
+import { DEFAULT_PRESENTATION_ROUTES, expoNavigation, viewdatPathFromParams, type ExpoHref, type PresentationRoutes } from "./routes.js";
 import { NativeModalPresenter } from "./modal.js";
 import { RouteFrame, titledRoute } from "./route-frame.js";
 
@@ -19,7 +19,7 @@ export interface ExpoRouterAdapterOptions {
   href?: (to: string) => ExpoHref;
   /**
    * Routes that present `modal` and `sheet` (default `/viewdat-modal` and
-   * `/viewdat-sheet`), each receiving the Viewdat path as its `__viewdatPath` param (`PATH_PARAM`) and
+   * `/viewdat-sheet`), each receiving the Viewdat path as its `__viewdatPath` param and
    * registered in the stack layout with `presentation: "modal"` /
    * `presentation: "formSheet"`. `false` presents them with React Native's
    * `Modal` in the provider's layer instead.

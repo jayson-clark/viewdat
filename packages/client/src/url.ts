@@ -1,4 +1,4 @@
-import { devBuild } from "./env.js";
+import { devBuild } from "./dev-build.js";
 
 /**
  * Which URLs `openUrl` may open. A list entry is either a scheme

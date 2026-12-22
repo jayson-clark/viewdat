@@ -7,9 +7,9 @@ from typing import Any
 
 import pytest
 from conftest import SHOP_CATALOG, Lines, load_fixtures
+from helpers import canonicalize
 
 from viewdat import App, ViewdatError
-from viewdat._encode import canonicalize
 from viewdat._jcs import jcs
 from viewdat.testing import TestClient
 

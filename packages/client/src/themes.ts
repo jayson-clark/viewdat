@@ -1,6 +1,7 @@
 import type { ThemeFont, ThemeResource } from "@viewdat/catalog/runtime";
 import type { ClientRuntime } from "./client.js";
 import type { Diagnostic } from "./store.js";
+import { isObj } from "./values.js";
 
 /** The result of `Transport.loadTheme`. */
 export type ThemeLoadResult =
@@ -14,7 +15,6 @@ export interface ThemeLoader {
   loadTheme(id: string, opts: { signal?: AbortSignal }): Promise<ThemeLoadResult>;
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const FONT_KEY = /^[1-9]00(italic)?$/;
 const HTTPS_URL = /^https:\/\/[^\s/?#]\S*$/;
 
@@ -89,4 +89,40 @@ export async function fetchTheme(client: ClientRuntime, id: string): Promise<The
   if (!isThemeResource(r.theme)) return fail("not a valid theme");
   persister?.saveTheme(id, r.theme);
   return r.theme;
+}
+
+/**
+ * The client's themes (protocol §15.3): in memory by id for the life of the client, one fetch per id in flight
+ * at a time (shared by every view). A failure isn't cached.
+ */
+export class ThemeCache {
+  /** The themes that have arrived. One that came with the page is put here directly. */
+  readonly ready = new Map<string, ThemeResource>();
+  private readonly inflight = new Map<string, Promise<ThemeResource | null>>();
+
+  constructor(private readonly fetchTheme: (id: string) => Promise<ThemeResource | null>) {}
+
+  /** The theme if it has arrived. */
+  get(id: string): ThemeResource | undefined {
+    return this.ready.get(id);
+  }
+
+  /** The theme, fetching it unless cached; null when it couldn't be had (`theme_failed` was reported). */
+  load(id: string): Promise<ThemeResource | null> {
+    const hit = this.ready.get(id);
+    if (hit) return Promise.resolve(hit);
+    let p = this.inflight.get(id);
+    if (!p) {
+      p = this.fetchTheme(id).then(
+        (t) => {
+          if (t) this.ready.set(id, t);
+          return t;
+        },
+        () => null,
+      );
+      this.inflight.set(id, p);
+      void p.then(() => this.inflight.delete(id));
+    }
+    return p;
+  }
 }

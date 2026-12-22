@@ -1,14 +1,10 @@
 """JSON on the wire, with the standard library's ``json``.
 
-The SDK used orjson, which is faster, until December 2026, when unpatched memory-safety bugs in
-it were published (PYSEC-2026-4403, -4404, -4405, -4406: a key hash collision in ``loads``,
-buffer overflows in ``dumps``) with no fixed release. Request bodies and documents both carry
-untrusted input, so the SDK moved to the standard library.
-
-Switching back: once an orjson release fixes all four, these two functions can call orjson again
-(``orjson.OPT_SORT_KEYS`` for ``sort_keys``), and ``orjson>=<that release>`` goes back in
-pyproject.toml. The output is the same: the tests compare bytes. Nothing else in the SDK imports
-a JSON library.
+orjson is faster, but has memory-safety bugs without a fixed release (PYSEC-2026-4403, -4404,
+-4405, -4406: a key hash collision in ``loads``, buffer overflows in ``dumps``), and request
+bodies and documents both carry untrusted input. Once a release fixes all four, these two
+functions can call orjson (``orjson.OPT_SORT_KEYS`` for ``sort_keys``): what they write is what
+orjson does, byte for byte. Nothing else in the SDK imports a JSON library.
 """
 
 from __future__ import annotations
@@ -59,7 +55,7 @@ def loads(data: bytes | bytearray | memoryview | str) -> Any:
 
 
 def _base_default(v: Any) -> Any:
-    # What orjson serialized natively, so values that went out before still do, the same way.
+    # The types orjson takes besides JSON's own, in the form it writes them.
     if isinstance(v, enum.Enum):
         return v.value
     if isinstance(v, datetime.datetime | datetime.date | datetime.time):
@@ -72,7 +68,8 @@ def _base_default(v: Any) -> Any:
 
 
 def _finite(v: Any) -> Any:
-    """``v`` with NaN and the infinities as ``None``: orjson wrote them as ``null``."""
+    """``v`` with NaN and the infinities as ``None``: ``null``, as orjson and JavaScript write
+    them."""
     if isinstance(v, float):
         return None if v != v or v in (float("inf"), float("-inf")) else v
     if isinstance(v, dict):

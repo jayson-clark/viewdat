@@ -1,7 +1,10 @@
 import type { Op } from "@viewdat/protocol";
-import type { ChannelStatus, ClientRuntime } from "../client.js";
+import type { ClientRuntime } from "../client.js";
+import type { ChannelStatus } from "./lazy-channels.js";
 import type { View } from "../view.js";
-import { parseRetryAfter, type StreamingResponse, type StreamingTransport } from "../transport.js";
+import type { StreamingResponse } from "../text-stream.js";
+import { parseRetryAfter, type StreamingTransport } from "../transport.js";
+import { isObj } from "../values.js";
 import { SseParser } from "./sse.js";
 
 /**
@@ -15,15 +18,15 @@ import { SseParser } from "./sse.js";
  */
 
 /** Backoff cap (§2.5). */
-export const MAX_BACKOFF_MS = 30_000;
+const MAX_BACKOFF_MS = 30_000;
 /** A connection open this long resets the backoff (§2.5). */
-export const STABLE_MS = 60_000;
+const STABLE_MS = 60_000;
 /** Backoff base when the server sends no `retry:` (§2.5). */
-export const DEFAULT_RETRY_MS = 1000;
+const DEFAULT_RETRY_MS = 1000;
 /** Smallest backoff base a `retry:` field can set (`retry: 0` would reconnect in a hot loop). */
-export const MIN_RETRY_MS = 250;
+const MIN_RETRY_MS = 250;
 /** Recovery spread when the hello has no `recoveryWindow` (§2.2). */
-export const DEFAULT_RECOVERY_WINDOW_MS = 3000;
+const DEFAULT_RECOVERY_WINDOW_MS = 3000;
 /** Largest `recoveryWindow` a hello can set (§2.2). */
 const MAX_RECOVERY_WINDOW_MS = 60_000;
 
@@ -33,7 +36,7 @@ const SILENCE_MS = 45_000;
 /** A baseline without `age`: the channel hasn't published for at least this long (§2.2.1). */
 const UNKNOWN_AGE_MS = 120_000;
 
-export const STREAM_PATH = "/_viewdat/stream";
+const STREAM_PATH = "/_viewdat/stream";
 const enc = encodeURIComponent;
 
 /** `channels=` value: each name percent-encoded on its own, comma-joined (§2.2). */
@@ -60,14 +63,6 @@ interface Conn {
 
 /** How long a channel no view wants any more stays wanted, so a re-subscribe costs no traffic (§2.2.1). */
 const LINGER_MS = 30_000;
-
-export interface ChannelManagerOptions {
-  setStatus(status: ChannelStatus): void;
-}
-
-function isObj(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
 
 /** The first of each list, then the second of each, and so on. */
 function turns<T>(lists: readonly (readonly T[])[]): T[] {
@@ -103,7 +98,7 @@ export class ChannelManager {
   private status: ChannelStatus = { state: "idle", channels: [] };
   constructor(
     private readonly client: ClientRuntime,
-    private readonly opts: ChannelManagerOptions,
+    private readonly onStatus: (status: ChannelStatus) => void,
   ) {}
 
   private get transport(): Partial<StreamingTransport> {
@@ -173,16 +168,24 @@ export class ChannelManager {
       this.client.scheduler.setTimeout(() => {
         this.lingering.delete(ch);
         this.drop(ch);
+        this.scheduleFlush();
       }, LINGER_MS),
     );
   }
 
-  /** The channel is no longer wanted. The connection closes when nothing is. */
+  /** The channel is no longer wanted. */
   private drop(ch: string): void {
     this.wanted.delete(ch);
     this.denied.delete(ch);
     this.forget(ch);
-    this.scheduleFlush();
+  }
+
+  private dropLingering(): void {
+    for (const [ch, timer] of this.lingering) {
+      this.client.scheduler.clearTimeout(timer);
+      this.drop(ch);
+    }
+    this.lingering.clear();
   }
 
   // ── connection ──
@@ -248,20 +251,16 @@ export class ChannelManager {
   /** Opens a connection with the full wanted set; lingering channels are dropped here (§2.2.1). */
   private connect(): void {
     if (this.conn || this.halted) return;
-    for (const [ch, timer] of this.lingering) {
-      this.client.scheduler.clearTimeout(timer);
-      this.drop(ch);
-    }
-    this.lingering.clear();
+    this.dropLingering();
     const list = this.ordered();
     if (!list.length) {
-      this.publish();
+      this.updateStatus();
       return;
     }
     if (!this.transport.openStream) {
       this.halted = "unsupported";
       this.diag("channel_stream_unsupported", "the transport has no openStream; channels are off");
-      this.publish();
+      this.updateStatus();
       return;
     }
     const c: Conn = { ctl: new AbortController(), open: false, held: new Set(list), stableTimer: null, silenceTimer: null };
@@ -271,7 +270,7 @@ export class ChannelManager {
     const headers: Record<string, string> = { Accept: "text/event-stream" };
     const last = lastEventId(list.filter((ch) => this.baselines.has(ch)).map((ch) => [ch, this.baselines.get(ch)!] as const));
     if (last) headers["Last-Event-ID"] = last;
-    this.publish();
+    this.updateStatus();
     void this.run(c, `${STREAM_PATH}?channels=${channelsParam(list)}`, headers);
   }
 
@@ -291,14 +290,14 @@ export class ChannelManager {
         this.halted = "unauthorized";
         this.diag("channel_stream_unauthorized", `stream connect rejected with ${status}; waiting for a new channel`);
         this.client.options.onUnauthorized?.();
-        this.publish();
+        this.updateStatus();
         return;
       }
       if (status === 404) {
         this.teardown(c);
         this.halted = "unsupported";
         this.diag("channel_stream_unsupported", "the server has no /_viewdat/stream (404); channels are off");
-        this.publish();
+        this.updateStatus();
         return;
       }
       // The URL or `Last-Event-ID` is too long for the server or a proxy: as it is, it always will be. Without the header
@@ -358,7 +357,7 @@ export class ChannelManager {
 
   private scheduleReconnect(retryAfter?: number): void {
     if (this.wanted.size === 0) {
-      this.publish();
+      this.updateStatus();
       return;
     }
     const cap = Math.min(MAX_BACKOFF_MS, this.retryBase * 2 ** this.failures);
@@ -371,7 +370,7 @@ export class ChannelManager {
       this.reconnectTimer = null;
       this.connect();
     }, delay);
-    this.publish();
+    this.updateStatus();
   }
 
   private teardown(c: Conn): void {
@@ -383,7 +382,7 @@ export class ChannelManager {
 
   private closeConnection(): void {
     if (this.conn) this.teardown(this.conn);
-    this.publish();
+    this.updateStatus();
   }
 
   // ── messages ──
@@ -416,7 +415,7 @@ export class ChannelManager {
       c.stableTimer = null;
       if (this.conn === c) this.failures = 0;
     }, STABLE_MS);
-    this.publish();
+    this.updateStatus();
   }
 
   /** A channel message (§2.2, §2.3). */
@@ -446,11 +445,11 @@ export class ChannelManager {
       // The channel's first message: its `age` says whether the views' documents may have missed a batch (§2.2.1).
       const at = Date.now() - (typeof msg.age === "number" && msg.age >= 0 ? msg.age : UNKNOWN_AGE_MS);
       this.published.set(ch, at);
-      for (const s of this.subscribers(ch)) s.missedPublish(ch, at);
+      for (const view of this.subscribers(ch)) view.missedPublish(ch, at);
     } else this.published.set(ch, Date.now());
     if (base !== undefined && seq > base + 1) {
       // A gap: the fresh document is the new baseline, so this batch isn't applied.
-      for (const s of this.subscribers(ch)) s.recover(`channel_gap ${ch}`, this.recoveryWindow);
+      for (const view of this.subscribers(ch)) view.recover(`channel_gap ${ch}`, this.recoveryWindow);
       return;
     }
     const ops = msg.ops;
@@ -461,7 +460,7 @@ export class ChannelManager {
     }
     this.client.obs?.channel({ channel: ch, seq, ops: ops as Op[] });
     if (!ops.length) return;
-    for (const s of this.subscribers(ch)) void s.applyBatch(ops as Op[], "channel", this.recoveryWindow);
+    for (const view of this.subscribers(ch)) void view.applyBatch(ops as Op[], "channel", this.recoveryWindow);
   }
 
   private forget(ch: string): void {
@@ -471,14 +470,14 @@ export class ChannelManager {
 
   private subscribers(ch: string): View[] {
     const out: View[] = [];
-    for (const [s, e] of this.views) if (e.channels.has(ch)) out.push(s);
+    for (const [view, e] of this.views) if (e.channels.has(ch)) out.push(view);
     return out;
   }
 
   private reject(c: Conn, ch: string, code: string): void {
     c.held.delete(ch);
     this.deny(ch, code);
-    this.publish();
+    this.updateStatus();
   }
 
   private deny(ch: string, code: string): void {
@@ -503,18 +502,12 @@ export class ChannelManager {
       this.reconnectTimer = null;
     }
     this.connect();
-    this.publish();
+    this.updateStatus();
   }
 
   /** Closes the connection and cancels every timer. A later subscription change reopens it. */
   close(): void {
-    for (const [ch, timer] of this.lingering) {
-      this.client.scheduler.clearTimeout(timer);
-      this.lingering.delete(ch);
-      this.wanted.delete(ch);
-      this.denied.delete(ch);
-      this.forget(ch);
-    }
+    this.dropLingering();
     if (this.reconnectTimer !== null) this.client.scheduler.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     // A check queued before close() would otherwise reopen the connection.
@@ -526,7 +519,7 @@ export class ChannelManager {
 
   // ── status ──
 
-  private publish(): void {
+  private updateStatus(): void {
     const c = this.conn;
     const state: ChannelStatus["state"] =
       this.halted ?? (c ? (c.open ? "open" : this.failures > 0 ? "reconnecting" : "connecting") : this.reconnectTimer !== null ? "reconnecting" : "idle");
@@ -534,10 +527,10 @@ export class ChannelManager {
     const prev = this.status;
     if (prev.state === state && prev.channels.length === channels.length && prev.channels.every((ch, i) => ch === channels[i])) return;
     this.status = Object.freeze({ state, channels: Object.freeze(channels) });
-    this.opts.setStatus(this.status);
+    this.onStatus(this.status);
   }
 
   private diag(code: string, message: string, detail?: unknown): void {
-    this.client.diagnostic(detail === undefined ? { code, message } : { code, message, detail });
+    this.client.diagnostic({ code, message, detail });
   }
 }

@@ -323,12 +323,13 @@ async fn promo(ctx: Ctx) -> viewdat::Result<Document> {
 
 // ── Product ──────────────────────────────────────────────────────────────────
 
-async fn product(ctx: Ctx) -> Option<Document> {
+async fn product(ctx: Ctx) -> viewdat::Result<Document> {
     let p = data::PRODUCTS
         .iter()
-        .find(|p| Some(p.sku) == ctx.param("sku"))?; // a missing product is a 404
+        .find(|p| Some(p.sku) == ctx.param("sku"))
+        .ok_or_else(|| viewdat::Error::not_found("no such product"))?;
     let price = money(p.price, ctx.client().locale());
-    Some(
+    Ok(
         Document::new(
             Screen::new().id("root").title(p.name).child(
                 Stack::new()

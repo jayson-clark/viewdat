@@ -3,9 +3,10 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { action, breakpointMap, component, defineCatalog, token } from "@viewdat/catalog";
-import { ViewdatError, createApp, type Context, type EventEntry, type Logger, type OpList, type ViewDef, type SourceDocument } from "@viewdat/server";
+import { ViewdatError, createApp, type Context, type EventEntry, type OpList, type ViewDef, type SourceDocument } from "@viewdat/server";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { jcs } from "../src/jcs.js";
+import { quiet } from "./helpers.js";
 
 export const spec = join(import.meta.dirname, "../../../spec/conformance");
 export const load = (kind: string) =>
@@ -16,7 +17,6 @@ export const load = (kind: string) =>
       return (Array.isArray(data) ? data : [data]).map((fx: any) => ({ file, fx }));
     });
 export const canon = (v: unknown) => JSON.parse(jcs(v));
-export const quiet: Logger = { warn: () => {}, error: () => {} };
 
 /**
  * The fixture catalog `fx` (catalogs/fx.json) in Zod. The SDK takes catalogs as Zod, so the runner

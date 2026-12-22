@@ -9,12 +9,11 @@
  * Errors are thrown as `ViewdatError`. Nothing here is loaded by `@viewdat/server`.
  */
 import type { ChannelMessage, Document, EventRequest, Json, Node, Op, StreamHello } from "@viewdat/protocol";
-import { NDJSON_MEDIA_TYPE, PROTOCOL_VERSION } from "@viewdat/protocol";
+import { MEDIA_TYPE, NDJSON_MEDIA_TYPE, PROTOCOL_VERSION } from "@viewdat/protocol";
 import type { Catalog } from "@viewdat/catalog";
 import type { App } from "./app.js";
 import { ViewdatError } from "./errors.js";
 import { expandDocument } from "./expand.js";
-import { CONTENT_TYPE } from "./http.js";
 import { internals } from "./internal.js";
 import type { SourceDocument } from "./types.js";
 import { findById } from "./walk.js";
@@ -109,10 +108,22 @@ export interface TestClient<U> {
 export function testClient<Cat extends Catalog<any, any, any>, U>(app: App<Cat, U>): TestClient<U> {
   const i = internals.get(app);
   if (!i) throw new TypeError("testClient: not an app made by createApp");
-  const userOf = (opts: { user?: U }) => ("user" in opts ? { value: opts.user as U } : undefined);
 
-  const request = (method: string, path: string, client: TestClientInfo = {}, extra: Record<string, string> = {}, signal?: AbortSignal): Request => {
-    const h = new Headers({ Accept: CONTENT_TYPE });
+  /** Has the app serve `req` as the test client's: with full validation, and with the test's user if it gave one. */
+  const asTest = (req: Request, opts: { user?: U }): Request => {
+    i.testRequests.set(req, "user" in opts ? { user: opts.user } : {});
+    return req;
+  };
+
+  const request = (
+    method: string,
+    path: string,
+    opts: { user?: U; client?: TestClientInfo },
+    extra: Record<string, string> = {},
+    signal?: AbortSignal,
+  ): Request => {
+    const { client = {} } = opts;
+    const h = new Headers({ Accept: MEDIA_TYPE });
     // The test client speaks this server's version unless a test says otherwise.
     h.set("Viewdat-Protocol", client.protocol ?? PROTOCOL_VERSION);
     if (client.catalog !== undefined) h.set("Viewdat-Catalog", typeof client.catalog === "number" ? `${app.catalog.name}@${client.catalog}` : client.catalog);
@@ -121,12 +132,12 @@ export function testClient<Cat extends Catalog<any, any, any>, U>(app: App<Cat, 
     if (client.locale) h.set("Viewdat-Locale", client.locale);
     if (client.timezone) h.set("Viewdat-Timezone", client.timezone);
     for (const [k, v] of Object.entries(extra)) h.set(k, v);
-    return new Request(`http://viewdat.test${app.basePath}${path}`, signal ? { method, headers: h, signal } : { method, headers: h });
+    return asTest(new Request(`http://viewdat.test${app.basePath}${path}`, signal ? { method, headers: h, signal } : { method, headers: h }), opts);
   };
 
   return {
     async view(path, opts = {}) {
-      const r = await i.runView(request("GET", path, opts.client, opts.headers), { user: userOf(opts), validate: true });
+      const r = await i.runView(request("GET", path, opts, opts.headers));
       if (r.status !== 200) return { status: r.status, etag: r.etag, headers: r.headers, document: undefined, find: () => undefined };
       const document = r.document;
       return { status: 200, etag: r.etag ?? "", headers: r.headers, document, find: (id) => findById<Node>(document.root, id) };
@@ -138,21 +149,17 @@ export function testClient<Cat extends Catalog<any, any, any>, U>(app: App<Cat, 
       if (opts.state) req.state = opts.state;
       if (opts.sectionId !== undefined) req.sectionId = opts.sectionId;
       if (opts.sealed !== undefined) req.sealed = opts.sealed;
-      const r = await i.runEvent(request("POST", path, opts.client, opts.headers), req, {
-        user: userOf(opts),
-        idempotencyKey: opts.idempotencyKey,
-        validate: true,
-      });
+      const r = await i.runEvent(request("POST", path, opts, opts.headers), req, opts.idempotencyKey);
       return r.ops;
     },
 
     async progressive(path, opts = {}) {
-      const req = request("GET", path, opts.client, { Accept: `${NDJSON_MEDIA_TYPE}, ${CONTENT_TYPE};q=0.9`, ...opts.headers });
-      const r = await i.runView(req, { user: userOf(opts), validate: true, progressive: true });
+      const req = request("GET", path, opts, { Accept: `${NDJSON_MEDIA_TYPE}, ${MEDIA_TYPE};q=0.9`, ...opts.headers });
+      const r = await i.runView(req, true);
       const headers: Record<string, string> = { ...r.headers };
       if (r.etag !== undefined) headers.ETag = r.etag;
-      if (r.status !== 200) return { status: r.status, headers, contentType: CONTENT_TYPE, lines: [] };
-      if (!r.parts) return { status: 200, headers, contentType: CONTENT_TYPE, lines: [r.document as unknown as Json] };
+      if (r.status !== 200) return { status: r.status, headers, contentType: MEDIA_TYPE, lines: [] };
+      if (!r.parts) return { status: 200, headers, contentType: MEDIA_TYPE, lines: [r.document as unknown as Json] };
       const lines: Json[] = [r.document as unknown as Json];
       for await (const line of r.parts) lines.push(JSON.parse(line) as Json);
       return { status: 200, headers, contentType: NDJSON_MEDIA_TYPE, lines };
@@ -170,9 +177,7 @@ export function testClient<Cat extends Catalog<any, any, any>, U>(app: App<Cat, 
                 .map(([c, n]) => `${encodeURIComponent(c)}:${n}`)
                 .join(",");
       }
-      const req = request("GET", `/_viewdat/stream${q}`, opts.client, extra, ac.signal);
-      const user = userOf(opts);
-      if (user) i.testUsers.set(req, user);
+      const req = request("GET", `/_viewdat/stream${q}`, opts, extra, ac.signal);
       const res = await app.fetch(req);
       if (res.status !== 200 || !res.body) {
         const e = ((await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } }).error;
@@ -182,9 +187,7 @@ export function testClient<Cat extends Catalog<any, any, any>, U>(app: App<Cat, 
     },
 
     async expand(doc, opts = {}) {
-      const req = opts.request ?? request("GET", doc.path ?? "/", opts.client);
-      const url = new URL(req.url);
-      const { env } = await i.context(req, url, i.relPath(url), {}, userOf(opts));
+      const { env } = await i.context(opts.request ? asTest(opts.request, opts) : request("GET", doc.path ?? "/", opts));
       return expandDocument(doc, env);
     },
   };

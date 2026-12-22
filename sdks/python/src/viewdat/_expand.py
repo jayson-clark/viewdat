@@ -6,19 +6,20 @@ import asyncio
 import dataclasses
 import inspect
 import math
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import CoroutineType
 from typing import TYPE_CHECKING, Any
 
 from ._errors import Logger, ViewdatError
+from ._nodes import to_ops
 from ._probe import check, probe
-from ._tasks import gather, in_thread
-from ._types import DIMENSIONS, Dimension, Node, Op, SrcMark
-from .nodes import to_ops
+from ._tasks import call, gather, is_async, maybe
+from ._types import DIMENSIONS, Dimension, Node, Op, SrcMark, is_defer, is_node
+from ._walk import map_children, map_same, walk
 
 if TYPE_CHECKING:
-    from ._remote import RemoteIds
+    from ._remote.ids import RemoteIds
 
 #: A reference in the source is depth 1; a reference in its output depth 2; ... (sections §3).
 MAX_SECTION_DEPTH = 8
@@ -41,8 +42,8 @@ class SectionDef:
     varies: list[Dimension] | None = None
     meta: dict[str, Any] | None = None
     params_schema: dict[str, Any] | None = None
-    #: The render function isn't async (it runs in a worker thread unless the app is inline).
-    sync: bool = False
+    #: Whether ``render`` runs in a worker thread.
+    thread: bool = False
 
 
 @dataclass(slots=True)
@@ -53,7 +54,7 @@ class ExpandEnv:
     #: The render context for a section instance: the innermost reference id, and the depth its
     #: ``ctx.section`` continues from.
     ctx: Callable[[str | None, int], Any] = field(default=lambda _sid, _depth: None)
-    #: Run non-async section renders (and deferred renders) in a worker thread.
+    #: Run deferred renders that aren't async in a worker thread.
     threaded: bool = False
     #: Failures without a fallback are removed and logged even in development (channel
     #: expansion never fails a message, streaming §2.2.2).
@@ -96,20 +97,6 @@ class _Nothing:
 #: fallback it is left out like a removed failure, but a document root becomes empty, a
 #: ``replace`` a ``remove``, and a reference to it shows nothing.
 NOTHING: Any = _Nothing()
-
-
-def _is_ref(s: Mapping[str, Any]) -> bool:
-    return "type" not in s and isinstance(s.get("section"), str)
-
-
-def is_defer(s: Any) -> bool:
-    """Whether ``s`` is a ``defer(...)`` part (streaming §1.3)."""
-    return (
-        isinstance(s, Mapping)
-        and "type" not in s
-        and isinstance(s.get("defer"), str)
-        and "render" in s
-    )
 
 
 async def expand_document[D: Mapping[str, Any]](doc: D, env: ExpandEnv) -> D:
@@ -256,7 +243,7 @@ def _named(node: Any, name: str | None, env: ExpandEnv) -> Any:
     nid = node.get("id")
     if name is None or nid == name:
         return node
-    if nid is None and (env.ids is None or not env.ids.remote(name)):
+    if nid is None and (env.ids is None or not env.ids.is_remote(name)):
         return node
     if env.dev and nid is not None:
         env.logger.warning(
@@ -321,25 +308,14 @@ async def run_defer(d: Mapping[str, Any], default_timeout: float, threaded: bool
     try:
         async with cm:
             if callable(r):
-                if threaded and not _is_async_callable(r):
-                    v = await in_thread(r)
-                else:
-                    v = r()
-            else:
-                v = r  # an awaitable (a coroutine object), awaited once
-            if inspect.isawaitable(v):
-                v = await v
-        return v
+                return await call(r, thread=threaded and not is_async(r))
+            return await maybe(r)  # a coroutine object, awaited once
     except TimeoutError as e:
         if cm.expired():
             raise _defer_error(d, f"timed out after {t:g} s") from None
         raise _defer_error(d, f"raised: {e!r}", e) from e
     except Exception as e:
         raise _defer_error(d, f"raised: {e}", e) from e
-
-
-def _is_async_callable(fn: Any) -> bool:
-    return inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(type(fn).__call__)
 
 
 def close_unstarted(d: Mapping[str, Any]) -> None:
@@ -363,6 +339,8 @@ async def resolve_defer(
         out = await run_defer(d, timeout, env.threaded)
         if not isinstance(out, Mapping):
             raise _defer_error(d, "returned no node")
+        if env.no_seal and (ev := sealed_event(out)) is not None:
+            raise _defer_error(d, _NO_SEAL.format(ev))
         if "type" in out:
             out = _named(out, d["defer"], env)
         if inline.ids is not None:
@@ -385,6 +363,8 @@ async def resolve_defer(
 def expand_defer_fallback(d: Mapping[str, Any], depth: int, sid: str | None, env: ExpandEnv) -> Any:
     """Expands a defer's fallback for its slot (id set): a node, ``None`` (it failed in
     production), or a coroutine of one."""
+    if env.no_seal and (ev := sealed_event(d["fallback"])) is not None:
+        raise _defer_error(d, "has a fallback that " + _NO_SEAL.format(ev))
     fb = _as_is(_with_id(d["fallback"], d["defer"]), env, d["defer"])
     return _expand_source(fb, depth, sid, inline_env(env), None, d["defer"])
 
@@ -415,7 +395,7 @@ def _expand_list(
     path: tuple[Any, ...] | None = None,
 ) -> Any:
     results = []
-    is_async = False
+    waiting = False
     changed = False
     for i, s in enumerate(lst):
         p = None if path is None else (*path, i)
@@ -425,11 +405,11 @@ def _expand_list(
         else:
             r = _expand_source(s, depth, sid, env, p)
         if type(r) is CoroutineType:
-            is_async = True
+            waiting = True
         elif r is not s:
             changed = True
         results.append(r)
-    if is_async:
+    if waiting:
         return _gather_list(results)
     if changed:
         return [n for n in results if n is not None]
@@ -550,14 +530,8 @@ async def _expand_ref(
             ctx = probe(ctx)
         limit = asyncio.timeout(CHANNEL_SECTION_TIMEOUT if env.lenient else None)
         try:
-            if env.threaded and d.sync:
-                async with limit:
-                    out = await in_thread(d.render, ctx, params)
-            else:
-                out = d.render(ctx, params)
-                if inspect.isawaitable(out):
-                    async with limit:
-                        out = await out
+            async with limit:
+                out = await call(d.render, ctx, params, thread=d.thread)
         except Exception as e:
             if limit.expired():
                 what = f"took longer than {CHANNEL_SECTION_TIMEOUT:g} s"
@@ -577,7 +551,7 @@ async def _expand_ref(
         if env.ids is not None:
             if name is None and out.get("id") is None and not is_defer(out):
                 # The id it inherits below counts too.
-                if env.ids.remote(ref.get("id")):
+                if env.ids.is_remote(ref.get("id")):
                     out = {**out, "id": ref["id"]}
             release = env.ids.claim(out)
         node = _expand_or_nothing(out, depth, sid, env, None if path is None else (), name)
@@ -649,103 +623,59 @@ _NO_SEAL = 'seals the action for event "{}", but a published batch has no view p
 
 def sealed_event(s: Any) -> str | None:
     """The event of the first ``seal: true`` server action in a node, action, or op, or
-    ``None``. Section references (which are checked when they expand) aren't entered."""
+    ``None``. A section reference counts for its fallback only, and a defer not at all: what they
+    render is checked when it has."""
+    return next(_sealed_events(s), None)
+
+
+def _sealed_events(s: Any) -> Iterator[str]:
     if not isinstance(s, Mapping):
-        return None
-    d = s.get("do")
-    if d == "server":
+        return
+    do, op = s.get("do"), s.get("op")
+    inner: Iterable[Any] = ()
+    if do == "server":
         if s.get("seal") is True:
-            return str(s.get("event"))
-        for o in s.get("optimistic") or ():
-            if (e := sealed_event(o)) is not None:
-                return e
-        e = s.get("onError")
-        return sealed_event(e) if e else None
-    if d == "sequence":
-        return next((e for a in s["actions"] if (e := sealed_event(a)) is not None), None)
-    if d == "apply":
-        return next((e for o in s["ops"] if (e := sealed_event(o)) is not None), None)
-    if d is not None:
-        return None
-    kind = s.get("op")
-    if kind is not None:
-        if kind == "replace" or kind == "root":
-            return sealed_event(s.get("node"))
-        if kind == "insert":
-            return next((e for n in s["nodes"] if (e := sealed_event(n)) is not None), None)
-        if kind == "update" or kind == "run":
-            nodes: list[Any] = [s.get("action"), *(s.get("on") or {}).values()]
-        else:
-            return None
-    elif "type" in s:
-        nodes = [*(s.get("on") or {}).values(), *(s.get("children") or ()), s.get("fallback")]
-        for lst in (s.get("slots") or {}).values():
-            nodes.extend(lst)
-    else:
-        return None  # a section reference or defer
-    return next((e for n in nodes if n and (e := sealed_event(n)) is not None), None)
+            yield str(s.get("event"))
+        inner = [*(s.get("optimistic") or ()), s.get("onError")]
+    elif do == "sequence":
+        inner = s["actions"]
+    elif do == "apply":
+        inner = s["ops"]
+    elif do is not None:
+        return
+    elif op == "replace" or op == "root":
+        inner = [s.get("node")]
+    elif op == "insert":
+        inner = s["nodes"]
+    elif op == "update":
+        inner = (s.get("on") or {}).values()
+    elif op == "run":
+        inner = [s.get("action")]
+    elif op is None:
+        inner = (a for n in walk(s) for a in (n.get("on") or {}).values())
+    for x in inner:
+        yield from _sealed_events(x)
 
 
 # ── Stamping `sectionId` on server actions (sections §5) ──────────────────────
 
 
-def _map_same(lst: Sequence[Any], f: Callable[[Any], Any]) -> Any:
-    """Maps ``lst`` with ``f``, returning ``lst`` itself if nothing changed."""
-    out = None
-    for i, x in enumerate(lst):
-        y = f(x)
-        if y is not x:
-            if out is None:
-                out = list(lst)
-            out[i] = y
-    return lst if out is None else out
-
-
-def _stamp_src(s: Any, sid: str) -> Any:
-    return s if not isinstance(s, Mapping) or _is_ref(s) else stamp_node(s, sid)
-
-
 def stamp_node(n: Mapping[str, Any], sid: str) -> Any:
-    out: dict[str, Any] | None = None
-    on = n.get("on")
-    if on:
-        new_on = None
-        for e, a in on.items():
-            if not a:
-                continue
-            s = _stamp_action(a, sid)
-            if s is not a:
-                if new_on is None:
-                    new_on = dict(on)
-                new_on[e] = s
-        if new_on is not None:
-            out = dict(n)
-            out["on"] = new_on
-    ch = n.get("children")
-    if ch:
-        c = _map_same(ch, lambda x: _stamp_src(x, sid))
-        if c is not ch:
-            if out is None:
-                out = dict(n)
-            out["children"] = c
-    slots = n.get("slots")
-    if slots:
-        for k, lst in slots.items():
-            c = _map_same(lst, lambda x: _stamp_src(x, sid))
-            if c is not lst:
-                if out is None:
-                    out = dict(n)
-                if out["slots"] is slots:
-                    out["slots"] = dict(slots)
-                out["slots"][k] = c
-    fb = n.get("fallback")
-    if fb:
-        f = _stamp_src(fb, sid)
-        if f is not fb:
-            if out is None:
-                out = dict(n)
-            out["fallback"] = f
-    return n if out is None else out
+    """``n`` with ``sectionId: sid`` on the ``server`` actions in it that have none."""
+    return map_children(_stamp_handlers(n, sid), lambda s: _stamp_source(s, sid))
+
+
+def _stamp_source(s: Any, sid: str) -> Any:
+    return stamp_node(s, sid) if is_node(s) else s
+
+
+def _stamp_handlers(x: Mapping[str, Any], sid: str) -> Mapping[str, Any]:
+    """Stamps the actions in the ``on`` of a node or an ``update`` op."""
+    on = x.get("on")
+    if not on:
+        return x
+    new = {e: _stamp_action(a, sid) if a else a for e, a in on.items()}
+    return x if all(new[e] is on[e] for e in on) else {**x, "on": new}
 
 
 def _stamp_action(a: Mapping[str, Any], sid: str) -> Any:
@@ -754,7 +684,7 @@ def _stamp_action(a: Mapping[str, Any], sid: str) -> Any:
         on_error = a.get("onError")
         e = _stamp_action(on_error, sid) if on_error else on_error
         opt = a.get("optimistic")
-        p = _map_same(opt, lambda o: _stamp_op(o, sid)) if opt else opt
+        p = map_same(opt, lambda o: _stamp_op(o, sid)) if opt else opt
         needs = a.get("sectionId") is None
         if not needs and e is on_error and p is opt:
             return a
@@ -768,11 +698,11 @@ def _stamp_action(a: Mapping[str, Any], sid: str) -> Any:
         return out
     if d == "sequence":
         lst = a["actions"]
-        s = _map_same(lst, lambda x: _stamp_action(x, sid))
+        s = map_same(lst, lambda x: _stamp_action(x, sid))
         return a if s is lst else {**a, "actions": s}
     if d == "apply":
         lst = a["ops"]
-        s = _map_same(lst, lambda o: _stamp_op(o, sid))
+        s = map_same(lst, lambda o: _stamp_op(o, sid))
         return a if s is lst else {**a, "ops": s}
     return a
 
@@ -780,26 +710,12 @@ def _stamp_action(a: Mapping[str, Any], sid: str) -> Any:
 def _stamp_op(o: Mapping[str, Any], sid: str) -> Any:
     kind = o.get("op")
     if kind == "replace" or kind == "root":
-        n = _stamp_src(o["node"], sid)
+        n = _stamp_source(o["node"], sid)
         return o if n is o["node"] else {**o, "node": n}
     if kind == "insert":
-        n = _map_same(o["nodes"], lambda x: _stamp_src(x, sid))
-        return o if n is o["nodes"] else {**o, "nodes": n}
-    if kind == "update":
-        on = o.get("on")
-        if not on:
-            return o
-        new_on = None
-        for e, a in on.items():
-            if not a:
-                continue
-            s = _stamp_action(a, sid)
-            if s is not a:
-                if new_on is None:
-                    new_on = dict(on)
-                new_on[e] = s
-        return o if new_on is None else {**o, "on": new_on}
-    return o
+        nodes = map_same(o["nodes"], lambda x: _stamp_source(x, sid))
+        return o if nodes is o["nodes"] else {**o, "nodes": nodes}
+    return _stamp_handlers(o, sid) if kind == "update" else o
 
 
 __all__ = [

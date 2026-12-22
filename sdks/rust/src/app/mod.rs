@@ -14,10 +14,7 @@ pub use handlers::{
     EventHandler, IntoAuthorized, IntoOps, IntoSection, IntoTheme, IntoVersion, IntoView,
     SectionRender, ViewHandler,
 };
-#[cfg(feature = "sealing")]
 pub use handlers::{Sealed, sealed};
-#[cfg(feature = "schema")]
-pub(crate) use handlers::{cached_schema_of, check_schema};
 pub(crate) use route::{PathParams, RoutePattern, find};
 
 use crate::catalog::Catalog;
@@ -48,6 +45,18 @@ pub enum Dimension {
     User,
 }
 
+impl Dimension {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Dimension::Locale => "locale",
+            Dimension::Timezone => "timezone",
+            Dimension::Platform => "platform",
+            Dimension::Catalog => "catalog",
+            Dimension::User => "user",
+        }
+    }
+}
+
 pub(crate) const ALL_DIMENSIONS: [Dimension; 5] = [
     Dimension::Locale,
     Dimension::Timezone,
@@ -76,7 +85,7 @@ pub(crate) type IdentityFn = Box<dyn Fn(&dyn ErasedUser) -> Option<String> + Sen
 pub(crate) type AuthorizeFn =
     Box<dyn Fn(Ctx, ChannelParams) -> BoxFuture<'static, Result<bool>> + Send + Sync>;
 /// `authorize` of the section manifest and preview endpoints.
-pub(crate) type AuthorizeSectionsFn =
+pub(crate) type AuthorizePreviewFn =
     Box<dyn Fn(Ctx) -> BoxFuture<'static, Result<bool>> + Send + Sync>;
 
 /// The theme resolver (http.md §10): the decoded id, and an anonymous context.
@@ -112,15 +121,15 @@ pub(crate) struct Config {
     pub(crate) defer_timeout: std::time::Duration,
     pub(crate) channels: Vec<ChannelRoute>,
     pub(crate) stream: crate::stream::StreamOptions,
-    #[cfg(feature = "sealing")]
+    #[cfg(feature = "axum")]
+    pub(crate) shutdown_timeout: std::time::Duration,
     pub(crate) sealing: Option<Arc<crate::seal::Keys>>,
     pub(crate) cors: Option<crate::cors::Cors>,
     /// `authorize` of the section manifest and preview endpoints; `None`: the endpoints are off.
-    pub(crate) sections_api: Option<AuthorizeSectionsFn>,
+    pub(crate) authorize_preview: Option<AuthorizePreviewFn>,
     /// The theme resolver; `None`: there is no theme endpoint.
     pub(crate) themes: Option<ThemeFn>,
     /// Platforms whose views this app shows as remote sections (sections §8), by namespace.
-    #[cfg(feature = "remote")]
     pub(crate) remotes: HashMap<String, crate::remote::Remote>,
     /// Hosts this app's published batches are forwarded to (sections §8.4).
     #[cfg(feature = "remote")]
@@ -162,7 +171,7 @@ impl std::ops::Deref for Inner {
 /// ```
 #[must_use]
 pub struct App {
-    cfg: Config,
+    pub(crate) cfg: Config,
 }
 
 impl std::fmt::Debug for App {
@@ -196,12 +205,11 @@ impl App {
     /// # Panics
     /// If `VIEWDAT_MODE` is set to something other than `development` or `production`.
     pub fn new(catalog: Catalog) -> App {
-        let env_set = std::env::var("VIEWDAT_MODE").is_ok_and(|v| !v.trim().is_empty());
         App {
             cfg: Config {
                 catalog: Arc::new(catalog),
                 mode: Mode::from_env(),
-                mode_source: if env_set {
+                mode_source: if Mode::env_value().is_some() {
                     "VIEWDAT_MODE"
                 } else {
                     "the default; set VIEWDAT_MODE=development for development"
@@ -221,12 +229,12 @@ impl App {
                 defer_timeout: crate::expand::DEFAULT_DEFER_TIMEOUT,
                 channels: Vec::new(),
                 stream: crate::stream::StreamOptions::default(),
-                #[cfg(feature = "sealing")]
+                #[cfg(feature = "axum")]
+                shutdown_timeout: std::time::Duration::from_secs(10),
                 sealing: None,
                 cors: None,
-                sections_api: None,
+                authorize_preview: None,
                 themes: None,
-                #[cfg(feature = "remote")]
                 remotes: HashMap::new(),
                 #[cfg(feature = "remote")]
                 forward_publishes: Vec::new(),
@@ -247,7 +255,7 @@ impl App {
             .stream
             .backend
             .clone()
-            .unwrap_or_else(|| Arc::new(crate::channels::MemoryBackend::new()));
+            .unwrap_or_else(|| Arc::new(crate::MemoryBackend::new()));
         let inner = Arc::new_cyclic(|weak| Inner {
             hub: Arc::new(Hub::new(weak.clone(), backend.clone(), cfg.stream.clone())),
             backend,
@@ -344,7 +352,6 @@ impl App {
     ///
     /// # Panics
     /// At startup, on no keys, a malformed or duplicate `kid`, or a short secret.
-    #[cfg(feature = "sealing")]
     pub fn seal_keys<K: Into<String>, S: Into<String>>(
         mut self,
         keys: impl IntoIterator<Item = (K, S)>,
@@ -383,7 +390,7 @@ impl App {
         Fut: Future<Output = R> + Send + 'static,
         R: IntoAuthorized + 'static,
     {
-        self.cfg.sections_api = Some(Box::new(move |ctx| {
+        self.cfg.authorize_preview = Some(Box::new(move |ctx| {
             authorize(ctx).map(IntoAuthorized::into_authorized).boxed()
         }));
         self
@@ -517,7 +524,7 @@ impl App {
             !self.cfg.views.iter().any(|r| r.same_shape(&route)),
             "viewdat: view \"{path}\" is registered twice"
         );
-        let mut def = def.into_view_def();
+        let mut def = def.into_route();
         for (name, entry) in &def.events {
             self.check_sealed(name, entry);
         }
@@ -591,20 +598,17 @@ impl App {
     /// published on a channel the target takes is also posted, signed, to that host, after it is published
     /// here (in a task of its own: `publish` doesn't wait for hosts). Call it once per host.
     #[cfg(feature = "remote")]
-    pub fn forward_publishes_to(mut self, target: crate::remote::ForwardTarget) -> Self {
+    pub fn forward_publishes(mut self, target: crate::remote::ForwardTarget) -> Self {
         self.cfg.forward_publishes.push(target);
         self
     }
 
     /// A sealed handler needs the app's keys first (protocol §7.3.1: a startup error).
     fn check_sealed(&self, name: &str, entry: &EventEntry) {
-        #[cfg(feature = "sealing")]
         assert!(
             !entry.sealed || self.cfg.sealing.is_some(),
             "viewdat: event \"{name}\" is sealed, but the app has no seal keys: call App::seal_keys before registering it"
         );
-        #[cfg(not(feature = "sealing"))]
-        let _ = (name, entry);
     }
 }
 

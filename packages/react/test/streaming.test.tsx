@@ -173,7 +173,7 @@ describe("channels in React", () => {
           yield `data: ${JSON.stringify({})}\n\n`;
           await new Promise<void>((_, reject) => signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))));
         })();
-        return { status: 200, headers: new Headers({ "Content-Type": "text/event-stream" }), url: "", body };
+        return { status: 200, headers: new Headers({ "Content-Type": "text/event-stream" }), body };
       },
     };
     const client = createClient({ baseUrl: "https://x", catalog, platform: "web", transport, streaming: { channels: true }, onDiagnostic: () => {} });

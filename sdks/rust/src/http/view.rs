@@ -2,25 +2,74 @@
 //! and the content-hash ETag.
 
 use super::headers::{etag_header, matches_etag};
-use crate::app::{ALL_DIMENSIONS, AppHandle, Dimension, Route, find};
+use crate::app::{ALL_DIMENSIONS, AppHandle, Dimension, Route, ViewHeaders, find};
 use crate::ctx::Ctx;
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::expand::{check_varies, expand_document};
 use crate::http::request::User;
 use crate::json::Writer;
-use http::{HeaderValue, header};
+use http::header::{self, CACHE_CONTROL, ETAG, HeaderMap, HeaderValue, VARY};
 
 pub(crate) struct ViewResponse {
     /// 200, 204 (an empty view), or 304.
     pub(crate) status: u16,
     /// `None` for a progressive response without a version function.
     pub(crate) etag: Option<HeaderValue>,
-    pub(crate) vary: HeaderValue,
-    pub(crate) cache_control: HeaderValue,
+    pub(crate) headers: ViewHeaders,
     pub(crate) body: Option<String>,
     /// A progressive response's parts (`body` is then line 1).
     pub(crate) parts: Option<crate::progressive::Progressive>,
+}
+
+impl ViewResponse {
+    /// The response of a complete `body` (`None`: an empty view), or `304` when the client has it. `version` is the
+    /// version function's tag, already compared; without one, the tag is the hash of the content.
+    fn complete(
+        body: Option<String>,
+        version: Option<HeaderValue>,
+        if_none_match: Option<&str>,
+        headers: ViewHeaders,
+    ) -> ViewResponse {
+        let etag = match version {
+            Some(tag) => tag,
+            None => {
+                let tag = etag_header(body.as_deref().unwrap_or_default().as_bytes());
+                if matches_etag(if_none_match, tag.to_str().unwrap_or_default()) {
+                    return ViewResponse::not_modified(tag, headers);
+                }
+                tag
+            }
+        };
+        ViewResponse {
+            status: if body.is_some() { 200 } else { 204 },
+            etag: Some(etag),
+            headers,
+            body,
+            parts: None,
+        }
+    }
+
+    fn not_modified(etag: HeaderValue, headers: ViewHeaders) -> ViewResponse {
+        ViewResponse {
+            status: 304,
+            etag: Some(etag),
+            headers,
+            body: None,
+            parts: None,
+        }
+    }
+
+    /// Its `Vary`, `Cache-Control`, and `ETag`.
+    pub(crate) fn header_map(&self) -> HeaderMap {
+        let mut h = super::respond::headers();
+        h.insert(VARY, self.headers.vary.clone());
+        h.insert(CACHE_CONTROL, self.headers.cache_control.clone());
+        if let Some(etag) = &self.etag {
+            h.insert(ETAG, etag.clone());
+        }
+        h
+    }
 }
 
 impl AppHandle {
@@ -99,15 +148,6 @@ impl AppHandle {
             .headers
             .as_ref()
             .expect("views are registered with their headers");
-        let base = (headers.vary.clone(), headers.cache_control.clone());
-        let not_modified = |etag: HeaderValue, h: &(HeaderValue, HeaderValue)| ViewResponse {
-            status: 304,
-            etag: Some(etag),
-            vary: h.0.clone(),
-            cache_control: h.1.clone(),
-            body: None,
-            parts: None,
-        };
 
         let mut version_tag = None;
         if let Some(version) = &def.version
@@ -115,7 +155,7 @@ impl AppHandle {
         {
             let tag = self.version_tag(def, &ctx, &v)?;
             if matches_etag(inm, tag.to_str().unwrap_or_default()) {
-                return Ok(not_modified(tag, &base));
+                return Ok(ViewResponse::not_modified(tag, headers.clone()));
             }
             version_tag = Some(tag);
         }
@@ -128,53 +168,23 @@ impl AppHandle {
             def.varies.as_deref(),
             reads.as_deref(),
         )?;
-        // Nothing to show (http.md §3.2): the ETag is that of the empty output, and a progressive
-        // request has nothing to stream.
-        let empty = |version_tag: Option<HeaderValue>,
-                     h: &(HeaderValue, HeaderValue)|
-         -> Result<ViewResponse> {
-            let etag = match version_tag {
-                Some(t) => t,
-                None => {
-                    let t = etag_header(b"");
-                    if matches_etag(inm, t.to_str().unwrap_or_default()) {
-                        return Ok(not_modified(t, h));
-                    }
-                    t
-                }
-            };
-            Ok(ViewResponse {
-                status: 204,
-                etag: Some(etag),
-                vary: h.0.clone(),
-                cache_control: h.1.clone(),
-                body: None,
-                parts: None,
-            })
-        };
         // The headers once the remote sections have rendered: no more shareable than what they
         // loaded (sections §8.1).
-        let after = || -> (HeaderValue, HeaderValue) {
-            match ctx.remote_headers(def.varies.as_deref(), def.cache.as_deref()) {
-                Some(h) => (h.vary, h.cache_control),
-                None => base.clone(),
-            }
+        let headers = || {
+            ctx.remote_headers(def.varies.as_deref(), def.cache.as_deref())
+                .unwrap_or_else(|| headers.clone())
         };
-        let Some(mut doc) = rendered else {
-            return Err(Error::not_found(format!("no view at {}", ctx.path())));
-        };
+        let mut doc = rendered.unwrap_or_else(Document::empty);
         if doc.path.is_none() {
             doc.path = Some(ctx.path().to_owned());
         }
         let body = if progressive {
             match crate::progressive::render(self, doc, &ctx, force_validate).await? {
                 (first, Some(parts)) => {
-                    let (vary, cache_control) = after();
                     return Ok(ViewResponse {
                         status: 200,
                         etag: version_tag,
-                        vary,
-                        cache_control,
+                        headers: headers(),
                         body: Some(first),
                         parts: Some(parts),
                     });
@@ -188,34 +198,13 @@ impl AppHandle {
             ctx.merge_remote(&mut doc);
             self.encoder_for(&ctx, force_validate).document(&doc)?
         };
-        let h = after();
-        // An empty document with nothing else, at the request's path, is the same 204 (http.md §3.2).
-        if body == empty_document(ctx.path()) {
-            return empty(version_tag, &h);
-        }
-        let etag = match version_tag {
-            Some(t) => t,
-            None => {
-                let t = etag_header(body.as_bytes());
-                if matches_etag(inm, t.to_str().unwrap_or_default()) {
-                    return Ok(not_modified(t, &h));
-                }
-                t
-            }
-        };
-        let (vary, cache_control) = h;
-        Ok(ViewResponse {
-            status: 200,
-            etag: Some(etag),
-            vary,
-            cache_control,
-            body: Some(body),
-            parts: None,
-        })
+        // An empty document with nothing else, at the request's path, has nothing to show: `204` (http.md §3.2).
+        let body = Some(body).filter(|b| *b != empty_document(ctx.path()));
+        Ok(ViewResponse::complete(body, version_tag, inm, headers()))
     }
 }
 
-/// The encoded empty document that has nothing else (protocol §2.1): `204 No Content` (http.md §3.2).
+/// The encoded empty document that has nothing else (protocol §2.1).
 fn empty_document(path: &str) -> String {
     let mut w = Writer::with_capacity(path.len() + 48);
     w.raw("{\"viewdat\":");

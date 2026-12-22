@@ -235,12 +235,6 @@ class CatalogInfo:
     def token_since(self, group: str, value: str) -> int | None:
         return self.tokens.get(group, {}).get(value)
 
-    def has_slot(self, type: str, slot: str) -> bool:
-        c = self.components.get(type)
-        if not c:
-            return True
-        return c.children if slot == "children" else slot in c.slots
-
 
 def _breakpoints(data: Mapping[str, Any], group: Mapping[str, int] | None) -> tuple[str, ...]:
     """``breakpoints``, checked to list exactly the values of the ``breakpoint`` group: required
@@ -254,7 +248,7 @@ def _breakpoints(data: Mapping[str, Any], group: Mapping[str, int] | None) -> tu
         or set(order) != set(group or ())
     ):
         raise ValueError(
-            f"catalog {data.get('catalog')!r}: breakpoints must list each value of the"
+            f"catalog {data.get('name')!r}: breakpoints must list each value of the"
             " breakpoint token group exactly once"
         )
     return tuple(order)

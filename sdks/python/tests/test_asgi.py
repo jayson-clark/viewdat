@@ -1,4 +1,4 @@
-"""The ASGI adapter under FastAPI and plain Starlette."""
+"""The ASGI adapter: under FastAPI, plain Starlette, and on its own."""
 
 from __future__ import annotations
 
@@ -6,8 +6,10 @@ import asyncio
 from typing import Any
 
 import httpx
+from asgi_driver import request
 from conftest import SHOP_CATALOG, Lines
 from fastapi import FastAPI
+from helpers import doc, run
 from shop_components import Button, Stack, Text
 from starlette.applications import Starlette
 from starlette.routing import Mount
@@ -167,3 +169,68 @@ def test_a_sealed_event_under_a_non_ascii_mount() -> None:
         headers=H | {"Viewdat-Protocol": "1.0"},
     )
     assert r.status_code == 400
+
+
+# ── Messages ────────────────────────────────────────────────────────────────
+
+
+def test_no_content_length_on_head_or_304_and_websocket_is_closed() -> None:
+    async def main() -> None:
+        app = App(SHOP_CATALOG, mode="production", logger=Lines())
+        app.route("/").view(lambda ctx: doc())
+        asgi = app.asgi()
+        ex = await request(asgi, "GET", "/")
+        await ex.done()
+        assert "content-length" in ex.headers
+        etag = ex.headers["etag"]
+        head = await request(asgi, "HEAD", "/")
+        await head.done()
+        assert head.status == 200 and "content-length" not in head.headers and not head.chunks
+        nm = await request(asgi, "GET", "/", headers={"if-none-match": etag})
+        await nm.done()
+        assert nm.status == 304 and "content-length" not in nm.headers
+
+        sent: list[Any] = []
+
+        async def receive() -> Any:
+            return {"type": "websocket.connect"}
+
+        async def send(msg: Any) -> None:
+            sent.append(msg)
+
+        await asgi({"type": "websocket", "path": "/"}, receive, send)
+        assert sent == [{"type": "websocket.close", "code": 1008}]
+
+    run(main())
+
+
+def test_mid_body_disconnect_never_reaches_the_handler() -> None:
+    async def main() -> None:
+        app = App(SHOP_CATALOG, mode="production", logger=Lines())
+        calls: list[Any] = []
+        app.route("/").event("x.go")(lambda ctx: calls.append(1) or [])
+        msgs = iter(
+            [
+                {"type": "http.request", "body": b'{"event":', "more_body": True},
+                {"type": "http.disconnect"},
+            ]
+        )
+        sent: list[Any] = []
+
+        async def receive() -> Any:
+            return next(msgs)
+
+        async def send(msg: Any) -> None:
+            sent.append(msg)
+
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/",
+            "query_string": b"",
+            "headers": [(b"content-type", b"application/json"), (b"viewdat-protocol", b"1.0")],
+        }
+        await app.asgi()(scope, receive, send)
+        assert sent[0]["status"] == 400 and not calls
+
+    run(main())

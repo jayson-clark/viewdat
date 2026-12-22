@@ -271,8 +271,8 @@ async def run_stream(fx: dict[str, Any], redis_url: str | None = None) -> dict[s
         seq = await app.publish(channel, o)
         if rb is not None:
             rb.published(channel, seq)
-            await backend._client.xtrim(  # noqa: SLF001
-                f"{backend._p}:log:{channel}",  # noqa: SLF001
+            await backend._client.xtrim(
+                f"{backend._p}:log:{channel}",
                 maxlen=fx.get("retain", 1000),
                 approximate=False,
             )
@@ -359,7 +359,7 @@ async def run_stream(fx: dict[str, Any], redis_url: str | None = None) -> dict[s
         await backend.aclose()
         from test_redis import wipe
 
-        await wipe(backend._p)  # noqa: SLF001
+        await wipe(backend._p)
     return {"hello": hello, "expect": initial, "others": others, "steps": steps}
 
 

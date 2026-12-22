@@ -1,6 +1,7 @@
 //! Tree diffing (spec/diff.md): the ops that turn one rendering of a node into another.
 
 use crate::action::Action;
+use crate::json::{json_eq, utf16_cmp};
 use crate::node::{Element, Node, SectionRef};
 use crate::ops::{Animate, Op, Position};
 use serde_json::Value;
@@ -202,11 +203,6 @@ fn replace(id: &str, node: &Node, out: &mut Vec<Op>) {
     });
 }
 
-/// UTF-16 code unit order (the order of canonical JSON keys), which isn't `str` order for non-BMP characters.
-fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
-}
-
 /// `whole`: the node replaced whole (diff §2), if any.
 fn visit<'x>(b: &'x Node, a: &'x Node, whole: Option<&str>, out: &mut Vec<Op>) {
     let id = b.id().unwrap_or_default();
@@ -277,7 +273,7 @@ fn visit<'x>(b: &'x Node, a: &'x Node, whole: Option<&str>, out: &mut Vec<Op>) {
 fn update(id: &str, b: &Element, a: &Element, out: &mut Vec<Op>) {
     let mut props: Vec<(String, Option<Value>)> = Vec::new();
     for (k, v) in &a.props {
-        if !b.prop(k).is_some_and(|bv| value_eq(bv, v)) {
+        if !b.prop(k).is_some_and(|bv| json_eq(bv, v)) {
             props.push((k.to_string(), Some(v.clone())));
         }
     }
@@ -434,25 +430,9 @@ fn action_eq(a: &Action, b: &Action) -> bool {
     }
 }
 
-fn value_eq(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        // Canonical JSON writes `1` and `1.0` alike.
-        (Value::Number(x), Value::Number(y)) => x == y || x.as_f64() == y.as_f64(),
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| value_eq(x, y))
-        }
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(k, v)| y.get(k).is_some_and(|w| value_eq(v, w)))
-        }
-        _ => a == b,
-    }
-}
-
 fn visible_eq(a: &Option<Value>, b: &Option<Value>) -> bool {
     let t = Value::Bool(true);
-    value_eq(a.as_ref().unwrap_or(&t), b.as_ref().unwrap_or(&t))
+    json_eq(a.as_ref().unwrap_or(&t), b.as_ref().unwrap_or(&t))
 }
 
 fn nodes_eq(a: &[Node], b: &[Node]) -> bool {
@@ -481,7 +461,7 @@ fn section_eq(a: &SectionRef, b: &SectionRef) -> bool {
         && a.id == b.id
         && match (params(a), params(b)) {
             (None, None) => true,
-            (Some(x), Some(y)) => value_eq(&Value::Object(x), &Value::Object(y)),
+            (Some(x), Some(y)) => json_eq(&Value::Object(x), &Value::Object(y)),
             _ => false,
         }
         && match (&a.fallback, &b.fallback) {
@@ -497,7 +477,7 @@ fn elem_eq(a: &Element, b: &Element) -> bool {
         && visible_eq(&a.visible, &b.visible)
         && opt_node_eq(&a.fallback, &b.fallback)
         && nodes_eq(&a.children, &b.children)
-        && pairs_eq(&a.props, &b.props, value_eq)
+        && pairs_eq(&a.props, &b.props, json_eq)
         && pairs_eq(&a.on, &b.on, action_eq)
         && slots_eq(&a.slots, &b.slots)
 }

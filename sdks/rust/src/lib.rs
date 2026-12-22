@@ -12,11 +12,11 @@
 //! Features: `compression` (default: gzip/brotli responses and
 //! gzip for SSE), `schema` (default: `Args` and
 //! `Ctx::state_validated` check event args and state against the JSON
-//! Schema `schemars` derives), `sealing` (default: sealed
-//! server actions, `App::seal_keys` and `sealed(handler)`, protocol §7.3.1),
-//! `axum` (`AppHandle::serve`, `into_service`, `into_router`), `redis`
-//! (`RedisBackend`, the multi-instance channel backend), and `remote` (remote
-//! sections, sections §8: `App::remote`, `Remote`, `App::forward_publishes_to`).
+//! Schema `schemars` derives), `axum` (`AppHandle::serve`,
+//! `into_service`, `into_router`), `redis` (`RedisBackend`, the
+//! multi-instance channel backend), `render-worker` (`RenderWorker`, HTML
+//! pages), and `remote` (remote sections, sections §8: `App::remote`,
+//! `Remote`, `App::forward_publishes`).
 //!
 //! The mode is production unless `VIEWDAT_MODE=development` (or
 //! [`App::mode`]); production sends no message with a 5xx and strips what
@@ -74,27 +74,26 @@ mod encode;
 mod error;
 mod expand;
 pub mod http;
-mod ids;
 mod json;
+mod memory_backend;
 mod node;
 pub mod ops;
 mod parse;
 mod progressive;
 #[cfg(feature = "redis")]
 mod redis_backend;
-#[cfg(feature = "remote")]
 mod remote;
 #[cfg(feature = "render-worker")]
 pub mod render_worker;
 mod schema;
-#[cfg(feature = "sealing")]
 mod seal;
-mod sections_api;
+mod section_endpoints;
 mod stream;
 mod testing;
 mod user;
 mod util;
 mod value;
+mod walk;
 mod window;
 
 /// The protocol version this SDK speaks: the `viewdat` of every document and the `Viewdat-Protocol` of every response.
@@ -114,14 +113,11 @@ pub use app::{
 };
 #[cfg(feature = "schema")]
 pub use app::{Args, SectionParams};
-#[cfg(feature = "sealing")]
 pub use app::{Sealed, sealed};
 #[cfg(feature = "axum")]
 pub use axum::ViewdatService;
 pub use catalog::{Catalog, CatalogError};
-pub use channels::{
-    BoxFuture, ChannelBackend, Deliver, MemoryBackend, MemoryStats, PublishedBatch, Unlisten,
-};
+pub use channels::{BoxFuture, ChannelBackend, Deliver, PublishedBatch, Unlisten};
 pub use client::ClientInfo;
 pub use cors::Cors;
 pub use ctx::{Ctx, SectionCall};
@@ -129,6 +125,7 @@ pub use diff::{DiffError, diff};
 pub use document::Document;
 pub use encode::{Encoder, Mode};
 pub use error::{Error, Logger, Result, StderrLogger};
+pub use memory_backend::{MemoryBackend, MemoryStats};
 pub use node::{Defer, Element, Node, SectionRef, Str, defer, node, section};
 pub use ops::{
     Animate, FormErrors, InsertOp, MoveOp, Op, Position, RemoveOp, ReplaceOp, RootOp, UpdateOp,

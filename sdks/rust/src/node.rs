@@ -1,6 +1,7 @@
 //! Nodes (protocol §3) and section references (sections §1).
 
 use crate::action::Action;
+use crate::util::lock;
 use crate::value::Object;
 use futures::future::BoxFuture;
 use serde::Serialize;
@@ -403,7 +404,7 @@ impl Defer {
     }
     /// Takes the render future (`None` if it was already taken).
     pub(crate) fn take_render(&self) -> Option<DeferFuture> {
-        self.render.lock().unwrap_or_else(|e| e.into_inner()).take()
+        lock(&self.render).take()
     }
 }
 
@@ -449,15 +450,4 @@ pub(crate) fn to_object(v: impl Serialize, what: &str) -> Object {
         Ok(other) => panic!("viewdat: {what} must be a JSON object, got {other}"),
         Err(e) => panic!("viewdat: {what} could not be serialized: {e}"),
     }
-}
-
-/// Whether a subtree contains any section reference or defer (so expansion can skip it).
-pub(crate) fn has_refs(e: &Element) -> bool {
-    let node_has = |n: &Node| match n {
-        Node::Section(_) | Node::Defer(_) => true,
-        Node::Element(e) => has_refs(e),
-    };
-    e.children.iter().any(node_has)
-        || e.slots.iter().any(|(_, l)| l.iter().any(node_has))
-        || e.fallback.as_deref().is_some_and(node_has)
 }

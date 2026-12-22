@@ -10,6 +10,7 @@ import inspect
 import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal, Protocol, overload
 
 import pydantic
@@ -17,15 +18,10 @@ import pydantic
 from ._catalog import CatalogInfo, load_catalog
 from ._cors import Cors, _Rules
 from ._errors import Logger, ViewdatError, default_logger
-from ._expand import (
-    DEFAULT_DEFER_TIMEOUT,
-    SectionDef,
-    sealed_event,
-)
-from ._http import (
-    dumps,
-)
+from ._expand import DEFAULT_DEFER_TIMEOUT, SectionDef, sealed_event
+from ._http import dumps
 from ._identity import IdentityError, default_identity
+from ._nodes import to_ops
 from ._pipeline import Pipeline
 from ._plan import (
     UNSET,
@@ -33,23 +29,21 @@ from ._plan import (
     ViewDef,
     adapter,
     hints,
-    is_async,
     plan_event,
     plan_params,
     validate_json_strict,
     validation_message,
 )
 from ._publish import resolve_defers, warn_inline
+from ._remote.forward import Forwarder
 from ._request import Context, Request, Response
-from ._routing import PARAM, Routes
+from ._routing import PARAM, Routes, path_keys
 from ._seal import SealKeys
-from ._sse import (
-    valid_channel,
-)
+from ._sse import valid_channel
 from ._stream import StreamHub, StreamMetrics, StreamOptions
+from ._tasks import is_async
 from ._types import Dimension, Mode
 from .channels import ChannelBackend, MemoryBackend
-from .nodes import to_ops
 from .remote import DEFAULT_TIMEOUT, ForwardTarget, Remote, RemoteKey, Transport
 
 _SECTION_NAME = re.compile(r"[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*")
@@ -80,24 +74,14 @@ def _env_mode() -> Mode | None:
     raise ValueError(f'VIEWDAT_MODE must be "development" or "production", not {raw!r}')
 
 
+@dataclass(slots=True)
 class _ChannelRoute:
-    __slots__ = ("pattern", "regex", "keys", "fn", "call", "sync")
-
-    def __init__(
-        self,
-        pattern: str,
-        regex: re.Pattern[str],
-        keys: tuple[str, ...],
-        fn: Callable[..., Any],
-        call: Callable[[Callable[..., Any], Context], Any],
-        sync: bool,
-    ) -> None:
-        self.pattern = pattern
-        self.regex = regex
-        self.keys = keys
-        self.fn = fn
-        self.call = call
-        self.sync = sync
+    pattern: str
+    regex: re.Pattern[str]
+    keys: tuple[str, ...]
+    authorize: Callable[[Context], Any]
+    #: Whether ``authorize`` runs in a worker thread.
+    thread: bool
 
 
 class Route:
@@ -305,11 +289,7 @@ class App:
         self._theme_resolver: Callable[..., Any] | None = None
         self._stream_path = self.base_path + "/_viewdat/stream"
         self._auth = auth
-        self._auth_sync = auth is not None and not is_async(auth)
         self._identity = identity
-        self._dedupe_sync = dedupe is not None and not (
-            is_async(dedupe.get) and is_async(dedupe.set)
-        )
         #: Set by ``drain_streams()``: new stream connections are refused (503 shutting_down).
         self._closing = False
         #: The event loop serving requests, for ``publish_threadsafe``.
@@ -326,11 +306,10 @@ class App:
         self._backend_started = False
         #: Platforms whose views this app shows as remote sections (sections §8), by namespace.
         self._remotes: dict[str, Remote] = {}
-        self._forward_publishes: tuple[ForwardTarget, ...] = tuple(forward_publishes or ())
-        #: Batches being forwarded (``forward_publishes``): held so they aren't collected before
-        #: they finish.
-        self._forwarding: set[asyncio.Task[None]] = set()
         self._pipeline = Pipeline(self)
+        self._forwarder = Forwarder(
+            forward_publishes or (), self._pipeline.encode_for_hosts, self.logger
+        )
 
     def identity_of(self, user: Any) -> str:
         """The identity of a user returned by the ``auth`` hook (see ``identity``): ``""`` for
@@ -349,6 +328,10 @@ class App:
                 status=500,
             )
         return v
+
+    def _in_thread(self, fn: Callable[..., Any]) -> bool:
+        """Whether a function of the app runs in a worker thread (``sync_handlers``)."""
+        return self._threaded and not is_async(fn)
 
     # ── Registration ──────────────────────────────────────────────────────
 
@@ -369,24 +352,21 @@ class App:
     ) -> None:
         if pattern in self._views:
             raise ValueError(f'view "{pattern}" is registered twice')
+        keys, what = path_keys(pattern), f'view "{pattern}"'
         d = ViewDef(
-            fn,
-            (),
-            version,
-            list(varies) if varies is not None else None,
-            cache,
-            not is_async(fn),
-            version is not None and not is_async(version),
+            render=plan_params(fn, keys, what),
+            version=plan_params(version, keys, f"{what} version") if version is not None else None,
+            varies=list(varies) if varies is not None else None,
+            cache=cache,
+            render_thread=self._in_thread(fn),
+            version_thread=version is not None and self._in_thread(version),
         )
-        d.keys = self._views.add(pattern, d)
-        d.call = plan_params(fn, d.keys, f'view "{pattern}"')
-        if version is not None:
-            d.call_version = plan_params(version, d.keys, f'view "{pattern}" version')
+        self._views.add(pattern, d)
 
     def _plan(self, name: str, fn: Callable[..., Any], state: Any, sealed: bool) -> EventDef:
         if sealed and self._keys is None:
             raise ValueError(f'event "{name}" is sealed, but the app has no seal_keys')
-        return plan_event(name, fn, state, sealed)
+        return plan_event(name, fn, state, thread=self._in_thread(fn), sealed=sealed)
 
     def _add_event(
         self, pattern: str, name: str, fn: Callable[..., Any], state: Any, sealed: bool
@@ -440,9 +420,9 @@ class App:
         gets the visitor's version of it. ``headers(ctx)`` (sync or async) adds headers to every
         request to the platform, typically a short-lived token for the visitor (sections §8.5).
         ``publish_keys`` (``[(kid, secret), ...]``) are the keys the platform signs forwarded
-        batches with; without them the publish endpoint refuses everything. ``timeout`` is in
-        seconds; ``transport`` sends the requests (default: ``viewdat.remote.default_transport``,
-        the standard library's ``urllib``)."""
+        batches with, under the same rule as ``seal_keys``; without them the publish endpoint
+        refuses everything. ``timeout`` is in seconds; ``transport`` sends the requests (default:
+        ``viewdat.remote.default_transport``, the standard library's ``urllib``)."""
         if ns in self._remotes:
             raise ValueError(f'remote "{ns}" is registered twice')
         r = Remote(
@@ -517,7 +497,7 @@ class App:
                 list(varies) if varies is not None else None,
                 dict(meta) if meta else None,
                 schema,
-                not is_async(fn),
+                self._in_thread(fn),
             )
             return fn
 
@@ -586,15 +566,13 @@ class App:
                     parts.append("(.+)")
                 else:
                     parts.append(re.escape(seg))
-            call = plan_params(fn, [k for k in keys if k != "*"], f'channel "{pattern}"')
             self._channel_routes.append(
                 _ChannelRoute(
                     pattern,
                     re.compile("^" + "/".join(parts) + "\\Z", re.S),
                     tuple(keys),
-                    fn,
-                    call,
-                    not is_async(fn),
+                    plan_params(fn, [k for k in keys if k != "*"], f'channel "{pattern}"'),
+                    self._in_thread(fn),
                 )
             )
             return fn
@@ -635,12 +613,7 @@ class App:
         if self.dev:
             warn_inline(self, channel, lst)
         seq = await self.backend.publish(channel, dumps(lst).decode())
-        targets = [t for t in self._forward_publishes if t.takes(channel)]
-        if targets:
-            # Not awaited (sections §8.4); the tasks never raise.
-            for task in self._pipeline.forward_batch(channel, lst, targets):
-                self._forwarding.add(task)
-                task.add_done_callback(self._forwarding.discard)
+        self._forwarder.forward(channel, lst)
         return seq
 
     def stream_metrics(self) -> StreamMetrics:
@@ -696,7 +669,7 @@ class App:
                 except RuntimeError:  # the loop closed in between
                     pass
             hub.close_all()
-        except Exception:  # noqa: BLE001 - a shutdown hook must not stop the shutdown
+        except Exception:  # a shutdown hook must not stop the shutdown
             self.logger.error("drain_streams: closing the stream connections failed", exc_info=True)
 
     def lifespan(self, _app: object = None) -> contextlib.AbstractAsyncContextManager[None]:
@@ -746,7 +719,7 @@ class App:
         port: int | None = None,
         asgi: Callable[..., Awaitable[None]] | None = None,
         log_level: str = "warning",
-        shutdown_timeout: int = 5,
+        shutdown_timeout: int = 10,
     ) -> None:
         """Serves the app with uvicorn (``pip install 'viewdat[serve]'``) until SIGINT or
         SIGTERM, and blocks until it has stopped.
@@ -754,9 +727,9 @@ class App:
         The host and port are the arguments, else the ``HOST`` and ``PORT`` environment
         variables, else ``127.0.0.1:8787``. On a signal, stream connections are
         closed first (clients reconnect elsewhere and replay), then the server stops, with
-        ``shutdown_timeout`` seconds as a backstop for responses still open. ``asgi`` is the
-        application to serve when this app is mounted in a bigger one (the FastAPI app whose
-        ``lifespan`` is ``app.lifespan``); by default, ``app.asgi()``."""
+        ``shutdown_timeout`` seconds (default 10) as a backstop for responses still open.
+        ``asgi`` is the application to serve when this app is mounted in a bigger one (the FastAPI
+        app whose ``lifespan`` is ``app.lifespan``); by default, ``app.asgi()``."""
         try:
             import uvicorn
         except ImportError:

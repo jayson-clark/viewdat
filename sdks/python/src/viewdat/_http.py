@@ -1,13 +1,16 @@
-"""HTTP helpers: ETags (http.md §3.1), caching headers (§7), and compression (§8)."""
+"""HTTP helpers: percent-decoding, ETags (http.md §3.1), caching headers (§7), and compression
+(§8)."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
 import gzip
+import re
 import zlib
 from collections.abc import Sequence
 from typing import Any, Literal
+from urllib.parse import unquote_to_bytes
 
 import pydantic
 from xxhash import xxh3_128_digest
@@ -48,6 +51,19 @@ def _json_default(v: Any) -> Any:
 def dumps(value: Any) -> bytes:
     """JSON bytes as sent on the wire (pydantic models and sets are converted)."""
     return _json.dumps(value, default=_json_default)
+
+
+_BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+
+
+def decode_component(s: str) -> str:
+    """Strict percent-decoding, like JavaScript's ``decodeURIComponent``: ``+`` stays a plus
+    sign, and malformed escapes or invalid UTF-8 raise ``ValueError``."""
+    if "%" not in s:
+        return s
+    if _BAD_ESCAPE.search(s):
+        raise ValueError(f"malformed percent-encoding: {s!r}")
+    return unquote_to_bytes(s).decode("utf-8")
 
 
 def etag_of(data: bytes | str) -> str:
@@ -106,16 +122,15 @@ def cache_headers(varies: Sequence[Dimension] | None, cache: str | None) -> tupl
     return ", ".join(vary), cc
 
 
-def _qvalues(accept_encoding: str) -> dict[str, float]:
-    """The coding names of an Accept-Encoding header with their q-values."""
+def _qvalues(accept: str) -> dict[str, float]:
+    """The names in an ``Accept`` or ``Accept-Encoding`` header with their q-values."""
     q: dict[str, float] = {}
-    for part in accept_encoding.lower().split(","):
-        name, *params = part.strip().split(";")
+    for part in accept.lower().split(","):
+        name, *params = (x.strip() for x in part.split(";"))
         if not name:
             continue
         qv = 1.0
         for p in params:
-            p = p.strip()
             if p.startswith("q="):
                 try:
                     qv = float(p[2:])
@@ -168,6 +183,12 @@ def accepts_gzip(accept_encoding: str | None) -> bool:
         return False
     q = _qvalues(accept_encoding)
     return q.get("gzip", q.get("x-gzip", q.get("*", 0.0))) > 0
+
+
+def accepts_ndjson(accept: str | None) -> bool:
+    """Whether an ``Accept`` header takes progressive documents (streaming §1.1)."""
+    # Most don't name them at all.
+    return bool(accept) and "ndjson" in accept and _qvalues(accept).get(NDJSON_CONTENT_TYPE, 0) > 0
 
 
 class LineCompressor:

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
  * gzip byte budget. Bundled from source with esbuild, the way an app bundler would.
  */
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
-const BUDGET_GZIP_BYTES = 19.5 * 1024; // main chunk measured 18,700 B gzip on 2026-12-03; observation, persistence, channels, and theme fetching are separate chunks. ~6% headroom
+const BUDGET_GZIP_BYTES = 19.5 * 1024; // main chunk measured 18,700 B gzip on 2026-12-03; observation, persistence, and channels are separate chunks. ~6% headroom
 // Measured 18,280 B on 2026-12-14, up from 14,381 B: Select, DateField, Video, Embed, blurhash decoding, layers,
 // order, and breakpoint maps on style props, with the example catalog.json their props grow. std's own catalog no
 // longer comes along (the theme takes only its tokens). Then 19,720 B on 2026-12-17, after Region (its component,

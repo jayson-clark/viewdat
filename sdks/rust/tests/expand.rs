@@ -158,6 +158,48 @@ async fn validates_params_applies_defaults_and_reports_invalid_params() {
     assert!(e.message().contains("limit"), "{}", e.message());
 }
 
+/// `2.0` and `2` are the same JSON number (protocol §1): an integer param takes either.
+#[tokio::test]
+async fn an_integer_param_takes_a_number_written_with_a_fraction() {
+    #[derive(Deserialize)]
+    #[cfg_attr(feature = "schema", derive(viewdat::JsonSchema))]
+    struct P {
+        limit: u32,
+    }
+    let (app, _) = dev_app();
+    let app = app.section(
+        "plain",
+        SectionDef::new(|_ctx: Ctx, p: P| async move {
+            Ok::<_, Error>(Text::new(format!("plain {}", p.limit)))
+        }),
+    );
+    #[cfg(feature = "schema")]
+    let app = app.section(
+        "typed",
+        SectionDef::new(
+            |_ctx: Ctx, viewdat::SectionParams(p): viewdat::SectionParams<P>| async move {
+                Ok::<_, Error>(Text::new(format!("typed {}", p.limit)))
+            },
+        ),
+    );
+    let app = app.build();
+    let sections: &[&str] = if cfg!(feature = "schema") {
+        &["plain", "typed"]
+    } else {
+        &["plain"]
+    };
+    for name in sections {
+        let show = |params| app.expand(Document::new(section(*name, params)));
+        let out = show(json!({ "limit": 2.0 })).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(&out).unwrap()["root"]["props"]["text"],
+            format!("{name} 2")
+        );
+        let e = show(json!({ "limit": 2.5 })).await.unwrap_err();
+        assert_eq!(e.code(), "invalid_params", "{e}");
+    }
+}
+
 #[tokio::test]
 async fn warns_in_development_when_the_output_id_wins() {
     let (app, lines) = dev_app();
@@ -201,9 +243,7 @@ async fn gives_sections_section_id_and_ctx_section_and_stamps_nested_ids() {
         .section(
             "recs",
             SectionDef::new(|ctx: Ctx| async move {
-                Ok::<_, Error>(
-                    Stack::new().children(ctx.section("row", json!({ "sku": "A" })).await?),
-                )
+                Ok::<_, Error>(Stack::new().child(ctx.section("row", json!({ "sku": "A" })).await?))
             }),
         )
         .build();
@@ -283,7 +323,7 @@ async fn expands_event_ops_and_drops_ops_whose_node_failed_in_production() {
 }
 
 #[tokio::test]
-async fn ctx_section_yields_none_when_the_output_root_was_removed_in_production() {
+async fn ctx_section_fails_when_the_output_root_was_removed_in_production() {
     let build = |mode| {
         App::new(shop_catalog())
             .mode(mode)
@@ -300,8 +340,11 @@ async fn ctx_section_yields_none_when_the_output_root_was_removed_in_production(
             .section(
                 "page",
                 SectionDef::new(|ctx: Ctx| async move {
-                    let found = ctx.section("outer", ()).await?;
-                    Ok::<_, Error>(Text::new(if found.is_some() { "some" } else { "none" }))
+                    let failed = ctx.section("outer", ()).await.unwrap_err();
+                    let shown = ctx.section("outer", ()).with_fallback(Text::new("fb"));
+                    let shown = serde_json::to_value(shown.await?).unwrap();
+                    let text = format!("{}; {}", failed.message(), shown["props"]["text"]);
+                    Ok::<_, Error>(Text::new(text))
                 }),
             )
             .build()
@@ -314,7 +357,7 @@ async fn ctx_section_yields_none_when_the_output_root_was_removed_in_production(
         .unwrap();
     assert_eq!(
         serde_json::to_value(&doc).unwrap()["root"]["children"][0]["props"]["text"],
-        "none"
+        "section \"outer\" rendered a section that failed and has no fallback; \"fb\""
     );
 }
 

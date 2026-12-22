@@ -6,10 +6,13 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Security
 
+- **Errors about seal keys and publish keys** name a key by its place in the list and never repeat its `kid`, which is the secret when the two are swapped.
+- **Remote sections: publish keys are checked at startup.** With an empty secret, such as an environment variable that isn't set, a Python or Rust host took channel batches from anybody. In all three SDKs a publish key now follows the rule for seal keys, on the host and on the platform: at least 32 bytes, or the app doesn't start.
 - **Remote sections: a platform could act as the host's own page.** It could have a visitor's client send the host's events, by adding a `do` to an op (TypeScript, Python) or by putting an action in a prop, such as a link in rich text (all SDKs), and could read the host's client state, by mixing `$state` with `$literal` or `$env`, or by using a literal that is resolved twice. Every `$state` and action a platform sends is now rewritten wherever it is, only an op's and a node's own members are kept, and other shapes are refused (sections §8.2). Sealed handlers were never reachable. Update if you use `app.remote`; every earlier version is affected.
 - **Remote sections: a platform could break the host's page.** A document or batch the client refuses (too many nodes, bytes, or ops, nested too deep, a reference under a `$literal` key of `state`) took the whole page with it, a long `path` or a long list of channels cost the host gigabytes or seconds of CPU, channels with odd names stopped the page's own live updates, and a `403` or `426` answer to an event signed the visitor out or asked for an app update. Such output now shows the section's `fallback`, within limits all three SDKs share (sections §8.2), and an event's error has a status that is about the event only (§8.3).
 - **Rust: visitors who aren't signed in.** `auth` could only return a user, so apps gave all guests one id, and a channel batch with a remote section rendered for one guest was sent to all of them. `auth` may now return `Option<User>`: return `None` for them.
 - **Remote sections (Rust):** a `Vary` or `Cache-Control` line with a character outside ASCII was ignored, so a private answer could be shared.
+- **A page of the previous user:** when the signed-in user changed while a document waited for its theme (up to 2 seconds), the next user saw that document until their own arrived, and an offline view was saved as theirs. A new load now ends one that is still waiting.
 - **After a change of user**, a view on screen kept what the previous user had typed: the next user saw it, it was saved as theirs, and their next event sent it. Every view, hidden ones too, now starts over when `identity` changes, and answers to the previous user's requests are dropped. **Set `identity`** even without `persistence`, and return `""` (not a made-up id) while nobody is signed in, so what a visitor typed before signing in is kept.
 - **std on the web:** server-rendered pages wrote some prop values into inline styles unchecked, so a value from stored content (an image's placeholder color, `align`, sizes, `lines`) could add CSS of its own. Such values are dropped, as they already were in stylesheets, and a placeholder color must be a color.
 - **Remote sections (TypeScript):** a platform could answer with a `__proto__` member or a list-like object that skipped rewriting, naming an event of the host's own and having the host seal it with its key. Malformed platform output is now refused in all three SDKs (sections §8.2), and a platform's `seal` is dropped. Upgrade if you use `app.remote` with a platform you don't control.
@@ -27,11 +30,33 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **std:** `stdComponents()` returns the type `StdComponents`, so an app can build on its parts. `StdComponents` and `StdComponentProps` are exported from `@viewdat/std/web` and `@viewdat/std/native`.
+- **`ForwardTarget.timeout`** in `@viewdat/server`, in ms (10,000 by default), as in Python and Rust.
+- **Rust: `App::shutdown_timeout`**, how long open responses get at shutdown (10 seconds by default).
 - **std text runs** take their own `tone`, `highlight` (the tone's tint behind the words) and `textStyle`, and with `raw`, hex colors and font props. A link takes its run's tone.
 - **std `RichText`:** `align` and the raw font props of `Text`, a `divider` block (clients without it show nothing there), `start` on ordered lists, and `align` on paragraphs, headings and quotes.
 
 ### Changed
 
+- **Rust: `ctx.section(..).await`** gives a `Node`, not an `Option<Node>`. A section whose output failed without a fallback is an error in production too, as in the other SDKs.
+- **Rust: `App::forward_publishes_to`** is `forward_publishes`, as in the other SDKs.
+- **Rust: the test client** gives a progressive load of an empty view the status `204`. It was `304`.
+- **Rust: `IntoRoute`'s method** is `into_route`. It was `into_view_def`.
+- **Rust: the `sealing` feature is gone.** Sealed args are always there: remove it from your `features`.
+- **Python: `viewdat.nodes` is gone.** Generated builders import `build_node` from the new, documented `viewdat.codegen`: run `viewdat gen` again. `node`, `section` and `defer` are in `viewdat`, as before.
+- **Python: `app.serve()`** gives open responses 10 seconds at shutdown (`shutdown_timeout`), as the other SDKs do. It was 5.
+- **Python: `viewdat.remote`** has only its documented names.
+- **React Native** apps no longer load modules that only pages rendered on a server need.
+- **Exports that apps don't need are gone:** `snapshotFits` (`@viewdat/client`), `escapeJsonForScript` and `DOCUMENT_SCRIPT_ID` (`@viewdat/react-dom/server`), `formatHtml` and `normalizeTree` (the `testing` entries), `PATH_PARAM` and `viewdatPathFromParams` (`@viewdat/react-native`).
+- **`@viewdat/server/redis`** no longer exports its Lua scripts (`PUBLISH_SCRIPT`, `READ_SCRIPT`, `AGE_SCRIPT`).
+- **ETags (TypeScript):** those of views with a `version` function change once after the upgrade.
+- **`405` answers (TypeScript)** of the stream and remote publish endpoints have a message.
+- **Custom transports** (`transport`, `streamFetch`) no longer return a `url`, and a failed load no longer has `ops`: nothing read them.
+- **`client.refreshAll()`** works without a cause. The cause only names the refresh in devtools and diagnostics.
+- **`@viewdat/catalog`:** helpers that only the other Viewdat packages use (`infoOf`, `isCatalog`, `catalogJsonOf`, `mergeServerTheme`, `currentBreakpoint`, `catalogJsonErrors` and a few more) moved to `@viewdat/catalog/internal`, which has no stability promise. `catalogInfo`, `isCatalogJson` and `toJsonSchema` are no longer exported.
+- **The diagnostic `bad_request` is now `event_rejected`.** The protocol's list of diagnostics (§12) has every one the client reports.
+- **Sealed actions in channel batches:** one in the `fallback` of a section reference fails the `publish` in every SDK, as in TypeScript. Python and Rust sent the batch, and the fallback failed when it was needed.
+- **Rust:** a view that returns `None` is an empty view (`204`), as in Python. It was a `404`: return `Error::not_found(..)` for that.
 - **std `RichText`:** headings and code blocks take the `tone` of the `RichText` (they were always neutral), and on native the `code` mark sets only the family and background, as on the web.
 - **`std@1` gained fields without a new version:** the run and `RichText` fields under "Added" are in `std@1` itself, which is still a release candidate. `viewdat compat` against a catalog exported with rc.4 reports them as `type_narrowed`: export it again as the new baseline.
 - **std on the web:** `\n` in `Text` and `RichText` starts a new line, as on React Native. Repeated spaces are kept too.
@@ -42,6 +67,21 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **Rust:** a page with sealed actions was a 500 for clients that accept a progressive response.
+- **Rust:** a batch forwarded to other hosts is validated as `validate_output` says, and a panic while one is forwarded is logged.
+- **Rust:** the params of a section take `2.0` for an integer, as args and state do.
+- **Sealed actions in channel batches:** one that a deferred part of a section renders fails that part, whose `fallback` applies. TypeScript and Rust dropped the whole batch, and Python sent the action with plain `args`, which its handler refuses.
+- **Python:** a section registered with a plain function that returns a coroutine works when plain functions run in threads.
+- **std:** `createRegistry(catalog, { ...stdComponents() })` was a type error for a catalog that uses `defineStd({ raw })`.
+- **React:** a prop bound to a reference with `not: false` gets no setter, as protocol §5.1 says.
+- **Devtools:** the ops filter has optimistic batches.
+- **Remote sections:** a channel batch forwarded to other hosts has the state and channels that the app's own remote sections add, as one for its own visitors does.
+- **`viewdat gen --lang rust`:** two required props whose names map to one Rust name get different arguments.
+- **Sections in channel batches (TypeScript):** one that returns a thenable other than a `Promise` has the 10-second limit too.
+- **Remote sections (TypeScript):** a platform's `Vary` on a name such as `constructor` no longer adds a made-up dimension to the host's response.
+- **`$src` (TypeScript):** in development and previews, a stale one in the fallback of a section's fallback is dropped.
+- **`viewdat gen --lang rust`** can't give two setters of an app action the same name.
+- **`viewdat export`:** a token prop with `.catch(value)` has its `default` in catalog.json, as other props do.
 - **Render worker (Rust, Python):** the timeout covers sending the page to the process. A stuck process that didn't read a large page blocked every later render (Rust) or that render (Python) for good. In Rust, a cancelled render no longer breaks the ones after it, and `close` kills a process that doesn't exit within 5 seconds, as in Python.
 - **Render worker (Rust):** a page rendered just after its worker process exited could fail with a broken pipe, or wait out the whole timeout. It now starts a new process.
 - **Remote sections:** links in a platform's rich text send their events to the platform. They went to the host.

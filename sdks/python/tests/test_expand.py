@@ -6,11 +6,11 @@ import asyncio
 
 import pytest
 from conftest import SHOP_CATALOG, Lines
+from helpers import canonicalize
 from pydantic import BaseModel
 from shop_components import Button, Stack, Text
 
 from viewdat import App, Document, Request, ViewdatError, ops, section, server
-from viewdat._encode import canonicalize
 from viewdat.testing import TestClient
 
 

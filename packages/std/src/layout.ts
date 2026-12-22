@@ -3,6 +3,7 @@ import type { Responsive, ThemeValues } from "@viewdat/catalog";
 import { useTheme } from "@viewdat/react";
 import { ThemeContext } from "@viewdat/react/internal";
 import { isBreakpointMap, levelsIn } from "@viewdat/catalog/runtime";
+import { HEX, positive, rawFont } from "./raw.js";
 import { stdTheme, type TextStyleValue, type ToneValue } from "./theme.js";
 
 // Layout shared by the web and native registries: breakpoint maps resolve to one flat style object per level
@@ -11,7 +12,7 @@ import { stdTheme, type TextStyleValue, type ToneValue } from "./theme.js";
 
 export type Style = Record<string, string | number>;
 type Dir = "row" | "column" | "layers";
-type Props = Record<string, any>;
+export type Props = Record<string, any>;
 
 export interface BoxSize {
   width: number;
@@ -102,7 +103,6 @@ export function useLook(): ThemeValues {
 }
 const schemeOf = (theme: ThemeValues): "light" | "dark" => ((theme as Record<symbol, unknown>)[SCHEME] as "light" | "dark" | undefined) ?? "light";
 
-const HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const isHex = (v: unknown): v is string => typeof v === "string" && HEX.test(v);
 /** A raw color in the theme's scheme; undefined for a value that isn't one (a token name, or something invalid). */
 export function rawColorOf(theme: ThemeValues, v: unknown): string | undefined {
@@ -159,21 +159,17 @@ export const radiusOf = (theme: ThemeValues, name: string | number | undefined):
 
 /** A text style with a node's own `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`, and `letterSpacing` over it, at a level. */
 export function withFont(t: TextStyleValue, p: Props, level: Level): TextStyleValue {
-  const family = at<unknown>(p.fontFamily, level);
-  const size = at<unknown>(p.fontSize, level);
-  const weight = at<unknown>(p.fontWeight, level);
-  const lineHeight = at<unknown>(p.lineHeight, level);
-  const letterSpacing = at<unknown>(p.letterSpacing, level);
-  if (family === undefined && size === undefined && weight === undefined && lineHeight === undefined && letterSpacing === undefined) return t;
-  const positive = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
-  const out = { ...t };
-  if (typeof family === "string" && /^[A-Za-z0-9 _-]{1,64}$/.test(family)) out.family = family;
-  out.size = positive(size) ?? t.size;
-  if (typeof weight === "string" && /^[1-9]00$/.test(weight)) out.weight = weight as TextStyleValue["weight"];
+  const font = rawFont({
+    fontFamily: at(p.fontFamily, level),
+    fontSize: at(p.fontSize, level),
+    fontWeight: at(p.fontWeight, level),
+    letterSpacing: at(p.letterSpacing, level),
+  });
+  const lineHeight = positive(at(p.lineHeight, level));
+  if (lineHeight === undefined && Object.keys(font).length === 0) return t;
+  const { size = t.size } = font;
   // A node that sets its size but not its line height keeps the style's proportion.
-  out.lineHeight = positive(lineHeight) ?? (out.size === t.size ? t.lineHeight : Math.round((t.lineHeight / t.size) * out.size));
-  if (typeof letterSpacing === "number" && Number.isFinite(letterSpacing)) out.letterSpacing = letterSpacing;
-  return out;
+  return { ...t, ...font, lineHeight: lineHeight ?? (size === t.size ? t.lineHeight : Math.round((t.lineHeight / t.size) * size)) };
 }
 
 // ── Styles ──
@@ -375,6 +371,22 @@ export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValue
   }
   for (const key of ["minWidth", "maxWidth", "minHeight", "maxHeight"]) put(style, key, at<number>(p[key], level));
   if (axis) put(style, "order", orderOf(p, parent, level));
+  return style;
+}
+
+/**
+ * The box of an `Image`, a `Video`, or an `Embed`: the free width by default, and its `aspect` (else `ratio`) at
+ * levels with no `height`, where neither a row nor a full column changes its shape.
+ */
+export function mediaBox(p: Props, ratio: string | number, parent: FlexParent | null, theme: ThemeValues, level: Level): Style {
+  const shaped = at(p.height, level) === undefined;
+  const style: Style = { overflow: "hidden" };
+  if (shaped) style.aspectRatio = at<number>(p.aspect, level) ?? ratio;
+  Object.assign(style, radiusStyle(p, theme, level));
+  put(style, "opacity", at(p.opacity, level));
+  if (shaped) Object.assign(style, keepHeight(parent, level));
+  Object.assign(style, sizeStyle({ ...p, width: p.width ?? "fill" }, parent, theme, level));
+  if (shaped) Object.assign(style, keepRatio(parent, level));
   return style;
 }
 

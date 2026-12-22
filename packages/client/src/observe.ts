@@ -1,17 +1,50 @@
 // Observation (`client.observe`, `client.inspect`), loaded on the first `observe()` so apps that never
 // attach devtools or analytics don't ship it. The main chunk keeps only the `obs` hook slot.
-import type { Op } from "@viewdat/protocol";
-import type { ApplyResult, Diagnostic } from "./store.js";
+import type { Document, Json, Op, SideEffectOp } from "@viewdat/protocol";
+import type { ApplyResult, Diagnostic, PreviewResult } from "./store.js";
 import type { BatchSource } from "./dispatcher.js";
-import type { ChannelStatus, ClientEvent, ClientRuntime, ViewInspection } from "./client.js";
+import type { ClientRuntime } from "./client.js";
+import type { ChannelStatus } from "./stream/lazy-channels.js";
 import type { View } from "./view.js";
 import type { Transport } from "./transport.js";
+
+/**
+ * What `client.observe` listeners receive (devtools, analytics). Nothing is built while no listener is
+ * attached. A view's document and state are read with `client.inspect()`, not carried by events.
+ */
+export type ClientEvent =
+  | { type: "view"; viewId: number; path: string; phase: "open" | "ready" | "refresh" | "close" }
+  | {
+      type: "ops";
+      viewId: number;
+      path: string;
+      source: BatchSource;
+      ops: readonly Op[];
+      ok: boolean;
+      /** The side effects (navigate, refresh, ...) the batch asked for, when it applied. */
+      effects?: readonly SideEffectOp[];
+      error?: { code: string; message: string };
+    }
+  | { type: "state"; viewId: number; path: string; keys: readonly string[] }
+  | { type: "diagnostic"; path?: string; code: string; message: string; detail?: unknown }
+  | { type: "request"; id: number; method: "GET" | "POST"; url: string; status?: number; ms?: number; bytes?: number; error?: string; phase: "start" | "end" }
+  | { type: "channel"; channel: string; seq?: number; ops?: readonly Op[]; error?: { code: string } }
+  | { type: "channelStatus"; status: ChannelStatus };
+
+/** One mounted view as `client.inspect()` reports it. `status` is the view's `ViewSnapshot` status. */
+export interface ViewInspection {
+  viewId: number;
+  path: string;
+  document: Document | null;
+  state: Record<string, Json>;
+  status: string;
+}
 
 /** The event builders the client calls while observed (`client.obs`). Absent while nobody observes. */
 export interface ObserveHooks {
   /** `ready` is a new store: its state observer is attached here. */
-  view(s: View, phase: "open" | "ready" | "refresh" | "close"): void;
-  ops(s: View, ops: readonly Op[], source: BatchSource, result: ApplyResult): void;
+  view(view: View, phase: "open" | "ready" | "refresh" | "close"): void;
+  ops(view: View, ops: readonly Op[], source: BatchSource, result: ApplyResult | PreviewResult): void;
   diagnostic(d: Diagnostic, path?: string): void;
   channelStatus(status: ChannelStatus): void;
   channel(e: Omit<Extract<ClientEvent, { type: "channel" }>, "type">): void;
@@ -34,45 +67,45 @@ export function install(client: ClientRuntime, observers: ReadonlySet<(e: Client
       }
     }
   };
-  const watch = (s: View) => {
-    const store = s.getSnapshot().store;
-    if (store) store.onState = (keys) => emit({ type: "state", viewId: s.id, path: s.currentPath, keys });
+  const watch = (view: View) => {
+    const store = view.getSnapshot().store;
+    if (store) store.onState = (keys) => emit({ type: "state", viewId: view.id, path: view.currentPath, keys });
   };
   return {
-    view(s, phase) {
-      if (phase === "ready") watch(s);
-      emit({ type: "view", viewId: s.id, path: s.currentPath, phase });
+    view(view, phase) {
+      if (phase === "ready") watch(view);
+      emit({ type: "view", viewId: view.id, path: view.currentPath, phase });
     },
-    ops: (s, ops, source, result) =>
+    ops: (view, ops, source, result) =>
       emit({
         type: "ops",
-        viewId: s.id,
-        path: s.currentPath,
+        viewId: view.id,
+        path: view.currentPath,
         source,
         ops,
         ok: result.ok,
-        ...(result.ok ? (result.effects.length ? { effects: result.effects } : {}) : { error: { code: result.error.code, message: result.error.message } }),
+        effects: result.ok && result.effects.length ? result.effects : undefined,
+        error: result.ok ? undefined : { code: result.error.code, message: result.error.message },
       }),
-    diagnostic: (d, path) =>
-      emit({ type: "diagnostic", ...(path ? { path } : {}), code: d.code, message: d.message, ...(d.detail !== undefined ? { detail: d.detail } : {}) }),
+    diagnostic: (d, path) => emit({ type: "diagnostic", path, code: d.code, message: d.message, detail: d.detail }),
     channelStatus: (status) => emit({ type: "channelStatus", status }),
     channel: (e) => emit({ type: "channel", ...e }),
     active(on) {
       client.transport = on ? wrapped : raw;
-      for (const s of views) {
-        if (on) watch(s);
+      for (const view of views) {
+        if (on) watch(view);
         else {
-          const store = s.getSnapshot().store;
+          const store = view.getSnapshot().store;
           if (store) store.onState = null;
         }
       }
     },
     inspect: () => ({
-      views: [...views].map((s) => {
-        const snap = s.getSnapshot();
+      views: [...views].map((view) => {
+        const snap = view.getSnapshot();
         return {
-          viewId: s.id,
-          path: s.currentPath,
+          viewId: view.id,
+          path: view.currentPath,
           document: snap.store?.toDocument() ?? null,
           state: snap.store?.getStateObject() ?? {},
           status: snap.status,
@@ -104,7 +137,7 @@ function observeTransport(t: Transport, emit: (e: ClientEvent) => void): Transpo
         "POST",
         urlOf(path),
         () => t.sendEvent(path, req, o),
-        (r) => (r.ok ? { status: 200 } : { status: r.status, ...(r.error ? { error: r.error.code } : {}) }),
+        (r) => (r.ok ? { status: 200 } : { status: r.status, error: r.error?.code }),
       ),
     loadDocument: (path, o) =>
       track(

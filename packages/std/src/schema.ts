@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { breakpointMap, token } from "@viewdat/catalog";
+import { FONT_FAMILY, HEX } from "./raw.js";
 
 // ── Sizing ─────────────────────────────────────────────────────────────────
 
@@ -50,7 +51,6 @@ export interface DefineStdOptions<R extends RawGroup = never> {
   raw?: readonly R[];
 }
 
-const HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const hex = z.string().regex(HEX);
 /** A raw color: a hex color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), the same in both schemes, or one per scheme. */
 export const rawColor = z.union([hex, z.object({ light: hex, dark: hex })]);
@@ -58,7 +58,7 @@ export const rawColor = z.union([hex, z.object({ light: hex, dark: hex })]);
 export type RawColor = string | { light: string; dark: string };
 
 /** A raw font family name (letters, digits, spaces, `_` and `-`), and a raw font weight. */
-export const fontFamily = z.string().regex(/^[A-Za-z0-9 _-]{1,64}$/);
+export const fontFamily = z.string().regex(FONT_FAMILY);
 export const fontWeight = z.enum(["100", "200", "300", "400", "500", "600", "700", "800", "900"]);
 /** A raw font weight, `"100"` to `"900"`. */
 export type FontWeight = z.infer<typeof fontWeight>;
@@ -111,8 +111,8 @@ export interface RichText {
   blocks: Block[];
 }
 
-/** Block schemas nest lists `depth` levels deep (the schema must be finite to export as JSON Schema). */
 const align = z.enum(["start", "center", "end"]).optional();
+/** Block schemas nest lists `depth` levels deep (the schema must be finite to export as JSON Schema). */
 function block(depth: number, content: z.ZodType): z.ZodType<Block> {
   const options: z.ZodType[] = [
     z.object({ type: z.literal("paragraph"), content, align }),
@@ -197,7 +197,7 @@ export interface Media {
   alt: string;
   /** The point to keep in view when the image is cropped, as fractions of its width and height. Default: the center. */
   focal?: [number, number];
-  /** Shown until the image paints: a color, or a blurhash (its average color is used). */
+  /** Shown until the image paints: a color, or a blurhash (decoded to a small blurred image). */
   placeholder?: { blurhash: string } | { color: string };
   /** Alternate resolutions of the image; the smallest one that covers the rendered pixel width is used. */
   sources?: { width: number; src: string }[];

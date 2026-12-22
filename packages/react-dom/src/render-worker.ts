@@ -2,7 +2,7 @@ import { isSnapshot } from "@viewdat/client";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import { documentScript, type PageSnapshot } from "./document-script.js";
 import { headTags } from "./head.js";
-import { needsClient } from "@viewdat/react/internal";
+import { needsClient } from "./needs-client.js";
 import { renderDocumentToString, type RenderDocumentOptions } from "./render.js";
 
 /** The app's fixed render setup: `RenderDocumentOptions` without what changes per page. */
@@ -52,21 +52,12 @@ export function createRenderWorker(options: RenderWorkerOptions): RenderWorker {
   const render = (req: RenderRequest): RenderedPage => {
     const { snapshot } = req;
     const theme = snapshot.theme as ThemeResource | undefined;
-    const opts: RenderDocumentOptions = {
-      ...options,
-      ...(req.initialEnv && { initialEnv: req.initialEnv }),
-      ...(req.as && { as: req.as }),
-      ...(theme && { initialTheme: theme }),
-    };
+    const opts: RenderDocumentOptions = { ...options, initialEnv: req.initialEnv, as: req.as, initialTheme: theme };
     return {
       body: renderDocumentToString(snapshot.document, opts),
       head: headTags(snapshot.document),
-      script: documentScript(snapshot.document, {
-        ...(snapshot.etag !== undefined && { etag: snapshot.etag }),
-        ...(theme && { theme }),
-        render: opts,
-      }),
-      live: needsClient(snapshot.document, options.registry, options.allowUrls ? { allowUrls: options.allowUrls } : {}).needed,
+      script: documentScript(snapshot.document, { etag: snapshot.etag, theme, render: opts }),
+      live: needsClient(snapshot.document, options.registry, { allowUrls: options.allowUrls }).needed,
     };
   };
   return {

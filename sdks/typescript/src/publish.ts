@@ -1,29 +1,23 @@
 /** Preparing a published batch (streaming §2.1.1): shape checks, inline defers, and development warnings. */
-import type { CatalogInfo } from "@viewdat/catalog";
-import { ViewdatError, type Logger } from "./errors.js";
-import { opHoldsSeal, renderDefer } from "./expand.js";
+import { ViewdatError } from "./errors.js";
+import { renderDefer } from "./expand.js";
+import type { Registry } from "./registry.js";
+import { opHoldsSeal } from "./section-actions.js";
 import { isDeferRef, isNode, isSectionRef, toOps, type DeferRef, type OpList, type Source, type SourceOp, type SourceNode } from "./types.js";
+import { isObject } from "./util.js";
 import { mapChildrenAsync, walk } from "./walk.js";
 
-export interface PublishHost {
-  dev: boolean;
-  logger: Logger;
-  info: CatalogInfo;
-  deferTimeout: number;
-}
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isSource = (v: unknown) => isObject(v) && (typeof v.type === "string" || typeof v.section === "string" || typeof v.defer === "string");
 
 /**
  * The ops of `list` ready for the backend: falsy entries dropped, development shapes checked, defers rendered now
  * (section references stay for the subscribers' expansion). Throws for a batch that can't be published.
  */
-export async function prepareBatch(host: PublishHost, channel: string, list: OpList): Promise<SourceOp[]> {
+export async function prepareBatch(app: Registry, channel: string, list: OpList): Promise<SourceOp[]> {
   if (!Array.isArray(list)) throw new TypeError(`publish("${channel}"): expected an array of ops`);
   const given = toOps(list);
-  if (host.dev) given.forEach((o, i) => checkOpShape(o, `publish("${channel}"): ops[${i}]`));
-  const ops = await resolveDefers(host, given);
+  if (app.dev) given.forEach((o, i) => checkOpShape(o, `publish("${channel}"): ops[${i}]`));
+  const ops = await resolveDefers(app, given);
   // A published batch has no view path, so an action that asks to be sealed can't be encoded (protocol §7.3.1).
   if (ops.some(opHoldsSeal)) {
     throw new ViewdatError("internal", {
@@ -31,14 +25,14 @@ export async function prepareBatch(host: PublishHost, channel: string, list: OpL
       message: `publish("${channel}"): an action asks to be sealed (\`seal: true\`), but a published batch has no view path to bind`,
     });
   }
-  if (host.dev) warnInline(host, channel, ops);
+  if (app.dev) warnInline(app, channel, ops);
   return ops;
 }
 
-async function resolveDefers(host: PublishHost, ops: SourceOp[]): Promise<SourceOp[]> {
+async function resolveDefers(app: Registry, ops: SourceOp[]): Promise<SourceOp[]> {
   const tree = async (s: Source): Promise<Source | null> => {
     if (isSectionRef(s)) return s;
-    if (isDeferRef(s)) return publishedDefer(host, s, tree);
+    if (isDeferRef(s)) return publishedDefer(app, s, tree);
     return mapChildrenAsync(s as SourceNode, tree);
   };
   const out = await Promise.all(
@@ -60,31 +54,31 @@ async function resolveDefers(host: PublishHost, ops: SourceOp[]): Promise<Source
 }
 
 /** A defer in a published batch: rendered now, keeping section references for the subscribers' expansion. */
-async function publishedDefer(host: PublishHost, d: DeferRef, tree: (s: Source) => Promise<Source | null>): Promise<Source | null> {
-  const withId = (s: Source): Source => (isNode(s) || isSectionRef(s) ? (s.id === undefined || s.id !== d.defer ? { ...s, id: d.defer } : s) : s);
+async function publishedDefer(app: Registry, d: DeferRef, tree: (s: Source) => Promise<Source | null>): Promise<Source | null> {
+  const withId = (s: Source): Source => (isNode(s) || isSectionRef(s) ? (s.id !== d.defer ? { ...s, id: d.defer } : s) : s);
   try {
-    const out = await renderDefer(d, host.deferTimeout);
+    const out = await renderDefer(d, app.deferTimeout);
     const r = await tree(out);
     if (r) return withId(r);
     throw new ViewdatError("render_failed", { status: 500, message: `defer "${d.defer}" rendered nothing` });
   } catch (e) {
     if (d.fallback !== undefined) {
-      host.logger.error(`publish: ${(e as Error).message}; using its fallback`, e);
+      app.logger.error(`publish: ${(e as Error).message}; using its fallback`, e);
       return tree(withId(d.fallback));
     }
-    if (host.dev) throw e;
-    host.logger.error(`publish: ${(e as Error).message}; removed`, e);
+    if (app.dev) throw e;
+    app.logger.error(`publish: ${(e as Error).message}; removed`, e);
     return null;
   }
 }
 
 /** Development warning: inline nodes in a published batch go to every subscriber unchanged (streaming §2.1.1). */
-function warnInline(host: PublishHost, channel: string, ops: SourceOp[]) {
+function warnInline(app: Registry, channel: string, ops: SourceOp[]) {
   const found = new Set<string>();
   const visit = (root: Source) =>
     walk<SourceNode>(root, (n) => {
       for (const k in n.props) {
-        if (typeof n.props[k] === "string" && host.info.propTokenGroup(n.type, k) === undefined) found.add(`${n.type}.${k}`);
+        if (typeof n.props[k] === "string" && app.info.propTokenGroup(n.type, k) === undefined) found.add(`${n.type}.${k}`);
       }
     });
   for (const o of ops) {
@@ -92,7 +86,7 @@ function warnInline(host: PublishHost, channel: string, ops: SourceOp[]) {
     else if (o.op === "insert") o.nodes.forEach(visit);
   }
   if (found.size) {
-    host.logger.warn(
+    app.logger.warn(
       `publish("${channel}"): inline nodes go to every subscriber unchanged, but these carry string props (localized text?): ${[...found].join(", ")}. Publish a section reference instead (streaming §2.1.1).`,
     );
   }

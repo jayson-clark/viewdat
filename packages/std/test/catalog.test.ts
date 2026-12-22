@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { clientCatalog, darkThemeOf, defineCatalog, exportCatalog, hasDarkValues } from "@viewdat/catalog";
+import { hasDarkValues } from "@viewdat/catalog/internal";
+import { clientCatalog, darkThemeOf, defineCatalog, exportCatalog } from "@viewdat/catalog";
 import { defineStd, inlineText, media, richText, std, type Media } from "@viewdat/std";
 import { focalCrop, pickSource, placeholderColor, placeholderImage, stdBreakpoints, stdTheme } from "@viewdat/std/client";
 import { decodeBlurhash } from "../src/blurhash.js";

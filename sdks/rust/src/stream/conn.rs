@@ -33,14 +33,21 @@ impl Out {
     }
 }
 
-/// The variant dimensions in canonical order, with their names.
-pub(super) const DIMS: [(Dimension, &str); 5] = [
-    (Dimension::Locale, "locale"),
-    (Dimension::Timezone, "timezone"),
-    (Dimension::Platform, "platform"),
-    (Dimension::Catalog, "catalog"),
-    (Dimension::User, "user"),
+/// The variant dimensions in the order of their names (that of the keys in a JCS object, and of a `W` value).
+pub(super) const DIMS: [Dimension; 5] = [
+    Dimension::Catalog,
+    Dimension::Locale,
+    Dimension::Platform,
+    Dimension::Timezone,
+    Dimension::User,
 ];
+
+/// The names of the dimensions in a bit set.
+pub(super) fn dim_names(bits: u8) -> impl Iterator<Item = &'static str> {
+    DIMS.into_iter()
+        .filter(move |v| bits & dimension_bit(*v) != 0)
+        .map(Dimension::name)
+}
 
 /// One open stream.
 pub(crate) struct Conn {
@@ -49,10 +56,8 @@ pub(crate) struct Conn {
     pub(super) identity: String,
     /// The stream request's context: subscribers' batches are expanded with it.
     pub(crate) ctx: Ctx,
-    /// The connection's value per variant dimension (JSON strings), in `DIMS` order.
-    pub(super) parts: [String; 5],
-    /// Variant key per dimension set (bit set).
-    pub(super) keys: Mutex<HashMap<u8, Arc<str>>>,
+    /// The connection's [`variant`](Conn::variant) per dimension set (bit set).
+    pub(super) variants: Mutex<HashMap<u8, Arc<str>>>,
     pub(super) subs: Mutex<Subs>,
     pub(super) out: Mutex<Out>,
     pub(super) closed: AtomicBool,
@@ -75,39 +80,46 @@ impl Conn {
         }
     }
 
-    /// The key of this connection's variant for a batch varying on `dims`.
-    pub(super) fn variant_key(&self, dims: u8) -> Arc<str> {
-        let mut keys = lock(&self.keys);
-        if let Some(k) = keys.get(&dims) {
-            return k.clone();
+    /// This connection's variant of a batch varying on `dims` (Appendix A.5): the compact JCS object that maps
+    /// each dimension to the connection's string for it (`""` when absent).
+    pub(super) fn variant(&self, dims: u8) -> Arc<str> {
+        let mut variants = lock(&self.variants);
+        if let Some(v) = variants.get(&dims) {
+            return v.clone();
         }
-        let mut k = String::new();
-        for (i, (v, name)) in DIMS.iter().enumerate() {
-            if dims & dimension_bit(*v) != 0 {
-                if !k.is_empty() {
-                    k.push('&');
-                }
-                k.push_str(name);
-                k.push('=');
-                k.push_str(&self.parts[i]);
+        let client = self.ctx.client_info();
+        let mut w = crate::json::Writer::with_capacity(64);
+        w.byte(b'{');
+        let mut first = true;
+        for v in DIMS {
+            if dims & dimension_bit(v) == 0 {
+                continue;
+            }
+            w.member(&mut first, v.name());
+            match v {
+                Dimension::Catalog => w.str(&format!(
+                    "{}@{}",
+                    client.catalog_name, client.catalog_version
+                )),
+                Dimension::Locale => w.str(client.locale.as_deref().unwrap_or("")),
+                Dimension::Platform => w.str(client.platform.as_deref().unwrap_or("")),
+                Dimension::Timezone => w.str(client.timezone.as_deref().unwrap_or("")),
+                Dimension::User => w.str(&self.identity),
             }
         }
         if dims & GUEST_BIT != 0 {
-            k.push_str("&guest=");
-            k.push_str(&self.guest());
+            // What tells this connection from others without a user; empty with one.
+            w.member(&mut first, "guest");
+            w.str(&if self.identity.is_empty() {
+                self.id.to_string()
+            } else {
+                String::new()
+            });
         }
-        let k: Arc<str> = Arc::from(k);
-        keys.insert(dims, k.clone());
-        k
-    }
-
-    /// What tells this connection from others without a user (`GUEST_BIT`); empty with one.
-    pub(super) fn guest(&self) -> String {
-        if self.identity.is_empty() {
-            self.id.to_string()
-        } else {
-            String::new()
-        }
+        w.byte(b'}');
+        let v: Arc<str> = Arc::from(w.into_string());
+        variants.insert(dims, v.clone());
+        v
     }
 
     pub(super) fn is_closed(&self) -> bool {

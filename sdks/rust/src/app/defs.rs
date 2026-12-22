@@ -30,6 +30,7 @@ pub struct Route {
 }
 
 /// The response headers every response of a view carries (http.md §7).
+#[derive(Clone)]
 pub(crate) struct ViewHeaders {
     pub(crate) vary: HeaderValue,
     pub(crate) cache_control: HeaderValue,
@@ -109,16 +110,16 @@ impl Route {
 
 /// `.view(path, handler)` takes a handler or a [`Route`].
 pub trait IntoRoute<M> {
-    /// The definition.
-    fn into_view_def(self) -> Route;
+    /// The route.
+    fn into_route(self) -> Route;
 }
 impl IntoRoute<()> for Route {
-    fn into_view_def(self) -> Route {
+    fn into_route(self) -> Route {
         self
     }
 }
 impl<M, H: ViewHandler<M>> IntoRoute<(M,)> for H {
-    fn into_view_def(self) -> Route {
+    fn into_route(self) -> Route {
         Route::new(self)
     }
 }

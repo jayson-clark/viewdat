@@ -9,6 +9,16 @@ export function setKey<T>(obj: Record<string, T>, key: string, value: T): void {
   else obj[key] = value;
 }
 
+/** Whether `v` is a JSON object (not null, not an array). */
+export function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Whether `v` is a plain state reference, `{ $state }` and nothing else: what a bindable prop binds to (§5.1). */
+export function isPlainRef(v: unknown): v is { $state: string } {
+  return isObj(v) && typeof v.$state === "string" && Object.keys(v).length === 1;
+}
+
 /** Reads one state key; `undefined` means unset. */
 export type StateReader = (key: string) => Json | undefined;
 
@@ -59,14 +69,14 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
+/** What a reference to `v` resolves to: `v`, whether it equals `eq`, or with `not` the opposite of either (§4.1). */
+function compared(v: Json, ref: StateRef | EnvRef): Json {
+  const out = "eq" in ref ? deepEqual(v, ref.eq) : v;
+  return ref.not === true ? !truthy(out) : out;
+}
+
 export function resolveStateRef(ref: StateRef, read: StateReader): Json {
-  const raw = read(ref.$state);
-  const v = raw === undefined ? null : raw;
-  if ("eq" in ref) {
-    const eq = deepEqual(v, ref.eq);
-    return ref.not === true ? !eq : eq;
-  }
-  return ref.not === true ? !truthy(v) : v;
+  return compared(read(ref.$state) ?? null, ref);
 }
 
 /**
@@ -75,20 +85,12 @@ export function resolveStateRef(ref: StateRef, read: StateReader): Json {
  * catalog doesn't have, and for an invalid reference (`min` on another key, or with `eq`).
  */
 export function resolveEnvRef(ref: EnvRef, env: Env, breakpoints: readonly string[] = NO_ORDER): Json {
-  const raw = typeof ref.$env === "string" && ENV_KEYS.includes(ref.$env) ? env[ref.$env] : undefined;
-  let v: Json = raw === undefined ? null : raw;
-  if ("min" in ref) {
-    if (ref.$env !== "breakpoint" || "eq" in ref) return null;
-    const at = typeof v === "string" ? breakpoints.indexOf(v) : -1;
-    const min = typeof ref.min === "string" ? breakpoints.indexOf(ref.min) : -1;
-    v = at < 0 || min < 0 ? null : at >= min;
-    return ref.not === true ? !truthy(v) : v;
-  }
-  if ("eq" in ref) {
-    const eq = deepEqual(v, ref.eq);
-    return ref.not === true ? !eq : eq;
-  }
-  return ref.not === true ? !truthy(v) : v;
+  const v: Json = (ENV_KEYS.includes(ref.$env) ? env[ref.$env] : undefined) ?? null;
+  if (!("min" in ref)) return compared(v, ref);
+  if (ref.$env !== "breakpoint" || "eq" in ref) return null;
+  const at = typeof v === "string" ? breakpoints.indexOf(v) : -1;
+  const min = typeof ref.min === "string" ? breakpoints.indexOf(ref.min) : -1;
+  return compared(at < 0 || min < 0 ? null : at >= min, ref);
 }
 
 /**

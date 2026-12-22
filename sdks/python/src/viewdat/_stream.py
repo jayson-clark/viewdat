@@ -18,7 +18,8 @@ from . import _json
 from ._errors import Logger, ViewdatError
 from ._sse import PING_FRAME, Frame, StreamWriter, sse_frame, valid_channel
 from ._tasks import gather
-from ._types import DIMENSIONS, VARIANT_KEYS, VariantKey
+from ._types import DIMENSIONS, VARIANT_KEYS, VariantKey, is_ref
+from ._walk import below
 from .channels import ChannelBackend, PublishedBatch
 
 # ── Options and metrics ─────────────────────────────────────────────────────
@@ -159,6 +160,17 @@ class _Sub:
         self.baseline = 0
         #: Batches that arrived before the channel's initial message was written; None once live.
         self.queue: list[PublishedBatch] | None = []
+
+
+@dataclass(slots=True)
+class _Start:
+    """Where a channel starts on a new connection: at ``seq``, or with the batches after it."""
+
+    sub: _Sub
+    seq: int
+    replay: Sequence[PublishedBatch] | None = None
+    #: How old ``seq`` is (``baseline_age``), when nothing was asked to be replayed.
+    age: int | None = None
 
 
 #: Numbers the connections of this process.
@@ -445,46 +457,19 @@ class StreamHub:
         cap = max(0, self.opts.max_channels_per_connection)
         channels, over = channels[:cap], channels[cap:]
         gate = self._gate(len(channels))
-        max_replay = self.opts.max_replay
-
-        # (channel, subscription, seq, replay, age)
-        async def init(
-            ch: str,
-        ) -> tuple[str, _Sub | None, int, Sequence[PublishedBatch] | None, int | None]:
-            if not await self._allowed(conn, ch, gate) or conn.closed:
-                return ch, None, 0, None, None
-            sub = self._attach(conn, ch)
-            await self._ready(ch)
-            after = last.get(ch)
-            if after is not None:
-                current = await self.backend.seq(ch)
-                batches = (
-                    await self.backend.replay(ch, after, max_replay)
-                    if 0 <= current - after <= max_replay
-                    else None
-                )
-                if batches is not None:
-                    self.m.replay_hits += 1
-                    return ch, sub, after, batches, None
-                self.m.replay_misses += 1
-                return ch, sub, current, None, None
-            # The age is read after the seq: a batch published in between makes the channel look
-            # fresher, never older.
-            seq = await self.backend.seq(ch)
-            return ch, sub, seq, None, baseline_age(await self.backend.age(ch))
-
-        inits = await gather(*(init(ch) for ch in channels))
+        starts = await gather(*(self._start(conn, ch, last.get(ch), gate) for ch in channels))
         replayed = 0
-        for i in inits:
+        for ch, start in zip(channels, starts, strict=True):
             if conn.closed:
                 return
-            ch, sub, seq, replay, age = i
-            if sub is None:
+            if start is None:
                 self._write(conn, _error_message(ch, "forbidden"))
-                continue
-            if replay is not None:
-                through = replay[-1].seq if replay else seq
-                msgs, replayed = await self._replay_messages(conn, replay, replayed)
+            elif start.replay is None:
+                self._write(conn, self._seq_message(ch, start.seq, start.age))
+                start.sub.baseline = start.seq
+            else:
+                through = start.replay[-1].seq if start.replay else start.seq
+                msgs, replayed = await self._replay_messages(conn, start.replay, replayed)
                 if conn.closed:
                     return
                 if msgs is None:
@@ -492,25 +477,50 @@ class StreamHub:
                     msgs = [Frame(sse_frame(gap))]
                 for msg in msgs:
                     self._write(conn, msg)
-                sub.baseline = through
-            else:
-                state = self._channels.get(ch)
-                initial = state.initial if state is not None else None
-                if initial is None or initial[:2] != (seq, age):
-                    body: dict[str, Any] = {"channel": ch, "seq": seq, "ops": []}
-                    if age is not None:
-                        body["age"] = age
-                    initial = (seq, age, Frame(sse_frame(_json.dumps(body))))
-                    if state is not None:
-                        state.initial = initial
-                self._write(conn, initial[2])
-                sub.baseline = seq
+                start.sub.baseline = through
         for ch in over:
             self._write(conn, _error_message(ch, "too_many_channels"))
         # Live batches that arrived meanwhile, after every initial message.
-        for i in inits:
-            if i[1] is not None:
-                await self._drain(conn, i[0], i[1])
+        for ch, start in zip(channels, starts, strict=True):
+            if start is not None:
+                await self._drain(conn, ch, start.sub)
+
+    async def _start(
+        self, conn: Connection, ch: str, after: int | None, gate: asyncio.Semaphore | None
+    ) -> _Start | None:
+        """Subscribes a new connection that has the batches up to ``after``. ``None`` when it may
+        not, or has closed."""
+        if not await self._allowed(conn, ch, gate) or conn.closed:
+            return None
+        sub = self._attach(conn, ch)
+        await self._ready(ch)
+        seq = await self.backend.seq(ch)
+        if after is None:
+            # The age is read after the seq: a batch published in between makes the channel look
+            # fresher, never older.
+            return _Start(sub, seq, age=baseline_age(await self.backend.age(ch)))
+        max_replay = self.opts.max_replay
+        if 0 <= seq - after <= max_replay:
+            replay = await self.backend.replay(ch, after, max_replay)
+            if replay is not None:
+                self.m.replay_hits += 1
+                return _Start(sub, after, replay)
+        self.m.replay_misses += 1
+        return _Start(sub, seq)
+
+    def _seq_message(self, ch: str, seq: int, age: int | None) -> Frame:
+        """The first message of a channel without a replay, shared by the connections that get the
+        same one."""
+        state = self._channels.get(ch)
+        initial = state.initial if state is not None else None
+        if initial is None or initial[:2] != (seq, age):
+            body: dict[str, Any] = {"channel": ch, "seq": seq, "ops": []}
+            if age is not None:
+                body["age"] = age
+            initial = (seq, age, Frame(sse_frame(_json.dumps(body))))
+            if state is not None:
+                state.initial = initial
+        return initial[2]
 
     async def _replay_messages(
         self, conn: Connection, batches: Sequence[PublishedBatch], sent: int
@@ -549,7 +559,7 @@ class StreamHub:
                 if conn.closed:
                     return False
                 return bool(await self._authorize(conn, ch))
-        except Exception as e:  # noqa: BLE001 - treated as forbidden
+        except Exception as e:  # treated as forbidden
             self.logger.error(
                 f'channel "{ch}": authorization raised; treated as forbidden', exc_info=e
             )
@@ -572,7 +582,7 @@ class StreamHub:
         while not st.closed:
             try:
                 un = await self.backend.listen(ch, lambda b: self._deliver(st, b))
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 self.logger.error(
                     f'channel "{ch}": the backend failed to listen; retrying', exc_info=e
                 )
@@ -662,11 +672,11 @@ class StreamHub:
         if prev is not None and not prev.done():
             try:
                 await asyncio.shield(prev)
-            except Exception:  # noqa: BLE001 - logged by its own task
+            except Exception:  # logged by its own task
                 pass
         try:
             parts = await asyncio.shield(assigned)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.logger.error(
                 f'channel "{plan.channel}" seq {plan.seq}: delivery failed',
                 exc_info=e,
@@ -728,7 +738,7 @@ class StreamHub:
         if cb is not None:
             try:
                 cb(DeliveryInfo(channel, seq, plan.renders, variants, written, seconds))
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 self.logger.error("on_delivered raised", exc_info=e)
 
     def _plan(self, batch: PublishedBatch) -> _Plan:
@@ -755,7 +765,7 @@ class StreamHub:
         def visit(s: Any) -> None:
             if not isinstance(s, dict):
                 return
-            if "type" not in s and isinstance(s.get("section"), str):
+            if is_ref(s):
                 name = s["section"]
                 names.add(name)
                 d = sections.get(name)
@@ -763,14 +773,8 @@ class StreamHub:
                 v = d.varies if d is not None and d.varies is not None else DIMENSIONS
                 dims.update(v)
                 return
-            for c in s.get("children") or ():
-                visit(c)
-            for lst in (s.get("slots") or {}).values():
-                for c in lst:
-                    visit(c)
-            fb = s.get("fallback")
-            if fb:
-                visit(fb)
+            for x in below(s):
+                visit(x)
 
         for o in ops:
             if not isinstance(o, dict):
@@ -833,7 +837,7 @@ class StreamHub:
                 v = plan.local.get(key) or await self._render(plan, conn, dims)
             else:
                 v = await self.backend.expansion(key, lambda: self._render(plan, conn, dims))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.logger.error(
                 f'channel "{channel}" seq {seq}: the expansion cache failed', exc_info=e
             )
@@ -863,7 +867,7 @@ class StreamHub:
         varies: set[VariantKey] = set()
         try:
             ops, varies = await self._render_fn(conn, plan.ops, label)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             self.logger.error(f"{label}: expansion failed; sending an empty batch", exc_info=e)
         msg = "M" + _json.dumps({"channel": channel, "seq": seq, "ops": ops}).decode()
         wide = _ordered(set(dims) | varies)

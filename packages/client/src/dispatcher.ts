@@ -12,9 +12,9 @@ import type {
   SideEffectOp,
   Value,
 } from "@viewdat/protocol";
-import type { ApplyResult, Diagnostic, Preview, ViewStore } from "./store.js";
+import type { ApplyResult, Diagnostic, Preview, PreviewResult, ViewStore } from "./store.js";
 import { isExternalUrl, urlAllowed } from "./url.js";
-import { resolve, setKey, truthy } from "./values.js";
+import { setKey, truthy } from "./values.js";
 
 // ── Host and transport contracts ──────────────────────────────────────────
 
@@ -129,7 +129,7 @@ export interface DispatcherOptions {
   /** The URL allowlist. Default: `DEFAULT_ALLOWED_URLS` (plus localhost `http:` in development builds). */
   allowsUrl?: (url: string) => boolean;
   /** Reports every batch the dispatcher applied, for `client.observe`. */
-  onApply?: (ops: readonly Op[], source: BatchSource, result: ApplyResult) => void;
+  onApply?: (ops: readonly Op[], source: BatchSource, result: ApplyResult | PreviewResult) => void;
 }
 
 /**
@@ -166,17 +166,14 @@ export class Dispatcher {
       return "unknown";
     }
     if (action.once === true && origin && !this.claimOnce(action, origin)) return "ok";
-    const read = this.store.readState;
-    const env = this.store.getEnv();
-    const order = this.store.getBreakpoints();
     switch (action.do) {
       case "navigate": {
         const a = action as NavigateAction;
-        const to = resolve(a.to as Value, read, env, order);
+        const to = this.store.resolve(a.to as Value);
         if (typeof to !== "string") return this.invalidParams(action, "`to` must resolve to a string");
         if (isExternalUrl(to)) return this.invalidParams(action, "navigate is in-app only: use openUrl for external URLs");
         const req: NavigateRequest = { to };
-        const replace = a.replace === undefined ? undefined : resolve(a.replace as Value, read, env, order);
+        const replace = a.replace === undefined ? undefined : this.store.resolve(a.replace as Value);
         if (replace === true) req.replace = true;
         if (a.presentation && a.presentation !== "push") req.presentation = a.presentation;
         return this.navigate(req);
@@ -184,7 +181,7 @@ export class Dispatcher {
       case "back":
         return this.host(() => this.opts.host.back());
       case "openUrl": {
-        const url = resolve((action as { url: Value }).url, read, env, order);
+        const url = this.store.resolve((action as { url: Value }).url);
         if (typeof url !== "string") return this.invalidParams(action, "`url` must resolve to a string");
         if (!this.allow(url)) return "failed";
         return this.host(() => this.opts.host.openUrl(url));
@@ -193,14 +190,14 @@ export class Dispatcher {
         const values = (action as { values?: Record<string, Value> }).values;
         if (typeof values !== "object" || values === null) return this.invalidParams(action, "`values` must be an object");
         const out: Record<string, Json> = {};
-        for (const k of Object.keys(values)) setKey(out, k, resolve(values[k] as Value, read, env, order));
+        for (const k of Object.keys(values)) setKey(out, k, this.store.resolve(values[k] as Value));
         this.store.writeStateValues(out);
         return "ok";
       }
       case "toggleState": {
         const key = (action as { key?: unknown }).key;
         if (typeof key !== "string") return this.invalidParams(action, "`key` must be a string");
-        this.store.writeState(key, !truthy(read(key)));
+        this.store.writeState(key, !truthy(this.store.getState(key)));
         return "ok";
       }
       case "apply": {
@@ -218,7 +215,7 @@ export class Dispatcher {
       }
       case "refresh": {
         const { keep, within } = action as RefreshAction;
-        this.opts.host.refresh({ kind: "explicit", ...(keep ? { keep: [...keep] } : {}), ...(within ? { within } : {}) });
+        this.opts.host.refresh({ kind: "explicit", keep: keep && [...keep], within });
         return "ok";
       }
       case "server":
@@ -243,11 +240,11 @@ export class Dispatcher {
   private applyOps(ops: readonly Op[], source: BatchSource, settle?: Preview, recoverWithin?: number): readonly SideEffectOp[] | null {
     this.opts.host.schemaCheckBatch?.(ops);
     // Channel and progressive batches skip ops whose targets are missing (streaming §1.2, §2.4).
-    const result = this.store.apply(ops, { tolerant: source === "channel" || source === "stream", ...(settle ? { settle } : {}) });
+    const result = this.store.apply(ops, { tolerant: source === "channel" || source === "stream", settle });
     this.opts.onApply?.(ops, source, result);
     if (!result.ok) {
       this.diag("invalid_batch", `${source} batch rejected: ${result.error.code} (op ${result.error.op}): ${result.error.message}`, result.error);
-      this.opts.host.refresh({ kind: "recovery", cause: "invalid_batch", ...(recoverWithin ? { within: recoverWithin } : {}) });
+      this.opts.host.refresh({ kind: "recovery", cause: "invalid_batch", within: recoverWithin });
       return null;
     }
     return result.effects;
@@ -311,19 +308,16 @@ export class Dispatcher {
       return "unknown";
     }
     const params: Record<string, Json> = {};
-    const read = this.store.readState;
-    const env = this.store.getEnv();
-    const order = this.store.getBreakpoints();
     for (const k of Object.keys(action)) {
       if (k === "do" || k === "once") continue;
-      setKey(params, k, resolve((action as Record<string, Value>)[k] as Value, read, env, order));
+      setKey(params, k, this.store.resolve((action as Record<string, Value>)[k] as Value));
     }
     const store = this.store;
     const ctx: AppActionContext = {
       dispatch: (a) => this.dispatch(a, origin),
       view: { path: store.getPath(), state: { get: (k) => store.getState(k) } },
-      ...(error ? { error } : {}),
-      ...(origin?.node ? { node: { id: origin.node.id, type: origin.node.type } } : {}),
+      error,
+      node: origin?.node && { id: origin.node.id, type: origin.node.type },
     };
     try {
       await this.opts.host.runAppAction(name, params, ctx);
@@ -387,18 +381,16 @@ export class Dispatcher {
     }
 
     // Snapshot at dispatch: args resolved and sent state read now.
-    const read = this.store.readState;
     const body: EventRequest = { event: action.event };
     if (action.sealed !== undefined)
       body.sealed = action.sealed; // opaque, sent in place of args (protocol §7.3.1)
-    else if (action.args !== undefined)
-      body.args = resolve(action.args as Value, read, this.store.getEnv(), this.store.getBreakpoints()) as Record<string, Json>;
+    else if (action.args !== undefined) body.args = this.store.resolve(action.args as Value) as Record<string, Json>;
     const send = action.send ?? "none";
     if (send === "all") body.state = this.store.getStateObject();
     else if (Array.isArray(send) && send.length) {
       const state: Record<string, Json> = {};
       for (const k of send) {
-        const v = read(k);
+        const v = this.store.getState(k);
         setKey(state, k, v === undefined ? null : v);
       }
       body.state = state;
@@ -489,7 +481,7 @@ export class Dispatcher {
     if (status === 401 || status === 403) this.opts.host.onUnauthorized?.();
     else if (status === 409 && !ops?.length) this.opts.host.refresh({ kind: "recovery", cause: "conflict" });
     else if (status === 426) this.opts.host.onUpgradeRequired?.();
-    else if (status === 400) this.diag("bad_request", `server rejected event "${job.body.event}": ${result.error?.code ?? 400}`, result.error);
+    else if (status === 400) this.diag("event_rejected", `server rejected event "${job.body.event}": ${result.error?.code ?? 400}`, result.error);
     await this.failJob(job, { code: result.error?.code ?? `http_${status}`, ...(status ? { status } : {}) });
   }
 
