@@ -491,4 +491,9 @@ describe("defer outside progressive responses", () => {
     app.event("x.go", () => [ops.replace(defer("a", <Text text="." />, async () => <Text text="A" />))]);
     expect(await testClient(app).event("/", "x.go")).toEqual([{ op: "replace", id: "a", node: { type: "Text", id: "a", props: { text: "A" } } }]);
   });
+
+  it("defer() throws when the placeholder already has a different id", () => {
+    expect(() => defer("a", <Text id="b" text="." />, () => <Text text="x" />)).toThrow(/placeholder has another id/);
+    expect(() => defer("a", <Text id="a" text="." />, () => <Text text="x" />)).not.toThrow();
+  });
 });

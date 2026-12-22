@@ -1,19 +1,25 @@
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, get as httpGet, type Server } from "node:http";
+import { connect, type AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { get as httpGet } from "node:http";
 import { createGunzip, constants as zc } from "node:zlib";
-import { components, createApp, defer } from "@viewdat/server";
+import { components, createApp, defer, ops } from "@viewdat/server";
 import { toNodeListener } from "@viewdat/server/node";
-import { quiet, until } from "./helpers.js";
+import { logs, quiet, settle, until } from "./helpers.js";
 import { shop } from "./shop.js";
 
 let server: Server | undefined;
-afterEach(() => new Promise<void>((done) => (server ? server.close(() => done()) : done())));
+afterEach(
+  () =>
+    new Promise<void>((done) => {
+      if (!server) return done();
+      server.closeAllConnections();
+      server.close(() => ((server = undefined), done()));
+    }),
+);
 
 /** Serves `handler` on a free port; `before` runs on each request first, like upstream middleware. */
 async function listen(
-  handler: (r: Request) => Promise<Response>,
+  handler: Parameters<typeof toNodeListener>[0],
   opts?: Parameters<typeof toNodeListener>[1],
   before?: (res: import("node:http").ServerResponse) => void,
 ) {
@@ -24,6 +30,24 @@ async function listen(
   });
   await new Promise<void>((r) => server!.listen(0, "127.0.0.1", r));
   return `http://127.0.0.1:${(server!.address() as AddressInfo).port}`;
+}
+
+async function streamingApp(stream: Parameters<typeof createApp>[0]["stream"] = {}) {
+  const app = createApp({ catalog: shop, mode: "production", logger: quiet, stream });
+  app.channel("c/:id", () => true);
+  const base = await listen(app.fetch);
+  return { app, base };
+}
+
+/** Sends a raw HTTP/1.1 request and returns the raw response. */
+function raw(base: string, text: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const sock = connect(Number(new URL(base).port), "127.0.0.1", () => sock.write(text));
+    let out = "";
+    sock.on("data", (d) => (out += d.toString()));
+    sock.on("end", () => resolve(out));
+    sock.on("error", reject);
+  });
 }
 
 describe("toNodeListener", () => {
@@ -124,13 +148,6 @@ describe("toNodeListener", () => {
 });
 
 describe("toNodeListener streaming", () => {
-  async function streamingApp(stream: Parameters<typeof createApp>[0]["stream"] = {}) {
-    const app = createApp({ catalog: shop, mode: "production", logger: quiet, stream });
-    app.channel("c/:id", () => true);
-    const base = await listen(app.fetch);
-    return { app, base };
-  }
-
   it("streams SSE over a real socket and cleans up when the client disconnects", async () => {
     const { app, base } = await streamingApp();
     const ac = new AbortController();
@@ -232,5 +249,107 @@ describe("toNodeListener streaming", () => {
     await until(() => app.streamMetrics().connections === 0);
     expect(app.streamMetrics().slowClosed).toBe(1);
     req.destroy();
+  });
+});
+
+describe("toNodeListener request URL", () => {
+  const echo = async (r: Request) => new Response(JSON.stringify({ url: r.url }), { headers: { "Content-Type": "application/json" } });
+
+  it("parses the request target alone: a Host with a path can't reroute it", async () => {
+    const base = await listen(echo);
+    const res = await raw(base, "GET /admin HTTP/1.1\r\nHost: evil.example/public?\r\nConnection: close\r\n\r\n");
+    expect(res).toMatch(/^HTTP\/1\.1 400/);
+    expect(res).toContain(`"code":"invalid_request"`);
+  });
+
+  it("400s a malformed target, keeps a valid Host, and takes absolute-form targets' path only", async () => {
+    const base = await listen(echo);
+    expect(await raw(base, "GET * HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n")).toMatch(/^HTTP\/1\.1 400/);
+    const ok = await raw(base, "GET /x?y=1 HTTP/1.1\r\nHost: a.test:8080\r\nConnection: close\r\n\r\n");
+    expect(ok).toContain(`"url":"http://a.test:8080/x?y=1"`);
+    const abs = await raw(base, "GET http://other.test/p?q HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n");
+    expect(abs).toContain(`"url":"http://a.test/p?q"`);
+    const slashes = await raw(base, "GET //evil.test/x HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n");
+    expect(slashes).toContain(`"url":"http://a.test//evil.test/x"`);
+  });
+
+  it("accepts underscore and IDN hosts, and 400s out-of-range ports, userinfo, and unparseable hosts", async () => {
+    const base = await listen(echo);
+    const get = (host: string) => raw(base, `GET /x HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+    expect(await get("my_service:3000")).toContain(`"url":"http://my_service:3000/x"`);
+    expect(await get("xn--bcher-kva.example")).toContain(`"url":"http://xn--bcher-kva.example/x"`);
+    expect(await get("[::1]:8080")).toContain(`"url":"http://[::1]:8080/x"`);
+    for (const bad of ["a.b.c.d:99999", "a.test:70000", "u:p@a.test", "evil.example/public?", "a.test#x", "a b"]) {
+      const res = await get(bad);
+      expect(res, bad).toMatch(/^HTTP\/1\.1 400/);
+      expect(res).toContain(`"code":"invalid_request"`);
+    }
+  });
+
+  it("uses a configured publicUrl, ignoring Host; trustProxy takes X-Forwarded-Proto/Host", async () => {
+    let base = await listen(echo, { publicUrl: "https://shop.example" });
+    expect(await raw(base, "GET /x HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n")).toContain(`"url":"https://shop.example/x"`);
+    await new Promise<void>((r) => server!.close(() => r()));
+    base = await listen(echo, { trustProxy: true });
+    expect(
+      await raw(base, "GET /x HTTP/1.1\r\nHost: internal:3000\r\nX-Forwarded-Proto: https\r\nX-Forwarded-Host: shop.example\r\nConnection: close\r\n\r\n"),
+    ).toContain(`"url":"https://shop.example/x"`);
+    expect(() => toNodeListener(echo, { publicUrl: "https://a.test/path" })).toThrow(/publicUrl/);
+  });
+
+  it("logs handler failures to the app's logger", async () => {
+    const { lines, logger } = logs();
+    const base = await listen({
+      fetch: async () => {
+        throw new Error("adapter boom");
+      },
+      logger,
+    });
+    const res = await fetch(`${base}/x`);
+    expect(res.status).toBe(500);
+    expect(lines.some((l) => l.includes("GET /x failed"))).toBe(true);
+  });
+});
+
+describe("slow clients over a real socket", () => {
+  it("drops the backlog and destroys the socket at once", async () => {
+    const { app, base } = await streamingApp({ maxBufferedBytes: 64 * 1024 });
+    const req = httpGet(`${base}/_viewdat/stream?channels=c%2F1`, { headers: { Accept: "text/event-stream" } });
+    const res = await new Promise<import("node:http").IncomingMessage>((r) => req.on("response", r));
+    res.pause(); // the client stops reading
+    const clientClosed = new Promise<void>((r) => req.socket!.once("close", () => r()));
+    const big = "x".repeat(64 * 1024);
+    for (let i = 0; i < 400 && app.streamMetrics().connections > 0; i++) {
+      await app.publish("c/1", [ops.update("x", { props: { big } })]);
+      await settle(1);
+    }
+    await until(() => app.streamMetrics().connections === 0);
+    expect(app.streamMetrics().slowClosed).toBe(1);
+    // The server freed the socket: no connection left, and the paused client's socket closed.
+    let open = -1;
+    await until(() => {
+      server!.getConnections((_e, c) => (open = c));
+      return open === 0;
+    });
+    // Once the client reads again, it finds the connection closed (truncated), not a continuing stream.
+    res.resume();
+    await clientClosed;
+  });
+
+  it("keeps a reading client connected", async () => {
+    const { app, base } = await streamingApp({ maxBufferedBytes: 64 * 1024 });
+    const req = httpGet(`${base}/_viewdat/stream?channels=c%2F1`, { headers: { Accept: "text/event-stream" } });
+    const res = await new Promise<import("node:http").IncomingMessage>((r) => req.on("response", r));
+    let bytes = 0;
+    res.on("data", (d: Buffer) => (bytes += d.length));
+    const big = "x".repeat(16 * 1024);
+    // 3 MiB in total, far past maxBufferedBytes, at the pace the client reads.
+    for (let i = 1; i <= 200; i++) {
+      await app.publish("c/1", [ops.update("x", { props: { big } })]);
+      await until(() => bytes > i * 16 * 1024);
+    }
+    expect(app.streamMetrics()).toMatchObject({ connections: 1, slowClosed: 0 });
+    req.destroy();
+    await until(() => app.streamMetrics().connections === 0);
   });
 });

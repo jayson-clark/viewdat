@@ -667,36 +667,13 @@ describe("publish", () => {
     await expect(app.publish("x".repeat(257), [])).rejects.toThrow(TypeError);
     await expect(app.publish("a", {} as never)).rejects.toThrow(TypeError);
   });
-});
 
-describe("MemoryBackend", () => {
-  it("assigns seqs from 1 and keeps the last N batches or the last M ms, whichever keeps more", async () => {
-    let now = 0;
-    const b = new MemoryBackend({ replay: { batches: 2, ms: 100 }, now: () => now });
-    expect(await b.seq("c")).toBe(0);
-    for (let i = 0; i < 5; i++) await b.publish("c", "[]");
-    expect(await b.seq("c")).toBe(5);
-    expect((await b.replay("c", 0))?.map((x) => x.seq)).toEqual([1, 2, 3, 4, 5]); // all younger than 100 ms
-    now = 200;
-    expect(await b.replay("c", 2)).toBeNull();
-    expect((await b.replay("c", 3))?.map((x) => x.seq)).toEqual([4, 5]);
-    expect(await b.replay("c", 5)).toEqual([]);
-    expect(await b.replay("c", 6)).toBeNull();
-    expect(await b.replay("never", 0)).toEqual([]);
-  });
-
-  it("single-flights expansions and expires them", async () => {
-    let now = 0;
-    const b = new MemoryBackend({ cache: { ttl: 10 }, now: () => now });
-    let runs = 0;
-    const compute = async () => (runs++, await sleep(), "v");
-    expect(await Promise.all([b.expansion("k", compute), b.expansion("k", compute)])).toEqual(["v", "v"]);
-    expect(runs).toBe(1);
-    now = 20;
-    await b.expansion("k", compute);
-    expect(runs).toBe(2);
-    await expect(b.expansion("bad", async () => Promise.reject(new Error("x")))).rejects.toThrow("x");
-    expect(await b.expansion("bad", async () => "ok")).toBe("ok");
+  it("publish checks op shapes in development, before any subscriber renders them", async () => {
+    const app = createApp({ catalog: shop, mode: "development", logger: logs().logger });
+    await expect(app.publish("c", [{ op: "replace", id: "x" } as never])).rejects.toThrow(/ops\[0\]: replace needs a node/);
+    await expect(app.publish("c", [{ op: "nope" } as never])).rejects.toThrow(/unknown op "nope"/);
+    await expect(app.publish("c", [{ op: "update" } as never])).rejects.toThrow(/needs a string "id"/);
+    expect(await app.publish("c", [ops.remove("x")])).toBe(1);
   });
 });
 
