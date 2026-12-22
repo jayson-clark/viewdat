@@ -214,7 +214,7 @@ class RedisBackend:
         if self._ps is not None:
             try:
                 await self._ps.aclose()
-            except Exception:  # noqa: BLE001 - closing a broken connection
+            except Exception:  # closing a broken connection
                 pass
         if self._owns:
             await self._client.aclose()
@@ -335,7 +335,7 @@ class RedisBackend:
         if channel not in self._chans and self._ps is not None:
             try:
                 await self._ps.unsubscribe(self._ch(channel))
-            except Exception:  # noqa: BLE001 - the connection is being replaced
+            except Exception:  # the connection is being replaced
                 pass
 
     async def expansion(self, key: str, compute: Callable[[], Awaitable[str]]) -> str:
@@ -466,7 +466,7 @@ class RedisBackend:
                 self._on_message(msg)
             except asyncio.CancelledError:
                 raise
-            except Exception as e:  # noqa: BLE001 - the connection broke: replace it
+            except Exception as e:  # the connection broke: replace it
                 if self._closed:
                     return
                 _log.warning("redis backend: the subscriber connection failed (%r)", e)
@@ -479,7 +479,7 @@ class RedisBackend:
         without a request pending is a resubscribe: its channel is read again (A.4)."""
         try:
             await self._ps.aclose()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         if not self._chans:
             self._ps = None
@@ -487,7 +487,7 @@ class RedisBackend:
         self._ps = self._client.pubsub()
         try:
             await self._ps.subscribe(*(self._ch(c) for c in self._chans))
-        except Exception as e:  # noqa: BLE001 - tried again by the read loop
+        except Exception as e:  # tried again by the read loop
             _log.warning("redis backend: resubscribing failed (%r)", e)
 
     def _on_message(self, msg: dict[str, Any]) -> None:
@@ -521,7 +521,7 @@ class RedisBackend:
         for deliver in list(st.delivers):
             try:
                 deliver(batch)
-            except Exception:  # noqa: BLE001 - a listener's failure is its own
+            except Exception:  # a listener's failure is its own
                 _log.exception("redis backend: a channel listener raised")
 
     async def _reread(self, channel: str, st: _Channel) -> None:

@@ -11,15 +11,13 @@ import hmac
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import unquote_to_bytes
 
 from . import _json
 from ._errors import ViewdatError
+from ._http import decode_component
+from ._keys import check_keys
 
-_KID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 _SEALED = re.compile(r"([A-Za-z0-9_-]{1,32})\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})")
-_BAD_PCT = re.compile(r"%(?![0-9A-Fa-f]{2})")
-_MIN_SECRET = 32
 
 
 class Unsealable(ValueError):
@@ -30,14 +28,10 @@ def routed_path(path: str) -> str:
     """The routed path of ``path``, a percent-encoded path relative to the mount: the query
     removed, percent-decoded as UTF-8 once. Raises ``Unsealable`` for an invalid percent
     sequence, bytes that aren't UTF-8, or a path that doesn't start with ``/``."""
-    p = path.partition("?")[0]
-    if "%" in p:
-        if _BAD_PCT.search(p):
-            raise Unsealable(f"the path {path!r} has an invalid percent sequence")
-        try:
-            p = unquote_to_bytes(p).decode("utf-8")
-        except UnicodeDecodeError:
-            raise Unsealable(f"the path {path!r} is not valid UTF-8") from None
+    try:
+        p = decode_component(path.partition("?")[0])
+    except ValueError:
+        raise Unsealable(f"the path {path!r} isn't valid percent-encoding") from None
     if not p.startswith("/"):
         raise Unsealable(f"the path {path!r} does not start with /")
     return p
@@ -73,20 +67,9 @@ class SealKeys:
     def __init__(self, keys: Sequence[tuple[str, str]]) -> None:
         if isinstance(keys, (str, bytes, Mapping)):
             raise TypeError("seal_keys is a list of (kid, secret) tuples")
-        items = list(keys)
-        if not items:
+        self._all = check_keys("seal key", keys)
+        if not self._all:
             raise ValueError("seal_keys is empty")
-        self._all: dict[str, bytes] = {}
-        for kid, secret in items:
-            if not isinstance(kid, str) or not _KID.fullmatch(kid):
-                raise ValueError(f"seal key id {kid!r} must be 1 to 32 of A-Za-z0-9_-")
-            if kid in self._all:
-                raise ValueError(f'seal key id "{kid}" is used twice')
-            if not isinstance(secret, str) or len(secret.encode()) < _MIN_SECRET:
-                raise ValueError(
-                    f'the secret of seal key "{kid}" must be at least {_MIN_SECRET} bytes (UTF-8)'
-                )
-            self._all[kid] = secret.encode()
         self.kid, self._secret = next(iter(self._all.items()))
 
     def seal(self, event: str, args: Any, path: str) -> str:

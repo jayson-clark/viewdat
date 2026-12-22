@@ -25,6 +25,7 @@ from ._client import ClientInfo
 from ._cors import Cors
 from ._diff import diff
 from ._errors import Logger, ViewdatError
+from ._nodes import defer, node, section
 from ._request import Context, Request
 from ._stream import StreamOptions
 from ._types import (
@@ -43,7 +44,6 @@ from ._types import (
 from ._values import env, literal, state
 from ._windowing import feed_window
 from .channels import MemoryBackend
-from .nodes import defer, node, section
 
 try:
     __version__: str = _metadata.version("viewdat")

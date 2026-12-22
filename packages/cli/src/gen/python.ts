@@ -178,7 +178,7 @@ class PyGen {
       ["json", ["loads"]],
       ["typing", ["Any", "Final", "Literal", "TypedDict"]],
       [this.sdk, ["Action", "Child", "Node", "Ref", "Source", "action"]],
-      [`${this.sdk}.nodes`, ["build_node"]],
+      [`${this.sdk}.codegen`, ["build_node"]],
     ];
     const lines: string[] = [];
     for (const [mod, names] of groups) {

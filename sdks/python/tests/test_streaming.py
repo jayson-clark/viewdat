@@ -1,25 +1,22 @@
-"""Progressive documents and live channels beyond the conformance fixtures: framing bytes,
-compression, disconnects, slow clients, subscription-change errors, forwarding, single-flight,
-nested varies, and the test helpers."""
+"""Live channels beyond the conformance fixtures: framing bytes, compression, disconnects, slow
+clients, shutdown, single-flight, nested varies, publishing, and the test helper."""
 
 from __future__ import annotations
 
 import asyncio
-import threading
+import gc
 import zlib
-from collections.abc import Awaitable
-from typing import Any, assert_type
+from typing import Any
 
 import pytest
 from asgi_driver import SseReader, request
 from conftest import SHOP_CATALOG, Lines
+from helpers import any_channel_app, connect, doc, open_stream, req, run, stream_app, until
 from shop_components import Stack, Text
 
 from viewdat import (
     App,
-    Document,
     MemoryBackend,
-    StreamOptions,
     ViewdatError,
     _json,
     defer,
@@ -28,46 +25,6 @@ from viewdat import (
 )
 from viewdat._sse import parse_channels, parse_last_event_id
 from viewdat.testing import TestClient
-
-
-def run(coro: Awaitable[Any]) -> Any:
-    return asyncio.run(coro)  # type: ignore[arg-type]
-
-
-def stream_app(lines: Lines | None = None, **opts: Any) -> App:
-    backend = opts.pop("backend", None)
-    mode = opts.pop("mode", "production")
-    app = App(
-        SHOP_CATALOG,
-        mode=mode,
-        logger=lines if lines is not None else Lines(),
-        auth=lambda req: req.headers.get("authorization") or "u1",
-        stream=StreamOptions(backend=backend, **opts),
-        sync_handlers="inline",
-    )
-    app.channel("order/:id")(lambda ctx, id: id != "denied")
-    return app
-
-
-async def until(cond: Any, ex: Any = None, timeout: float = 5.0) -> None:
-    """Waits until ``cond()`` holds: re-checked whenever ``ex`` receives more of its body (or
-    every loop turn without one). Event-driven, so a slow machine only takes longer."""
-    async with asyncio.timeout(timeout):
-        while not cond():
-            if ex is not None:
-                await ex.changed(timeout)
-            else:
-                await asyncio.sleep(0)
-
-
-async def connect(app: App, channels: str = "", **headers: str) -> SseReader:
-    h = {"Accept": "text/event-stream", **{k.replace("_", "-"): v for k, v in headers.items()}}
-    ex = await request(
-        app.asgi(), "GET", "/_viewdat/stream", query=f"channels={channels}", headers=h
-    )
-    assert ex.status == 200, ex.body()
-    return SseReader(ex)
-
 
 # ── Parsing ─────────────────────────────────────────────────────────────────
 
@@ -82,83 +39,6 @@ def test_parse_channels() -> None:
 def test_parse_last_event_id() -> None:
     got = parse_last_event_id("x:y:1, a%2Cb:2,c:-1,c:x,nocolon,:3,d:1,d:4,e:１,f:1234567890123456")
     assert got == {"x:y": 1, "a,b": 2, "d": 4}
-
-
-def test_frees_a_connection_it_ended_when_the_client_never_reads_the_rest(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr("viewdat._stream.CLOSE_GRACE", 0.01)
-
-    async def main() -> None:
-        app = stream_app()
-        blocked = asyncio.Event()
-
-        async def send(message: Any) -> None:
-            if message["type"] == "http.response.body":
-                blocked.set()
-                await asyncio.Event().wait()  # a client that doesn't read
-
-        async def receive() -> Any:
-            await asyncio.Event().wait()
-
-        scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/_viewdat/stream",
-            "raw_path": b"/_viewdat/stream",
-            "query_string": b"channels=order%2F1",
-            "root_path": "",
-            "headers": [(b"accept", b"text/event-stream")],
-        }
-        task = asyncio.ensure_future(app.asgi()(scope, receive, send))
-        await blocked.wait()
-        app.drain_streams()
-        await asyncio.wait_for(task, 5)
-
-    run(main())
-
-
-def test_renders_a_long_replay_a_few_batches_at_a_time_and_stops_early() -> None:
-    async def connected(
-        on_eighth: Any = None, **opts: Any
-    ) -> tuple[App, SseReader, dict[str, int]]:
-        app = stream_app(**opts)
-        seen = {"renders": 0, "now": 0, "most": 0}
-
-        @app.section("slow", varies=[])
-        async def slow(ctx: Any, params: dict) -> Any:
-            seen["renders"] += 1
-            seen["now"] += 1
-            seen["most"] = max(seen["most"], seen["now"])
-            await asyncio.sleep(0.001)
-            seen["now"] -= 1
-            if seen["renders"] == 8 and on_eighth is not None:
-                on_eighth(app)
-            return Text(text=f"row {params['n']}")
-
-        for n in range(1, 101):
-            await app.publish("order/1", [ops.replace("s", section("slow", {"n": n}, id="s"))])
-        return app, await connect(app, "order%2F1", last_event_id="order%2F1:0"), seen
-
-    async def main() -> None:
-        _, s, seen = await connected()
-        assert [m["seq"] for m in (await s.take(101, 5.0))[1:]] == list(range(1, 101))
-        assert (seen["renders"], seen["most"]) == (100, 8)
-        s.ex.disconnect()
-
-        # Past half the buffer limit the replay is a gap: the rest isn't rendered.
-        _, s, seen = await connected(max_buffered_bytes=4000)
-        assert (await s.take(2))[1:] == [{"channel": "order/1", "seq": 100, "ops": []}]
-        assert seen["renders"] < 50
-        s.ex.disconnect()
-
-        # Closed while it renders: nothing more is started.
-        app, s, seen = await connected(lambda app: app.drain_streams())
-        await until(lambda: seen["renders"] >= 8 and seen["now"] == 0)
-        await asyncio.sleep(0.02)
-        assert seen["renders"] <= 16
-
-    run(main())
 
 
 # ── GET /_viewdat/stream ─────────────────────────────────────────────────────
@@ -315,6 +195,49 @@ def test_never_brotli_and_no_compression_when_off() -> None:
     run(main())
 
 
+def test_renders_a_long_replay_a_few_batches_at_a_time_and_stops_early() -> None:
+    async def connected(
+        on_eighth: Any = None, **opts: Any
+    ) -> tuple[App, SseReader, dict[str, int]]:
+        app = stream_app(**opts)
+        seen = {"renders": 0, "now": 0, "most": 0}
+
+        @app.section("slow", varies=[])
+        async def slow(ctx: Any, params: dict) -> Any:
+            seen["renders"] += 1
+            seen["now"] += 1
+            seen["most"] = max(seen["most"], seen["now"])
+            await asyncio.sleep(0.001)
+            seen["now"] -= 1
+            if seen["renders"] == 8 and on_eighth is not None:
+                on_eighth(app)
+            return Text(text=f"row {params['n']}")
+
+        for n in range(1, 101):
+            await app.publish("order/1", [ops.replace("s", section("slow", {"n": n}, id="s"))])
+        return app, await connect(app, "order%2F1", last_event_id="order%2F1:0"), seen
+
+    async def main() -> None:
+        _, s, seen = await connected()
+        assert [m["seq"] for m in (await s.take(101, 5.0))[1:]] == list(range(1, 101))
+        assert (seen["renders"], seen["most"]) == (100, 8)
+        s.ex.disconnect()
+
+        # Past half the buffer limit the replay is a gap: the rest isn't rendered.
+        _, s, seen = await connected(max_buffered_bytes=4000)
+        assert (await s.take(2))[1:] == [{"channel": "order/1", "seq": 100, "ops": []}]
+        assert seen["renders"] < 50
+        s.ex.disconnect()
+
+        # Closed while it renders: nothing more is started.
+        app, s, seen = await connected(lambda app: app.drain_streams())
+        await until(lambda: seen["renders"] >= 8 and seen["now"] == 0)
+        await asyncio.sleep(0.02)
+        assert seen["renders"] <= 16
+
+    run(main())
+
+
 def test_disconnect_releases_connection_channels_listeners_and_ping_timer() -> None:
     async def main() -> None:
         backend = MemoryBackend()
@@ -374,6 +297,40 @@ def test_closes_a_connection_whose_client_stops_reading() -> None:
     run(main())
 
 
+def test_frees_a_connection_it_ended_when_the_client_never_reads_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("viewdat._stream.CLOSE_GRACE", 0.01)
+
+    async def main() -> None:
+        app = stream_app()
+        blocked = asyncio.Event()
+
+        async def send(message: Any) -> None:
+            if message["type"] == "http.response.body":
+                blocked.set()
+                await asyncio.Event().wait()  # a client that doesn't read
+
+        async def receive() -> Any:
+            await asyncio.Event().wait()
+
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/_viewdat/stream",
+            "raw_path": b"/_viewdat/stream",
+            "query_string": b"channels=order%2F1",
+            "root_path": "",
+            "headers": [(b"accept", b"text/event-stream")],
+        }
+        task = asyncio.ensure_future(app.asgi()(scope, receive, send))
+        await blocked.wait()
+        app.drain_streams()
+        await asyncio.wait_for(task, 5)
+
+    run(main())
+
+
 def test_close_streams_ends_every_connection() -> None:
     async def main() -> None:
         app = stream_app()
@@ -400,7 +357,7 @@ def test_close_streams_from_a_callback_on_the_loop_thread_closes_promptly() -> N
         def handler() -> None:
             try:
                 app.drain_streams()
-            except BaseException as e:  # noqa: BLE001
+            except BaseException as e:
                 errors.append(e)
 
         loop.call_soon(handler)
@@ -413,7 +370,57 @@ def test_close_streams_from_a_callback_on_the_loop_thread_closes_promptly() -> N
     run(main())
 
 
-# ── POST /_viewdat/stream/{connection} ───────────────────────────────────────
+def test_an_app_can_be_started_again() -> None:
+    app = stream_app()
+
+    async def serve_once() -> None:
+        async with app.lifespan():
+            reader = await connect(app, "order/1")
+            await app.publish("order/1", [ops.update("s", props={})])
+            assert reader is not None
+
+    run(serve_once())
+    run(serve_once())
+
+
+def test_shutting_down_refuses_new_streams() -> None:
+    async def main() -> None:
+        app = any_channel_app()
+        asgi = app.asgi()
+        open_ = await open_stream(asgi)
+        async with app.lifespan():
+            assert app._loop is asyncio.get_running_loop()
+        assert app._closing
+        await open_.done()  # closed by the lifespan exit
+        ex = await open_stream(asgi)
+        await ex.done()
+        assert ex.status == 503 and ex.headers["retry-after"] == "1"
+        assert _json.loads(ex.body())["error"]["code"] == "shutting_down"
+        assert app.stream_metrics().refused == 1
+
+    run(main())
+
+
+def test_close_cancels_the_initial_task() -> None:
+    async def main() -> None:
+        app = App(SHOP_CATALOG, mode="production", logger=Lines())
+        gate = asyncio.Event()
+
+        @app.channel("*")
+        async def authorize(ctx: Any, params: Any) -> bool:
+            await gate.wait()
+            return True
+
+        ex = await request(app.asgi(), "GET", "/_viewdat/stream", query="channels=a")
+        conn = next(iter(app._hub._conns))
+        (task,) = conn.tasks
+        assert not task.done()
+        ex.disconnect()
+        await ex.done()
+        await asyncio.sleep(0)
+        assert task.cancelled()
+
+    run(main())
 
 
 # ── Per-subscriber expansion ────────────────────────────────────────────────
@@ -555,6 +562,43 @@ def test_nested_varies_split_groups_and_widen_later_publishes(via: str) -> None:
     run(main())
 
 
+def test_published_root_ops_expand_per_subscriber_and_keep_null() -> None:
+    async def main() -> None:
+        app, _ = status_app()
+        s = await TestClient(app).stream(
+            channels=["order/1"], client={"locale": "fr"}, headers={"authorization": "u1"}
+        )
+        await s.next()
+        await app.publish(
+            "order/1",
+            [ops.root(section("orderStatus", {"status": "ok"}, id="st")), ops.root(None)],
+        )
+        msg = await s.next()
+        assert msg["ops"][0]["op"] == "root"
+        assert msg["ops"][0]["node"]["props"]["text"] == "fr: ok"
+        assert msg["ops"][1] == {"op": "root", "node": None}
+        await s.aclose()
+
+    run(main())
+
+
+def test_plans_do_not_outlive_their_batches() -> None:
+    async def main() -> None:
+        backend = MemoryBackend(replay_batches=1, replay_seconds=0)
+        app = any_channel_app(backend=backend)
+        ex = await open_stream(app.asgi())
+        r = SseReader(ex)
+        await r.take(2)
+        for n in range(5):
+            await app.publish("a", [ops.update("s", props={"n": n})])
+        await r.take(5)
+        gc.collect()
+        assert len(app._hub._plans) <= 1
+        app.drain_streams()
+
+    run(main())
+
+
 def test_on_delivered_and_render_warning() -> None:
     async def main() -> None:
         lines = Lines()
@@ -648,171 +692,34 @@ def test_a_hung_section_holds_its_channel_up_only_so_long(monkeypatch: Any) -> N
     run(main())
 
 
-# ── MemoryBackend ───────────────────────────────────────────────────────────
-
-
-def test_memory_backend_retention() -> None:
+def test_publish_threadsafe() -> None:
     async def main() -> None:
-        now = [0.0]
-        b = MemoryBackend(replay_batches=3, replay_seconds=10, clock=lambda: now[0])
-        for i in range(5):
-            assert await b.publish("c", f"[{i}]") == i + 1
-        # All five are younger than 10 s: kept.
-        assert [x.seq for x in await b.replay("c", 0) or []] == [1, 2, 3, 4, 5]
-        assert await b.age("other") is None
-        now[0] = 11
-        assert await b.age("c") == 11_000
-        assert await b.replay("c", 0) is None
-        assert [x.seq for x in await b.replay("c", 2) or []] == [3, 4, 5]
-        assert await b.replay("c", 5) == []
-        assert await b.replay("c", 6) is None
-        assert await b.seq("c") == 5 and await b.seq("other") == 0
-
-    run(main())
-
-
-# ── Progressive documents ───────────────────────────────────────────────────
-
-
-def prog_app(**kw: Any) -> tuple[App, dict[str, Any]]:
-    state: dict[str, Any] = {"cancelled": False}
-    app = App(SHOP_CATALOG, logger=Lines(), **kw)
-
-    async def slow() -> Any:
-        try:
-            await asyncio.sleep(0.2)
-        except asyncio.CancelledError:
-            state["cancelled"] = True
-            raise
-        return Text(text="slow")
-
-    @app.route("/home").view
-    def home(ctx: Any) -> Any:
-        return Document(
-            root=Stack(
-                id="root",
-                children=[
-                    Text(id="hdr", text="x" * 2000),
-                    defer("fast", Text(text="..."), lambda: Text(text="fast")),
-                    defer("slow", Text(text="..."), slow),
-                ],
+        app = any_channel_app()
+        with pytest.raises(RuntimeError, match="no running event loop"):
+            app.publish_threadsafe("a", [])
+        async with app.lifespan():
+            with pytest.raises(RuntimeError, match="event loop's thread"):
+                app.publish_threadsafe("a", [])
+            seq = await asyncio.to_thread(
+                lambda: app.publish_threadsafe("a", [ops.update("s", props={})]).result(2)
             )
-        )
-
-    return app, state
-
-
-ND = "application/vnd.viewdat+ndjson, application/vnd.viewdat+json;q=0.9"
-
-
-@pytest.mark.parametrize("encoding", ["gzip", "br"])
-def test_ndjson_compressed_and_flushed_per_line(encoding: str) -> None:
-    import brotli
-
-    async def main() -> None:
-        app, _ = prog_app()
-        ex = await request(
-            app.asgi(), "GET", "/home", headers={"Accept": ND, "Accept-Encoding": encoding}
-        )
-        assert ex.headers["content-encoding"] == encoding
-        assert "etag" not in ex.headers
-        await ex.done()
-        d: Any = zlib.decompressobj(31) if encoding == "gzip" else brotli.Decompressor()
-        decoded = []
-        for chunk in ex.chunks:
-            out = d.decompress(chunk) if encoding == "gzip" else d.process(chunk)
-            decoded.append(out)
-        lines = [ln for c in decoded for ln in c.split(b"\n") if ln]
-        assert _json.loads(lines[0])["deferred"] == ["fast", "slow"]
-        assert [_json.loads(ln)["ops"][0]["id"] for ln in lines[1:]] == ["fast", "slow"]
-        # Every line decoded as soon as its chunk arrived.
-        assert all(c.endswith(b"\n") for c in decoded if c)
+            assert seq == 1
 
     run(main())
 
 
-def test_ndjson_cancels_renders_when_the_client_goes_away() -> None:
-    async def main() -> None:
-        app, state = prog_app()
-        ex = await request(app.asgi(), "GET", "/home", headers={"Accept": ND})
-        await ex.changed(0.5)
-        await asyncio.sleep(0.02)
-        ex.disconnect()
-        await ex.done()
-        await asyncio.sleep(0.01)
-        assert state["cancelled"]
+def test_publish_threadsafe_after_the_loop_changes() -> None:
+    app = App(SHOP_CATALOG, mode="production", logger=Lines())
+    app.route("/s").view(lambda ctx: doc())
 
-    run(main())
-
-
-def test_ndjson_etag_only_from_a_version_function() -> None:
-    async def main() -> None:
-        app = App(SHOP_CATALOG, logger=Lines())
-
-        @app.route("/v").view(version=lambda ctx: 7, varies=["catalog"])
-        def v(ctx: Any) -> Any:
-            return Document(
-                root=Stack(children=[defer("d", Text(text="."), lambda: Text(text="d"))])
-            )
-
-        ex = await request(app.asgi(), "GET", "/v", headers={"Accept": ND})
-        await ex.done()
-        tag = ex.headers["etag"]
-        ex = await request(app.asgi(), "GET", "/v", headers={"Accept": ND, "If-None-Match": tag})
-        await ex.done()
-        assert ex.status == 304
-
-    run(main())
-
-
-def test_test_progressive_helper_and_plain_inlining() -> None:
-    app, _ = prog_app()
-    res = asyncio.run(TestClient(app).progressive("/home"))
-    assert res.content_type == "application/vnd.viewdat+ndjson"
-    assert res.lines[0]["deferred"] == ["fast", "slow"]
-    assert [ln["ops"][0]["node"]["props"]["text"] for ln in res.lines[1:]] == ["fast", "slow"]
-    doc = asyncio.run(TestClient(app).view("/home")).document
-    assert doc is not None
-    assert [c["props"]["text"] for c in doc["root"]["children"][1:]] == ["fast", "slow"]
-
-
-def test_defer_in_event_response_is_awaited_inline_and_coroutine_objects_work() -> None:
-    app = App(SHOP_CATALOG, logger=Lines())
-
-    async def node() -> Any:
-        return Text(text="later")
-
-    @app.route("/x").event("x.go")
-    def go(ctx: Any) -> Any:
-        return [ops.replace("d", defer("d", Text(text="..."), node()))]
-
-    assert asyncio.run(TestClient(app).event("/x", "x.go")) == [
-        {
-            "op": "replace",
-            "id": "d",
-            "node": {"type": "Text", "id": "d", "props": {"text": "later"}},
-        }
-    ]
-
-
-def test_published_root_ops_expand_per_subscriber_and_keep_null() -> None:
-    async def main() -> None:
-        app, _ = status_app()
-        s = await TestClient(app).stream(
-            channels=["order/1"], client={"locale": "fr"}, headers={"authorization": "u1"}
+    async def serve() -> int:
+        await app.handle(req("GET", "/s"))
+        return await asyncio.to_thread(
+            lambda: app.publish_threadsafe("a", [ops.update("x", props={"n": 1})]).result(2)
         )
-        await s.next()
-        await app.publish(
-            "order/1",
-            [ops.root(section("orderStatus", {"status": "ok"}, id="st")), ops.root(None)],
-        )
-        msg = await s.next()
-        assert msg["ops"][0]["op"] == "root"
-        assert msg["ops"][0]["node"]["props"]["text"] == "fr: ok"
-        assert msg["ops"][1] == {"op": "root", "node": None}
-        await s.aclose()
 
-    run(main())
+    assert run(serve()) == 1
+    assert run(serve()) == 2
 
 
 # ── The stream test helper ──────────────────────────────────────────────────
@@ -836,52 +743,3 @@ def test_test_stream_helper() -> None:
             await s.next()
 
     run(main())
-
-
-# ── Serving again, and slow sync handlers ───────────────────────────────────
-
-
-def test_an_app_can_be_started_again() -> None:
-    app = stream_app()
-
-    async def serve_once() -> None:
-        async with app.lifespan():
-            reader = await connect(app, "order/1")
-            await app.publish("order/1", [ops.update("s", props={})])
-            assert reader is not None
-
-    run(serve_once())
-    run(serve_once())
-
-
-def test_slow_sync_handlers_leave_the_default_threads_free() -> None:
-    release = threading.Event()
-    app = App(SHOP_CATALOG, mode="production", logger=Lines())
-
-    @app.route("/slow").view
-    def slow(ctx: Any) -> Document:
-        release.wait(10)
-        return Document(Text(text="slow"))
-
-    async def main() -> None:
-        client = TestClient(app)
-        views = [asyncio.ensure_future(client.view("/slow")) for _ in range(60)]
-        try:
-            await asyncio.sleep(0.1)
-            async with asyncio.timeout(2):
-                assert await asyncio.to_thread(lambda: "free") == "free"
-        finally:
-            release.set()
-            await asyncio.gather(*views)
-
-    run(main())
-
-
-def test_decorators_keep_the_handler_type() -> None:
-    app = stream_app()
-
-    @app.event("a.b")
-    def handler(ctx: Any) -> list[Any]:
-        return []
-
-    assert_type(handler(None), list[Any])

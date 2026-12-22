@@ -6,17 +6,22 @@ import asyncio
 import gzip
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any, assert_type
 
 import brotli
 import pytest
 from conftest import SHOP_CATALOG, Lines
+from helpers import doc, js, req, run, stream_app
 from pydantic import BaseModel, Field
 from shop_components import Button, Carousel, Stack, Text
 
 from viewdat import App, Document, Request, ViewdatError, back, ops, refresh, section, server, state
+from viewdat._encode import PROTOCOL_VERSION, Encoder
 from viewdat._request import Response
 from viewdat.testing import TestClient
+
+if TYPE_CHECKING:
+    from viewdat import Context  # only for annotations: never resolved at runtime
 
 
 @dataclass
@@ -137,19 +142,7 @@ H = {"Authorization": "Bearer u1", "Viewdat-Protocol": "1.0", "Viewdat-Catalog":
 def call(
     app: App, method: str, path: str, headers: dict[str, str] | None = None, body: Any = None
 ) -> Response:
-    p, _, q = path.partition("?")
-    raw = None if body is None else (body if isinstance(body, (str, bytes)) else json.dumps(body))
-    if isinstance(raw, str):
-        raw = raw.encode()
-    req = Request(
-        method,
-        p,
-        query_string=q,
-        headers={**H, **(headers or {})},
-        body=raw,
-        host="api.example.com",
-    )
-    return asyncio.run(app.handle(req))
+    return run(app.handle(req(method, path, {**H, **(headers or {})}, body)))
 
 
 def get(app: App, path: str, headers: dict[str, str] | None = None) -> Response:
@@ -157,13 +150,7 @@ def get(app: App, path: str, headers: dict[str, str] | None = None) -> Response:
 
 
 def post(app: App, path: str, body: Any, headers: dict[str, str] | None = None) -> Response:
-    return call(
-        app, "POST", "/ui" + path, {"Content-Type": "application/json", **(headers or {})}, body
-    )
-
-
-def js(r: Response) -> Any:
-    return json.loads(r.body)
+    return call(app, "POST", "/ui" + path, headers, body)
 
 
 # ── Views ─────────────────────────────────────────────────────────────────
@@ -219,6 +206,24 @@ def test_treats_a_catalog_version_newer_than_the_servers_as_the_servers() -> Non
 
     asyncio.run(main())
     assert seen == [1, app.info.version, app.info.version]
+
+
+def test_bounded_digits_in_version_headers() -> None:
+    app = App(SHOP_CATALOG, mode="production", logger=Lines())
+    app.route("/").view(lambda ctx: doc())
+    for h in [
+        {"viewdat-catalog": "shop@" + "9" * 5000},
+        {"viewdat-protocol": "1" * 5000 + ".0"},
+        {"viewdat-catalog": "shop@1234567890"},
+    ]:
+        r = run(app.handle(Request("GET", "/", headers=h)))
+        assert r.status == 400, h
+
+
+def test_responses_say_1_0_whatever_the_client_advertised_and_sources_cant_override() -> None:
+    assert PROTOCOL_VERSION == "1.0"
+    out = Encoder().document({"viewdat": "1.0", "path": "/", "root": Text(text="x")})
+    assert out["viewdat"] == "1.0"
 
 
 def test_answers_304_from_a_version_function_before_rendering() -> None:
@@ -537,6 +542,38 @@ def test_a_failing_dedupe_set_still_answers() -> None:
     assert (r.status, js(r)) == (200, {"ops": []})
 
 
+class MemoryStore:
+    def __init__(self) -> None:
+        self.data: dict[tuple[str, str], bytes] = {}
+
+    def get(self, idempotency_key: str, ctx: Any) -> bytes | None:
+        return self.data.get((ctx.identity, idempotency_key))
+
+    def set(self, idempotency_key: str, ctx: Any, body: bytes) -> None:
+        self.data[(ctx.identity, idempotency_key)] = body
+
+
+def test_concurrent_duplicates_run_the_handler_once() -> None:
+    app = App(SHOP_CATALOG, logger=Lines(), dedupe=MemoryStore(), auth=lambda r: "u1")
+    runs: list[int] = []
+
+    @app.route("/x").event("x.do")
+    async def do(ctx: Any) -> list[Any]:
+        runs.append(1)
+        await asyncio.sleep(0.02)
+        return []
+
+    def post() -> Request:
+        return req("POST", "/x", {"viewdat-idempotency-key": "e1"}, {"event": "x.do"})
+
+    async def main() -> list[Any]:
+        return await asyncio.gather(*(app.handle(post()) for _ in range(5)))
+
+    out = asyncio.run(main())
+    assert len(runs) == 1 and {r.status for r in out} == {200}
+    assert len({r.body for r in out}) == 1
+
+
 def test_a_reused_error_keeps_its_own_ops() -> None:
     app = App(SHOP_CATALOG, logger=Lines())
     denied = ViewdatError("x.denied", status=403, ops=[ops.set_state({"n": 1})])
@@ -574,6 +611,42 @@ def test_rejects_duplicate_and_non_namespaced_global_events_at_startup() -> None
         app.section("Bad-Name")(lambda ctx: Text(text=""))
     with pytest.raises(TypeError, match="not a path parameter"):
         app.route("/q/:id").view(lambda ctx, slug: None)
+
+
+def test_unresolvable_args_annotation_raises_at_registration() -> None:
+    class Local(BaseModel):  # not visible to the module's globals
+        sku: str
+
+    app = App(SHOP_CATALOG, mode="production", logger=Lines())
+
+    ns: dict[str, Any] = {}
+    exec(  # a string annotation naming a type nobody can find
+        "def handler(ctx, args: 'Missing'):\n    return []\n", ns
+    )
+    with pytest.raises(TypeError, match='event "x.go": the type annotation of "args"'):
+        app.route("/").event("x.go")(ns["handler"])
+    with pytest.raises(TypeError, match='section "s"'):
+        app.section("s")(ns["handler"])
+
+    def view(ctx: Context) -> Any:
+        return doc()
+
+    app.route("/s").view(view)
+    assert asyncio.run(TestClient(app).view("/s")).status == 200
+
+
+def test_decorators_keep_the_handler_type() -> None:
+    app = stream_app()
+
+    @app.event("a.b")
+    def handler(ctx: Any) -> list[Any]:
+        return []
+
+    assert_type(handler(None), list[Any])
+
+
+def test_serve_is_a_method_and_the_extra_is_declared() -> None:
+    assert callable(App.serve)
 
 
 # ── Test helpers ────────────────────────────────────────────────────────────

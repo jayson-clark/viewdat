@@ -1,26 +1,19 @@
-"""Remote sections' internals (spec/sections.md §8): rewriting a platform's output into the
-remote's namespace, platform paths, and what a request's remote sections add to its response.
-The public API is in ``viewdat.remote``."""
+"""Rewriting a platform's output into the remote's namespace, within limits (sections §8.2)."""
 
 from __future__ import annotations
 
-import asyncio
-import re
-from collections.abc import Awaitable, Callable, Collection, Container, Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, TypeGuard
-from urllib.parse import quote, unquote_to_bytes
+import contextlib
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import quote
 
-from ._encode import OPTIMISTIC_OPS, sends_event
-from ._errors import Logger, ViewdatError
-from ._http import dumps
-from ._sse import valid_channel
-from ._types import Dimension, Op
-
-if TYPE_CHECKING:
-    from .remote import RemoteResponse, Transport
-
-# ── Rewriting (sections §8.2) ───────────────────────────────────────────────
+from .._encode import OPTIMISTIC_OPS, sends_event
+from .._errors import ViewdatError
+from .._http import dumps
+from .._sse import valid_channel
+from .._walk import below
+from .errors import failed
 
 
 def _obj(v: Any) -> bool:
@@ -59,8 +52,6 @@ MAX_OPS = 1000
 #: too.
 MAX_CHANNELS = 50
 MAX_CHANNEL_BYTES = 4096
-#: In UTF-8 bytes. A platform path is copied into every action of its view.
-MAX_PATH = 2048
 
 
 @dataclass(slots=True)
@@ -161,193 +152,8 @@ def _measure(n: Mapping[str, Any], size: Size, ids: set[str] | None, depth: int 
         if n["id"] in ids:
             raise _malformed("a duplicate id", n["id"])
         ids.add(n["id"])
-    for c in n.get("children", ()):
+    for c in below(n):
         _measure(c, size, ids, depth + 1)
-    for lst in n.get("slots", {}).values():
-        for c in lst:
-            _measure(c, size, ids, depth + 1)
-    if "fallback" in n:
-        _measure(n["fallback"], size, ids, depth + 1)
-
-
-class RemoteIds:
-    """The remote ids (``ns/...``) one response shows (sections §8.2): a client refuses a whole
-    page, or an answer's ops, that has one twice."""
-
-    __slots__ = ("_remotes", "_logger", "_shown", "_free", "_mine", "_placeholder")
-
-    def __init__(
-        self,
-        remotes: Container[str],
-        logger: Logger,
-        shown: set[str] | None = None,
-        placeholder: Callable[[], Awaitable[list[str]]] | None = None,
-    ) -> None:
-        self._remotes = remotes
-        self._logger = logger
-        self._shown: set[str] = set() if shown is None else shown
-        #: For a deferred part: the ids of the placeholder it replaces, which it may use too.
-        self._free: set[str] = set()
-        #: The ids this document, answer, or part has taken.
-        self._mine: set[str] = set()
-        self._placeholder = placeholder
-
-    def over(self, placeholder: Callable[[], Awaitable[list[str]]]) -> RemoteIds:
-        """For the part of a progressive response that replaces a placeholder with the ids
-        ``placeholder`` gives: it may use those too."""
-        return RemoteIds(self._remotes, self._logger, self._shown, placeholder)
-
-    async def ready(self) -> None:
-        """Before a part takes ids: the document has taken its own, so what it shows never
-        depends on how fast the part is."""
-        if self._placeholder is not None:
-            ids = await self._placeholder()
-            self._placeholder = None
-            self._free.update(ids)
-
-    def replaced(self) -> None:
-        """The part is sent: what only its placeholder showed is gone."""
-        self._shown -= self._free - self._mine
-        self._free.clear()
-
-    def dropped(self) -> None:
-        """What the part rendered isn't shown after all: its placeholder still is, or its
-        fallback comes next."""
-        self._release(set(self._mine))
-
-    def _take(self, ids: Collection[str]) -> None:
-        self._shown.update(ids)
-        self._mine.update(ids)
-
-    def _release(self, ids: set[str]) -> None:
-        self._mine -= ids
-        self._shown -= ids - self._free
-
-    def remote(self, nid: Any) -> TypeGuard[str]:
-        return isinstance(nid, str) and "/" in nid and nid.partition("/")[0] in self._remotes
-
-    def _taken(self, nid: str) -> bool:
-        return nid in self._shown and (nid in self._mine or nid not in self._free)
-
-    def within(self, out: Any) -> list[str]:
-        """The remote ids in ``out``. What a section reference or a defer in it shows isn't
-        there yet."""
-        if not isinstance(out, Mapping) or "type" not in out:
-            return []
-        ids = [out["id"]] if self.remote(out.get("id")) else []
-        for c in out.get("children") or ():
-            ids += self.within(c)
-        for lst in (out.get("slots") or {}).values():
-            for c in lst or ():
-                ids += self.within(c)
-        return ids + self.within(out.get("fallback"))
-
-    def claim(self, out: Any) -> Callable[[], None]:
-        """Takes the ids in the output of a section or a deferred part, which fails when one of
-        them is shown already. Returns how to give them back, for output that isn't shown after
-        all."""
-        ids: set[str] = set()
-        for nid in self.within(out):
-            if nid in ids or self._taken(nid):
-                raise failed(f'another remote section of this response already has the id "{nid}"')
-            ids.add(nid)
-        self._take(ids)
-        return lambda: self._release(ids)
-
-    def own(self, n: Any, name: str | None = None) -> Any:
-        """Takes the ids in nodes the host wrote itself, with what ``ctx.section()`` or
-        ``remote.view()`` returned among them. There is no fallback to show in place of an id that
-        comes again, so that node goes without one. ``name``: the id a ``replace`` is for, which
-        its node has to have."""
-        if not isinstance(n, Mapping) or "type" not in n:
-            return n
-        out: Any = n
-        nid = n.get("id")
-        if name is not None and nid != name and self.remote(name if nid is None else nid):
-            out = {**n, "id": name}
-            nid = name
-        if self.remote(nid):
-            if self._taken(nid):
-                self._logger.error(
-                    f'two nodes of one response have the remote id "{nid}": the second is sent '
-                    "without it"
-                )
-                out = {k: v for k, v in out.items() if k != "id"}
-            else:
-                self._take((nid,))
-        if n.get("children") and (c := self._own_all(n["children"])) is not n["children"]:
-            out = {**out, "children": c}
-        if slots := n.get("slots"):
-            owned = {k: self._own_all(v) if v else v for k, v in slots.items()}
-            if any(owned[k] is not slots[k] for k in slots):
-                out = {**out, "slots": owned}
-        if (fb := n.get("fallback")) and (f := self.own(fb)) is not fb:
-            out = {**out, "fallback": f}
-        return out
-
-    def own_ops(self, ops: Sequence[Any]) -> list[Any]:
-        """``own`` for the ops of a batch, in their order: an id is free again once an op took
-        away the node that had it."""
-        # Of each id the batch puts in the page, the id around it, and the other way round.
-        around: dict[str, str | None] = {}
-        inside: dict[str | None, list[str]] = {}
-
-        def put(nid: str, parent: str | None) -> None:
-            around[nid] = parent
-            inside.setdefault(parent, []).append(nid)
-
-        def place(n: Any, parent: str | None) -> None:
-            if not isinstance(n, Mapping) or "type" not in n:
-                return
-            if (nid := n.get("id")) is not None:
-                put(nid, parent)
-                parent = nid
-            for c in n.get("children") or ():
-                place(c, parent)
-            for lst in (n.get("slots") or {}).values():
-                for c in lst or ():
-                    place(c, parent)
-            place(n.get("fallback"), parent)
-
-        def gone(ids: list[str]) -> None:
-            while ids:
-                nid = ids.pop()
-                lst = inside.pop(nid, ())
-                around.pop(nid, None)
-                self._release({nid})
-                ids += [c for c in lst if c in around and around[c] == nid]
-
-        out: list[Any] = []
-        for o in ops:
-            kind, target = o.get("op"), o.get("id")
-            if kind == "insert":
-                o = {**o, "nodes": [self.own(n) for n in o["nodes"]]}
-                for n in o["nodes"]:
-                    place(n, o.get("parent"))
-            elif kind == "replace":
-                parent = around.get(target) if target is not None else None
-                if target is not None:
-                    gone([target])
-                node = self.own(o["node"], target)
-                o = {**o, "node": node}
-                if target is not None and isinstance(node, Mapping) and "type" in node:
-                    node = {**node, "id": target}
-                place(node, parent)
-            elif kind == "root":
-                gone(list(around))
-                if o.get("node") is not None:
-                    o = {**o, "node": self.own(o["node"])}
-                    place(o["node"], None)
-            elif kind == "remove" and target is not None:
-                gone([target])
-            elif kind == "move" and target in around:
-                put(target, o.get("parent"))
-            out.append(o)
-        return out
-
-    def _own_all(self, lst: Any) -> Any:
-        out = [self.own(c) for c in lst]
-        return lst if all(a is b for a, b in zip(out, lst, strict=True)) else out
 
 
 class Rewriter:
@@ -598,9 +404,21 @@ class Rewriter:
         """The ops of an answer or a batch, within the limits of one."""
         if len(lst) > MAX_OPS:
             raise _too_large(f"{MAX_OPS} ops")
-        return self.fits(self.ops(lst))
+        return self._fits(self.ops(lst))
 
-    def fits(self, ops: list[Any]) -> list[Any]:
+    def salvage(self, lst: Sequence[Any]) -> list[Any]:
+        """The ops of an error answer: malformed ones are left out, and all of them when together
+        they are too much."""
+        ops: list[Any] = []
+        for o in lst[:MAX_OPS]:
+            with contextlib.suppress(ViewdatError):
+                ops += self.ops([o])
+        try:
+            return self._fits(ops)
+        except ViewdatError:
+            return []
+
+    def _fits(self, ops: list[Any]) -> list[Any]:
         """``ops`` themselves (rewritten ones), refused past the limits."""
         size = Size()
         for o in ops:
@@ -662,198 +480,3 @@ _OP_NAMES: dict[Any, tuple[str, ...]] = {
     "setState": (),
     "run": (),
 }
-
-
-# ── Platform paths (sections §8) ────────────────────────────────────────────
-
-_BAD_PATH = re.compile(r"[\\#\x00-\x1f\x7f]")
-#: A ``%`` that doesn't start an escape: refused, as a strict decoder would.
-_BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
-_SEGMENTS = re.compile(r"[/\\]")
-
-
-def is_platform_path(path: Any) -> bool:
-    """Whether ``path`` is a platform path (sections §8): it has at most 2,048 bytes, starts with
-    a single ``/``, holds no ``#``, ``\\``, or control character, and no segment of it is ``.`` or
-    ``..``, percent-encoded or not, so the host's requests never leave the platform's base URL."""
-    if (
-        not isinstance(path, str)
-        or len(path) > MAX_PATH
-        or len(path.encode("utf-8", "surrogatepass")) > MAX_PATH
-        or not path.startswith("/")
-        or path.startswith("//")
-        or _BAD_PATH.search(path)
-    ):
-        return False
-    p = path.partition("?")[0]
-    if _BAD_ESCAPE.search(p):
-        return False
-    try:
-        decoded = unquote_to_bytes(p).decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    return not any(s == "." or s == ".." for s in _SEGMENTS.split(decoded))
-
-
-def split_section_id(section_id: Any) -> tuple[str, str | None]:
-    """Splits the ``sectionId`` of a forwarded event into the platform path and the platform's
-    own sectionId (sections §8.3). Raises ``400 invalid_request`` for anything else."""
-    if not isinstance(section_id, str):
-        raise invalid(
-            "a remote event carries its platform path in sectionId, and this one has none"
-        )
-    path, hash_, sid = section_id.partition("#")
-    if not is_platform_path(path):
-        raise invalid(f'"{path}" isn\'t a platform path (sections §8.3)')
-    return path, sid if hash_ else None
-
-
-def invalid(message: str) -> ViewdatError:
-    return ViewdatError("invalid_request", message, status=400)
-
-
-def failed(message: str) -> ViewdatError:
-    return ViewdatError("remote_failed", message, status=502)
-
-
-async def send_request(
-    transport: Transport,
-    timeout: float,
-    method: str,
-    url: str,
-    headers: Mapping[str, str],
-    body: bytes | None,
-    what: str | None = None,
-) -> RemoteResponse:
-    """Sends a request with ``transport`` within ``timeout`` seconds; no answer is ``502
-    remote_failed``. ``what`` names the request in the error (default: ``url``)."""
-    try:
-        async with asyncio.timeout(timeout):
-            return await transport(method, url, headers, body)
-    except TimeoutError:
-        raise failed(f"{method} {what or url} failed: no answer within {timeout:g} s") from None
-    except Exception as e:
-        why = str(e) or type(e).__name__
-        raise failed(f"{method} {what or url} failed: {why}") from e
-
-
-# ── What a request's remote sections add (sections §8.1) ────────────────────
-
-
-@dataclass(slots=True)
-class RemoteSink:
-    """Collected on the request context while sections render; merged into the response once
-    they have. Set only in apps with remotes."""
-
-    #: State and channels not yet in the response: taken by ``with_sink_ops``/``with_sink``.
-    state: dict[str, Any] = field(default_factory=dict)
-    channels: dict[str, None] = field(default_factory=dict)  # a set, in order
-    no_store: bool = False
-    #: The smallest ``max-age`` of the platform answers; 0 for ``no-cache`` or none. ``None``
-    #: until one was loaded.
-    max_age: int | None = None
-    varies: list[Dimension] = field(default_factory=list)
-    #: What the platform answers loaded so far come to.
-    size: Size = field(default_factory=Size)
-
-    @property
-    def used(self) -> bool:
-        """Whether the sink holds anything for the response's caching."""
-        return self.max_age is not None or self.no_store or bool(self.varies)
-
-    @property
-    def personal(self) -> bool:
-        """Whether a platform answer was for one visitor only."""
-        return self.no_store or "user" in self.varies
-
-    def vary(self, d: Dimension) -> None:
-        if d not in self.varies:
-            self.varies.append(d)
-
-    def take(self) -> tuple[dict[str, Any], list[str]]:
-        """Takes the state and channels the sink holds, so each goes into the response once."""
-        taken = self.state, list(self.channels)
-        self.state = {}
-        self.channels = {}
-        return taken
-
-
-def with_sink_ops(ops: list[Op], sink: RemoteSink | None) -> list[Op]:
-    """Appends what a sink holds to the ops of an event answer, published batch, or deferred
-    part: its state, then its channels. ``ops`` itself is returned when there is nothing to
-    add."""
-    if sink is None or (not sink.state and not sink.channels):
-        return ops
-    state, channels = sink.take()
-    out = list(ops)
-    if state:
-        out.append({"op": "setState", "values": state})
-    for channel in channels:
-        out.append({"op": "subscribe", "channel": channel})
-    return out
-
-
-def with_sink[D: Mapping[str, Any]](doc: D, sink: RemoteSink | None) -> D:
-    """Merges a sink's state and channels into a document (the document's own keys win)."""
-    if sink is None or (not sink.state and not sink.channels):
-        return doc
-    state, channels = sink.take()
-    out = dict(doc)
-    if state:
-        out["state"] = {**state, **(doc.get("state") or {})}
-    own = list(doc.get("channels") or ())
-    added = [c for c in channels if c not in own]
-    if added:
-        out["channels"] = [*own, *added]
-    return out  # type: ignore[return-value]
-
-
-#: ``Vary`` headers of a platform answer, as the dimensions they vary on.
-_HEADER_DIMENSION: dict[str, Dimension] = {
-    "viewdat-locale": "locale",
-    "viewdat-timezone": "timezone",
-    "viewdat-platform": "platform",
-    "viewdat-catalog": "catalog",
-    "authorization": "user",
-    "cookie": "user",
-}
-_MAX_AGE = re.compile(r"(?:^|,)\s*max-age=(\d+)")
-_AGES = re.compile(r"\b(s-maxage|max-age)=(\d+)", re.I)
-
-
-def note_caching(sink: RemoteSink, headers: Mapping[str, str], sent: Mapping[str, str]) -> None:
-    """Folds a platform answer's caching into the sink: no more shareable than the answer to the
-    headers ``sent``."""
-    cc = (headers.get("cache-control") or "").lower()
-    directives = [d.strip().partition("=")[0] for d in cc.split(",")]
-    if "no-store" in directives:
-        sink.no_store = True
-    if "private" in directives:
-        sink.vary("user")
-    m = _MAX_AGE.search(cc)
-    age = 0 if "no-cache" in directives or m is None else int(m.group(1))
-    sink.max_age = age if sink.max_age is None else min(sink.max_age, age)
-    # Every response of the host's varies on the protocol itself.
-    custom = {k.lower() for k in sent} - {"viewdat-protocol", "accept"}
-    for h in (headers.get("vary") or "").split(","):
-        name = h.strip().lower()
-        d = _HEADER_DIMENSION.get(name)
-        if name == "*":
-            sink.no_store = True  # nothing the host could name covers it
-        elif d is None and name in custom:
-            d = "user"
-        if d is not None:
-            sink.vary(d)
-
-
-def merged_cache(cache: str | None, sink: RemoteSink) -> str | None:
-    """The host's ``Cache-Control`` value after its remote sections (sections §8.1)."""
-    if sink.no_store:
-        return "no-store"
-    # Without an answer (the visitor's app doesn't have the part), there is nothing to cap it by.
-    if not cache or sink.max_age is None:
-        return cache
-    limit = sink.max_age
-    if limit == 0:
-        return None  # the platform's answer is revalidated every time: so is the host's
-    return _AGES.sub(lambda m: f"{m.group(1)}={min(int(m.group(2)), limit)}", cache)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import inspect
 from collections.abc import Awaitable, Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -31,3 +32,21 @@ def in_thread[T](fn: Callable[..., T], *args: Any) -> Awaitable[T]:
     """Runs a sync function of the app in a worker thread, with the caller's context variables."""
     ctx = contextvars.copy_context()
     return asyncio.get_running_loop().run_in_executor(_HANDLERS, lambda: ctx.run(fn, *args))
+
+
+def is_async(fn: Any) -> bool:
+    """Whether ``fn`` is an async function, or an object whose ``__call__`` is one."""
+    return inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(
+        type(fn).__call__ if callable(fn) else None
+    )
+
+
+async def maybe(v: Any) -> Any:
+    """``v``, awaited if it is awaitable."""
+    return await v if inspect.isawaitable(v) else v
+
+
+async def call(fn: Callable[..., Any], *args: Any, thread: bool) -> Any:
+    """The result of a function of the app, sync or async, called in a worker thread if
+    ``thread``, else on the event loop."""
+    return await maybe(await in_thread(fn, *args) if thread else fn(*args))

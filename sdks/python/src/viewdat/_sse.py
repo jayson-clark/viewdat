@@ -7,9 +7,9 @@ import asyncio
 import re
 from collections.abc import AsyncIterator, Callable
 from typing import Any
-from urllib.parse import unquote_to_bytes
 
 from ._gzip_history import SseGzip
+from ._http import decode_component
 
 PING = b": ping\n\n"
 
@@ -32,18 +32,7 @@ class Frame:
 PING_FRAME = Frame(PING)
 
 
-_BAD_PCT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _SEQ = re.compile(r"[0-9]{1,15}")
-
-
-def decode_component(s: str) -> str:
-    """Strict percent-decoding, like JavaScript's ``decodeURIComponent``: ``+`` stays a plus
-    sign, and malformed escapes or invalid UTF-8 raise ``ValueError``."""
-    if "%" not in s:
-        return s
-    if _BAD_PCT.search(s):
-        raise ValueError(f"malformed percent-encoding: {s!r}")
-    return unquote_to_bytes(s).decode("utf-8")
 
 
 def parse_channels(param: str | None) -> list[str] | None:

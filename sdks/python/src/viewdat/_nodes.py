@@ -1,3 +1,5 @@
+"""Builders of nodes, section references, and defers, and the lists they take."""
+
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping
@@ -75,22 +77,30 @@ def node(
     ``None`` props and handlers are dropped. Generated modules have typed builders.
     """
     return build_node(
-        type, dict(props or {}), dict(on) if on else None, id, visible, fallback, slots, children
+        type=type,
+        props=props or {},
+        on=on,
+        id=id,
+        visible=visible,
+        fallback=fallback,
+        slots=slots,
+        children=children,
     )
 
 
 def build_node(
+    *,
     type: str,
-    props: dict[str, Any],
-    on: dict[str, Action | None] | None,
+    props: Mapping[str, Any],
+    on: Mapping[str, Action | None] | None,
     id: str | None,
     visible: Any,
     fallback: Source | None,
     slots: Mapping[str, Any] | None = None,
     children: Child = None,
 ) -> Node:
-    """Used by generated component builders: ``props`` and ``on`` are in wire names, and
-    ``None`` values mean "not set"."""
+    """The node a generated component builder returns. ``props`` and ``on`` are in wire names, and
+    ``None`` anywhere means "not set"."""
     n: Node = {"type": type}
     if id is not None:
         n["id"] = id
@@ -175,20 +185,3 @@ def defer(
     if timeout is not None:
         d["timeout"] = timeout
     return d
-
-
-def find_node(n: Mapping[str, Any], id: str) -> Node | None:
-    """Finds a node by id anywhere in a tree (children, slots, fallbacks)."""
-    if n.get("id") == id:
-        return n  # type: ignore[return-value]
-    for c in n.get("children") or ():
-        f = find_node(c, id)
-        if f is not None:
-            return f
-    for lst in (n.get("slots") or {}).values():
-        for c in lst:
-            f = find_node(c, id)
-            if f is not None:
-                return f
-    fb = n.get("fallback")
-    return find_node(fb, id) if fb else None

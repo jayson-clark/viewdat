@@ -2,8 +2,8 @@
 
 One page per public module: what ``viewdat`` exports (its ``__all__``), and the public submodules
 (``viewdat.ops``, ``viewdat.channels``, ``viewdat.remote``, ``viewdat.testing``, ``viewdat.redis``,
-``viewdat.render_worker``). Names are read
-statically from the sources, so nothing is imported or run.
+``viewdat.render_worker``, ``viewdat.codegen``). Names are read statically from the sources, so
+nothing is imported or run.
 
 Run from the repository root:
 ``uv run --project sdks/python --group docs python docs/scripts/reference_python.py``.
@@ -26,7 +26,7 @@ OUT = REPO / "docs/reference/python"
 # Signatures longer than this break into one parameter per line.
 MAX_LINE = 88
 
-# Listed rather than discovered: `viewdat.nodes` (re-exported by `viewdat`) and the pytest plugin are left out.
+# Listed rather than discovered: the pytest plugin is left out.
 MODULES = [
     "viewdat",
     "viewdat.ops",
@@ -35,6 +35,7 @@ MODULES = [
     "viewdat.testing",
     "viewdat.redis",
     "viewdat.render_worker",
+    "viewdat.codegen",
 ]
 
 

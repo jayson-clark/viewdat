@@ -9,8 +9,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, overload
 
+from ._nodes import flatten
 from ._types import Action, Animate, Op, Position, Source
-from .nodes import flatten
 
 __all__ = [
     "replace",

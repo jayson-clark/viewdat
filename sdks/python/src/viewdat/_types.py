@@ -7,9 +7,10 @@ below document intent; the builders are what keep them well-formed.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict, TypeGuard
 
 type Json = str | int | float | bool | None | Sequence[Json] | Mapping[str, Json]
 
@@ -61,6 +62,34 @@ DIMENSIONS: tuple[Dimension, ...] = ("locale", "timezone", "platform", "catalog"
 #: §8.1), stays in this process, and is never declared.
 VariantKey = Dimension | Literal["guest"]
 VARIANT_KEYS: tuple[VariantKey, ...] = (*DIMENSIONS, "guest")
+
+
+def is_node(s: Any) -> TypeGuard[Node]:
+    """Whether ``s`` is a node, as opposed to a section reference or a defer."""
+    return isinstance(s, Mapping) and "type" in s
+
+
+def is_ref(s: Any) -> TypeGuard[SectionRef]:
+    """Whether ``s`` is a section reference (sections §1)."""
+    return isinstance(s, Mapping) and "type" not in s and isinstance(s.get("section"), str)
+
+
+def is_defer(s: Any) -> bool:
+    """Whether ``s`` is a ``defer(...)`` part (streaming §1.3)."""
+    return (
+        isinstance(s, Mapping)
+        and "type" not in s
+        and isinstance(s.get("defer"), str)
+        and "render" in s
+    )
+
+
+_THEME_ID = re.compile(r"[A-Za-z0-9._@-]{1,128}")
+
+
+def is_theme_id(v: Any) -> bool:
+    """Whether ``v`` is a theme id (protocol §15)."""
+    return isinstance(v, str) and _THEME_ID.fullmatch(v) is not None
 
 
 class SrcMark(dict[str, str]):

@@ -1,12 +1,8 @@
-"""Mode switch, user-aware version ETags, Vary, strict validation, sync handler execution, and
-the missing-jsonschema warning."""
+"""The mode, version ETags and Vary, and the validation of args, state, and params."""
 
 from __future__ import annotations
 
 import asyncio
-import json
-import threading
-import time
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -16,31 +12,17 @@ from uuid import UUID
 
 import pytest
 from conftest import SHOP_CATALOG, Lines
+from helpers import doc, req
 from pydantic import BaseModel
-from shop_components import Stack, Text
+from shop_components import Text
 
-from viewdat import App, Document, Request, ViewdatError
-from viewdat._request import Response
+from viewdat import App, Document, ViewdatError
 from viewdat.testing import TestClient
-
-H = {"Viewdat-Protocol": "1.0", "Viewdat-Catalog": "shop@15"}
 
 
 @dataclass
 class User:
     id: str
-
-
-def req(path: str, headers: dict[str, str] | None = None, method: str = "GET", body: Any = None):
-    raw = None if body is None else json.dumps(body).encode()
-    h = {**H, **(headers or {})}
-    if raw is not None:
-        h["Content-Type"] = "application/json"
-    return Request(method, path, headers=h, body=raw, host="x.test")
-
-
-def doc(text: str = "hi") -> Document:
-    return Document(root=Stack(children=[Text(text=text)]))
 
 
 # ── VIEWDAT_MODE ─────────────────────────────────────────────────────────────
@@ -104,7 +86,7 @@ def etag_app(varies: list[Any] | None, uid: bool = True) -> App:
 
 
 def etag(app: App, uid: str) -> str:
-    r = asyncio.run(app.handle(req("/s", {"Authorization": uid})))
+    r = asyncio.run(app.handle(req("GET", "/s", {"Authorization": uid})))
     assert r.status == 200
     return r.headers["ETag"] if "ETag" in r.headers else r.header("etag")  # type: ignore[return-value]
 
@@ -113,7 +95,9 @@ def test_version_etags_include_the_user_by_default() -> None:
     app = etag_app(None)
     assert etag(app, "a") != etag(app, "b")
     assert etag(app, "a") == etag(app, "a")
-    r = asyncio.run(app.handle(req("/s", {"Authorization": "a", "If-None-Match": etag(app, "b")})))
+    r = asyncio.run(
+        app.handle(req("GET", "/s", {"Authorization": "a", "If-None-Match": etag(app, "b")}))
+    )
     assert r.status == 200
 
 
@@ -133,17 +117,35 @@ def test_version_etags_without_a_user_mix_nothing_in() -> None:
 
 def test_vary_lists_the_locale_header_only_on_200_and_304() -> None:
     app = etag_app(["locale"])
-    r = asyncio.run(app.handle(req("/s", {"Authorization": "a"})))
+    r = asyncio.run(app.handle(req("GET", "/s", {"Authorization": "a"})))
     vary = r.header("vary") or ""
     assert "Viewdat-Locale" in vary and "Accept-Language" not in vary
     r304 = asyncio.run(
-        app.handle(req("/s", {"Authorization": "a", "If-None-Match": r.header("etag") or ""}))
+        app.handle(
+            req("GET", "/s", {"Authorization": "a", "If-None-Match": r.header("etag") or ""})
+        )
     )
     assert r304.status == 304 and "Viewdat-Locale" in (r304.header("vary") or "")
     plain = etag_app(["catalog"])
     assert "Viewdat-Locale" not in (
-        asyncio.run(plain.handle(req("/s", {"Authorization": "a"}))).header("vary") or ""
+        asyncio.run(plain.handle(req("GET", "/s", {"Authorization": "a"}))).header("vary") or ""
     )
+
+
+def test_undeclared_varies_is_a_development_500_and_free_in_production() -> None:
+    def build(mode: str) -> App:
+        app = App(SHOP_CATALOG, mode=mode, logger=Lines())  # type: ignore[arg-type]
+
+        @app.route("/s").view(varies=["catalog"])
+        def view(ctx: Any) -> Document:
+            return Document(root=Text(id="t", text=ctx.client.locale or "-"))
+
+        return app
+
+    with pytest.raises(ViewdatError) as e:
+        asyncio.run(TestClient(build("development")).view("/s"))
+    assert (e.value.code, e.value.status) == ("undeclared_varies", 500)
+    assert asyncio.run(TestClient(build("production")).view("/s")).status == 200
 
 
 # ── Strict validation ───────────────────────────────────────────────────────
@@ -192,109 +194,14 @@ def test_path_params_still_convert_from_url_strings() -> None:
     assert e.value.status == 404
 
 
-# ── Sync handlers ───────────────────────────────────────────────────────────
-
-
-def test_sync_handlers_option_is_validated() -> None:
-    with pytest.raises(ValueError, match="sync_handlers"):
-        App(SHOP_CATALOG, sync_handlers="process")  # type: ignore[arg-type]
-    assert App(SHOP_CATALOG).sync_handlers == "thread"  # type: ignore[arg-type]
-
-
-def where_app(mode: str) -> tuple[App, dict[str, Any]]:
-    app = App(SHOP_CATALOG, mode="development", logger=Lines(), sync_handlers=mode)  # type: ignore[arg-type]
-    main = threading.get_ident()
-    seen: dict[str, Any] = {"main": main}
-
-    def note(key: str) -> None:
-        seen[key] = threading.get_ident()
-
-    def view(ctx: Any) -> Document:
-        note("view")
-        return Document(root={"section": "s"})
-
-    def version(ctx: Any) -> str:
-        note("etag")
-        return "v"
-
-    app.route("/w").view(view, version=version)
-
-    @app.route("/aw").view
-    async def aw(ctx: Any) -> Document:
-        note("async_view")
-        return doc()
-
-    @app.section("s")
-    def s(ctx: Any) -> Any:
-        note("section")
-        return Text(text="s")
-
-    @app.route("/w").event("w.do")
-    def do(ctx: Any) -> list[Any]:
-        note("event")
-        return []
-
-    return app, seen
-
-
-def run(app: App, path: str, event: str | None = None) -> Response:
-    r = req(
-        "/ui" + path, method="POST" if event else "GET", body={"event": event} if event else None
-    )
-    return asyncio.run(app.handle(r))
-
-
-@pytest.mark.parametrize("mode", ["thread", "inline"])
-def test_sync_functions_run_in_a_thread_or_inline(mode: str) -> None:
-    app, seen = where_app(mode)
-    app.base_path = "/ui"
-    assert run(app, "/w").status == 200
-    assert run(app, "/w", "w.do").status == 200
-    assert run(app, "/aw").status == 200
-    on_loop = mode == "inline"
-    for k in ("view", "etag", "section", "event"):
-        assert (seen[k] == seen["main"]) is on_loop, k
-    assert seen["async_view"] == seen["main"]
-
-
-def test_a_blocking_sync_handler_does_not_block_a_concurrent_request_in_thread_mode() -> None:
-    app = App(SHOP_CATALOG, mode="development", logger=Lines(), sync_handlers="thread")  # type: ignore[arg-type]
-    started = threading.Event()
-
-    def slow(ctx: Any) -> Document:
-        started.set()
-        time.sleep(0.3)
-        return doc()
-
-    app.route("/slow").view(slow)
-    app.route("/fast").view(lambda ctx: doc())
-
-    async def go() -> tuple[float, float]:
-        t0 = time.perf_counter()
-        slow_task = asyncio.create_task(app.handle(req("/slow")))
-        while not started.is_set():
-            await asyncio.sleep(0.005)
-            if slow_task.done():
-                break
-        f0 = time.perf_counter()
-        fast = await app.handle(req("/fast"))
-        assert fast.status == 200
-        fast_s = time.perf_counter() - f0
-        await slow_task
-        return fast_s, time.perf_counter() - t0
-
-    fast_s, _ = asyncio.run(go())
-    assert fast_s < 0.15  # the 0.3 s sleep ran off the event loop
-
-
 # ── jsonschema warning ──────────────────────────────────────────────────────
 
 
 def test_missing_jsonschema_warns_once_in_development(monkeypatch: pytest.MonkeyPatch) -> None:
-    from viewdat import _encode
+    from viewdat import _validate
 
-    monkeypatch.setattr(_encode, "_jsonschema", False)
-    monkeypatch.setattr(_encode, "_warned_no_jsonschema", False)
+    monkeypatch.setattr(_validate, "_jsonschema", False)
+    monkeypatch.setattr(_validate, "_warned_no_jsonschema", False)
     lines = Lines()
     app = App(SHOP_CATALOG, mode="development", logger=lines)  # type: ignore[arg-type]
     app.route("/s").view(lambda ctx: doc())
@@ -305,15 +212,23 @@ def test_missing_jsonschema_warns_once_in_development(monkeypatch: pytest.Monkey
 
 
 def test_no_jsonschema_warning_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
-    from viewdat import _encode
+    from viewdat import _validate
 
-    monkeypatch.setattr(_encode, "_jsonschema", False)
-    monkeypatch.setattr(_encode, "_warned_no_jsonschema", False)
+    monkeypatch.setattr(_validate, "_jsonschema", False)
+    monkeypatch.setattr(_validate, "_warned_no_jsonschema", False)
     lines = Lines()
     app = App(SHOP_CATALOG, mode="production", logger=lines)  # type: ignore[arg-type]
     app.route("/s").view(lambda ctx: doc())
     asyncio.run(TestClient(app).view("/s"))
     assert not [x for x in lines if "jsonschema" in x]
+
+
+def test_validators_are_cached_on_the_catalog() -> None:
+    pytest.importorskip("jsonschema")
+    app = App(SHOP_CATALOG, mode="development", logger=Lines())
+    app.route("/").view(lambda ctx: doc())
+    assert asyncio.run(TestClient(app).view("/")).status == 200
+    assert app.info._validators  # held by the catalog, gone with it
 
 
 # ── Strict validation uses JSON semantics ───────────────────────────────────

@@ -203,7 +203,7 @@ class _Process:
             broken = False
         except ValueError:
             why = f"the render worker sent a line longer than {_LINE_LIMIT} bytes"
-        except Exception as e:  # noqa: BLE001 - the renders waiting on it fail instead
+        except Exception as e:  # the renders waiting on it fail instead
             why = f"reading from the render worker failed: {e}"
         finally:
             if broken:

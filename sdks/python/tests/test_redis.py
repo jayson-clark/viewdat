@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 from conftest import REPO
+from helpers import connect, run, stream_app
 from shop_components import Text
-from test_streaming import connect, stream_app
 
 from viewdat import _json, ops, section
 from viewdat.channels import PublishedBatch
@@ -24,10 +24,6 @@ from viewdat.redis import _AGE, _PUBLISH, _READ, RedisBackend
 
 URL = os.environ.get("REDIS_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="REDIS_URL is not set")
-
-
-def run(coro: Awaitable[Any]) -> Any:
-    return asyncio.run(coro)  # type: ignore[arg-type]
 
 
 async def wipe(prefix: str) -> None:
@@ -54,16 +50,13 @@ async def tier(n: int = 1, **kw: Any) -> AsyncIterator[list[RedisBackend]]:
 
 
 async def value_of(b: RedisBackend, key: str) -> bytes:
-    v = await b._client.get(key)  # noqa: SLF001
+    v = await b._client.get(key)
     assert isinstance(v, bytes)
     return v
 
 
 async def keys_of(b: RedisBackend, kind: str) -> list[str]:
-    return [
-        k.decode()
-        async for k in b._client.scan_iter(match=f"{b._p}:{kind}:*", count=500)  # noqa: SLF001
-    ]
+    return [k.decode() async for k in b._client.scan_iter(match=f"{b._p}:{kind}:*", count=500)]
 
 
 def tup(batches: list[PublishedBatch] | None) -> list[tuple[str, int, str]] | None:
@@ -170,7 +163,7 @@ def test_a_log_that_lost_entries_is_a_baseline() -> None:
             base = await b.seq("c")
             for _ in range(3):
                 await b.publish("c", "[]")
-            await b._client.xtrim(f"{b._p}:log:c", maxlen=1, approximate=False)  # noqa: SLF001
+            await b._client.xtrim(f"{b._p}:log:c", maxlen=1, approximate=False)
             assert await b.replay("c", base) is None
             assert [x.seq for x in await b.replay("c", base + 2) or []] == [base + 3]
 
@@ -182,13 +175,13 @@ def test_the_replay_window_is_two_minutes_or_a_thousand_batches() -> None:
         async with tier() as (b,):
             await b.seq("c")
             await b.publish("c", "[]")
-            ttl = await b._client.pttl(f"{b._p}:log:c")  # noqa: SLF001
+            ttl = await b._client.pttl(f"{b._p}:log:c")
             assert 0 < ttl <= 120_000  # nobody listens: the log expires after the window
             await b.listen("c", lambda _: None)
             await b.publish("c", "[]")
-            ttl = await b._client.pttl(f"{b._p}:log:c")  # noqa: SLF001
+            ttl = await b._client.pttl(f"{b._p}:log:c")
             assert ttl > 120_000  # listened to: kept for 24 hours
-            assert await b._client.pttl(f"{b._p}:seq:c") > 86_400_000  # noqa: SLF001
+            assert await b._client.pttl(f"{b._p}:seq:c") > 86_400_000
 
     run(main())
 
@@ -243,12 +236,12 @@ def test_resubscribing_rereads_what_was_missed_in_order() -> None:
                     await asyncio.sleep(0.005)
             # Drop the subscription behind the backend's back, publish, and subscribe again:
             # a confirmation nobody asked for is a resubscribe, so the channel is read again.
-            await b._ps.unsubscribe(f"{b._p}:ch:c")  # noqa: SLF001
+            await b._ps.unsubscribe(f"{b._p}:ch:c")
             await asyncio.sleep(0.05)
             await a.publish("c", "[]")
             await a.publish("c", "[]")
             await b.seq("c")  # a new subscriber's baseline, which the others haven't reached
-            await b._ps.subscribe(f"{b._p}:ch:c")  # noqa: SLF001
+            await b._ps.subscribe(f"{b._p}:ch:c")
             async with asyncio.timeout(5):
                 while len(got) < 3:
                     await asyncio.sleep(0.005)
@@ -269,7 +262,7 @@ def test_a_dropped_subscriber_connection_comes_back_without_losing_order() -> No
             got: list[int] = []
             await b.listen("c", lambda x: got.append(x.seq))
             base = await b.seq("c")
-            await b._ps.connection.disconnect()  # noqa: SLF001
+            await b._ps.connection.disconnect()
             for _ in range(5):
                 await a.publish("c", "[]")
                 await asyncio.sleep(0.03)
@@ -298,7 +291,7 @@ def test_reconnects_under_load_lose_nothing_and_keep_order() -> None:
             async def dropper() -> None:
                 for _ in range(6):
                     await asyncio.sleep(0.08)
-                    await b._ps.connection.disconnect()  # noqa: SLF001
+                    await b._ps.connection.disconnect()
 
             await asyncio.gather(publisher(), dropper())
             async with asyncio.timeout(15):
@@ -339,7 +332,7 @@ def test_one_instance_renders_and_the_others_read_it() -> None:
             assert set(got) == {f"Mfrom-{calls[0]}"}
             # Cached for 30 s, as the same bytes.
             exp = await keys_of(a, "exp")
-            assert len(exp) == 1 and await a._client.pttl(exp[0]) > 25_000  # noqa: SLF001
+            assert len(exp) == 1 and await a._client.pttl(exp[0]) > 25_000
             assert await a.expansion(key, computing("late", "Mlate")) == got[0]
             assert len(calls) == 1
             assert await keys_of(a, "lock") == []
@@ -381,7 +374,7 @@ def test_the_cache_key_is_the_sha256_of_the_key() -> None:
 
             await b.expansion(key, compute)
             h = hashlib.sha256(key.encode()).hexdigest()
-            assert await keys_of(b, "exp") == [f"{b._p}:exp:{h}"]  # noqa: SLF001
+            assert await keys_of(b, "exp") == [f"{b._p}:exp:{h}"]
 
     run(main())
 
@@ -392,13 +385,13 @@ def test_widenings_are_shared() -> None:
             assert b.widenings(["orderStatus", "recs"]) == frozenset()
             a.learn(["recs", "orderStatus", "recs"], ["locale", "user"])
             await asyncio.sleep(0.1)
-            b._widen.clear()  # noqa: SLF001 - skip the few seconds the instance remembers
+            b._widen.clear()  # skip the few seconds the instance remembers
             b.widenings(["recs", "orderStatus"])
             await asyncio.sleep(0.1)
             assert b.widenings(["orderStatus", "recs"]) == {"locale", "user"}
             members = await keys_of(a, "widen")
             assert len(members) == 1
-            assert 0 < await a._client.pttl(members[0]) <= 86_400_000  # noqa: SLF001
+            assert 0 < await a._client.pttl(members[0]) <= 86_400_000
 
     run(main())
 
@@ -476,15 +469,15 @@ def test_closing_cancels_flights_and_releases_their_locks() -> None:
             waiter = asyncio.ensure_future(b.expansion("k", slow))
             await started.wait()
             assert len(await keys_of(b, "lock")) == 1
-            assert len(b._flights) == 1  # noqa: SLF001
+            assert len(b._flights) == 1
             await b.aclose()
-            assert not b._flights and not b._tasks  # noqa: SLF001
+            assert not b._flights and not b._tasks
             with pytest.raises(asyncio.CancelledError):
                 await waiter
             from redis.asyncio import Redis
 
             r = Redis.from_url(URL or "")
-            assert [k async for k in r.scan_iter(match=f"{b._p}:lock:*")] == []  # noqa: SLF001
+            assert [k async for k in r.scan_iter(match=f"{b._p}:lock:*")] == []
             await r.aclose()
 
     run(main())
@@ -498,7 +491,7 @@ def test_a_listen_cancelled_while_subscribing_leaves_no_channel() -> None:
             await asyncio.sleep(0)
             t.cancel()
             await asyncio.gather(t, return_exceptions=True)
-            assert "c" not in b._chans  # noqa: SLF001
+            assert "c" not in b._chans
 
     run(main())
 
@@ -512,20 +505,20 @@ def test_a_reread_that_keeps_failing_drops_what_it_held() -> None:
         async with tier() as (b,):
             got: list[int] = []
             await b.listen("c", lambda x: got.append(x.seq))
-            st = b._chans["c"]  # noqa: SLF001
+            st = b._chans["c"]
 
             async def fail(*_a: Any, **_k: Any) -> Any:
                 raise RedisConnectionError("down")
 
-            b._read = fail  # type: ignore[method-assign] # noqa: SLF001
-            old = mod._REREAD_TRIES  # noqa: SLF001
-            mod._REREAD_TRIES = 3  # noqa: SLF001
+            b._read = fail  # type: ignore[method-assign]
+            old = mod._REREAD_TRIES
+            mod._REREAD_TRIES = 3
             try:
                 st.reading = True
                 st.held.append(PublishedBatch("c", 1, "[]"))
-                await b._reread("c", st)  # noqa: SLF001
+                await b._reread("c", st)
             finally:
-                mod._REREAD_TRIES = old  # noqa: SLF001
+                mod._REREAD_TRIES = old
             assert got == [] and st.held == [] and not st.reading
 
     run(main())
@@ -539,9 +532,9 @@ def test_the_lifespan_starts_and_closes_the_backend() -> None:
         async with tier() as (b,):
             app = stream_app(backend=b)
             async with app.lifespan():
-                assert b._ready  # noqa: SLF001
-                assert await b._client.ping()  # noqa: SLF001
-            assert b._closed  # noqa: SLF001
+                assert b._ready
+                assert await b._client.ping()
+            assert b._closed
             await b.aclose()  # idempotent
             with pytest.raises(RuntimeError):
                 await b.start()
@@ -552,7 +545,7 @@ def test_the_lifespan_starts_and_closes_the_backend() -> None:
 def test_start_retries_after_a_failure_and_the_lifespan_still_closes() -> None:
     async def main() -> None:
         async with tier() as (b,):
-            real = b._client.ping  # noqa: SLF001
+            real = b._client.ping
             fails = [True]
 
             async def ping() -> Any:
@@ -560,18 +553,18 @@ def test_start_retries_after_a_failure_and_the_lifespan_still_closes() -> None:
                     raise ConnectionError("down")
                 return await real()
 
-            b._client.ping = ping  # type: ignore[method-assign]  # noqa: SLF001
+            b._client.ping = ping  # type: ignore[method-assign]
             with pytest.raises(ConnectionError):
                 await b.start()
             await b.start()  # the failure was forgotten
-            assert b._ready  # noqa: SLF001
+            assert b._ready
             fails.append(True)
-            b2 = RedisBackend(client=b._client, prefix="t" + secrets.token_hex(4))  # noqa: SLF001
+            b2 = RedisBackend(client=b._client, prefix="t" + secrets.token_hex(4))
             app = stream_app(backend=b2)
             with pytest.raises(ConnectionError):
                 async with app.lifespan():
                     pass
-            assert b2._closed  # noqa: SLF001
+            assert b2._closed
 
     run(main())
 

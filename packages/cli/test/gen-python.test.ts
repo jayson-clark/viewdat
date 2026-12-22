@@ -71,7 +71,7 @@ describe("viewdat gen --lang python", () => {
     expect(code).toContain("def toast_show(\n    *,\n    text: str | Ref,\n    tone: Tone | Ref | None = None,\n    once: bool | None = None,\n) -> Action:");
     expect(code).toContain(`CATALOG: Final[dict[str, Any]] = loads(r'{"name":"shop","version":3,`);
     expect(code).toContain('"selected":{"type":"boolean","x-viewdat-since":3}');
-    expect(code).toContain("from viewdat import Action, Child, Node, Ref, Source, action\nfrom viewdat.nodes import build_node");
+    expect(code).toContain("from viewdat import Action, Child, Node, Ref, Source, action\nfrom viewdat.codegen import build_node");
   });
 
   it("imports from --sdk, and aliases imports the catalog's own names would shadow", () => {
@@ -84,7 +84,7 @@ describe("viewdat gen --lang python", () => {
       components: { Node: { since: 1, props: { type: "object", properties: { from: { type: "string" } } } } },
     };
     const out = generatePython(clash, {});
-    expect(out).toContain("from viewdat import Node as _Node, Ref, Source\nfrom viewdat.nodes import build_node");
+    expect(out).toContain("from viewdat import Node as _Node, Ref, Source\nfrom viewdat.codegen import build_node");
     expect(out).toContain("def Node(\n    *,\n    from_: str | Ref | None = None,");
     expect(out).toContain(") -> _Node:");
   });

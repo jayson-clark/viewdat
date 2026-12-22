@@ -11,7 +11,8 @@ from conftest import load_fixtures
 
 from viewdat import ViewdatError
 from viewdat._jcs import jcs
-from viewdat._remote import Rewriter, is_platform_path, split_section_id
+from viewdat._remote.remote import is_platform_path, split_section_id
+from viewdat._remote.rewrite import Rewriter
 
 FIXTURES = load_fixtures("remote")
 
