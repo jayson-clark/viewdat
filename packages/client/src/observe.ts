@@ -1,7 +1,7 @@
 // Observation (`client.observe`, `client.inspect`), loaded on the first `observe()` so apps that never
 // attach devtools or analytics don't ship it. The main chunk keeps only the `obs` hook slot.
 import type { Document, Json, Op, SideEffectOp } from "@viewdat/protocol";
-import type { ApplyResult, Diagnostic } from "./store.js";
+import type { ApplyResult, Diagnostic, PreviewResult } from "./store.js";
 import type { BatchSource } from "./dispatcher.js";
 import type { ClientRuntime } from "./client.js";
 import type { ChannelStatus } from "./stream/lazy-channels.js";
@@ -44,7 +44,7 @@ export interface ViewInspection {
 export interface ObserveHooks {
   /** `ready` is a new store: its state observer is attached here. */
   view(view: View, phase: "open" | "ready" | "refresh" | "close"): void;
-  ops(view: View, ops: readonly Op[], source: BatchSource, result: ApplyResult): void;
+  ops(view: View, ops: readonly Op[], source: BatchSource, result: ApplyResult | PreviewResult): void;
   diagnostic(d: Diagnostic, path?: string): void;
   channelStatus(status: ChannelStatus): void;
   channel(e: Omit<Extract<ClientEvent, { type: "channel" }>, "type">): void;

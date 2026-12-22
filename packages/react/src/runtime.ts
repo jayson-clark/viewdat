@@ -5,9 +5,7 @@ import type { AppActionContext, Diagnostic, Env, NavigateRequest, UrlAllowList, 
 import { devBuild, urlAllowed, type ClientRuntime, type EnvStore } from "@viewdat/client/internal";
 import type { Animator } from "./animation.js";
 import type { ViewdatPlatform } from "./platform.js";
-import type { AppActions, DiagnosticHandler, NavigationAdapter, PresentedKind, ViewdatRegistry } from "./types.js";
-
-export { devBuild };
+import type { AppActions, DiagnosticHandler, NavigationAdapter, PresentedKind } from "./types.js";
 
 export interface PresentedEntry {
   key: number;
@@ -64,7 +62,6 @@ export class Runtime {
   client: ClientRuntime | null = null;
   /** `ViewdatView`, set by the provider, for nested views (`NestedView`) to render without importing it. */
   View: ComponentType<{ path: string }> | null = null;
-  registry!: ViewdatRegistry<any>;
   actions: AppActions | undefined;
   navigation: NavigationAdapter | undefined;
   onDiagnostic: DiagnosticHandler | undefined;

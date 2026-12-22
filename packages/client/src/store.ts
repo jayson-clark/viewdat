@@ -38,15 +38,8 @@ export interface ApplyError {
   message: string;
 }
 
-export interface ApplyStats {
-  ops: number;
-  skipped: number;
-  /** Nodes copied (copy-on-write) by this batch. */
-  copied: number;
-  durationMs: number;
-}
-
-export type ApplyResult = { ok: true; effects: SideEffectOp[]; stats: ApplyStats } | { ok: false; error: ApplyError };
+/** The outcome of a batch: the side effects it asked for, and how many nodes it copied (copy-on-write), or why it was rejected. */
+export type ApplyResult = { ok: true; effects: SideEffectOp[]; copied: number } | { ok: false; error: ApplyError };
 
 export interface ApplyOptions {
   /**
@@ -76,7 +69,8 @@ export class Preview {
   constructor(readonly tree: readonly Op[]) {}
 }
 
-export type PreviewResult = { ok: true; preview: Preview; effects: SideEffectOp[]; stats: ApplyStats } | { ok: false; error: ApplyError };
+/** The outcome of showing a preview (it never has side effects). */
+export type PreviewResult = { ok: true; preview: Preview; effects: [] } | { ok: false; error: ApplyError };
 
 /** Payload and tree limits (protocol §11). `ClientOptions.limits` overrides any of them. */
 export interface Limits {
@@ -496,7 +490,6 @@ export class ViewStore {
    * previews over it (§7.3.2), in one commit. Side-effect ops are returned, not executed.
    */
   apply(ops: readonly Op[], options: ApplyOptions = {}): ApplyResult {
-    const t0 = now();
     const bad = this.check(ops);
     if (bad) {
       if (options.settle) this.discard(options.settle);
@@ -511,24 +504,24 @@ export class ViewStore {
     this.rewind(from, d.changedIds);
     d.root = this.rootCell;
     const effects: SideEffectOp[] = [];
-    let skipped: number | ApplyError;
+    let error: ApplyError | null;
     try {
-      skipped = this.run(d, ops, options.tolerant === true, effects);
+      error = this.run(d, ops, options.tolerant === true, effects);
     } catch (e) {
       this.replay(from, d.changedIds, seen);
       throw e;
     }
     // A rejected batch that rewound and settled nothing leaves the view untouched.
-    if (typeof skipped !== "number" && from === previews.length) return { ok: false, error: skipped };
-    if (typeof skipped === "number") this.commitDraft(d, seen);
+    if (error && from === previews.length) return { ok: false, error };
+    if (!error) this.commitDraft(d, seen);
     if (settle >= 0) this.dropState(previews.splice(settle, 1)[0]!, seen);
     this.replay(from, d.changedIds, seen);
-    const themed = typeof skipped === "number" && d.theme !== undefined && (d.theme ?? undefined) !== this.theme;
+    const themed = !error && d.theme !== undefined && (d.theme ?? undefined) !== this.theme;
     if (themed) this.theme = d.theme ?? undefined;
     this.publish(d.changedIds, seen, ops);
     if (themed) this.callAll(this.themeListeners);
-    if (typeof skipped !== "number") return { ok: false, error: skipped };
-    return { ok: true, effects, stats: { ops: ops.length, skipped, copied: d.copied, durationMs: now() - t0 } };
+    if (error) return { ok: false, error };
+    return { ok: true, effects, copied: d.copied };
   }
 
   /**
@@ -537,7 +530,6 @@ export class ViewStore {
    * when the preview is invalid.
    */
   preview(ops: readonly Op[]): PreviewResult {
-    const t0 = now();
     const bad = this.check(ops);
     if (bad) return { ok: false, error: bad };
     const i = ops.findIndex((op) => !isObj(op) || !PREVIEW_OPS.has(op.op));
@@ -555,7 +547,7 @@ export class ViewStore {
     }
     this.previews.push(p);
     this.publish(changed, seen, ops);
-    return { ok: true, preview: p, effects: [], stats: { ops: ops.length, skipped: 0, copied: 0, durationMs: now() - t0 } };
+    return { ok: true, preview: p, effects: [] };
   }
 
   /** Removes a pending preview (its event failed or was cancelled) and reapplies the ones after it. */
@@ -636,13 +628,13 @@ export class ViewStore {
 
   // ── Op application ──
 
-  /** Returns false if the op was skipped (ifExists / tolerant). */
-  private applyOp(d: Draft, op: Op, tolerant: boolean, effects: SideEffectOp[]): boolean {
+  /** Applies one op to the draft; one whose target is missing does nothing with `ifExists`, or in a tolerant batch. */
+  private applyOp(d: Draft, op: Op, tolerant: boolean, effects: SideEffectOp[]): void {
     if (!isObj(op) || typeof op.op !== "string") throw new Fail("invalid_op", "op must be an object with an `op` field");
     switch (op.op) {
       case "replace": {
         const cell = this.target(op.id, op.ifExists || tolerant);
-        if (!cell) return false;
+        if (!cell) return;
         if (!isObj(op.node)) throw new Fail("invalid_op", "replace requires `node`");
         if (op.node.id !== undefined && op.node.id !== op.id) {
           throw new Fail("invalid_op", `replace node id ${JSON.stringify(op.node.id)} must equal the target id ${JSON.stringify(op.id)}`);
@@ -662,7 +654,7 @@ export class ViewStore {
             arr[arr.indexOf(cell.node)] = attached.node;
           }
         }
-        return true;
+        return;
       }
       case "root": {
         if (!("node" in op) || (op.node !== null && !isObj(op.node))) throw new Fail("invalid_op", "root requires `node`: a node or null");
@@ -671,11 +663,11 @@ export class ViewStore {
           if (d.root.node.id !== undefined) d.changedIds.add(d.root.node.id);
         }
         d.root = op.node === null ? null : this.attach(d, op.node, null, "children", 0).cell;
-        return true;
+        return;
       }
       case "update": {
         const cell = this.target(op.id, op.ifExists || tolerant);
-        if (!cell) return false;
+        if (!cell) return;
         if (isSectionRef(cell.node)) throw new Fail("invalid_op", `${op.id} is a section reference; replace it instead`);
         const n = this.mut(d, cell.node);
         if (op.props !== undefined) {
@@ -692,50 +684,50 @@ export class ViewStore {
           if (op.visible === true || op.visible === undefined) delete n.visible;
           else n.visible = op.visible;
         }
-        return true;
+        return;
       }
       case "insert": {
         const pcell = this.target(op.parent, tolerant);
-        if (!pcell) return false;
+        if (!pcell) return;
         if (!Array.isArray(op.nodes) || op.nodes.length === 0) throw new Fail("invalid_op", "insert requires `nodes`");
         const slot = this.checkSlot(pcell.node, op.slot);
         const sib = this.sibling(pcell, slot, op.at, tolerant, null);
-        if (sib === SKIP) return false;
+        if (sib === SKIP) return;
         const p = this.mut(d, pcell.node);
         const arr = this.ownArray(d, p, slot);
         const pos = this.index_(arr, op.at, sib);
         const attached = op.nodes.map((n) => this.attach(d, n, pcell, slot, 0).node);
         if (pos === arr.length) for (const n of attached) arr.push(n);
         else arr.splice(pos, 0, ...attached);
-        return true;
+        return;
       }
       case "remove": {
         const cell = this.target(op.id, op.ifExists || tolerant);
-        if (!cell) return false;
+        if (!cell) return;
         if (!cell.parent) throw new Fail("remove_root", "cannot remove the root");
         this.unlink(d, cell);
         this.detach(d, cell.node);
-        return true;
+        return;
       }
       case "move": {
         const cell = this.target(op.id, op.ifExists || tolerant);
-        if (!cell) return false;
+        if (!cell) return;
         // ifExists covers only the op's own id; a missing parent is still invalid.
         const pcell = this.target(op.parent, tolerant);
-        if (!pcell) return false;
+        if (!pcell) return;
         for (let c: Cell | null = pcell; c; c = c.parent) {
           if (c === cell) throw new Fail("move_into_self", `cannot move ${op.id} into its own subtree`);
         }
         const slot = this.checkSlot(pcell.node, op.slot);
         const sib = this.sibling(pcell, slot, op.at, tolerant, cell);
-        if (sib === SKIP) return false;
+        if (sib === SKIP) return;
         // The position is computed after the node has left its old place.
         this.unlink(d, cell);
         const p = this.mut(d, pcell.node);
         const arr = this.ownArray(d, p, slot);
         arr.splice(this.index_(arr, op.at, sib), 0, cell.node);
         this.setCell(d, cell, pcell, slot);
-        return true;
+        return;
       }
       case "setState": {
         if (!isObj(op.values)) throw new Fail("invalid_op", "setState requires `values`");
@@ -745,20 +737,20 @@ export class ViewStore {
         const order = this.getBreakpoints();
         for (const k in op.values) resolved.push([k, resolve(op.values[k] as Value, read, env, order)]);
         for (const [k, v] of resolved) d.state.set(k, v === null ? DELETED : v);
-        return true;
+        return;
       }
       case "theme":
         if (op.theme !== null && !isThemeId(op.theme))
           throw new Fail("invalid_op", "theme requires a `theme` of 1 to 128 characters from A-Za-z0-9._@-, or null");
         d.theme = op.theme;
-        return true;
+        return;
       case "meta": {
         if (!isObj(op.values)) throw new Fail("invalid_op", "meta requires `values`");
         for (const k in op.values) {
           const v = op.values[k] as Json;
           d.meta.set(k, v === null ? DELETED : v);
         }
-        return true;
+        return;
       }
       case "subscribe":
       case "unsubscribe": {
@@ -768,13 +760,13 @@ export class ViewStore {
         if (op.op === "subscribe" && i < 0) subs.push(op.channel);
         if (op.op === "unsubscribe" && i >= 0) subs.splice(i, 1);
         effects.push(op);
-        return true;
+        return;
       }
       case "run":
         if (!isObj(op.action) || typeof op.action.do !== "string") throw new Fail("invalid_op", "run requires `action`");
         if (sendsEvent(op.action)) throw new Fail("invalid_op", "run cannot dispatch a server action");
         effects.push(op);
-        return true;
+        return;
       default:
         throw new Fail("invalid_op", `unknown op ${JSON.stringify((op as { op: unknown }).op)}`);
     }
@@ -1113,13 +1105,12 @@ export class ViewStore {
     return null;
   }
 
-  /** Runs ops into a draft. Returns how many were skipped, or the error after undoing the draft. */
-  private run(d: Draft, ops: readonly Op[], tolerant: boolean, effects: SideEffectOp[]): number | ApplyError {
-    let skipped = 0;
+  /** Runs ops into a draft. Returns the error, after undoing the draft, or null. */
+  private run(d: Draft, ops: readonly Op[], tolerant: boolean, effects: SideEffectOp[]): ApplyError | null {
     let i = 0;
     try {
       for (; i < ops.length; i++) {
-        if (!this.applyOp(d, ops[i] as Op, tolerant, effects)) skipped++;
+        this.applyOp(d, ops[i] as Op, tolerant, effects);
         if (d.added > this.limits.nodes) {
           throw new Fail("limit_exceeded", `batch adds more than ${this.limits.nodes} nodes`, "nodes");
         }
@@ -1133,7 +1124,7 @@ export class ViewStore {
       if (e instanceof Fail) return { code: e.code, limit: e.limit, op: i, message: e.message };
       throw e;
     }
-    return skipped;
+    return null;
   }
 
   /**
@@ -1143,8 +1134,8 @@ export class ViewStore {
   private applyPreview(p: Preview, ops: readonly Op[], changed: Set<string>): ApplyError | null {
     const d = this.draft(p);
     p.root = this.rootCell;
-    const r = this.run(d, ops, true, []);
-    if (typeof r !== "number") return r;
+    const error = this.run(d, ops, true, []);
+    if (error) return error;
     this.rootCell = d.root;
     this.nodeCount += d.nodeDelta;
     p.undo = d.undo;
@@ -1228,8 +1219,6 @@ function sendsEvent(a: unknown): boolean {
 function isTreeOp(op: Op): boolean {
   return isObj(op) && TREE_OPS.has(op.op);
 }
-
-const now: () => number = typeof performance !== "undefined" && typeof performance.now === "function" ? () => performance.now() : () => Date.now();
 
 /** Unwraps $literal; throws on references (initial state is plain JSON). */
 function plain(v: Value): Json {

@@ -84,7 +84,7 @@ export function uuid(): string {
 }
 
 /** The longest `Retry-After` the client honors; longer values are clamped to it. */
-export const MAX_RETRY_AFTER_MS = 30_000;
+const MAX_RETRY_AFTER_MS = 30_000;
 
 /** Parses Retry-After (seconds or HTTP date) into ms, clamped to [0, MAX_RETRY_AFTER_MS]. */
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {

@@ -1,13 +1,12 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { Env, UrlAllowList, ViewdatClient } from "@viewdat/client";
 import type { ThemeValues } from "@viewdat/catalog/runtime";
-import { EnvStore, runtimeOf } from "@viewdat/client/internal";
+import { EnvStore, devBuild, runtimeOf } from "@viewdat/client/internal";
 import { PresentedContext, ViewSettingsContext, ViewdatContext, useViewdatContext, type ViewdatContextValue } from "./context.js";
 import type { Animator } from "./animation.js";
 import { breakpointTable } from "./env.js";
 import type { EnvFacts, ViewdatPlatform } from "./platform.js";
 import { ThemeHost } from "./theme.js";
-import { devBuild } from "@viewdat/client/internal";
 import { Runtime } from "./runtime.js";
 import { ViewdatView } from "./view.js";
 import type { AppActions, DiagnosticHandler, NavigationAdapter, ViewdatRegistry, ViewDefaults } from "./types.js";
@@ -94,7 +93,6 @@ function watchEnv(env: EnvStore, platform: ViewdatPlatform): () => void {
 /** Fields read in effects and event handlers: written after commit, so a render React discards never leaks. */
 function syncCommitted(rt: Runtime, props: CoreProviderProps): void {
   rt.client = props.client ? runtimeOf(props.client) : null;
-  rt.registry = props.registry;
   rt.actions = props.actions;
   rt.navigation = props.navigation;
   rt.onDiagnostic = props.onDiagnostic;

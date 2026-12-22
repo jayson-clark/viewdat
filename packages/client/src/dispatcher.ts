@@ -12,7 +12,7 @@ import type {
   SideEffectOp,
   Value,
 } from "@viewdat/protocol";
-import type { ApplyResult, Diagnostic, Preview, ViewStore } from "./store.js";
+import type { ApplyResult, Diagnostic, Preview, PreviewResult, ViewStore } from "./store.js";
 import { isExternalUrl, urlAllowed } from "./url.js";
 import { resolve, setKey, truthy } from "./values.js";
 
@@ -129,7 +129,7 @@ export interface DispatcherOptions {
   /** The URL allowlist. Default: `DEFAULT_ALLOWED_URLS` (plus localhost `http:` in development builds). */
   allowsUrl?: (url: string) => boolean;
   /** Reports every batch the dispatcher applied, for `client.observe`. */
-  onApply?: (ops: readonly Op[], source: BatchSource, result: ApplyResult) => void;
+  onApply?: (ops: readonly Op[], source: BatchSource, result: ApplyResult | PreviewResult) => void;
 }
 
 /**

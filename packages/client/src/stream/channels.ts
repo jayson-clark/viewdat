@@ -18,15 +18,15 @@ import { SseParser } from "./sse.js";
  */
 
 /** Backoff cap (§2.5). */
-export const MAX_BACKOFF_MS = 30_000;
+const MAX_BACKOFF_MS = 30_000;
 /** A connection open this long resets the backoff (§2.5). */
-export const STABLE_MS = 60_000;
+const STABLE_MS = 60_000;
 /** Backoff base when the server sends no `retry:` (§2.5). */
-export const DEFAULT_RETRY_MS = 1000;
+const DEFAULT_RETRY_MS = 1000;
 /** Smallest backoff base a `retry:` field can set (`retry: 0` would reconnect in a hot loop). */
-export const MIN_RETRY_MS = 250;
+const MIN_RETRY_MS = 250;
 /** Recovery spread when the hello has no `recoveryWindow` (§2.2). */
-export const DEFAULT_RECOVERY_WINDOW_MS = 3000;
+const DEFAULT_RECOVERY_WINDOW_MS = 3000;
 /** Largest `recoveryWindow` a hello can set (§2.2). */
 const MAX_RECOVERY_WINDOW_MS = 60_000;
 
@@ -36,7 +36,7 @@ const SILENCE_MS = 45_000;
 /** A baseline without `age`: the channel hasn't published for at least this long (§2.2.1). */
 const UNKNOWN_AGE_MS = 120_000;
 
-export const STREAM_PATH = "/_viewdat/stream";
+const STREAM_PATH = "/_viewdat/stream";
 const enc = encodeURIComponent;
 
 /** `channels=` value: each name percent-encoded on its own, comma-joined (§2.2). */

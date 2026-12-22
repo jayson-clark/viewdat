@@ -10,9 +10,6 @@ export const headingLevel = (v: unknown): number => (typeof v === "number" && v 
 
 export const hasMark = (run: Inline, mark: Mark): boolean => run.marks?.includes(mark) ?? false;
 
-/** The text of a block's inline runs, for an accessible label. */
-export const plainText = (block: Block): string => ("content" in block ? (block.content?.map((r) => r.text).join("") ?? "") : "");
-
 /**
  * The weight of bold text over text of `weight` (`400` when unknown): CSS's `bolder`, so bold in a text that is
  * already heavy is heavier still, never lighter (400 → 700, 600 → 900).
