@@ -190,6 +190,39 @@ describe("remote sections (sections §8)", () => {
     ]);
   });
 
+  it("sends a forwarded batch with the state and channels of the forwarding app's own remote sections", async () => {
+    const menu = { path: "/menu/5", root: { type: "MenuItem", id: "i1", props: { label: { $state: "open" } } }, state: { open: "yes" }, channels: ["stock"] };
+    const posted: unknown[] = [];
+    const mall = createApp({
+      catalog: shop,
+      mode: "production",
+      logger: quiet,
+      forwardPublishes: [
+        {
+          url: "https://mall.test/publish",
+          key: KEY,
+          fetch: async (_url, init) => {
+            posted.push(JSON.parse(init!.body as string));
+            return new Response(null, { status: 204 });
+          },
+        },
+      ],
+    });
+    const acme = mall.remote("acme", { baseUrl: "https://menu.acme.test", part: "acme-menu", fetch: async () => Response.json(menu) });
+    mall.section("menu", { render: (ctx) => acme.view(ctx, "/menu/5") });
+    await mall.publish("news", [ops.replace("slot", { section: "menu" })]);
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toEqual({
+      channel: "news",
+      path: "/",
+      ops: [
+        { op: "replace", id: "slot", node: { type: "MenuItem", id: "slot", props: { label: { $state: "acme/open" } } } },
+        { op: "setState", values: { "acme/open": "yes" } },
+        { op: "subscribe", channel: "acme/stock" },
+      ],
+    });
+  });
+
   it("refuses a batch with a bad or old signature", async () => {
     const h = host(platform());
     const body = JSON.stringify({ channel: "menu:5", ops: [] });

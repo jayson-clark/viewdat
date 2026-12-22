@@ -54,6 +54,8 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **Remote sections:** a channel batch forwarded to other hosts has the state and channels that the app's own remote sections add, as one for its own visitors does.
+- **`viewdat gen --lang rust`:** two required props whose names map to one Rust name get different arguments.
 - **Sections in channel batches (TypeScript):** one that returns a thenable other than a `Promise` has the 10-second limit too.
 - **Remote sections (TypeScript):** a platform's `Vary` on a name such as `constructor` no longer adds a made-up dimension to the host's response.
 - **`$src` (TypeScript):** in development and previews, a stale one in the fallback of a section's fallback is dropped.

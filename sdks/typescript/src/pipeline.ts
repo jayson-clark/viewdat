@@ -447,14 +447,14 @@ export class Pipeline {
       for (const d of sink.varies) varies.add(d);
       if (sinkPersonal(sink)) varies.add("user").add("guest");
     }
-    return { ops: this.batchEncoder(conn.context, env.logger, this.shouldValidate()).ops(expanded), varies };
+    return { ops: this.batchEncoder(conn.context, env.logger).ops(expanded), varies };
   }
 
   /** A batch for other hosts: expanded with a context that has no user, encoded for this app's own catalog version. */
   private async encodeForwarded(ops: SourceOp[]): Promise<Op[]> {
     const scope = await this.context(new Request(`http://internal${this.app.basePath}/`), { anonymous: true });
-    const { env } = this.batchScope(scope, {});
-    return this.batchEncoder(scope, env.logger, false).ops(await expandOps(ops, env));
+    const { env, sink } = this.batchScope(scope, {});
+    return this.batchEncoder(scope, env.logger).ops(withSinkOps(await expandOps(ops, env), sink));
   }
 
   /** The scope to expand one published batch with, for the client of `from`: what its remote sections add goes with this batch. */
@@ -463,9 +463,9 @@ export class Pipeline {
   }
 
   /** An encoder for a published batch: by production's rules in every mode, so output that is too new is stripped (streaming §2.2.2). */
-  private batchEncoder({ ctx }: SectionScope, logger: Logger, validate: boolean): Encoder {
+  private batchEncoder({ ctx }: SectionScope, logger: Logger): Encoder {
     const { catalog } = this.app;
-    return new Encoder({ catalog, version: ctx.client.catalog.version, mode: "production", validate, logger, sealing: this.sealing });
+    return new Encoder({ catalog, version: ctx.client.catalog.version, mode: "production", validate: this.shouldValidate(), logger, sealing: this.sealing });
   }
 }
 
