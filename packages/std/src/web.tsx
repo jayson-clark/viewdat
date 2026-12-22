@@ -25,14 +25,13 @@ import {
   isLayered,
   keepHeight,
   gradientOf,
-  keepRatio,
   levelAt,
   levelsOf,
+  mediaBox,
   type FlexParent,
   type Level,
   paddingStyle,
   radiusOf,
-  radiusStyle,
   sizeStyle,
   spacing,
   stackStyle,
@@ -46,7 +45,7 @@ import {
 } from "./layout.js";
 import { parseDate } from "./date.js";
 import { useEmbedAllowed } from "./embed.js";
-import { focalPosition, pickSource, placeholderColor, placeholderImage } from "./media.js";
+import { focalPosition, pickSource, placeholderColor, placeholderImage, playback } from "./media.js";
 import { NestedView, ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
@@ -614,6 +613,7 @@ function Image({ props, events = {} }: PartProps<"Image">) {
   const sourced = useSource(ref, m, (el) => el.clientWidth);
   const blur = useBlur(img, m, focalPosition(m));
   const box = useBox(props, parent, (l) => ({
+    position: "relative",
     ...mediaBox(props, `${m.width} / ${m.height}`, parent, theme, l),
     ...(placeholderColor(m) && { background: placeholderColor(m)! }),
   }));
@@ -640,18 +640,6 @@ function Image({ props, events = {} }: PartProps<"Image">) {
   );
 }
 
-/** The box of an Image or a Video: its aspect ratio, radius, opacity, and size in its parent. */
-const mediaBox = (props: Props, ratio: string, parent: FlexParent | null, theme: ThemeValues, l: Level): Style => ({
-  position: "relative",
-  overflow: "hidden",
-  aspectRatio: at<number>(props.aspect, l) ?? ratio,
-  ...radiusStyle(props, theme, l),
-  ...(at(props.opacity, l) !== undefined && { opacity: at<number>(props.opacity, l)! }),
-  ...keepHeight(parent, l),
-  ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
-  ...keepRatio(parent, l),
-});
-
 const VIDEO_WIDTH = (el: HTMLElement) => el.clientWidth;
 
 // Before the page has hydrated (or on a page that never does), the browser plays an `autoplay` video by itself, so
@@ -668,13 +656,13 @@ function Video({ props, events = {} }: PartProps<"Video">) {
   const ref = useRef<HTMLDivElement>(null);
   const player = useRef<HTMLVideoElement>(null);
   useAppear(ref, events.appear);
-  // Users who reduce motion get the controls instead of a video that plays by itself.
-  const reduced = useEnv("reducedMotion") === true;
-  const autoplay = !!props.autoplay && !reduced;
-  const controls = (props.controls ?? true) || (!!props.autoplay && reduced);
-  const muted = !!props.muted || autoplay;
+  const { autoplay, controls, muted } = playback(props, useEnv("reducedMotion") === true);
   const pixels = usePixels(ref, VIDEO_WIDTH);
-  const box = useBox(props, parent, (l) => ({ ...mediaBox(props, `${v.width} / ${v.height}`, parent, theme, l), background: "#000000" }));
+  const box = useBox(props, parent, (l) => ({
+    position: "relative",
+    ...mediaBox(props, `${v.width} / ${v.height}`, parent, theme, l),
+    background: "#000000",
+  }));
   const fit = useBox(props, null, (l) => ({ ...IMAGE, objectFit: at<string>(props.fit, l) ?? "contain" }));
   // `muted` is also a prop, so server output has the attribute and a page that never hydrates still autoplays (a
   // browser refuses to autoplay one with sound). A video React creates on the client gets it as a property, so it plays here.
@@ -743,21 +731,6 @@ function Video({ props, events = {} }: PartProps<"Video">) {
 const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation";
 const EMBED_ALLOW = "fullscreen; picture-in-picture; encrypted-media";
 
-/** An Embed's box: the free width, and `aspect` (16:9 by default) at levels with no `height`. */
-const embedBox = (props: Props, parent: FlexParent | null, theme: ThemeValues, l: Level): Style => {
-  const height = at(props.height, l) !== undefined;
-  return {
-    display: "block",
-    border: 0,
-    overflow: "hidden",
-    ...(!height && { aspectRatio: at<number>(props.aspect, l) ?? "16 / 9" }),
-    ...radiusStyle(props, theme, l),
-    ...(!height && keepHeight(parent, l)),
-    ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, l),
-    ...(!height && keepRatio(parent, l)),
-  };
-};
-
 /** Another view, loaded in its own request, in a column box like a Stack's. */
 function Region({ props }: PartProps<"Region">) {
   const theme = useLook();
@@ -781,7 +754,7 @@ function Embed({ props, events = {}, embeds }: PartProps<"Embed"> & { embeds: St
   const parent = useContext(ParentContext);
   const ref = useRef<HTMLIFrameElement>(null);
   useAppear(ref, events.appear);
-  const box = useBox(props, parent, (l) => embedBox(props, parent, theme, l));
+  const box = useBox(props, parent, (l) => ({ display: "block", border: 0, ...mediaBox(props, "16 / 9", parent, theme, l) }));
   const allowed = useEmbedAllowed(props.url, embeds);
   // A page the app doesn't allow is never loaded: the document can't put just any site in front of its users.
   if (!allowed) return null;

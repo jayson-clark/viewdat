@@ -58,3 +58,9 @@ export function placeholderImage(m: Media): string | undefined {
   const p = m.placeholder;
   return p && "blurhash" in p ? (blurhashImage(p.blurhash, m.width, m.height) ?? undefined) : undefined;
 }
+
+/** How a `Video` plays. One that plays by itself is muted, and users who reduce motion get controls instead. */
+export function playback(p: { autoplay?: boolean; controls?: boolean; muted?: boolean }, reducedMotion: boolean) {
+  const autoplay = !!p.autoplay && !reducedMotion;
+  return { autoplay, controls: (p.controls ?? true) || (!!p.autoplay && reducedMotion), muted: !!p.muted || autoplay };
+}

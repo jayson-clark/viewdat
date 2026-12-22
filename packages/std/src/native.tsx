@@ -28,9 +28,9 @@ import {
   at,
   gradientOf,
   isLayered,
-  keepRatio,
   levelAt,
   levelsOf,
+  mediaBox,
   orderOf,
   type FlexParent,
   type Level,
@@ -51,7 +51,7 @@ import {
 import { clampDate, formatDate, parseDate } from "./date.js";
 import { embedAllowed, useEmbedAllowed } from "./embed.js";
 import { datePickerModule, videoModule, webViewModule, type VideoModule } from "./optional.js";
-import { focalCrop, pickSource, placeholderColor, placeholderImage } from "./media.js";
+import { focalCrop, pickSource, placeholderColor, placeholderImage, playback } from "./media.js";
 import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, blockAlign, bolder, hasMark, headingLevel, listStart, runLook } from "./rich.js";
 import { levelOf } from "@viewdat/catalog/runtime";
@@ -554,8 +554,7 @@ function Image({ props, events = {} }: PartProps<"Image">) {
   useAppear(ref, events.appear);
   // The widest rendered width so far (a smaller one never swaps in a lower resolution).
   const [width, setWidth] = useState(0);
-  const ratio: number = at<number>(props.aspect, level) ?? m.width / m.height;
-  const size = { ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, level), ...keepRatio(parent, level) };
+  const ratio = at<number>(props.aspect, level) ?? m.width / m.height;
   const contain = at(props.fit, level) === "contain";
   const crop = width > 0 && !contain ? focalCrop({ width, height: width / ratio }, m) : null;
   const uri = pickSource(m, width * PixelRatio.get());
@@ -565,16 +564,7 @@ function Image({ props, events = {} }: PartProps<"Image">) {
     <View
       ref={ref}
       onLayout={(e) => setWidth((prev) => Math.max(prev, e.nativeEvent.layout.width))}
-      style={[
-        {
-          aspectRatio: ratio,
-          overflow: "hidden",
-          backgroundColor: placeholderColor(m),
-          opacity: at<number>(props.opacity, level),
-          ...radiusStyle(props, theme, level),
-        },
-        size,
-      ]}
+      style={{ ...mediaBox(props, ratio, parent, theme, level), backgroundColor: placeholderColor(m) } as ViewStyle}
     >
       <Blur m={m} loaded={loaded} />
       {width > 0 && (
@@ -636,20 +626,11 @@ function Video({ props, events = {} }: PartProps<"Video">) {
   useAppear(ref, events.appear);
   const [width, setWidth] = useState(0);
   const expo = videoModule();
-  const box = {
-    aspectRatio: at<number>(props.aspect, level) ?? v.width / v.height,
-    overflow: "hidden",
-    backgroundColor: "#000000",
-    ...(at(props.opacity, level) !== undefined && { opacity: at<number>(props.opacity, level)! }),
-    ...radiusStyle(props, theme, level),
-    ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, level),
-    ...keepRatio(parent, level),
-  };
   return (
     <View
       ref={ref}
       onLayout={(e) => setWidth((prev) => Math.max(prev, e.nativeEvent.layout.width))}
-      style={nativeStyle(box) as ViewStyle}
+      style={{ ...mediaBox(props, v.width / v.height, parent, theme, level), backgroundColor: "#000000" } as ViewStyle}
       {...a11yProps(props)}
     >
       {expo ? <ExpoVideo expo={expo} props={props} v={v} level={level} width={width} events={events} /> : <VideoLink v={v} width={width} />}
@@ -683,10 +664,7 @@ function ExpoVideo({
   width: number;
   events: VideoEvents;
 }) {
-  const reduced = useEnv("reducedMotion") === true;
-  const autoplay = !!props.autoplay && !reduced;
-  const controls = (props.controls ?? true) || (!!props.autoplay && reduced);
-  const muted = !!props.muted || autoplay;
+  const { autoplay, controls, muted } = playback(props, useEnv("reducedMotion") === true);
   const loop = !!props.loop;
   const source = useMemo(() => nativeSource(v), [v]);
   const player = expo.useVideoPlayer(source, (p) => {
@@ -773,14 +751,7 @@ function Embed({ props, events = {}, embeds }: PartProps<"Embed"> & { embeds: St
   // A page the app doesn't allow is never loaded: the document can't put just any site in front of its users.
   if (!allowed) return null;
   const url = props.url as string;
-  const height = at(props.height, level) !== undefined;
-  const box = {
-    overflow: "hidden",
-    ...(!height && { aspectRatio: at<number>(props.aspect, level) ?? 16 / 9 }),
-    ...radiusStyle(props, theme, level),
-    ...sizeStyle({ ...props, width: props.width ?? "fill" }, parent, theme, level),
-    ...(!height && keepRatio(parent, level)),
-  };
+  const box = mediaBox(props, 16 / 9, parent, theme, level);
   if (!web) {
     // Without a web view: a link to the page, opened through the app's URL allowlist.
     return (
@@ -788,7 +759,7 @@ function Embed({ props, events = {}, embeds }: PartProps<"Embed"> & { embeds: St
         ref={ref}
         accessibilityRole="link"
         onPress={() => dispatch({ do: "openUrl", url })}
-        style={nativeStyle({ ...box, alignItems: "center", justifyContent: "center", padding: 16, backgroundColor: surfaceOf(theme, "sunken") }) as ViewStyle}
+        style={{ ...box, alignItems: "center", justifyContent: "center", padding: 16, backgroundColor: surfaceOf(theme, "sunken") } as ViewStyle}
         {...a11yProps(props)}
       >
         <RNText style={{ ...typography(theme, "label", "primary"), textAlign: "center", textDecorationLine: "underline" }}>{props.title as string}</RNText>
@@ -796,7 +767,7 @@ function Embed({ props, events = {}, embeds }: PartProps<"Embed"> & { embeds: St
     );
   }
   return (
-    <View ref={ref} style={nativeStyle(box) as ViewStyle} accessibilityLabel={props.title as string} {...a11yProps(props)}>
+    <View ref={ref} style={box as ViewStyle} accessibilityLabel={props.title as string} {...a11yProps(props)}>
       <web.WebView
         source={{ uri: url }}
         style={{ flex: 1, backgroundColor: "transparent" }}

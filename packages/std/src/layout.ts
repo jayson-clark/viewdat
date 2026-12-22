@@ -378,6 +378,22 @@ export function sizeStyle(p: Props, parent: FlexParent | null, theme: ThemeValue
   return style;
 }
 
+/**
+ * The box of an `Image`, a `Video`, or an `Embed`: the free width by default, and its `aspect` (else `ratio`) at
+ * levels with no `height`, where neither a row nor a full column changes its shape.
+ */
+export function mediaBox(p: Props, ratio: string | number, parent: FlexParent | null, theme: ThemeValues, level: Level): Style {
+  const shaped = at(p.height, level) === undefined;
+  const style: Style = { overflow: "hidden" };
+  if (shaped) style.aspectRatio = at<number>(p.aspect, level) ?? ratio;
+  Object.assign(style, radiusStyle(p, theme, level));
+  put(style, "opacity", at(p.opacity, level));
+  if (shaped) Object.assign(style, keepHeight(parent, level));
+  Object.assign(style, sizeStyle({ ...p, width: p.width ?? "fill" }, parent, theme, level));
+  if (shaped) Object.assign(style, keepRatio(parent, level));
+  return style;
+}
+
 /** A node's place among its siblings at a level (none outside a Stack, or among layers, which keep document order). */
 export function orderOf(p: Props, parent: FlexParent | null, level: Level): number | undefined {
   const direction = at(parent?.direction, level);
