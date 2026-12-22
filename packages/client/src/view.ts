@@ -241,14 +241,14 @@ export class View {
     const { signal } = ctl;
     this.op = ctl;
     // A prefetch still in flight is waited for, not repeated.
-    const prefetch = this.client.prefetching(this.path);
+    const prefetch = this.client.prefetched?.loading(this.path);
     if (prefetch) {
       await prefetch;
       if (signal.aborted) return;
     }
     // A prefetched document installs at once, then revalidates (If-None-Match).
     const scope = this.client.scope();
-    const hit = (this.cached = this.client.peek(this.path));
+    const hit = (this.cached = this.client.prefetched?.get(this.path));
     if (hit) {
       const gate = this.themeGate(hit.document?.theme, signal);
       if (gate) await gate;

@@ -9,7 +9,8 @@ export class ThemeCache {
   /** The themes that have arrived. One that came with the page is put here directly. */
   readonly ready = new Map<string, ThemeResource>();
   private readonly inflight = new Map<string, Promise<ThemeResource | null>>();
-  fetcher: (id: string) => Promise<ThemeResource | null> = () => Promise.resolve(null);
+
+  constructor(private readonly fetchTheme: (id: string) => Promise<ThemeResource | null>) {}
 
   /** The theme if it has arrived. */
   get(id: string): ThemeResource | undefined {
@@ -22,7 +23,7 @@ export class ThemeCache {
     if (hit) return Promise.resolve(hit);
     let p = this.inflight.get(id);
     if (!p) {
-      p = this.fetcher(id).then(
+      p = this.fetchTheme(id).then(
         (t) => {
           if (t) this.ready.set(id, t);
           return t;

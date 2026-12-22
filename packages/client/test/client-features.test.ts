@@ -140,8 +140,8 @@ describe("prefetch and the document cache", () => {
     await flush();
     // Its own path, duplicates, and anything that isn't a view path are skipped.
     expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/home", "/b", "/c"]);
-    expect(client.peek("/b")).toBeDefined();
-    expect(client.peek("/c")).toBeDefined();
+    expect(client.prefetched!.get("/b")).toBeDefined();
+    expect(client.prefetched!.get("/c")).toBeDefined();
   });
 
   it("meta.prefetch: a hidden view waits until it is shown, a disposed one never prefetches, and saveData turns hints off", async () => {
@@ -181,11 +181,11 @@ describe("prefetch and the document cache", () => {
     const { client, calls } = env((c) => json(doc(new URL(c.url).pathname)), { cache: { size: 2 } });
     await client.prefetch("/a");
     await client.prefetch("/b");
-    expect(client.peek("/a")).toBeDefined(); // touches /a, so /b is now the oldest
+    expect(client.prefetched!.get("/a")).toBeDefined(); // touches /a, so /b is now the oldest
     await client.prefetch("/c"); // evicts /b
-    expect(client.peek("/b")).toBeUndefined();
-    expect(client.peek("/a")).toBeDefined();
-    expect(client.peek("/c")).toBeDefined();
+    expect(client.prefetched!.get("/b")).toBeUndefined();
+    expect(client.prefetched!.get("/a")).toBeDefined();
+    expect(client.prefetched!.get("/c")).toBeDefined();
     expect(calls).toHaveLength(3);
   });
 
@@ -193,7 +193,7 @@ describe("prefetch and the document cache", () => {
     const { client, calls } = env(() => json(doc("/a")), { cache: { size: 0 } });
     await client.prefetch("/a");
     expect(calls).toHaveLength(0);
-    expect(client.peek("/a")).toBeUndefined();
+    expect(client.prefetched?.get("/a")).toBeUndefined();
   });
 
   it("keys by locale", async () => {
@@ -201,7 +201,7 @@ describe("prefetch and the document cache", () => {
     const { client, calls } = env(() => json(doc("/a")), { locale: () => locale });
     await client.prefetch("/a");
     locale = "fr";
-    expect(client.peek("/a")).toBeUndefined();
+    expect(client.prefetched!.get("/a")).toBeUndefined();
     await client.prefetch("/a");
     expect(calls).toHaveLength(2);
   });
@@ -210,11 +210,11 @@ describe("prefetch and the document cache", () => {
     const { client } = env(() => json(doc("/a")));
     await client.prefetch("/a");
     client.refreshAll("identity");
-    expect(client.peek("/a")).toBeUndefined();
+    expect(client.prefetched!.get("/a")).toBeUndefined();
     const p = client.prefetch("/b");
     client.refreshAll("identity");
     await p;
-    expect(client.peek("/b")).toBeUndefined();
+    expect(client.prefetched!.get("/b")).toBeUndefined();
   });
 
   it("a failed prefetch resolves and reports a diagnostic", async () => {
@@ -900,14 +900,14 @@ describe("offline persistence", () => {
       await view.retry();
       expect(textOf(view)).toBe("in fr");
       locale = "en";
-      expect(client.peek("/v")!.document!.root).toMatchObject({ children: [{ props: { text: "in en" } }] });
+      expect(client.prefetched!.get("/v")!.document!.root).toMatchObject({ children: [{ props: { text: "in en" } }] });
     });
 
     it("a document prefetched for one user isn't opened for another", async () => {
       const { client, state } = await mounted();
       await client.prefetch("/o");
       state.user = "u2";
-      expect(client.peek("/o")).toBeUndefined();
+      expect(client.prefetched!.get("/o")).toBeUndefined();
     });
   });
 
@@ -1218,6 +1218,6 @@ describe("prefetch coalescing", () => {
     expect(calls).toHaveLength(2);
     release();
     await flush();
-    expect(client.peek("/a")).toBeDefined();
+    expect(client.prefetched!.get("/a")).toBeDefined();
   });
 });

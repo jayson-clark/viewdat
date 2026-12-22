@@ -23,7 +23,7 @@ export class PrefetchHints {
   /** Takes the hints of a document the view now shows, instead of the last one's. */
   replace(store: ViewStore, visible: boolean): void {
     this.pause();
-    this.paths = this.client.caching && !savesData() ? hintedPaths(store.getMeta().prefetch, store.getPath()) : [];
+    this.paths = this.client.prefetched && !savesData() ? hintedPaths(store.getMeta().prefetch, store.getPath()) : [];
     if (visible) this.start();
   }
 

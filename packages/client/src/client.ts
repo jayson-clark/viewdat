@@ -8,7 +8,7 @@ import { devBuild } from "./env.js";
 import { EnvStore } from "./environment.js";
 import { defaultAllowedUrls, urlAllowed } from "./url.js";
 import { HttpTransport, type Transport } from "./transport.js";
-import { DocCache, type CacheEntry } from "./cache.js";
+import { PrefetchCache } from "./cache.js";
 import type { ClientOptions } from "./options.js";
 import type { Persister } from "./persist.js";
 import { snapshotFits, type Snapshot } from "./snapshot.js";
@@ -122,12 +122,8 @@ export interface ClientRuntime extends ViewdatClient {
   readonly validate: boolean;
   /** The event builders, set only while observers are attached and their chunk is loaded. */
   obs: ObserveHooks | null;
-  /** Whether prefetched documents are kept (`cache.size` isn't 0): without it, `prefetch` does nothing. */
-  readonly caching: boolean;
-  /** The cached prefetch entry for `path`, if any. */
-  peek(path: string): CacheEntry | undefined;
-  /** The prefetch of `path` still in flight, if any (a view opening meanwhile waits for it). */
-  prefetching(path: string): Promise<void> | undefined;
+  /** The prefetched documents, or null when `cache.size` is 0: `prefetch` then does nothing. Set as the client is created. */
+  prefetched: PrefetchCache | null;
   /**
    * Whose documents are requested now: the count of `clearPersisted` calls, the identity, and the locale. A document
    * requested in another scope is not saved, nor served from the prefetch cache.
@@ -204,14 +200,9 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       },
     });
   const views = new Set<View>();
-  const cacheSize = options.cache?.size ?? 32;
-  const cache = cacheSize > 0 ? new DocCache(cacheSize) : null;
-  const inflight = new Map<string, Promise<void>>();
-  let generation = 0;
   const identity = options.identity ?? (() => "default");
   let clears = 0;
   const scope = () => `${clears}:${encodeURIComponent(identity())}:${encodeURIComponent(locale())}:`;
-  const cacheKey = (path: string) => scope() + path;
   const mode = options.validate ?? "dev";
   const wantValidate = mode === "always" || (mode === "dev" && devBuild);
   const devLoad = wantValidate ? loadDevValidator() : null;
@@ -246,7 +237,8 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
   const client: ClientRuntime = {
     options,
     env,
-    themes: new ThemeCache(),
+    themes: new ThemeCache((id) => import("./themes.js").then((m) => m.fetchTheme(client, id))),
+    prefetched: null,
     info,
     catalogId,
     limits,
@@ -279,41 +271,13 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       return view;
     },
     refreshAll(cause = "refreshAll") {
-      cache?.clear();
-      inflight.clear(); // a prefetch started now must not join a request from before the change
-      generation++;
+      client.prefetched?.clear(); // a prefetch started now must not join a request from before the change
       for (const view of views) view.refresh({ kind: "recovery", cause });
       channels?.reconnect();
     },
-    prefetch(path) {
-      if (!cache) return Promise.resolve();
-      const key = cacheKey(path);
-      if (cache.get(key)) return Promise.resolve();
-      let p = inflight.get(key);
-      if (!p) {
-        const gen = generation;
-        p = client.transport.loadDocument(path, {}).then(
-          (r) => {
-            if (r.kind === "document") {
-              if (gen === generation) cache.set(key, { document: r.document, etag: r.etag });
-            } else if (r.kind === "empty") {
-              if (gen === generation) cache.set(key, { document: null, etag: r.etag });
-            } else if (r.kind !== "not_modified") {
-              client.diagnostic({ code: "prefetch_failed", message: `prefetch ${path}: ${r.kind === "error" ? `HTTP ${r.status}` : r.message}` }, path);
-            }
-          },
-          (e: unknown) => client.diagnostic({ code: "prefetch_failed", message: `prefetch ${path}: ${(e as Error)?.message ?? e}` }, path),
-        );
-        inflight.set(key, p);
-        void p.then(() => inflight.get(key) === p && inflight.delete(key));
-      }
-      return p;
-    },
-    caching: cache !== null,
+    prefetch: (path) => client.prefetched?.load(path) ?? Promise.resolve(),
     scope,
-    peek: (path) => cache?.get(cacheKey(path)),
     seeded: (path) => options.seed?.find((s) => s.path === path && snapshotFits(s, catalogId, locale())),
-    prefetching: (path) => inflight.get(cacheKey(path)),
     persister,
     clearPersisted: async () => {
       clears++; // at once: what is shown now must not be saved again
@@ -365,7 +329,8 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       else if (devBuild) console.warn(`[viewdat] ${d.code}: ${d.message}`);
     },
   };
-  client.themes.fetcher = (id) => import("./themes.js").then((m) => m.fetchTheme(client, id));
+  const cacheSize = options.cache?.size ?? 32;
+  if (cacheSize > 0) client.prefetched = new PrefetchCache(client, cacheSize);
   if (streaming?.channels) channels = new LazyChannels(client);
   return client;
 }
