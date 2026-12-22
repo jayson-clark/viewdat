@@ -94,7 +94,7 @@ export class Runtime {
     return this.client ? this.client.validate : devBuild;
   }
 
-  /** What every view and view uses for navigation and app actions. */
+  /** What every view uses for navigation and app actions. */
   readonly host: ViewHost = {
     navigate: (req) => this.navigate(req),
     back: () => this.back(),

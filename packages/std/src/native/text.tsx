@@ -11,10 +11,10 @@ import { usePlace } from "./box.js";
 
 const ALIGN = { start: "auto", center: "center", end: "right" } as const;
 
-/** A text style and tone as a style; with `own`, the node's own font props over the style, at that level. */
 /** A font family on this platform: "monospace" is a family on Android only. */
 const nativeFamily = (family: string): string => (family === "monospace" && Platform.OS === "ios" ? "Menlo" : family);
 
+/** A text style and tone as a style; with `own`, the node's own font props over the style, at that level. */
 export function typography(theme: ThemeValues, name: string | undefined, tone?: unknown, own?: { props: Props; level: Level }): TextStyle {
   const t = own ? withFont(textStyleOf(theme, name), own.props, own.level) : textStyleOf(theme, name);
   return {

@@ -76,8 +76,9 @@ const NO_THEME: ThemeValues = Object.freeze({});
 
 /**
  * The theme of the nearest `<ViewdatView>`: the provider's `theme` with the view's server theme applied (only
- * what `defineTheme(..., { serverOverridable })` allows). While the color scheme is dark, the built-in `dark` values apply over the built-in values, and the server theme's `dark` after its tokens). It
- * switches when the view's theme changes, and is the built-in theme while there is none. Without a provider
+ * what `defineTheme(..., { serverOverridable })` allows). While the color scheme is dark, the built-in `dark` values
+ * apply over the built-in values, and the server theme's `dark` after its tokens. It switches when the view's theme
+ * changes, and is the built-in theme while there is none. Without a provider
  * `theme`, an empty object. Pass the type of the built-in theme to read it typed:
  * `useTheme<typeof theme>()`.
  */

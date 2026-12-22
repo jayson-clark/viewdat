@@ -216,6 +216,8 @@ export function isSectionRef(v: unknown): boolean {
 
 // ── ViewStore ────────────────────────────────────────────────────────────
 
+let nextLineage = 1;
+
 /**
  * One view's tree, id index, and state (architecture: "ViewStore").
  *
@@ -223,8 +225,6 @@ export function isSectionRef(v: unknown): boolean {
  * a copy-on-write draft that copies each node at most once, and commits
  * (and notifies) once, or discards everything on the first invalid op.
  */
-let nextLineage = 1;
-
 export class ViewStore {
   readonly limits: Limits;
   private readonly opts: StoreOptions;

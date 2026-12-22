@@ -111,8 +111,8 @@ export interface RichText {
   blocks: Block[];
 }
 
-/** Block schemas nest lists `depth` levels deep (the schema must be finite to export as JSON Schema). */
 const align = z.enum(["start", "center", "end"]).optional();
+/** Block schemas nest lists `depth` levels deep (the schema must be finite to export as JSON Schema). */
 function block(depth: number, content: z.ZodType): z.ZodType<Block> {
   const options: z.ZodType[] = [
     z.object({ type: z.literal("paragraph"), content, align }),
@@ -197,7 +197,7 @@ export interface Media {
   alt: string;
   /** The point to keep in view when the image is cropped, as fractions of its width and height. Default: the center. */
   focal?: [number, number];
-  /** Shown until the image paints: a color, or a blurhash (its average color is used). */
+  /** Shown until the image paints: a color, or a blurhash (decoded to a small blurred image). */
   placeholder?: { blurhash: string } | { color: string };
   /** Alternate resolutions of the image; the smallest one that covers the rendered pixel width is used. */
   sources?: { width: number; src: string }[];
