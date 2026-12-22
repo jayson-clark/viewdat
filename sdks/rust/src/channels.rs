@@ -57,7 +57,7 @@ pub trait ChannelBackend: Send + Sync + 'static {
     /// does), so clients see a gap and recover.
     ///
     /// The future resolving means the batch has its seq and is queued, not
-    /// that listeners have run: [`MemoryBackend`], when another thread is
+    /// that listeners have run: [`MemoryBackend`](crate::MemoryBackend), when another thread is
     /// already delivering, leaves delivery of this batch to it. Order per
     /// channel is kept either way.
     fn publish<'a>(&'a self, channel: &'a str, ops: String) -> BoxFuture<'a, Result<u64>>;

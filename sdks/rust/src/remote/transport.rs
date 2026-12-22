@@ -13,7 +13,7 @@ use std::time::Duration;
 /// A request to a platform or host takes at most this long by default.
 pub(super) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How a [`Remote`] or a [`ForwardTarget`] sends its requests: an `http::Request<Bytes>` with an absolute URI,
+/// How a [`Remote`](crate::Remote) or a [`ForwardTarget`](crate::ForwardTarget) sends its requests: an `http::Request<Bytes>` with an absolute URI,
 /// answered with the complete response. Any `Fn(http::Request<Bytes>) -> impl Future<Output =
 /// Result<http::Response<Bytes>, E>>` with `E: Display` is one, so tests can route requests to another app in
 /// the same process. The default is a shared `reqwest` client (rustls) that follows no redirects and reads at
