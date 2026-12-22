@@ -181,8 +181,8 @@ def host(p: Platform, cache: str = "max-age=300") -> App:
 
 async def forwarded(app: App) -> None:
     """Waits for the batches ``app.publish`` is forwarding in the background."""
-    while app._forwarding:
-        await asyncio.gather(*app._forwarding)
+    while posts := app._forwarder._last.values():
+        await asyncio.wait(posts)
 
 
 async def get(app: App, headers: Mapping[str, str] = H) -> tuple[Any, Any]:
@@ -1196,7 +1196,7 @@ async def test_forwards_a_channels_batches_in_order() -> None:
     assert started[2:] == ["a 2"]
     gates[-1].set()
     await forwarded(plat)
-    assert plat._pipeline._forwards == {}
+    assert plat._forwarder._last == {}
 
 
 # ── Ids, limits, and statuses ───────────────────────────────────────────────

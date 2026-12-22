@@ -35,6 +35,7 @@ from ._plan import (
     validation_message,
 )
 from ._publish import resolve_defers, warn_inline
+from ._remote.forward import Forwarder
 from ._request import Context, Request, Response
 from ._routing import PARAM, Routes, path_keys
 from ._seal import SealKeys
@@ -305,11 +306,10 @@ class App:
         self._backend_started = False
         #: Platforms whose views this app shows as remote sections (sections §8), by namespace.
         self._remotes: dict[str, Remote] = {}
-        self._forward_publishes: tuple[ForwardTarget, ...] = tuple(forward_publishes or ())
-        #: Batches being forwarded (``forward_publishes``): held so they aren't collected before
-        #: they finish.
-        self._forwarding: set[asyncio.Task[None]] = set()
         self._pipeline = Pipeline(self)
+        self._forwarder = Forwarder(
+            forward_publishes or (), self._pipeline.encode_for_hosts, self.logger
+        )
 
     def identity_of(self, user: Any) -> str:
         """The identity of a user returned by the ``auth`` hook (see ``identity``): ``""`` for
@@ -613,12 +613,7 @@ class App:
         if self.dev:
             warn_inline(self, channel, lst)
         seq = await self.backend.publish(channel, dumps(lst).decode())
-        targets = [t for t in self._forward_publishes if t.takes(channel)]
-        if targets:
-            # Not awaited (sections §8.4); the tasks never raise.
-            for task in self._pipeline.forward_batch(channel, lst, targets):
-                self._forwarding.add(task)
-                task.add_done_callback(self._forwarding.discard)
+        self._forwarder.forward(channel, lst)
         return seq
 
     def stream_metrics(self) -> StreamMetrics:

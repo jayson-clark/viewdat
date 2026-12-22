@@ -35,12 +35,9 @@ from ._plan import UNSET, EventDef
 from ._probe import check, probe
 from ._progressive import ViewOut, accepts_ndjson, render_progressive
 from ._progressive import respond as respond_progressive
-from ._remote.forward import ForwardTarget
 from ._remote.ids import RemoteIds
 from ._remote.remote import Remote
-from ._remote.signature import sign_batch
 from ._remote.sink import RemoteSink, merged_cache, with_sink, with_sink_ops
-from ._remote.transport import send_request, shared_transport
 from ._request import (
     Context,
     Request,
@@ -77,14 +74,12 @@ def _empty_view(version_tag: str | None, inm: str | None, headers: dict[str, str
 class Pipeline:
     """Serves an app's requests. Shared by ``App.handle`` and ``viewdat.testing``."""
 
-    __slots__ = ("app", "_flights", "_forwards")
+    __slots__ = ("app", "_flights")
 
     def __init__(self, app: App) -> None:
         self.app = app
         #: In-flight event requests with an idempotency key, for single-flight (http.md §5).
         self._flights: dict[tuple[str, str], asyncio.Future[tuple[list[Op], bytes]]] = {}
-        #: The last forward of each host and channel, while it runs: the next waits for it.
-        self._forwards: dict[tuple[str, str], asyncio.Task[None]] = {}
 
     async def handle(self, request: Request) -> Response:
         """Serves one request: ``GET``/``HEAD`` load a view, ``POST`` sends an event."""
@@ -685,83 +680,20 @@ class Pipeline:
         )
         return enc.ops(expanded), varies
 
-    def forward_batch(
-        self, channel: str, ops: Sequence[Any], targets: Sequence[ForwardTarget]
-    ) -> list[asyncio.Task[None]]:
-        """Posts a published batch, signed, to each host that shows this app's views as remote
-        sections (sections §8.4): expanded once with a context that has no user, encoded for this
-        app's own catalog version. A host gets a channel's batches one at a time, in the order
-        they were published; the time a batch waits counts toward its timeout. The tasks never
-        fail: the publish itself has already happened, so a failure (here or at a host) is
-        logged."""
-        encoded = asyncio.ensure_future(self._encode_forward(channel, ops))
-        now = asyncio.get_running_loop().time()
-        tasks: list[asyncio.Task[None]] = []
-        for t in targets:
-            key = (t.url, channel)
-            task = asyncio.ensure_future(
-                self._post_batch(channel, encoded, t, now + t.timeout, self._forwards.get(key))
-            )
-            self._forwards[key] = task
-
-            def done(task: asyncio.Task[None], key: tuple[str, str] = key) -> None:
-                if self._forwards.get(key) is task:
-                    del self._forwards[key]
-
-            task.add_done_callback(done)
-            tasks.append(task)
-        return tasks
-
-    async def _encode_forward(self, channel: str, ops: Sequence[Any]) -> list[Op] | None:
-        try:
-            request = Request("GET", self.app.base_path + "/")
-            ctx, env = await self.context(request, "/", {}, None)
-            renv = dataclasses.replace(env, lenient=True, no_seal=True)
-            base = ctx._copy(None)
-            base._env = renv
-            renv.ctx = base._copy
-            return Encoder(
-                self.app.info,
-                version=ctx.client.catalog.version,
-                mode="production",
-                logger=self.app.logger,
-            ).ops(await expand_ops(ops, renv))
-        except Exception as e:  # noqa: BLE001 - logged: publish() has already returned
-            self.app.logger.error(f'forwarding a batch of "{channel}" failed', exc_info=e)
-            return None
-
-    async def _post_batch(
-        self,
-        channel: str,
-        encoded: asyncio.Future[list[Op] | None],
-        t: ForwardTarget,
-        deadline: float,
-        before: asyncio.Task[None] | None,
-    ) -> None:
-        """Posts an encoded batch to one host by ``deadline``, after the one ``before`` it."""
-        try:
-            if before is not None:
-                await asyncio.wait((before,))
-            ops = await asyncio.shield(encoded)
-            if ops is None:
-                return
-            left = deadline - asyncio.get_running_loop().time()
-            if left <= 0:
-                raise TimeoutError("it waited too long behind the channel's earlier batches")
-            path = t.path(channel) if t.path is not None else "/"
-            body = dumps({"channel": channel, "ops": ops, "path": path})
-            headers = {
-                "Content-Type": "application/json",
-                "Viewdat-Signature": sign_batch(body, t.key),
-            }
-            transport = t.transport or shared_transport()
-            res = await send_request(transport, left, "POST", t.url, headers, body)
-            if not 200 <= res.status < 300:
-                self.app.logger.error(f'forwarding a batch of "{channel}" to {t.url}: {res.status}')
-        except Exception as e:  # noqa: BLE001 - one host failing doesn't fail the others
-            self.app.logger.error(
-                f'forwarding a batch of "{channel}" to {t.url} failed', exc_info=e
-            )
+    async def encode_for_hosts(self, ops: Sequence[Any]) -> list[Op]:
+        """A published batch as the hosts that show this app's views get it (sections §8.4):
+        expanded with a context that has no user, encoded for this app's own catalog version."""
+        ctx, env = await self.context(Request("GET", self.app.base_path + "/"), "/", {}, None)
+        renv = dataclasses.replace(env, lenient=True, no_seal=True)
+        base = ctx._copy(None)
+        base._env = renv
+        renv.ctx = base._copy
+        return Encoder(
+            self.app.info,
+            version=ctx.client.catalog.version,
+            mode="production",
+            logger=self.app.logger,
+        ).ops(await expand_ops(ops, renv))
 
 
 def _event_label(body: Mapping[str, Any]) -> str:
