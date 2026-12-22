@@ -239,7 +239,7 @@ A **platform path** is a path the host may append to the platform's base URL: it
 A section's `render` loads a platform view with the remote's `view(ctx, path)`, where `path` is a platform path, which sends `GET {platform base URL}{path}` with:
 
 - `Viewdat-Protocol`, `Viewdat-Platform`, `Viewdat-App-Version`, `Viewdat-Locale`, and `Viewdat-Timezone` from the visitor's request, `Accept: application/vnd.viewdat+json` (never a progressive response), and the headers of the remote's `headers(ctx)` hook (identity, [§8.5](#85-identity)).
-- `Viewdat-Catalog: {part}@{N}`, where `N` is the part version the visitor's catalog version contains. When it contains none, nothing is loaded and the section shows nothing.
+- `Viewdat-Catalog: {part}@{N}`, where `N` is the part version the visitor's catalog version contains. When it contains none, nothing is loaded, the section shows nothing, and the host's response varies on `catalog`.
 
 The answer becomes the section's output:
 
@@ -247,7 +247,7 @@ The answer becomes the section's output:
 - **`204`, or a document with a `null` root:** the section shows nothing ([§2](#2-registering-sections)).
 - **Anything else** (a redirect, which is not followed; another status; a body that isn't a document; a document whose `path` isn't a platform path; a timeout, default 10 s): the render fails with `remote_failed`, and the reference's `fallback` applies ([§3](#3-expansion-rules)).
 
-**Caching.** The host's response is no more shareable than the platform's answer: when that answer has `Cache-Control: no-store`, the host's response is `no-store`; when it is `private`, the host's response varies on `user`; the host's `max-age` is at most the platform's (`no-cache` or none counting as 0); and each header the answer's `Vary` names adds its dimension to the host's: `Viewdat-Locale`, `Viewdat-Timezone`, `Viewdat-Platform`, and `Viewdat-Catalog` theirs, `Authorization` and `Cookie` `user`. Any other header that the host sent with its request (one of its own, or `Viewdat-App-Version`; not `Viewdat-Protocol` or `Accept`) also adds `user`, and `Vary: *` makes the host's response `no-store`. When the platform's limit is 0, the host's response carries no `Cache-Control`, so it is revalidated as the platform's is. The same applies to a channel batch rendered for subscribers (streaming §2.2): one that shows a `no-store` answer is rendered for each subscriber. A view with a `version` function ([HTTP §3.1](http.md#31-conditional-loads)) that shows a remote section MUST fold the platform's content into its version. In a progressive response, the caching of a remote section inside a deferred part can't change the headers, which went out with the first line: such a view declares its caching itself.
+**Caching.** The host's response is no more shareable than the platform's answer: when that answer has `Cache-Control: no-store`, the host's response is `no-store`; when it is `private`, the host's response varies on `user`; the host's `max-age` is at most the platform's (`no-cache` or none counting as 0); and each header the answer's `Vary` names adds its dimension to the host's: `Viewdat-Locale`, `Viewdat-Timezone`, `Viewdat-Platform`, and `Viewdat-Catalog` theirs, `Authorization` and `Cookie` `user`. Any other header that the host sent with its request (one of its own, or `Viewdat-App-Version`; not `Viewdat-Protocol` or `Accept`) also adds `user`, and `Vary: *` makes the host's response `no-store`. When the platform's limit is 0, the host's response carries no `Cache-Control`, so it is revalidated as the platform's is. The same applies to a channel batch rendered for subscribers (streaming §2.2): one that shows a `no-store` or `private` answer is rendered for each subscriber, and visitors without a user on the host each count as one, since the platform may tell them apart. A view with a `version` function ([HTTP §3.1](http.md#31-conditional-loads)) that shows a remote section MUST fold the platform's content into its version. In a progressive response, the caching of a remote section inside a deferred part can't change the headers, which went out with the first line: such a view declares its caching itself.
 
 ### 8.2 Rewriting
 
@@ -256,8 +256,9 @@ The platform's ids, state keys, event names, and channels are its own, so the ho
 | Where | Rewrite |
 |---|---|
 | Node `id` | `ns/id` |
-| `{ "$state": k }` anywhere a Value is (props, `visible`, action args and params, `setState` values); not inside `$literal` | `{ "$state": "ns/k" }` |
-| Document `state`, `setState` op and action `values` | each key `k` → `ns/k`, each value rewritten as a Value |
+| `{ "$state": k }` anywhere a Value is (props, `visible`, action args and params, `setState` values), and inside `$literal` too | `{ "$state": "ns/k" }` |
+| An object with a string `do` anywhere a Value is (a link in rich text, an app action's callback), and inside `$literal` too; not inside a `server` action's `args`, which are data that goes back to the platform | rewritten as an action |
+| Document `state`, `setState` op and action `values` | each key `k` → `ns/k`, each value rewritten as a Value (in a document's `state`, plain JSON or a `$literal`) |
 | Document `channels`, `subscribe` / `unsubscribe` `channel` | `ns/channel` |
 | `server` action | `event` → `ns/event`; `send` list keys and `pending` → `ns/key`; `sectionId` → `p`, or `p#sid` when the action had `sectionId: sid`; `optimistic` ops and `onError` rewritten; `sealed` unchanged |
 | `toggleState` `key`, `refresh` `keep` keys | `ns/key` |
@@ -267,11 +268,24 @@ The platform's ids, state keys, event names, and channels are its own, so the ho
 | `meta`, `theme`, and `root` ops | dropped: the host owns the view (a platform composed this way gives its root an `id` and targets it) |
 | `navigate`, `back`, `openUrl`, app actions | unchanged, apart from Values |
 
-`$src` on platform nodes is removed. A platform's output is wire output: anything in its tree that isn't a node (an object without a `type`, such as a section reference or a defer) is dropped, with a `replace` op that holds one, so platform output can never have the host render the host's own sections. A `seal` member of a `server` action (an instruction to the server that writes the action, never part of its output) is removed, so the host never seals for a platform. Everything else (`type`, `fallback`, slots, children, `once`, `concurrency`, `concurrencyKey`, `debounce`) is kept, recursively. The `encode` rules of the host then apply to the result as to any output, against the host's catalog at the visitor's version.
+A literal's content is rewritten because it may still be read as a reference: a client resolves an action held in a prop when it renders the prop, which unwraps its literals, and again when it dispatches the action.
 
-**Malformed output is refused.** The table applies only to output shaped as the protocol says, so output that isn't MUST be refused rather than kept as it came: a node's `props`, `on`, or `slots` that isn't an object, or `children` or a slot that isn't a list; an action that isn't an object with a string `do`, or lacks the field its kind is about (`event`, `values`, `key`, `to`, `url`, `ops`, `actions`); a name (id, event, key, channel) that isn't a string; `ops`, `actions`, `optimistic`, `keep`, or `nodes` that isn't a list; an unknown op, a `run` op with a `server` action, or an op `optimistic` doesn't allow. A document or a `2xx` batch that holds any of these is `remote_failed` (so a section's `fallback` applies, and the rest of the page is unharmed), a forwarded batch (§8.4) is `400 invalid_request`, and in an error answer the malformed ops are left out. Rewriting copies only the members the JSON has: a `__proto__` key is never more than a member, whatever the language.
+Only the members this protocol defines for a node or an op are kept (`$src` is removed): one the host doesn't know was never rewritten, and a member such as `do` on an op could make another reader take it for something else. A platform's output is wire output: anything in its tree that isn't a node (an object without a `type`, such as a section reference or a defer) is dropped, with a `replace` op that holds one, so platform output can never have the host render the host's own sections. A `seal` member of a `server` action (an instruction to the server that writes the action, never part of its output) is removed, so the host never seals for a platform. Everything else (`type`, `fallback`, slots, children, `once`, `concurrency`, `concurrencyKey`, `debounce`, `animate`, `ifExists`, `slot`) is kept, recursively. The `encode` rules of the host then apply to the result as to any output, against the host's catalog at the visitor's version.
 
-Ids are namespaced per platform, not per placement: the same platform view shown twice in one document gives duplicate ids. To show it twice, register the platform a second time under another namespace.
+**Malformed output is refused.** The table applies only to output shaped as the protocol says, so output that isn't MUST be refused rather than kept as it came:
+
+- a node's `props`, `on`, or `slots` that isn't an object, or `children` or a slot that isn't a list; a handler that isn't an action (`null` only in an `update`);
+- an action that isn't an object with a string `do`, or lacks the field its kind is about (`event`, `values`, `key`, `to`, `url`, `ops`, `actions`); in a Value, an object whose `do` is an object or a list, which could resolve to a string;
+- a name (id, event, key, channel) that isn't a string; `ops`, `actions`, `optimistic`, `keep`, or `nodes` that isn't a list; `at` in another form than §6.4's;
+- a member that is kept as it is with a value of another type than its own (`sealed`, `concurrency`, `concurrencyKey`, `sectionId`, `slot`: a string; `debounce`, `within`: a number; `once`, `ifExists`: a boolean), since a reference there would be resolved with the prop around it;
+- outside `$literal`, an object with a `$` key that isn't a reference or a literal exactly as [protocol §4](protocol.md#4-values-and-state-references) defines them (`$literal` alone; `$state`, a string, with `eq` and `not`; `$env`, a string, with `eq`, `not`, and `min`), inside it a `$state` that isn't a string, and a `$` key in `props`, `on`, `slots`, or an action;
+- an unknown op, a `run` op that sends an event (protocol §6.9), or an op `optimistic` doesn't allow;
+- what a client would refuse the whole page for: a reference in a document's `state`, an id used twice in its tree, or an id another remote section of the same page already used;
+- a document or an op whose objects and lists nest more than 120 deep, or a string that isn't valid Unicode (a lone surrogate), when the host's language can't carry it.
+
+A document or a `2xx` batch that holds any of these is `remote_failed` (so a section's `fallback` applies, and the rest of the page is unharmed), a forwarded batch (§8.4) is `400 invalid_request`, and in an error answer the malformed ops are left out. Rewriting copies only the members the JSON has: a `__proto__` key is never more than a member, whatever the language.
+
+Ids are namespaced per platform, not per placement: the same platform view shown twice in one document would give duplicate ids, so the second one is refused as above. To show it twice, register the platform a second time under another namespace.
 
 ### 8.3 Events
 
@@ -298,6 +312,7 @@ Viewdat-Signature: t=1766000000,k=k1,v1=<base64url HMAC-SHA256 of "{t}.{body}">
 - The platform expands the batch's section references once, with a context that has no user, and encodes it for its own catalog version. `path` (optional, default `/`) is the platform path its actions post to.
 - The host reads the body within its request body limit (`413 payload_too_large` past it), checks the signature with the remote's keys (any of them, by `k`) and that `t` is within 300 seconds of its clock, else `401 invalid_signature`; checks the body is `{ channel, ops, path? }` with `path` a platform path and `ns/{channel}` a channel name, else `400 invalid_request`; rewrites the ops with `ns` and `path` (§8.2); publishes them on its own channel `ns/{channel}`; and answers `204`. Its stream tier then encodes them per subscriber, as for any batch.
 - The signature doesn't stop a captured batch from being posted again within the window. Batches a platform forwards are best made safe to apply twice (`update`, `replace`, `setState`, `remove` with `ifExists`), as reconnects may also deliver them more than once.
+- The platform posts the batches of one channel to a host one at a time, in the order it published them, so a later one never arrives first. A batch that can't be posted within its timeout, the time it waited included, is dropped and logged.
 - Subscribing to `ns/{channel}` is authorized by the host's channel rules like any channel: a remote's channels are refused until the host registers a pattern for them.
 
 ### 8.5 Identity

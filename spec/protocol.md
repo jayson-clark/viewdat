@@ -353,7 +353,7 @@ Shallow-merges into `document.meta`. `null` deletes the key.
 { "op": "run", "action": { "do": "navigate", "to": "/orders/881", "replace": true } }
 ```
 
-Dispatches an action (§7) on the client. This is how a server navigates, refreshes the view, or triggers app actions (toasts, haptics, analytics) after an event. `run` MUST NOT be used with `do: "server"`. A server can't make the client call it back. A client receiving one treats the batch as invalid (`invalid_op`).
+Dispatches an action (§7) on the client. This is how a server navigates, refreshes the view, or triggers app actions (toasts, haptics, analytics) after an event. `run` MUST NOT be used with `do: "server"`, or with a `sequence` that has one in it, at any depth. A server can't make the client call it back. A client receiving one treats the batch as invalid (`invalid_op`).
 
 ### 6.10 Refresh
 

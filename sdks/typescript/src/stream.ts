@@ -205,6 +205,13 @@ const WIDEN_REFRESH_MS = 5000;
 
 let connectionSeq = 0;
 
+/**
+ * What a rendered batch may be keyed by: the dimensions, and `guest`, which tells connections without a user apart. It is
+ * for renders a remote section's platform forbids sharing (sections §8.1), stays in this process, and is never declared.
+ */
+export type VariantKey = Dimension | "guest";
+const VARIANT_KEYS: readonly VariantKey[] = [...DIMENSIONS, "guest"];
+
 /** One open stream. `context` is whatever the host needs to expand batches for it. */
 export class Connection<C = unknown> {
   /** For logs only: the protocol has no connection ids. */
@@ -226,19 +233,24 @@ export class Connection<C = unknown> {
     readonly writer: StreamWriter,
   ) {}
 
+  private part(d: VariantKey): string {
+    if (d !== "guest") return this.parts[d];
+    return this.user ? "" : String(this.id);
+  }
+
   /** This connection's value for each dimension of `dims`. */
-  variant(dims: readonly Dimension[]): Record<string, string> {
+  variant(dims: readonly VariantKey[]): Record<string, string> {
     const out: Record<string, string> = {};
-    for (const d of dims) out[d] = this.parts[d];
+    for (const d of dims) out[d] = this.part(d);
     return out;
   }
 
   /** The key of this connection's variant for a batch varying on `dims`. */
-  variantKey(dims: string, list: readonly Dimension[]): string {
+  variantKey(dims: string, list: readonly VariantKey[]): string {
     let k = this.keys.get(dims);
     if (k === undefined) {
       // Values are quoted: header values may contain `&` or `=`.
-      k = list.map((d) => `${d}=${JSON.stringify(this.parts[d])}`).join("&");
+      k = list.map((d) => `${d}=${JSON.stringify(this.part(d))}`).join("&");
       this.keys.set(dims, k);
     }
     return k;
@@ -253,7 +265,7 @@ export interface HubHost<C> {
   sections: ReadonlyMap<string, SectionDef>;
   /** Expands and encodes a source batch for a connection's context (production rules, streaming §2.2.2). */
   /** Also returns the `varies` of every section it expanded, nested ones included (failed ones: everything). */
-  render(conn: Connection<C>, ops: SourceOp[], label: string): Promise<{ ops: Op[]; varies: ReadonlySet<Dimension> }>;
+  render(conn: Connection<C>, ops: SourceOp[], label: string): Promise<{ ops: Op[]; varies: ReadonlySet<VariantKey> }>;
   /** Whether the connection's user may subscribe to the channel. */
   authorize(conn: Connection<C>, channel: string): Promise<boolean>;
 }
@@ -262,7 +274,7 @@ export interface HubHost<C> {
 interface Plan {
   batch: PublishedBatch;
   ops: SourceOp[];
-  dims: readonly Dimension[];
+  dims: readonly VariantKey[];
   sig: string;
   renders: number;
   /** The section names referenced directly in the batch, sorted, and as a key. */
@@ -299,9 +311,9 @@ export class StreamHub<C> {
   private readonly conns = new Set<Connection<C>>();
   private readonly channels = new Map<string, ChannelState<C>>();
   private readonly plans = new WeakMap<PublishedBatch, Plan>();
-  private readonly inflight = new Map<string, Promise<{ msg: Uint8Array } | { widen: readonly Dimension[] }>>();
+  private readonly inflight = new Map<string, Promise<{ msg: Uint8Array } | { widen: readonly VariantKey[] }>>();
   /** Dimensions learned per set of directly referenced section names (see `learn`). */
-  private readonly learned = new Map<string, Set<Dimension>>();
+  private readonly learned = new Map<string, Set<VariantKey>>();
   private readonly warnedWidening = new Set<string>();
   /** When each sections key's shared widenings are next read from the backend. */
   private readonly widenAt = new Map<string, number>();
@@ -646,7 +658,7 @@ export class StreamHub<C> {
    * result isn't shared: the group is split by the wider key and each part
    * gets its own render (the rendering connection's part reuses the result).
    */
-  private async assign(plan: Plan, members: Member<C>[], dims: readonly Dimension[]): Promise<{ msg: Uint8Array; members: Member<C>[] }[]> {
+  private async assign(plan: Plan, members: Member<C>[], dims: readonly VariantKey[]): Promise<{ msg: Uint8Array; members: Member<C>[] }[]> {
     const r = await this.resolve(plan, members[0]!.conn, dims);
     if (r.dims.length === dims.length) return [{ msg: r.msg, members }];
     const sig = r.dims.join(",");
@@ -692,7 +704,7 @@ export class StreamHub<C> {
       // The seq is still sent, so clients' ordering stays intact (streaming §2.2.2).
       this.host.logger.error(`channel "${batch.channel}" seq ${batch.seq}: the batch isn't a JSON array of ops; sending it empty`, e);
     }
-    const dims = new Set<Dimension>(["catalog"]);
+    const dims = new Set<VariantKey>(["catalog"]);
     const names = new Set<string>();
     const visit = (s: Source | undefined) => {
       if (!s || typeof s !== "object") return;
@@ -716,7 +728,7 @@ export class StreamHub<C> {
     const namesKey = JSON.stringify(sections);
     // What earlier publishes of these sections were found to vary on, beyond their declarations.
     for (const v of this.learnedFor(namesKey)) dims.add(v);
-    const list = DIMENSIONS.filter((v) => dims.has(v));
+    const list = VARIANT_KEYS.filter((v) => dims.has(v));
     p = { batch, ops, dims: list, sig: list.join(","), renders: 0, sections, namesKey };
     this.plans.set(batch, p);
     return p;
@@ -733,7 +745,7 @@ export class StreamHub<C> {
    * the render varies on nothing more). Each `(channel, seq, variant)` renders
    * once: shared through the backend's cache, concurrent requests collapsed.
    */
-  private async resolve(plan: Plan, conn: Connection<C>, dims: readonly Dimension[]): Promise<{ msg: Uint8Array; dims: readonly Dimension[] }> {
+  private async resolve(plan: Plan, conn: Connection<C>, dims: readonly VariantKey[]): Promise<{ msg: Uint8Array; dims: readonly VariantKey[] }> {
     for (;;) {
       const r = await this.lookup(plan, conn, dims);
       if ("msg" in r) return { msg: r.msg, dims };
@@ -741,7 +753,7 @@ export class StreamHub<C> {
     }
   }
 
-  private lookup(plan: Plan, conn: Connection<C>, dims: readonly Dimension[]): Promise<{ msg: Uint8Array } | { widen: readonly Dimension[] }> {
+  private lookup(plan: Plan, conn: Connection<C>, dims: readonly VariantKey[]): Promise<{ msg: Uint8Array } | { widen: readonly VariantKey[] }> {
     const { channel, seq } = plan.batch;
     const cacheKey = this.cacheKey(plan, conn, dims);
     let p = this.inflight.get(cacheKey);
@@ -758,14 +770,14 @@ export class StreamHub<C> {
         this.host.logger.error(`channel "${channel}" seq ${seq}: the expansion cache failed; sending an empty batch`, e);
         return `M${JSON.stringify({ channel, seq, ops: [] })}`;
       })
-      .then((v) => (v.startsWith("W") ? { widen: v.slice(1).split(",") as Dimension[] } : { msg: sseFrame(v.slice(1)) }));
+      .then((v) => (v.startsWith("W") ? { widen: v.slice(1).split(",") as VariantKey[] } : { msg: sseFrame(v.slice(1)) }));
     this.inflight.set(cacheKey, p);
     void p.finally(() => this.inflight.delete(cacheKey));
     return p;
   }
 
   /** The shared cache key (streaming A.5): the compact JCS text of `[channel, seq, variant]`, the variant being an object of dimension to value. */
-  private cacheKey(plan: Plan, conn: Connection<C>, dims: readonly Dimension[]): string {
+  private cacheKey(plan: Plan, conn: Connection<C>, dims: readonly VariantKey[]): string {
     return jcs([plan.batch.channel, plan.batch.seq, conn.variant(dims)]);
   }
 
@@ -774,22 +786,28 @@ export class StreamHub<C> {
    * the render expanded sections varying on more than `dims`: then the message
    * is stored under the wider key instead, and readers of this key follow it.
    */
-  private async render(plan: Plan, conn: Connection<C>, dims: readonly Dimension[]): Promise<string> {
+  private async render(plan: Plan, conn: Connection<C>, dims: readonly VariantKey[]): Promise<string> {
     const { channel, seq } = plan.batch;
     plan.renders++;
     this.counters.renders++;
     const label = `channel "${channel}" seq ${seq} variant {${conn.variantKey(dims.join(","), dims)}}`;
     let ops: Op[] = [];
-    let varies: ReadonlySet<Dimension> = new Set();
+    let varies: ReadonlySet<VariantKey> = new Set();
     try {
       ({ ops, varies } = await this.host.render(conn, plan.ops, label));
     } catch (e) {
       this.host.logger.error(`${label}: expansion failed; sending an empty batch`, e);
     }
     const msg = `M${JSON.stringify({ channel, seq, ops })}`;
-    const wide = DIMENSIONS.filter((v) => dims.includes(v) || varies.has(v));
+    const wide = VARIANT_KEYS.filter((v) => dims.includes(v) || varies.has(v));
     if (wide.length === dims.length) return msg;
     this.learn(plan, wide, varies);
+    // A key without the user is shared, and `guest` isn't: it points at the user's key, whose render finds the guest's.
+    if (varies.has("guest") && !dims.includes("user"))
+      return `W${wide
+        .filter((v) => v !== "guest")
+        .sort()
+        .join(",")}`;
     await this.host.backend.expansion(this.cacheKey(plan, conn, wide), async () => msg, { personal: wide.includes("user") });
     // Alphabetical, as every SDK writes it (streaming A.5).
     return `W${[...wide].sort().join(",")}`;
@@ -800,7 +818,7 @@ export class StreamHub<C> {
    * read in the background at most every few seconds, so the first publish after a start may be keyed narrower
    * (the render then finds its way to the wider key, as always).
    */
-  private learnedFor(namesKey: string): ReadonlySet<Dimension> {
+  private learnedFor(namesKey: string): ReadonlySet<VariantKey> {
     let known = this.learned.get(namesKey);
     if (!known) this.learned.set(namesKey, (known = new Set()));
     const backend = this.host.backend;
@@ -819,18 +837,21 @@ export class StreamHub<C> {
   }
 
   /** Remembers that these sections vary on `wide`, so later publishes are keyed right up front. */
-  private learn(plan: Plan, wide: readonly Dimension[], varies: ReadonlySet<Dimension>) {
-    const known = this.learned.get(plan.namesKey) ?? new Set<Dimension>();
+  private learn(plan: Plan, wide: readonly VariantKey[], varies: ReadonlySet<VariantKey>) {
+    const known = this.learned.get(plan.namesKey) ?? new Set<VariantKey>();
     for (const v of wide) known.add(v);
     this.learned.set(plan.namesKey, known);
     this.host.backend
-      .widen?.(plan.namesKey, wide.map(String))
+      .widen?.(
+        plan.namesKey,
+        wide.filter((v) => v !== "guest"),
+      )
       .catch((e) => this.host.logger.warn(`the backend couldn't record learned widenings: ${(e as Error)?.message ?? e}`));
     if (!this.host.dev) return;
     for (const name of plan.sections) {
       if (this.warnedWidening.has(name)) continue;
       const declared = this.host.sections.get(name)?.varies ?? DIMENSIONS;
-      const extra = [...varies].filter((v) => !declared.includes(v));
+      const extra = [...varies].filter((v) => v !== "guest" && !declared.includes(v));
       if (!extra.length) continue;
       this.warnedWidening.add(name);
       this.host.logger.warn(

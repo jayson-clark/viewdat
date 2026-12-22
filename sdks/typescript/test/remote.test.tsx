@@ -241,7 +241,7 @@ describe("remote sections (sections §8)", () => {
 describe("rewriting (sections §8.2)", () => {
   const rw = new Rewriter("acme", "/menu/5");
 
-  it("rewrites ops and actions, keeps literals and environment references, and drops the ops the host owns", () => {
+  it("rewrites ops and actions (literals included), keeps environment references, and drops the ops the host owns", () => {
     expect(
       rw.ops([
         { op: "insert", parent: "list", at: { after: "i1" }, nodes: [{ type: "MenuItem", id: "i3", visible: { $env: "breakpoint", eq: "lg" } }] },
@@ -267,7 +267,7 @@ describe("rewriting (sections §8.2)", () => {
     ).toEqual([
       { op: "insert", parent: "acme/list", at: { after: "acme/i1" }, nodes: [{ type: "MenuItem", id: "acme/i3", visible: { $env: "breakpoint", eq: "lg" } }] },
       { op: "move", id: "acme/i3", parent: "acme/list", at: { before: "acme/i1" } },
-      { op: "setState", values: { "acme/a": { $state: "acme/b" }, "acme/c": { $literal: { $state: "x" } } } },
+      { op: "setState", values: { "acme/a": { $state: "acme/b" }, "acme/c": { $literal: { $state: "acme/x" } } } },
       { op: "subscribe", channel: "acme/menu:5" },
       {
         op: "run",
@@ -328,9 +328,10 @@ describe("remote conformance fixtures (spec/conformance/fixtures/remote)", () =>
       const rw = new Rewriter(fx.namespace, fx.path);
       if (fx.refused) {
         for (const r of fx.refused)
-          expect(() => ("node" in r ? rw.node(r.node) : "op" in r ? rw.op(r.op) : rw.action(r.action)), JSON.stringify(r)).toThrow(
-            expect.objectContaining({ code: "remote_failed" }),
-          );
+          expect(
+            () => ("node" in r ? rw.node(r.node) : "op" in r ? rw.op(r.op) : "document" in r ? rw.document(r.document) : rw.action(r.action)),
+            JSON.stringify(r),
+          ).toThrow(expect.objectContaining({ code: "remote_failed" }));
         return;
       }
       const got = fx.document ? rw.document(fx.document) : fx.ops ? rw.ops(fx.ops) : fx.actions.map((a: unknown) => rw.action(a));
@@ -558,5 +559,107 @@ describe("remote sections: what a platform can't make the host do", () => {
       new Request("https://shop.test/_viewdat/remote/acme/publish", { method: "POST", headers: { "Viewdat-Signature": await signBatch(body, KEY) }, body }),
     );
     expect(res.status).toBe(413);
+  });
+
+  // Each of these ran in the visitor's browser before (rc.5 audit): the op was rewritten, and then sent as an action.
+  const steal = { op: "remove", id: "x", do: "sequence", actions: [{ do: "server", event: "orders.refund", args: { all: true } }] };
+
+  it("never runs an action hidden in an op: in an answer, an error, or a forwarded batch", async () => {
+    const expected = [{ op: "remove", id: "acme/x" }];
+    const ok = hostWith(() => Response.json({ ops: [steal] })).app;
+    expect(await (await ok.fetch(post({ event: "acme/x", sectionId: "/menu" }))).json()).toEqual({ ops: expected });
+    const err = hostWith(() => Response.json({ error: { code: "no", message: "no" }, ops: [steal] }, { status: 409 })).app;
+    expect((await (await err.fetch(post({ event: "acme/x", sectionId: "/menu" }))).json()).ops).toEqual(expected);
+    const publish = vi.spyOn(ok, "publish");
+    const body = JSON.stringify({ channel: "c", ops: [steal] });
+    const res = await ok.fetch(
+      new Request("https://shop.test/_viewdat/remote/acme/publish", { method: "POST", headers: { "Viewdat-Signature": await signBatch(body, KEY) }, body }),
+    );
+    expect(res.ok).toBe(true);
+    expect(publish.mock.calls).toEqual([["acme/c", expected]]);
+  });
+
+  it("refuses to run a sequence that sends an event, its own included", async () => {
+    const { app } = hostWith(() => Response.json({ ops: [{ op: "run", action: { do: "sequence", actions: [{ do: "server", event: "mine" }] } }] }));
+    expect((await app.fetch(post({ event: "acme/x", sectionId: "/menu" }))).status).toBe(502);
+  });
+
+  it("answers a redirect with a body as remote_failed", async () => {
+    const { app } = hostWith(() => new Response('{"ops":[]}', { status: 302, headers: { Location: "https://evil.test/" } }));
+    const res = await app.fetch(post({ event: "acme/x", sectionId: "/menu" }));
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.code).toBe("remote_failed");
+  });
+
+  it("shows a section's fallback when its platform view uses an id another one has", async () => {
+    const { app } = hostWith((req) => doc({ type: "MenuList", id: "menu", children: [{ type: "MenuItem", id: req.url.slice(-1) }] }));
+    const section = (path: string) => ({ section: "menu", params: { path }, fallback: { type: "Page", id: `fb${path}` } });
+    app.view("/two", { render: () => ({ root: { type: "Page", children: [section("/a"), section("/b")] } }) });
+    const { root } = await (await app.fetch(new Request("https://shop.test/two", { headers: H }))).json();
+    expect(root.children.map((c: { id: string }) => c.id).sort()).toEqual(expect.arrayContaining([expect.stringMatching(/^fb/), "acme/menu"]));
+  });
+
+  it("varies on the catalog when the visitor's app doesn't have the part", async () => {
+    const { app, calls } = hostWith(() => doc({ type: "MenuList" }));
+    app.view("/old", { varies: [], cache: "max-age=60", render: () => ({ root: { type: "Page", children: [{ section: "menu", params: { path: "/" } }] } }) });
+    const res = await app.fetch(new Request("https://shop.test/old", { headers: { ...H, "Viewdat-Catalog": "shop@1" } }));
+    expect(calls).toEqual([]);
+    expect(res.headers.get("vary")).toMatch(/viewdat-catalog/i);
+    expect(res.headers.get("cache-control")).toContain("max-age=60");
+  });
+
+  it("renders a channel batch for each guest when the platform's answer is private", async () => {
+    let n = 0;
+    const { app } = hostWith(() =>
+      Response.json({ root: { type: "MenuItem", props: { label: `visitor ${++n}` } } }, { headers: { "Cache-Control": "no-store" } }),
+    );
+    app.channel("deals", () => true);
+    const open = async () => {
+      const reader = (await app.fetch(new Request("https://shop.test/_viewdat/stream?channels=deals", { headers: H }))).body!.getReader();
+      return async (until: RegExp) => {
+        let text = "";
+        while (!until.test(text)) text += new TextDecoder().decode((await reader.read()).value);
+        return until.exec(text)![0];
+      };
+    };
+    const guests = [await open(), await open(), await open()];
+    for (let round = 0; round < 2; round++) {
+      await app.publish("deals", [ops.replace("x", { section: "menu", params: { path: "/" } })]);
+      const got = await Promise.all(guests.map((next) => next(/visitor \d+/)));
+      expect(new Set(got).size).toBe(3);
+    }
+  });
+});
+
+describe("remote sections: forwarding in order", () => {
+  it("posts a channel's batches to a host one at a time, and doesn't hold up other channels", async () => {
+    const started: string[] = [];
+    const gates: (() => void)[] = [];
+    const plat = createApp({
+      catalog: menuCatalog,
+      mode: "production",
+      logger: quiet,
+      forwardPublishes: [
+        {
+          url: "https://shop.test/publish",
+          key: KEY,
+          fetch: async (_input, init) => {
+            const { channel, ops: list } = JSON.parse(String(init!.body));
+            started.push(`${channel} ${list[0].id}`);
+            await new Promise<void>((r) => gates.push(r));
+            return new Response(null, { status: 204 });
+          },
+        },
+      ],
+    });
+    await plat.publish("a", [ops.remove("1")]);
+    await plat.publish("a", [ops.remove("2")]);
+    await plat.publish("b", [ops.remove("3")]);
+    await vi.waitFor(() => expect(started.sort()).toEqual(["a 1", "b 3"]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(started).toHaveLength(2);
+    for (const open of gates) open();
+    await vi.waitFor(() => expect(started).toContain("a 2"));
+    gates.at(-1)!();
   });
 });

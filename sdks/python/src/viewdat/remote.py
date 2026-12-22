@@ -252,13 +252,15 @@ class Remote:
         if not is_platform_path(path):
             raise ValueError(f'remote "{self.ns}": "{path}" isn\'t a platform path (sections §8)')
         headers = await self._request_headers(ctx)
+        sink: RemoteSink | None = ctx._remote_sink
         if headers is None:
+            if sink is not None:
+                sink.vary("catalog")  # another version of the app may have the part
             return None
         res = await self._send("GET", path, {**headers, "Accept": CONTENT_TYPE}, None)
         if res.status != 200 and res.status != 204:
             raise failed(f"GET {path} answered {res.status}")
         # Only an answer that is shown counts: a failure's fallback is the host's own.
-        sink: RemoteSink | None = ctx._remote_sink
         if res.status == 204:
             if sink is not None:
                 note_caching(sink, res.headers, headers)
@@ -271,10 +273,18 @@ class Remote:
         at = doc["path"] if isinstance(doc.get("path"), str) else path
         if not is_platform_path(at):
             raise failed(f'GET {path} answered a document whose path "{at}" isn\'t a platform path')
-        rewritten = Rewriter(self.ns, at).document(doc)
+        ids: set[str] = set()
+        rewritten = Rewriter(self.ns, at).document(doc, ids)
         if doc["root"] is not None and rewritten["root"] is None:
             raise failed(f"GET {path} answered a document whose root isn't a node")
         if sink is not None:
+            if sink.ids is not None:
+                if taken := sorted(sink.ids & ids):
+                    raise failed(
+                        f"GET {path}: another remote section of this page already has the id "
+                        f'"{taken[0]}"'
+                    )
+                sink.ids |= ids
             note_caching(sink, res.headers, headers)
             for k, v in rewritten["state"].items():
                 sink.state.setdefault(k, v)

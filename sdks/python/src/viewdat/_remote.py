@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote_to_bytes
 
-from ._encode import OPTIMISTIC_OPS
+from ._encode import OPTIMISTIC_OPS, sends_event
 from ._errors import ViewdatError
 from ._types import Dimension, Op
 
@@ -41,10 +41,82 @@ def _malformed(what: str, got: Any) -> ViewdatError:
     return failed(f"the platform's output is malformed ({what}): {got!r:.200}")
 
 
+#: How far a document or an op may nest (its objects and lists): deeper ones would overflow a
+#: stack somewhere down the line.
+MAX_DEPTH = 120
+
+#: The members each kind of reference may have (protocol §4), itself included.
+_REFERENCES: tuple[tuple[str, frozenset[str]], ...] = (
+    ("$literal", frozenset(("$literal",))),
+    ("$state", frozenset(("$state", "eq", "not"))),
+    ("$env", frozenset(("$env", "eq", "not", "min"))),
+)
+
+
+def _is_reference(v: Mapping[str, Any]) -> bool:
+    """Whether ``v``, an object with a ``$`` key, is a reference or a literal as protocol §4
+    defines them."""
+    for kind, members in _REFERENCES:
+        if kind in v:
+            return (kind == "$literal" or isinstance(v[kind], str)) and members.issuperset(v)
+    return False
+
+
 def _list(v: Any, what: str) -> list[Any]:
     if not isinstance(v, list):
         raise _malformed(what, v)
     return v
+
+
+def _fields(v: Any, what: str) -> Mapping[str, Any]:
+    """An object whose members are named (props, handlers, slots, an action): a ``$`` key would
+    make it a reference."""
+    if not _obj(v) or any(k.startswith("$") for k in v):
+        raise _malformed(what, v)
+    return v
+
+
+def _typed(v: Any, types: type | tuple[type, ...], what: str) -> Any:
+    if not isinstance(v, types) or (types is not bool and isinstance(v, bool)):
+        raise _malformed(what, v)
+    return v
+
+
+def _check_depth(v: Any, what: str, left: int = MAX_DEPTH) -> None:
+    if isinstance(v, (dict, list)):
+        if left == 0:
+            raise failed(
+                f"the platform's output is malformed ({what} nested more than {MAX_DEPTH} deep)"
+            )
+        for x in v.values() if isinstance(v, dict) else v:
+            _check_depth(x, what, left - 1)
+
+
+def _check_plain(v: Any) -> None:
+    """Refuses a reference in a document's ``state``, which is plain JSON (protocol §5)."""
+    if isinstance(v, list):
+        for x in v:
+            _check_plain(x)
+    elif _obj(v) and "$literal" not in v:
+        if "$state" in v or "$env" in v:
+            raise _malformed("a reference in state", v)
+        for x in v.values():
+            _check_plain(x)
+
+
+def _collect_ids(n: Mapping[str, Any], ids: set[str]) -> None:
+    """Adds every id in ``n`` to ``ids``; one that is there already is refused (protocol §3.2)."""
+    if "id" in n:
+        if n["id"] in ids:
+            raise _malformed("a duplicate id", n["id"])
+        ids.add(n["id"])
+    for c in n.get("children", ()):
+        _collect_ids(c, ids)
+    for lst in n.get("slots", {}).values():
+        for c in lst:
+            _collect_ids(c, ids)
+    if "fallback" in n:
+        _collect_ids(n["fallback"], ids)
 
 
 class Rewriter:
@@ -70,22 +142,45 @@ class Rewriter:
     def _keys(self, lst: Any, what: str) -> list[str]:
         return [self._name(k, what) for k in _list(lst, what)]
 
-    def _props(self, v: Any) -> Any:
-        if not _obj(v):
-            raise _malformed("props", v)
-        return self.value(v)
+    def _props(self, v: Any) -> dict[str, Any]:
+        return {k: self.value(x) for k, x in _fields(v, "props").items()}
 
     def value(self, v: Any) -> Any:
-        """A Value: ``$state`` keys, recursively; ``$literal`` and ``$env`` untouched."""
+        """A Value. Every ``$state`` in it is put in the namespace, and everything a component
+        could dispatch (an object with a ``do``) is rewritten as the action it is. Both inside
+        ``$literal`` too: a client resolves an action held in a prop when it renders and again
+        when it is dispatched, so a literal's content may still be read as a reference."""
+        return self._walk(v, False, True)
+
+    def _walk(self, v: Any, literal: bool, actions: bool) -> Any:
+        """``literal``: inside a ``$literal``, where other ``$`` keys are data. ``actions``:
+        whether an object with a ``do`` is an action."""
         if isinstance(v, list):
-            return [self.value(x) for x in v]
+            return [self._walk(x, literal, actions) for x in v]
         if not _obj(v):
             return v
-        if "$literal" in v or "$env" in v:
-            return v
-        if isinstance(v.get("$state"), str):
-            return {**v, "$state": self._key(v["$state"])}
-        return {k: self.value(x) for k, x in v.items()}
+        reference = not literal and any(k.startswith("$") for k in v)
+        if reference:
+            if not _is_reference(v):
+                raise _malformed("a reference", v)
+            if "$literal" in v:
+                return {"$literal": self._walk(v["$literal"], True, actions)}
+        if actions and "do" in v:
+            do = v["do"]
+            if isinstance(do, str):
+                return self.action(v)
+            # It could resolve to a string, and make this an action nobody rewrote.
+            if isinstance(do, (dict, list)):
+                raise _malformed("an action", v)
+        out: dict[str, Any] = {}
+        for k, x in v.items():
+            if k == "$state":
+                out[k] = self._name(x, k)
+            elif reference and k == "eq":
+                out[k] = x  # compared with, never resolved
+            else:
+                out[k] = self._walk(x, literal, actions)
+        return out
 
     def _values(self, m: Any) -> Any:
         if not _obj(m):
@@ -95,43 +190,40 @@ class Rewriter:
     def node(self, n: Any) -> dict[str, Any] | None:
         """A node and everything in it, or ``None`` for anything that isn't one. Only nodes pass:
         the platform's output is wire output, so a section reference (or a defer) in it would have
-        the host render its own sections with the visitor's context."""
+        the host render its own sections with the visitor's context. Only a node's own fields are
+        kept."""
         if not _obj(n) or not isinstance(n.get("type"), str):
             return None
-        out: dict[str, Any] = {}
-        for k, v in n.items():
-            if k == "$src":
-                continue
-            if k == "id":
-                out["id"] = self._name(v, "id")
-            elif k == "props":
-                out["props"] = self._props(v)
-            elif k == "visible":
-                out["visible"] = self.value(v)
-            elif k == "on":
-                out["on"] = self._handlers(v)
-            elif k == "children":
-                out["children"] = self._nodes(v)
-            elif k == "slots":
-                if not _obj(v):
-                    raise _malformed("slots", v)
-                out["slots"] = {s: self._nodes(lst) for s, lst in v.items()}
-            elif k == "fallback":
-                f = self.node(v)
-                if f is not None:
-                    out["fallback"] = f
-            else:
-                out[k] = v
+        out: dict[str, Any] = {"type": n["type"]}
+        if "id" in n:
+            out["id"] = self._name(n["id"], "id")
+        if "props" in n:
+            out["props"] = self._props(n["props"])
+        if "visible" in n:
+            out["visible"] = self.value(n["visible"])
+        if "on" in n:
+            out["on"] = self._handlers(n["on"])
+        if "children" in n:
+            out["children"] = self._nodes(n["children"])
+        if "slots" in n:
+            slots = _fields(n["slots"], "slots")
+            out["slots"] = {s: self._nodes(lst) for s, lst in slots.items()}
+        if "fallback" in n:
+            f = self.node(n["fallback"])
+            if f is not None:
+                out["fallback"] = f
         return out
 
     def _nodes(self, lst: Any) -> list[dict[str, Any]]:
         nodes = (self.node(c) for c in _list(lst, "a list of nodes"))
         return [r for r in nodes if r is not None]
 
-    def _handlers(self, on: Any) -> Any:
-        if not _obj(on):
-            raise _malformed("on", on)
-        return {e: None if a is None else self.action(a) for e, a in on.items()}
+    def _handlers(self, on: Any, cleared: bool = False) -> Any:
+        """``cleared``: whether ``null`` is allowed, which removes a handler in an ``update``."""
+        return {
+            e: None if cleared and a is None else self.action(a)
+            for e, a in _fields(on, "on").items()
+        }
 
     def action(self, a: Any) -> Any:
         """An action and everything in it."""
@@ -141,25 +233,34 @@ class Rewriter:
         required = _REQUIRED.get(kind)
         if required is not None and required not in a:
             raise _malformed(f"a {kind} action without {required}", a)
-        out = {k: self._action_field(kind, k, v) for k, v in a.items()}
-        if kind == "server":
+        out = {
+            k: self._action_field(kind, k, v)
+            for k, v in _fields(a, "an action").items()
             # ``seal`` asks the server that writes an action to seal it: on the wire it means
             # nothing, and here it would be the host's key.
-            out.pop("seal", None)
+            if not (kind == "server" and k == "seal")
+        }
+        if kind == "server":
             sid = a.get("sectionId")
             out["sectionId"] = f"{self.path}#{sid}" if isinstance(sid, str) else self.path
         return out
 
-    def _action_field(self, kind: Any, k: str, v: Any) -> Any:
+    def _action_field(self, kind: str, k: str, v: Any) -> Any:
         """One field of an action of kind ``kind``: names it holds are namespaced, ops and
-        actions rewritten, the rest are Values."""
-        if k == "do" or k == "once":
+        actions rewritten, the rest are Values. What is kept as it is must have its plain type: a
+        reference there would be resolved with the props around it."""
+        if k == "do":
             return v
+        if k == "once":
+            return _typed(v, bool, k)
         if kind == "server":
             if k == "event" or k == "pending":
                 return self._name(v, k)
             if k == "send":
                 return v if isinstance(v, str) else self._keys(v, k)
+            if k == "args":
+                # They go back to the platform as they are: data, never dispatched.
+                return self._walk(v, False, False)
             if k == "optimistic":
                 for o in _list(v, k):
                     if not _obj(o) or o.get("op") not in OPTIMISTIC_OPS:
@@ -167,8 +268,10 @@ class Rewriter:
                 return self.ops(v)
             if k == "onError":
                 return self.action(v)
-            if k in ("sealed", "concurrency", "concurrencyKey", "debounce", "sectionId"):
-                return v
+            if k in ("sealed", "concurrency", "concurrencyKey", "sectionId"):
+                return _typed(v, str, k)
+            if k == "debounce":
+                return _typed(v, (int, float), k)
         elif kind == "setState":
             if k == "values":
                 return self._values(v)
@@ -179,7 +282,7 @@ class Rewriter:
             if k == "keep":
                 return self._keys(v, k)
             if k == "within":
-                return v
+                return _typed(v, (int, float), k)
         elif kind == "apply":
             if k == "ops":
                 return self.ops(_list(v, k))
@@ -189,27 +292,39 @@ class Rewriter:
         return self.value(v)
 
     def _at(self, at: Any) -> Any:
-        if not _obj(at):
+        if at == "start" or at == "end":
             return at
-        if isinstance(at.get("before"), str):
-            return {"before": self._key(at["before"])}
-        if isinstance(at.get("after"), str):
-            return {"after": self._key(at["after"])}
-        return at
+        if _obj(at):
+            for side in ("before", "after"):
+                if isinstance(at.get(side), str):
+                    return {side: self._key(at[side])}
+        raise _malformed("at", at)
 
     def op(self, o: Any) -> Any:
         """One op; ``None`` for the ops the host owns (``meta``, ``theme``, ``root``) and for a
-        ``replace`` whose node isn't one."""
+        ``replace`` whose node isn't one. Only the op's own fields are kept: anything else in it
+        (a ``do``, say) was never rewritten."""
         if not _obj(o) or not isinstance(o.get("op"), str):
             raise _malformed("an op", o)
-        out = dict(o)
+        _check_depth(o, "an op")
         kind = o["op"]
         if kind in ("meta", "theme", "root"):
             return None
         if kind not in _OP_NAMES:
             raise _malformed("an op", o)
+        out: dict[str, Any] = {"op": kind}
         for name in _OP_NAMES[kind]:
             out[name] = self._name(o.get(name), name)
+        if kind == "setState":
+            out["values"] = self._values(o.get("values"))
+            return out
+        if kind == "run":
+            out["action"] = self.action(o.get("action"))
+            if sends_event(o["action"]):
+                raise _malformed("a run op with a server action", o)
+            return out
+        if kind == "subscribe" or kind == "unsubscribe":
+            return out
         if kind == "replace":
             out["node"] = self.node(o.get("node"))
             if out["node"] is None:
@@ -220,35 +335,42 @@ class Rewriter:
             if "visible" in o:
                 out["visible"] = self.value(o["visible"])
             if "on" in o:
-                out["on"] = self._handlers(o["on"])
-        elif kind == "insert":
+                out["on"] = self._handlers(o["on"], cleared=True)
+        elif kind == "insert" or kind == "move":
+            if "slot" in o:
+                out["slot"] = _typed(o["slot"], str, "slot")
             if "at" in o:
                 out["at"] = self._at(o["at"])
-            out["nodes"] = self._nodes(o.get("nodes"))
-        elif kind == "move":
-            if "at" in o:
-                out["at"] = self._at(o["at"])
-        elif kind == "setState":
-            out["values"] = self._values(o.get("values"))
-        elif kind == "run":
-            out["action"] = self.action(o.get("action"))
-            if out["action"]["do"] == "server":
-                raise _malformed("a run op with a server action", o)
+            if kind == "insert":
+                out["nodes"] = self._nodes(o.get("nodes"))
+        if "ifExists" in o:
+            out["ifExists"] = _typed(o["ifExists"], bool, "ifExists")
+        if "animate" in o:
+            out["animate"] = self.value(o["animate"])
         return out
 
     def ops(self, lst: Sequence[Any]) -> list[Any]:
         """A list of ops, without the ones the host owns."""
         return [r for r in (self.op(o) for o in lst) if r is not None]
 
-    def document(self, doc: Mapping[str, Any]) -> dict[str, Any]:
+    def document(self, doc: Mapping[str, Any], ids: set[str] | None = None) -> dict[str, Any]:
         """The parts of a document the host keeps: ``{"root", "state", "channels"}``. The root is
-        ``None`` for an empty view, or a root that isn't a node."""
-        state = self._values(doc["state"]) if _obj(doc.get("state")) else {}
+        ``None`` for an empty view, or a root that isn't a node. Its ids are added to ``ids``.
+        What a client would refuse the whole page for is refused here: a duplicate id, or a
+        reference in ``state``."""
+        _check_depth(doc, "a document")
+        state: dict[str, Any] = {}
+        if _obj(doc.get("state")):
+            _check_plain(doc["state"])
+            state = self._values(doc["state"])
         chs = doc.get("channels")
         channels = (
             [self._key(c) for c in chs if isinstance(c, str)] if isinstance(chs, list) else []
         )
-        return {"root": self.node(doc.get("root")), "state": state, "channels": channels}
+        root = self.node(doc.get("root"))
+        if root is not None:
+            _collect_ids(root, set() if ids is None else ids)
+        return {"root": root, "state": state, "channels": channels}
 
 
 #: The ops of a platform the host keeps, with the fields of each that name an id or channel.
@@ -352,11 +474,23 @@ class RemoteSink:
     #: until one was loaded.
     max_age: int | None = None
     varies: list[Dimension] = field(default_factory=list)
+    #: While a document renders: the ids its remote sections have used, so one platform view
+    #: can't collide with another.
+    ids: set[str] | None = None
 
     @property
     def used(self) -> bool:
-        """Whether a platform answered while rendering (its caching applies)."""
-        return self.max_age is not None or self.no_store
+        """Whether the sink holds anything for the response's caching."""
+        return self.max_age is not None or self.no_store or bool(self.varies)
+
+    @property
+    def personal(self) -> bool:
+        """Whether a platform answer was for one visitor only."""
+        return self.no_store or "user" in self.varies
+
+    def vary(self, d: Dimension) -> None:
+        if d not in self.varies:
+            self.varies.append(d)
 
     def take(self) -> tuple[dict[str, Any], list[str]]:
         """Takes the state and channels the sink holds, so each goes into the response once."""
@@ -416,8 +550,8 @@ def note_caching(sink: RemoteSink, headers: Mapping[str, str], sent: Mapping[str
     directives = [d.strip().partition("=")[0] for d in cc.split(",")]
     if "no-store" in directives:
         sink.no_store = True
-    if "private" in directives and "user" not in sink.varies:
-        sink.varies.append("user")
+    if "private" in directives:
+        sink.vary("user")
     m = _MAX_AGE.search(cc)
     age = 0 if "no-cache" in directives or m is None else int(m.group(1))
     sink.max_age = age if sink.max_age is None else min(sink.max_age, age)
@@ -430,17 +564,18 @@ def note_caching(sink: RemoteSink, headers: Mapping[str, str], sent: Mapping[str
             sink.no_store = True  # nothing the host could name covers it
         elif d is None and name in custom:
             d = "user"
-        if d is not None and d not in sink.varies:
-            sink.varies.append(d)
+        if d is not None:
+            sink.vary(d)
 
 
 def merged_cache(cache: str | None, sink: RemoteSink) -> str | None:
     """The host's ``Cache-Control`` value after its remote sections (sections §8.1)."""
     if sink.no_store:
         return "no-store"
-    if not cache:
+    # Without an answer (the visitor's app doesn't have the part), there is nothing to cap it by.
+    if not cache or sink.max_age is None:
         return cache
-    limit = sink.max_age or 0
+    limit = sink.max_age
     if limit == 0:
         return None  # the platform's answer is revalidated every time: so is the host's
     return _AGES.sub(lambda m: f"{m.group(1)}={min(int(m.group(2)), limit)}", cache)

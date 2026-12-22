@@ -152,6 +152,9 @@ describe("catalog-version checks (catalog-format §3)", () => {
     const { e } = encoder(15);
     expect(() => e.node({ section: "x" })).toThrow(/unexpanded section reference "x"/);
     expect(() => e.ops([{ op: "run", action: { do: "server", event: "x" } }])).toThrow(/run can't dispatch a server action/);
+    expect(() => e.ops([{ op: "run", action: { do: "sequence", actions: [{ do: "back" }, { do: "server", event: "x" }] } }])).toThrow(
+      /run can't dispatch a server action/,
+    );
   });
 
   it("answers 426 when the document root itself is too new", () => {

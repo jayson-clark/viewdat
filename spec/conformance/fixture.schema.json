@@ -423,7 +423,7 @@
           "type": "array",
           "items": {
             "type": "object",
-            "properties": { "node": true, "op": true, "action": true },
+            "properties": { "node": true, "op": true, "action": true, "document": true },
             "minProperties": 1,
             "maxProperties": 1,
             "additionalProperties": false

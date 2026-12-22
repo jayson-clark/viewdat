@@ -391,8 +391,13 @@ function applyToTree(root, ops) {
 const kinds = {
   remote(f, file) {
     // The rewritten output is ordinary protocol: the nodes, ops, and actions a host sends its client. The platform's
-    // may hold what isn't a node (a section reference, a defer), which rewriting drops (sections §8.2).
-    const nodesOnly = (o) => ({ ...o, ...(o.node && { node: stripRefs(o.node) }), ...(o.nodes && { nodes: o.nodes.map(stripRefs) }) });
+    // may hold what isn't a node (a section reference, a defer) or isn't the op's own (a `do`), which rewriting drops
+    // (sections §8.2).
+    const nodesOnly = ({ do: _do, actions: _actions, ...o }) => ({
+      ...o,
+      ...(o.node && { node: stripRefs(o.node) }),
+      ...(o.nodes && { nodes: o.nodes.map(stripRefs) }),
+    });
     if (f.document) {
       if (f.expect.root !== null) check(file, "expect.root", def("Node"), f.expect.root);
       check(file, "document.root", def("Node"), stripRefs(f.document.root));

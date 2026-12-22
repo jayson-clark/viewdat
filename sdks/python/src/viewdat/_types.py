@@ -56,6 +56,12 @@ Mode = Literal["development", "production"]
 #: Every context dimension, in canonical order.
 DIMENSIONS: tuple[Dimension, ...] = ("locale", "timezone", "platform", "catalog", "user")
 
+#: What a rendered batch may be keyed by: the dimensions, and ``guest``, which tells connections
+#: without a user apart. It is for renders a remote section's platform forbids sharing (sections
+#: §8.1), stays in this process, and is never declared.
+VariantKey = Dimension | Literal["guest"]
+VARIANT_KEYS: tuple[VariantKey, ...] = (*DIMENSIONS, "guest")
+
 
 class SrcMark(dict[str, str]):
     """A ``$src`` the SDK computed (protocol §3.3). The encoder writes only these: a plain

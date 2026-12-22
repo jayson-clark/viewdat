@@ -6,6 +6,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Security
 
+- **Remote sections: a platform could act as the host's own page.** It could have a visitor's client send the host's events, by adding a `do` to an op (TypeScript, Python) or by putting an action in a prop, such as a link in rich text (all SDKs), and could read the host's client state, by mixing `$state` with `$literal` or `$env`, or by using a literal that is resolved twice. Every `$state` and action a platform sends is now rewritten wherever it is, only an op's and a node's own members are kept, and other shapes are refused (sections §8.2). Sealed handlers were never reachable. Update if you use `app.remote`; every earlier version is affected.
 - **Remote sections (TypeScript):** a platform could answer with a `__proto__` member or a list-like object that skipped rewriting, naming an event of the host's own and having the host seal it with its key. Malformed platform output is now refused in all three SDKs (sections §8.2), and a platform's `seal` is dropped. Upgrade if you use `app.remote` with a platform you don't control.
 - **Offline copies stay with their user:** a view on screen while the signed-in user changed could be saved under the other user's `identity`, and one still mounted after `clearPersisted()` was saved again. A document is now saved only for the user it was requested for, and after `clearPersisted()` only once it has loaded again. Prefetched documents are kept per `identity` too.
 - **URL allowlists on React Native:** `allowUrls` and std's `embeds` trusted React Native's own `URL`, which reads the host of `https://evil.com/@www.example.com` as `www.example.com` and leaves `..` in paths. Entries are now compared by a parser that reads a URL the way browsers do, and an allowlist function isn't asked about an `https:`/`http:` URL that `URL` misreads. Apps that install a full `URL` polyfill, and Expo apps, weren't affected.
@@ -35,6 +36,10 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 ### Fixed
 
 - **Render worker (Rust):** a page rendered just after its worker process exited could fail with a broken pipe, or wait out the whole timeout. It now starts a new process.
+- **Remote sections:** links in a platform's rich text send their events to the platform. They went to the host.
+- **Remote sections:** more output that made the client refuse the whole page now shows the section's `fallback`: references in `state`, an id used twice (also by two views of the platform on one page), a `null` handler, trees nested too deep, and in Python a string cut inside an emoji, which could also fail an event with an uncaught error.
+- **Remote sections:** a platform's channel batches reach a host in the order they were published. A `private` or `no-store` answer in a channel batch is rendered for each guest, not once for all of them. A page that shows nothing because the visitor's app lacks the platform's part varies on `Viewdat-Catalog`. TypeScript answers a redirected event with `502 remote_failed`, and Rust reads every `Cache-Control` line of an answer and no longer panics on one that isn't an object.
+- **`run` ops** with a `server` action inside a `sequence` are refused, as ones with it directly are (protocol §6.9).
 - **Remote sections:** malformed platform output (or `seal: true` on a host without seal keys) shows the section's `fallback` instead of failing the host's page, and an answer that isn't shown no longer changes the host's caching.
 
 ## [0.1.0-rc.4] - 2026-12-17

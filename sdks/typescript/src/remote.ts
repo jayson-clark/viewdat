@@ -3,9 +3,9 @@
  * as a section of this one (the host). The platform's ids, state keys, events, and channels are put in the remote's
  * namespace on the way out, and its events and channel batches are forwarded back.
  */
-import type { Json } from "@viewdat/protocol";
+import type { Action, Json } from "@viewdat/protocol";
 import { partVersion } from "@viewdat/catalog/runtime";
-import { OPTIMISTIC } from "./encode.js";
+import { OPTIMISTIC, sendsEvent } from "./encode.js";
 import { ViewdatError } from "./errors.js";
 import { CONTENT_TYPE } from "./http.js";
 import { validChannel } from "./stream.js";
@@ -58,6 +58,9 @@ export interface ForwardTarget {
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** How far a document or an op may nest (its objects and lists): deeper ones would overflow a stack somewhere down the line. */
+const MAX_DEPTH = 120;
+
 /** Rewrites platform output into namespace `ns`, for actions that post to platform path `p`. */
 export class Rewriter {
   constructor(
@@ -67,14 +70,37 @@ export class Rewriter {
 
   private key = (k: string): string => `${this.ns}/${k}`;
 
-  /** A Value: `$state` keys, recursively; `$literal` and `$env` untouched. */
+  /**
+   * A Value. Every `$state` in it is put in the namespace, and everything a component could dispatch (an object with a
+   * `do`) is rewritten as the action it is. Both inside `$literal` too: a client resolves an action held in a prop when
+   * it renders and again when it is dispatched, so a literal's content may still be read as a reference.
+   */
   value(v: unknown): unknown {
-    if (Array.isArray(v)) return v.map((x) => this.value(x));
+    return this.walk(v, false, true);
+  }
+
+  /** `literal`: inside a `$literal`, where other `$` keys are data. `actions`: whether an object with a `do` is an action. */
+  private walk(v: unknown, literal: boolean, actions: boolean): unknown {
+    if (Array.isArray(v)) return v.map((x) => this.walk(x, literal, actions));
     if (!isObj(v)) return v;
-    if ("$literal" in v || "$env" in v) return v;
-    if (typeof v.$state === "string") return { ...v, $state: this.key(v.$state) };
+    const keys = keysOf(v);
+    const reference = !literal && keys.some((k) => k.startsWith("$"));
+    if (reference) {
+      if (!isReference(v, keys)) throw malformed("a reference", v);
+      if ("$literal" in v) return { $literal: this.walk(v.$literal, true, actions) };
+    }
+    if (actions && Object.hasOwn(v, "do")) {
+      if (typeof v.do === "string") return this.action(v);
+      // It could resolve to a string, and make this an action nobody rewrote.
+      if (typeof v.do === "object" && v.do !== null) throw malformed("an action", v);
+    }
     const out: Obj = {};
-    for (const k of keysOf(v)) out[k] = this.value(v[k]);
+    for (const k of keys) {
+      if (k === "$state") out[k] = this.name(v[k], k);
+      else if (reference && k === "eq")
+        out[k] = v[k]; // compared with, never resolved
+      else out[k] = this.walk(v[k], literal, actions);
+    }
     return out;
   }
 
@@ -87,28 +113,25 @@ export class Rewriter {
 
   /**
    * A node, or null for anything that isn't one. Only nodes pass: the platform's output is wire output, so a section
-   * reference (or a defer) in it would have the host render its own sections with the visitor's context.
+   * reference (or a defer) in it would have the host render its own sections with the visitor's context. Only a node's
+   * own fields are kept.
    */
   node(n: unknown): SourceNode | null {
     if (!isObj(n) || typeof n.type !== "string") return null;
-    const out: Obj = {};
-    for (const k of keysOf(n)) {
-      const v = n[k];
-      if (k === "$src") continue;
-      else if (k === "id") out.id = this.name(v, "id");
-      else if (k === "props") out.props = this.props(v);
-      else if (k === "visible") out.visible = this.value(v);
-      else if (k === "on") out.on = this.handlers(v);
-      else if (k === "children") out.children = this.nodes(v);
-      else if (k === "slots") {
-        if (!isObj(v)) throw malformed("slots", v);
-        const slots: Obj = {};
-        for (const s of keysOf(v)) slots[s] = this.nodes(v[s]);
-        out.slots = slots;
-      } else if (k === "fallback") {
-        const f = this.node(v);
-        if (f) out.fallback = f;
-      } else out[k] = v;
+    const out: Obj = { type: n.type };
+    if (Object.hasOwn(n, "id")) out.id = this.name(n.id, "id");
+    if (Object.hasOwn(n, "props")) out.props = this.props(n.props);
+    if (Object.hasOwn(n, "visible")) out.visible = this.value(n.visible);
+    if (Object.hasOwn(n, "on")) out.on = this.handlers(n.on);
+    if (Object.hasOwn(n, "children")) out.children = this.nodes(n.children);
+    if (Object.hasOwn(n, "slots")) {
+      const slots: Obj = {};
+      for (const [s, list] of fieldsOf(n.slots, "slots")) slots[s] = this.nodes(list);
+      out.slots = slots;
+    }
+    if (Object.hasOwn(n, "fallback")) {
+      const f = this.node(n.fallback);
+      if (f) out.fallback = f;
     }
     return out as unknown as SourceNode;
   }
@@ -130,41 +153,50 @@ export class Rewriter {
   }
 
   private props(v: unknown): unknown {
-    if (!isObj(v)) throw malformed("props", v);
-    return this.value(v);
-  }
-
-  private handlers(on: unknown): unknown {
-    if (!isObj(on)) throw malformed("on", on);
     const out: Obj = {};
-    for (const e of keysOf(on)) out[e] = on[e] === null ? null : this.action(on[e]);
+    for (const [k, x] of fieldsOf(v, "props")) out[k] = this.value(x);
     return out;
   }
 
+  /** `cleared`: whether `null` is allowed, which removes a handler in an `update`. */
+  private handlers(on: unknown, cleared = false): unknown {
+    const out: Obj = {};
+    for (const [e, a] of fieldsOf(on, "on")) out[e] = cleared && a === null ? null : this.action(a);
+    return out;
+  }
+
+  /** An action and everything in it. */
   action(a: unknown): unknown {
     if (!isObj(a) || typeof a.do !== "string") throw malformed("an action", a);
     const required = REQUIRED[a.do];
     if (required !== undefined && !Object.hasOwn(a, required)) throw malformed(`a ${a.do} action without ${required}`, a);
     const out: Obj = {};
-    for (const k of keysOf(a)) {
+    for (const [k, v] of fieldsOf(a, "an action")) {
       // `seal` asks the server that writes an action to seal it: on the wire it means nothing, and here it would be the host's key.
       if (a.do === "server" && k === "seal") continue;
-      out[k] = this.actionField(a.do, k, a[k]);
+      out[k] = this.actionField(a.do, k, v);
     }
     if (a.do === "server") out.sectionId = typeof a.sectionId === "string" ? `${this.path}#${a.sectionId}` : this.path;
     return out;
   }
 
-  /** One field of an action of kind `kind`: names it holds are namespaced, ops and actions rewritten, the rest are Values. */
-  private actionField(kind: unknown, k: string, v: unknown): unknown {
-    if (k === "do" || k === "once") return v;
+  /**
+   * One field of an action of kind `kind`: names it holds are namespaced, ops and actions rewritten, the rest are
+   * Values. What is kept as it is must have its plain type: a reference there would be resolved with the props around it.
+   */
+  private actionField(kind: string, k: string, v: unknown): unknown {
+    if (k === "do") return v;
+    if (k === "once") return typed(v, "boolean", k);
     switch (kind) {
       case "server":
         if (k === "event" || k === "pending") return this.name(v, k);
         if (k === "send") return typeof v === "string" ? v : this.keys(v, k);
+        // They go back to the platform as they are: data, never dispatched.
+        if (k === "args") return this.walk(v, false, false);
         if (k === "optimistic") return this.optimistic(v);
         if (k === "onError") return this.action(v);
-        if (k === "sealed" || k === "concurrency" || k === "concurrencyKey" || k === "debounce" || k === "sectionId") return v;
+        if (k === "sealed" || k === "concurrency" || k === "concurrencyKey" || k === "sectionId") return typed(v, "string", k);
+        if (k === "debounce") return typed(v, "number", k);
         break;
       case "setState":
         if (k === "values") return this.values(v);
@@ -174,7 +206,7 @@ export class Rewriter {
         break;
       case "refresh":
         if (k === "keep") return this.keys(v, k);
-        if (k === "within") return v;
+        if (k === "within") return typed(v, "number", k);
         break;
       case "apply":
         if (k === "ops") return this.ops(listOf(v, k));
@@ -193,18 +225,23 @@ export class Rewriter {
   }
 
   private at(at: unknown): unknown {
-    if (!isObj(at)) return at;
-    if (typeof at.before === "string") return { before: this.key(at.before) };
-    if (typeof at.after === "string") return { after: this.key(at.after) };
-    return at;
+    if (at === "start" || at === "end") return at;
+    if (isObj(at) && typeof at.before === "string") return { before: this.key(at.before) };
+    if (isObj(at) && typeof at.after === "string") return { after: this.key(at.after) };
+    throw malformed("at", at);
   }
 
-  /** One op; `null` for the ops the host owns (`meta`, `theme`, `root`) and for a `replace` whose node isn't one. */
+  /**
+   * One op; `null` for the ops the host owns (`meta`, `theme`, `root`) and for a `replace` whose node isn't one. Only
+   * the op's own fields are kept: anything else in it (a `do`, say) was never rewritten.
+   */
   op(o: unknown): SourceOp | null {
     if (!isObj(o)) throw malformed("an op", o);
-    const out: Obj = {};
-    for (const k of keysOf(o)) out[k] = o[k];
-    switch (o.op) {
+    checkDepth(o, "an op");
+    const op = o.op as string;
+    const out: Obj = { op };
+    const has = (k: string) => Object.hasOwn(o, k);
+    switch (op) {
       case "meta":
       case "theme":
       case "root":
@@ -216,13 +253,14 @@ export class Rewriter {
         break;
       case "update":
         out.id = this.name(o.id, "id");
-        if ("props" in o) out.props = this.props(o.props);
-        if ("visible" in o) out.visible = this.value(o.visible);
-        if ("on" in o) out.on = this.handlers(o.on);
+        if (has("props")) out.props = this.props(o.props);
+        if (has("visible")) out.visible = this.value(o.visible);
+        if (has("on")) out.on = this.handlers(o.on, true);
         break;
       case "insert":
         out.parent = this.name(o.parent, "parent");
-        if ("at" in o) out.at = this.at(o.at);
+        if (has("slot")) out.slot = typed(o.slot, "string", "slot");
+        if (has("at")) out.at = this.at(o.at);
         out.nodes = this.nodes(o.nodes);
         break;
       case "remove":
@@ -231,22 +269,25 @@ export class Rewriter {
       case "move":
         out.id = this.name(o.id, "id");
         out.parent = this.name(o.parent, "parent");
-        if ("at" in o) out.at = this.at(o.at);
+        if (has("slot")) out.slot = typed(o.slot, "string", "slot");
+        if (has("at")) out.at = this.at(o.at);
         break;
       case "setState":
         out.values = this.values(o.values);
-        break;
+        return out as unknown as SourceOp;
       case "run":
         out.action = this.action(o.action);
-        if ((out.action as Obj).do === "server") throw malformed("a run op with a server action", o);
-        break;
+        if (sendsEvent(o.action as Action)) throw malformed("a run op with a server action", o);
+        return out as unknown as SourceOp;
       case "subscribe":
       case "unsubscribe":
         out.channel = this.name(o.channel, "channel");
-        break;
+        return out as unknown as SourceOp;
       default:
         throw malformed("an op", o);
     }
+    if (has("ifExists")) out.ifExists = typed(o.ifExists, "boolean", "ifExists");
+    if (has("animate")) out.animate = this.value(o.animate);
     return out as unknown as SourceOp;
   }
 
@@ -254,11 +295,18 @@ export class Rewriter {
     return list.map((o) => this.op(o)).filter((o): o is SourceOp => o !== null);
   }
 
-  /** A document's parts the host keeps: its root (null for an empty view, or a root that isn't a node), state, and channels. */
-  document(doc: Obj): { root: SourceNode | null; state: Record<string, Json>; channels: string[] } {
+  /**
+   * A document's parts the host keeps: its root (null for an empty view, or a root that isn't a node), state, and
+   * channels; its ids are added to `ids`. What a client would refuse the whole page for is refused here: a duplicate id, or a reference in `state`.
+   */
+  document(doc: Obj, ids = new Set<string>()): { root: SourceNode | null; state: Record<string, Json>; channels: string[] } {
+    checkDepth(doc, "a document");
+    if (isObj(doc.state)) checkPlain(doc.state);
     const state = isObj(doc.state) ? (this.values(doc.state) as Record<string, Json>) : {};
     const channels = Array.isArray(doc.channels) ? doc.channels.filter((c): c is string => typeof c === "string").map(this.key) : [];
-    return { root: this.node(doc.root), state, channels };
+    const root = this.node(doc.root);
+    if (root) collectIds(root, ids);
+    return { root, state, channels };
   }
 }
 
@@ -273,16 +321,73 @@ const REQUIRED: Record<string, string | undefined> = {
   sequence: "actions",
 };
 
+/** The members each kind of reference may have besides its own (protocol §4). */
+const REFERENCES: readonly (readonly [string, readonly string[]])[] = [
+  ["$literal", []],
+  ["$state", ["eq", "not"]],
+  ["$env", ["eq", "not", "min"]],
+];
+
+/** Whether `v`, an object with a `$` key, is a reference or a literal as protocol §4 defines them. */
+function isReference(v: Obj, keys: string[]): boolean {
+  const kind = REFERENCES.find(([k]) => k in v);
+  if (!kind) return false;
+  const [k, others] = kind;
+  return (k === "$literal" || typeof v[k] === "string") && keys.every((x) => x === k || others.includes(x));
+}
+
 /**
  * An object's keys, without `__proto__`: JSON may hold it as an ordinary member, but assigning it to a copy would set the
  * copy's prototype, and whatever reads the copy would see fields that were never rewritten.
  */
 const keysOf = (o: Obj): string[] => Object.keys(o).filter((k) => k !== "__proto__");
 
+/** The entries of an object whose members are named (props, handlers, slots, an action): a `$` key would make it a reference. */
+function fieldsOf(v: unknown, what: string): [string, unknown][] {
+  if (!isObj(v)) throw malformed(what, v);
+  return keysOf(v).map((k) => {
+    if (k.startsWith("$")) throw malformed(what, v);
+    return [k, v[k]];
+  });
+}
+
 /** `v` as a list. Anything else (an object with a `length`, say) is refused, not kept: it would go out without being rewritten. */
 function listOf(v: unknown, what: string): unknown[] {
   if (!Array.isArray(v)) throw malformed(what, v);
   return v;
+}
+
+function typed(v: unknown, type: "string" | "number" | "boolean", what: string): unknown {
+  if (typeof v !== type) throw malformed(what, v);
+  return v;
+}
+
+function checkDepth(v: unknown, what: string, left = MAX_DEPTH): void {
+  if (typeof v !== "object" || v === null) return;
+  if (left === 0) throw failed(`the platform's output is malformed (${what} nested more than ${MAX_DEPTH} deep)`);
+  for (const x of Array.isArray(v) ? v : Object.values(v)) checkDepth(x, what, left - 1);
+}
+
+/** Refuses a reference in a document's `state`, which is plain JSON (protocol §5). */
+function checkPlain(v: unknown): void {
+  if (Array.isArray(v)) {
+    for (const x of v) checkPlain(x);
+    return;
+  }
+  if (!isObj(v) || "$literal" in v) return;
+  if ("$state" in v || "$env" in v) throw malformed("a reference in state", v);
+  for (const k of keysOf(v)) checkPlain(v[k]);
+}
+
+/** Adds every id in `n` to `ids`; one that is there already is refused (protocol §3.2). */
+function collectIds(n: SourceNode, ids: Set<string>): void {
+  if (n.id !== undefined) {
+    if (ids.has(n.id)) throw malformed("a duplicate id", n.id);
+    ids.add(n.id);
+  }
+  for (const c of (n.children ?? []) as SourceNode[]) collectIds(c, ids);
+  for (const s in n.slots) for (const c of n.slots[s] as SourceNode[]) collectIds(c, ids);
+  if (n.fallback) collectIds(n.fallback as SourceNode, ids);
 }
 
 const malformed = (what: string, got: unknown) => failed(`the platform's output is malformed (${what}): ${JSON.stringify(got)?.slice(0, 200)}`);
@@ -327,6 +432,8 @@ export interface RemoteSink {
   /** The smallest `max-age` of the platform answers; 0 for `no-cache` or none. Undefined until one was loaded. */
   maxAge: number | undefined;
   varies: Set<Dimension>;
+  /** While a document renders: the ids its remote sections have used, so one platform view can't collide with another. */
+  ids?: Set<string>;
 }
 
 /** The request context's sink, set only in apps with remotes (shared by the copies each section's context is made from). */
@@ -335,7 +442,10 @@ export const REMOTE_SINK = Symbol("viewdat.remoteSink");
 export const newSink = (): RemoteSink => ({ state: {}, channels: [], noStore: false, maxAge: undefined, varies: new Set() });
 
 /** Whether a sink holds anything for the response's caching. */
-export const sinkUsed = (s: RemoteSink | undefined): s is RemoteSink => s !== undefined && (s.maxAge !== undefined || s.noStore);
+export const sinkUsed = (s: RemoteSink | undefined): s is RemoteSink => s !== undefined && (s.maxAge !== undefined || s.noStore || s.varies.size > 0);
+
+/** Whether a platform answer in the sink was for one visitor only. */
+export const sinkPersonal = (s: RemoteSink): boolean => s.noStore || s.varies.has("user");
 
 /** Takes the state and channels a sink holds, so each goes into the response once. */
 function takeSink(s: RemoteSink): { state: Record<string, Json>; channels: string[] } {
@@ -410,8 +520,9 @@ function noteCaching(sink: RemoteSink, headers: Headers, sent: Record<string, st
 /** The host's `Cache-Control` value after its remote sections (sections §8.1). */
 export function mergedCache(cache: string | undefined, sink: RemoteSink): string | undefined {
   if (sink.noStore) return "no-store";
-  if (!cache) return cache;
-  const limit = sink.maxAge ?? 0;
+  // Without an answer (the visitor's app doesn't have the part), there is nothing to cap it by.
+  if (!cache || sink.maxAge === undefined) return cache;
+  const limit = sink.maxAge;
   if (limit === 0) return undefined; // the platform's answer is revalidated every time: so is the host's
   return cache.replace(/\b(s-maxage|max-age)=(\d+)/gi, (_, k: string, n: string) => `${k}=${Math.min(Number(n), limit)}`);
 }
@@ -449,14 +560,18 @@ export class Remote<C = any> {
     const c = unguarded(ctx) as unknown as RemoteCtx;
     if (!isPlatformPath(path)) throw new Error(`remote "${this.ns}": "${path}" isn't a platform path (sections §8.3)`);
     const headers = await this.headers(c);
-    if (!headers) return null;
+    const sink = c[REMOTE_SINK];
+    if (!headers) {
+      // Another version of the app may have the part.
+      sink?.varies.add("catalog");
+      return null;
+    }
     const res = await this.request(path, { method: "GET", headers: { ...headers, Accept: CONTENT_TYPE } });
     if (res.status !== 200 && res.status !== 204) {
       await res.body?.cancel();
       throw failed(`GET ${path} answered ${res.status}`);
     }
     // Only an answer that is shown counts: a failure's fallback is the host's own.
-    const sink = c[REMOTE_SINK];
     if (res.status === 204) {
       if (sink) noteCaching(sink, res.headers, headers);
       return null;
@@ -466,9 +581,14 @@ export class Remote<C = any> {
     // Events post to the path the platform says the view is at, which must be a platform path too.
     const at = typeof doc.path === "string" ? doc.path : path;
     if (!isPlatformPath(at)) throw failed(`GET ${path} answered a document whose path "${at}" isn't a platform path`);
-    const rewritten = new Rewriter(this.ns, at).document(doc);
+    const ids = new Set<string>();
+    const rewritten = new Rewriter(this.ns, at).document(doc, ids);
     if (doc.root !== null && rewritten.root === null) throw failed(`GET ${path} answered a document whose root isn't a node`);
     if (sink) {
+      if (sink.ids) {
+        for (const id of ids) if (sink.ids.has(id)) throw failed(`GET ${path}: another remote section of this page already has the id "${id}"`);
+        for (const id of ids) sink.ids.add(id);
+      }
       noteCaching(sink, res.headers, headers);
       for (const k in rewritten.state) if (!(k in sink.state)) sink.state[k] = rewritten.state[k]!;
       for (const ch of rewritten.channels) if (!sink.channels.includes(ch)) sink.channels.push(ch);
@@ -538,6 +658,11 @@ export class Remote<C = any> {
     if (res.status === 401) {
       await res.body?.cancel();
       throw failed(`POST ${where.path}: the platform refused the host's credentials (401)`);
+    }
+    // Some runtimes answer a redirect that isn't followed with status 0.
+    if (res.status === 0 || (res.status >= 300 && res.status < 400)) {
+      await res.body?.cancel();
+      throw failed(`POST ${where.path} answered a redirect (${res.status}), which isn't followed`);
     }
     const answer = await json(res, `POST ${where.path} (${res.status})`);
     const list = isObj(answer) && Array.isArray(answer.ops) ? answer.ops : undefined;

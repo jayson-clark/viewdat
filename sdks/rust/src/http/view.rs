@@ -120,6 +120,7 @@ impl AppHandle {
             version_tag = Some(tag);
         }
 
+        ctx.track_remote_ids();
         // In development the render's reads are tracked, and checked against `varies` (http.md §7).
         let (rctx, reads) = ctx.tracked(&None, 0);
         let rendered = (def.render)(rctx).await?;

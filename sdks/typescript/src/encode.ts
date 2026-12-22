@@ -60,6 +60,10 @@ const OFF: SealContext = { mode: "off" };
 /** The op kinds a `server` action's `optimistic` may hold (protocol §7.3.2). */
 export const OPTIMISTIC: ReadonlySet<string> = new Set<string>(["replace", "update", "insert", "remove", "move", "root", "setState"]);
 
+/** Whether running `a` sends an event: a `server` action, or a sequence with one in it. A `run` op can't (protocol §6.9). */
+export const sendsEvent = (a: Action | undefined): boolean =>
+  a?.do === "server" || (a?.do === "sequence" && Array.isArray(a.actions) && (a.actions as Action[]).some(sendsEvent));
+
 const BUILTINS = new Set<string>(BUILTIN_ACTIONS);
 
 /**
@@ -593,7 +597,7 @@ export class Encoder {
       case "meta":
         return { op: "meta", values: o.values };
       case "run": {
-        if (o.action?.do === "server") throw this.fail("invalid_output", `run can't dispatch a server action (protocol §6.9)`);
+        if (sendsEvent(o.action)) throw this.fail("invalid_output", `run can't dispatch a server action (protocol §6.9)`);
         this.path.push("action");
         const action = this.encodeAction(o.action);
         this.path.pop();

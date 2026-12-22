@@ -769,7 +769,7 @@ export class ViewStore {
       }
       case "run":
         if (!isObj(op.action) || typeof op.action.do !== "string") throw new Fail("invalid_op", "run requires `action`");
-        if (op.action.do === "server") throw new Fail("invalid_op", "run cannot dispatch a server action");
+        if (sendsEvent(op.action)) throw new Fail("invalid_op", "run cannot dispatch a server action");
         effects.push(op);
         return true;
       default:
@@ -1214,6 +1214,12 @@ export class ViewStore {
       });
     }
   }
+}
+
+/** Whether running `a` sends an event: a `server` action, or a sequence with one in it (§6.9). */
+function sendsEvent(a: unknown): boolean {
+  if (!isObj(a)) return false;
+  return a.do === "server" || (a.do === "sequence" && Array.isArray(a.actions) && a.actions.some(sendsEvent));
 }
 
 function isTreeOp(op: Op): boolean {

@@ -389,7 +389,7 @@ impl Op {
                     m.get("action")
                         .ok_or_else(|| ParseError(format!("{w}: missing action")))?,
                 )?;
-                if matches!(action.kind, ActionKind::Server(_)) {
+                if action.sends_event() {
                     return perr("run can't dispatch a server action (protocol §6.9)");
                 }
                 Op::Run { action }

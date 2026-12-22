@@ -322,6 +322,14 @@ impl Ctx {
         None
     }
 
+    /// Starts checking that this document's remote sections use different ids.
+    pub(crate) fn track_remote_ids(&self) {
+        #[cfg(feature = "remote")]
+        if let Some(sink) = &self.remote {
+            sink.track_ids();
+        }
+    }
+
     /// What the platform answers this render loaded vary on, as dimension bits (sections §8.1).
     pub(crate) fn remote_varies(&self) -> u8 {
         #[cfg(feature = "remote")]

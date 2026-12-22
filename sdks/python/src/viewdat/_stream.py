@@ -5,6 +5,7 @@ to every subscriber of that variant."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import random
 import time
 import weakref
@@ -17,7 +18,7 @@ from . import _json
 from ._errors import Logger, ViewdatError
 from ._sse import PING_FRAME, Frame, StreamWriter, sse_frame, valid_channel
 from ._tasks import gather
-from ._types import DIMENSIONS, Dimension
+from ._types import DIMENSIONS, VARIANT_KEYS, VariantKey
 from .channels import ChannelBackend, PublishedBatch
 
 # ── Options and metrics ─────────────────────────────────────────────────────
@@ -160,6 +161,10 @@ class _Sub:
         self.queue: list[PublishedBatch] | None = []
 
 
+#: Numbers the connections of this process.
+_ids = itertools.count(1)
+
+
 class Connection:
     """One open stream. ``context`` is whatever the app needs to expand batches for it."""
 
@@ -193,7 +198,8 @@ class Connection:
     ) -> None:
         self.user = user
         self.context = context
-        self.parts = parts
+        #: ``guest`` tells connections without a user apart (``VariantKey``).
+        self.parts = {**parts, "guest": "" if user else str(next(_ids))}
         self.writer = writer
         self.subs: dict[str, _Sub] = {}
         self.closed = False
@@ -213,10 +219,9 @@ class Connection:
         return k
 
 
-def _ordered(dims: set[Dimension]) -> tuple[Dimension, ...]:
+def _ordered(dims: set[VariantKey]) -> tuple[VariantKey, ...]:
     """Dimensions in canonical order."""
-    out: list[Dimension] = [v for v in DIMENSIONS if v in dims]
-    return tuple(out)
+    return tuple(v for v in VARIANT_KEYS if v in dims)
 
 
 class _Plan:
@@ -240,7 +245,7 @@ class _Plan:
         self,
         batch: PublishedBatch,
         ops: list[Any],
-        dims: tuple[Dimension, ...],
+        dims: tuple[VariantKey, ...],
         sections: list[str],
     ) -> None:
         self.channel = batch.channel
@@ -275,7 +280,7 @@ class _ChannelState:
 
 
 Member = tuple[Connection, _Sub]
-RenderFn = Callable[[Connection, list[Any], str], Awaitable[tuple[list[Any], set[Dimension]]]]
+RenderFn = Callable[[Connection, list[Any], str], Awaitable[tuple[list[Any], set[VariantKey]]]]
 AuthorizeFn = Callable[[Connection, str], Awaitable[bool]]
 
 
@@ -308,9 +313,9 @@ class StreamHub:
         self._conns: set[Connection] = set()
         self._channels: dict[str, _ChannelState] = {}
         self._plans: weakref.WeakKeyDictionary[PublishedBatch, _Plan] = weakref.WeakKeyDictionary()
-        self._inflight: dict[str, asyncio.Future[tuple[Frame | None, tuple[Dimension, ...]]]] = {}
+        self._inflight: dict[str, asyncio.Future[tuple[Frame | None, tuple[VariantKey, ...]]]] = {}
         #: Dimensions learned per set of directly referenced section names (see ``_learn``).
-        self._learned: dict[str, set[Dimension]] = {}
+        self._learned: dict[str, set[VariantKey]] = {}
         self._warned_widening: set[str] = set()
         #: A backend that shares learned widenings between instances (Redis A.6).
         self._shared_widen: Any = (
@@ -688,7 +693,7 @@ class StreamHub:
         self._delivered(plan, len(parts), written, time.perf_counter() - started)
 
     async def _assign(
-        self, plan: _Plan, members: list[Member], dims: tuple[Dimension, ...]
+        self, plan: _Plan, members: list[Member], dims: tuple[VariantKey, ...]
     ) -> list[tuple[Frame, list[Member]]]:
         """The message for each subset of ``members`` that may share one. The group was keyed by
         ``dims``; if its render expanded sections varying on more, the result isn't shared: the
@@ -743,7 +748,7 @@ class StreamHub:
                 "ops; sending it empty",
                 exc_info=e,
             )
-        dims: set[Dimension] = {"catalog"}
+        dims: set[VariantKey] = {"catalog"}
         names: set[str] = set()
         sections = self.sections
 
@@ -796,8 +801,8 @@ class StreamHub:
             plan.local.clear()
 
     async def _resolve(
-        self, plan: _Plan, conn: Connection, dims: tuple[Dimension, ...]
-    ) -> tuple[Frame, tuple[Dimension, ...]]:
+        self, plan: _Plan, conn: Connection, dims: tuple[VariantKey, ...]
+    ) -> tuple[Frame, tuple[VariantKey, ...]]:
         """The message for ``conn``'s variant, keyed by ``dims`` (widened as needed until the
         render varies on nothing more). Each ``(channel, seq, variant)`` renders once: shared
         through the backend's cache, concurrent requests collapsed."""
@@ -808,8 +813,8 @@ class StreamHub:
             dims = widen
 
     def _lookup(
-        self, plan: _Plan, conn: Connection, dims: tuple[Dimension, ...]
-    ) -> asyncio.Future[tuple[Frame | None, tuple[Dimension, ...]]]:
+        self, plan: _Plan, conn: Connection, dims: tuple[VariantKey, ...]
+    ) -> asyncio.Future[tuple[Frame | None, tuple[VariantKey, ...]]]:
         key = self._cache_key(plan, conn, dims)
         f = self._inflight.get(key)
         if f is None:
@@ -818,8 +823,8 @@ class StreamHub:
         return f
 
     async def _fetch(
-        self, plan: _Plan, conn: Connection, dims: tuple[Dimension, ...], key: str
-    ) -> tuple[Frame | None, tuple[Dimension, ...]]:
+        self, plan: _Plan, conn: Connection, dims: tuple[VariantKey, ...], key: str
+    ) -> tuple[Frame | None, tuple[VariantKey, ...]]:
         channel, seq = plan.channel, plan.seq
         try:
             if "user" in dims:
@@ -837,14 +842,14 @@ class StreamHub:
             return None, _ordered(set(v[1:].split(",")))  # type: ignore[arg-type]
         return Frame(sse_frame(v[1:].encode())), dims
 
-    def _cache_key(self, plan: _Plan, conn: Connection, dims: tuple[Dimension, ...]) -> str:
+    def _cache_key(self, plan: _Plan, conn: Connection, dims: tuple[VariantKey, ...]) -> str:
         """The shared cache key (streaming A.5): the compact canonical JSON of ``[channel, seq,
         variant]``, the variant being the connection's value for each dimension."""
         parts = conn.parts
         variant = {d: parts[d] for d in dims}
         return _json.dumps([plan.channel, plan.seq, variant], sort_keys=True).decode()
 
-    async def _render(self, plan: _Plan, conn: Connection, dims: tuple[Dimension, ...]) -> str:
+    async def _render(self, plan: _Plan, conn: Connection, dims: tuple[VariantKey, ...]) -> str:
         """Renders one variant. Cached values are ``M<message JSON>``, or ``W<dims>`` when the
         render expanded sections varying on more than ``dims``: then the message is stored
         under the wider key instead, and readers of this key follow it."""
@@ -855,7 +860,7 @@ class StreamHub:
             f'channel "{channel}" seq {seq} variant {{{conn.variant_key(",".join(dims), dims)}}}'
         )
         ops: list[Any] = []
-        varies: set[Dimension] = set()
+        varies: set[VariantKey] = set()
         try:
             ops, varies = await self._render_fn(conn, plan.ops, label)
         except Exception as e:  # noqa: BLE001
@@ -865,6 +870,10 @@ class StreamHub:
         if len(wide) == len(dims):
             return msg
         self._learn(plan, wide, varies)
+        if "guest" in varies and "user" not in dims:
+            # A key without the user is shared, and ``guest`` isn't: it points at the user's
+            # key, whose render finds the guest's.
+            return "W" + ",".join(sorted(v for v in wide if v != "guest"))
         if "user" in wide:
             # Not shared (it is per user): the lookup of the wider variant right after this one
             # on this instance reuses it.
@@ -877,12 +886,12 @@ class StreamHub:
             await self.backend.expansion(self._cache_key(plan, conn, wide), stored)
         return "W" + ",".join(sorted(wide))  # alphabetical, as in streaming A.5
 
-    def _learn(self, plan: _Plan, wide: tuple[Dimension, ...], varies: set[Dimension]) -> None:
+    def _learn(self, plan: _Plan, wide: tuple[VariantKey, ...], varies: set[VariantKey]) -> None:
         """Remembers that these sections vary on ``wide``, so later publishes are keyed right
         up front."""
         self._learned.setdefault(plan.names_key, set()).update(wide)
         if self._shared_widen is not None:
-            self._shared_widen.learn(plan.sections, wide)
+            self._shared_widen.learn(plan.sections, [v for v in wide if v != "guest"])
         if not self.dev:
             return
         for name in plan.sections:

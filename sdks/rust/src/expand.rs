@@ -66,6 +66,10 @@ pub(crate) fn dimension_bit(v: Dimension) -> u8 {
 /// Every dimension, as a bit set.
 pub(crate) const ALL_BITS: u8 = 31;
 
+/// Not a dimension: it tells connections without a user apart, for renders a remote section's platform forbids
+/// sharing (sections §8.1). It stays in this process, and is never declared.
+pub(crate) const GUEST_BIT: u8 = 32;
+
 pub(crate) fn varies_bits(varies: Option<&[Dimension]>) -> u8 {
     varies
         .unwrap_or(&ALL_DIMENSIONS)

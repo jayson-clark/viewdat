@@ -92,9 +92,22 @@ impl Conn {
                 k.push_str(&self.parts[i]);
             }
         }
+        if dims & GUEST_BIT != 0 {
+            k.push_str("&guest=");
+            k.push_str(&self.guest());
+        }
         let k: Arc<str> = Arc::from(k);
         keys.insert(dims, k.clone());
         k
+    }
+
+    /// What tells this connection from others without a user (`GUEST_BIT`); empty with one.
+    pub(super) fn guest(&self) -> String {
+        if self.identity.is_empty() {
+            self.id.to_string()
+        } else {
+            String::new()
+        }
     }
 
     pub(super) fn is_closed(&self) -> bool {

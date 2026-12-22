@@ -23,10 +23,22 @@ import { match, type Route } from "./routes.js";
 import { handlePreview, handleSections, sectionsRoute, type SectionEndpointHost } from "./section-endpoints.js";
 import { handleTheme, themesRoute, type ThemeHost, type ThemeResolver } from "./themes.js";
 import { type Sealer, routedPath } from "./seal.js";
-import { StreamHub, parseChannels, parseLastEventId, type Connection } from "./stream.js";
+import { StreamHub, parseChannels, parseLastEventId, type Connection, type VariantKey } from "./stream.js";
 import type { OpList, SectionRef, SourceDocument, SourceOp } from "./types.js";
 import { guardContext } from "./varies.js";
-import { REMOTE_SINK, mergedCache, newSink, signBatch, sinkUsed, withSink, withSinkOps, type ForwardTarget, type Remote, type RemoteSink } from "./remote.js";
+import {
+  REMOTE_SINK,
+  mergedCache,
+  newSink,
+  signBatch,
+  sinkPersonal,
+  sinkUsed,
+  withSink,
+  withSinkOps,
+  type ForwardTarget,
+  type Remote,
+  type RemoteSink,
+} from "./remote.js";
 
 /** What a view request produced. */
 export type ViewRun =
@@ -92,6 +104,8 @@ export class Pipeline {
   private readonly sealing: SealContext;
   private hubInstance: StreamHub<ConnContext> | undefined;
   private backendInstance: ChannelBackend | undefined;
+  /** The last forward of each host and channel, while it runs: the next one waits for it. */
+  private readonly forwards = new Map<string, Promise<void>>();
   /** Events running right now, by `identity\0idempotencyKey`: a retry waits for the first attempt (http.md §5). Only with a `dedupe` store. */
   private readonly inflight = new Map<string, Promise<{ body: string; ops: Op[] }>>();
   private readonly progressiveHost: ProgressiveHost;
@@ -165,11 +179,11 @@ export class Pipeline {
     return false;
   }
 
-  private async renderForConnection(conn: Connection<ConnContext>, ops: SourceOp[], label: string): Promise<{ ops: Op[]; varies: Set<Dimension> }> {
+  private async renderForConnection(conn: Connection<ConnContext>, ops: SourceOp[], label: string): Promise<{ ops: Op[]; varies: Set<VariantKey> }> {
     const { env, client, ctx } = conn.context;
     const logger: Logger = { warn: (m) => this.app.logger.warn(`${label}: ${m}`), error: (m, e) => this.app.logger.error(`${label}: ${m}`, e) };
     // Every section this render expands (nested ones and ctx.section() calls included) reports its `varies`.
-    const varies = new Set<Dimension>();
+    const varies = new Set<VariantKey>();
     // Production rules for every subscriber: failures are removed, too-new output stripped (streaming §2.2.2).
     const renv: ExpandEnv = {
       ...env,
@@ -184,9 +198,10 @@ export class Pipeline {
     const base = { ...ctx, section: sectionMethod(() => renv), ...(sink && { [REMOTE_SINK]: sink }) } as Context<any, any>;
     const expanded = withSinkOps(await expandOps(ops, renv), sink);
     if (sink) {
-      // The platform's answers say what they vary on; one it forbids storing is rendered per subscriber.
+      // The platform's answers say what they vary on; one it forbids storing is rendered per subscriber, guests too: the
+      // platform may tell visitors apart that have no user here.
       for (const d of sink.varies) varies.add(d);
-      if (sink.noStore) varies.add("user");
+      if (sinkPersonal(sink)) varies.add("user").add("guest");
     }
     return {
       ops: new Encoder({
@@ -203,18 +218,27 @@ export class Pipeline {
 
   /**
    * Posts a published batch, signed, to each host that shows this app's views as remote sections (sections §8.4):
-   * expanded once with a context that has no user, encoded for this app's own catalog version. It never fails: the
-   * publish itself has already happened, so a failure (here or at a host) is logged.
+   * expanded once with a context that has no user, encoded for this app's own catalog version. A host gets a channel's
+   * batches one at a time, in the order they were published; the time a batch waits counts toward its timeout. It never
+   * fails: the publish itself has already happened, so a failure (here or at a host) is logged.
    */
   async forwardBatch(channel: string, ops: SourceOp[], targets: readonly ForwardTarget[]): Promise<void> {
-    try {
-      await this.postBatch(channel, ops, targets);
-    } catch (e) {
-      this.app.logger.error(`forwarding a batch of "${channel}" failed`, e);
-    }
+    const deadline = Date.now() + FORWARD_TIMEOUT_MS;
+    const encoded = this.encodeForward(ops).catch((e) => this.app.logger.error(`forwarding a batch of "${channel}" failed`, e));
+    await Promise.all(
+      targets.map((t) => {
+        const key = `${t.url} ${channel}`;
+        const post = (this.forwards.get(key) ?? Promise.resolve()).then(async () => {
+          const list = await encoded;
+          if (list) await this.postBatch(channel, list, t, deadline);
+        });
+        this.forwards.set(key, post);
+        return post.finally(() => this.forwards.get(key) === post && this.forwards.delete(key));
+      }),
+    );
   }
 
-  private async postBatch(channel: string, ops: SourceOp[], targets: readonly ForwardTarget[]): Promise<void> {
+  private async encodeForward(ops: SourceOp[]): Promise<Op[]> {
     const url = new URL(`http://internal${this.app.basePath}/`);
     const { ctx, env, client } = await this.context(new Request(url), url, "/", {}, undefined, true);
     const renv: ExpandEnv = {
@@ -223,31 +247,33 @@ export class Pipeline {
       noSeal: true,
       ctx: (sid, depth) => ({ ...ctx, sectionId: sid, section: sectionMethod(() => renv, depth) }),
     };
-    const encoded = new Encoder({
+    return new Encoder({
       catalog: this.app.catalog,
       version: client.catalog.version,
       mode: "production",
       logger: this.app.logger,
       sealing: this.sealing,
     }).ops(await expandOps(ops, renv));
-    await Promise.all(
-      targets.map(async (t) => {
-        const body = JSON.stringify({ channel, ops: encoded, path: t.path?.(channel) ?? "/" });
-        try {
-          const res = await (t.fetch ?? fetch)(t.url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "Viewdat-Signature": await signBatch(body, t.key) },
-            body,
-            redirect: "manual",
-            signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
-          });
-          await res.body?.cancel();
-          if (!res.ok) this.app.logger.error(`forwarding a batch of "${channel}" to ${t.url}: ${res.status}`);
-        } catch (e) {
-          this.app.logger.error(`forwarding a batch of "${channel}" to ${t.url} failed`, e);
-        }
-      }),
-    );
+  }
+
+  /** Posts an encoded batch to one host by `deadline`. */
+  private async postBatch(channel: string, ops: Op[], t: ForwardTarget, deadline: number): Promise<void> {
+    try {
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error("it waited too long behind the channel's earlier batches");
+      const body = JSON.stringify({ channel, ops, path: t.path?.(channel) ?? "/" });
+      const res = await (t.fetch ?? fetch)(t.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Viewdat-Signature": await signBatch(body, t.key) },
+        body,
+        redirect: "manual",
+        signal: AbortSignal.timeout(left),
+      });
+      await res.body?.cancel();
+      if (!res.ok) this.app.logger.error(`forwarding a batch of "${channel}" to ${t.url}: ${res.status}`);
+    } catch (e) {
+      this.app.logger.error(`forwarding a batch of "${channel}" to ${t.url} failed`, e);
+    }
   }
 
   /** A preflight is answered before routing and authentication; every other response gets the CORS headers (http.md §9). */
@@ -492,8 +518,9 @@ export class Pipeline {
       }
     }
 
-    const result = await def.render(sctx, m.params);
     const sink = (ctx as { [REMOTE_SINK]?: RemoteSink })[REMOTE_SINK];
+    if (sink) sink.ids = new Set();
+    const result = await def.render(sctx, m.params);
     /** The headers once the remote sections have rendered: no more shareable than what they loaded (sections §8.1). */
     const final = () => {
       if (!sinkUsed(sink)) return headers;

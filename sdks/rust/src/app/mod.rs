@@ -135,6 +135,8 @@ pub(crate) struct Inner {
     /// Event requests being handled, by (identity, `Viewdat-Idempotency-Key`), so a retry waits for the
     /// first attempt's result (http.md §5).
     pub(crate) in_flight: Mutex<crate::http::InFlight>,
+    #[cfg(feature = "remote")]
+    pub(crate) forwards: Mutex<crate::remote::Forwards>,
 }
 
 impl std::ops::Deref for Inner {
@@ -250,6 +252,8 @@ impl App {
             hub: Arc::new(Hub::new(weak.clone(), backend.clone(), cfg.stream.clone())),
             backend,
             in_flight: Mutex::default(),
+            #[cfg(feature = "remote")]
+            forwards: Mutex::default(),
             config: cfg,
         });
         AppHandle { inner }
