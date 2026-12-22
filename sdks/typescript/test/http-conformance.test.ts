@@ -7,7 +7,8 @@ import { describe, expect, it } from "vitest";
 import { exportCatalog } from "@viewdat/catalog";
 import { jcs } from "../src/jcs.js";
 import { createApp } from "@viewdat/server";
-import { build, canon, catalogs, fx, load, quiet, responsive, spec, themed } from "./http-fixtures.js";
+import { quiet } from "./helpers.js";
+import { build, canon, catalogs, fx, load, responsive, spec, themed } from "./http-fixtures.js";
 
 for (const [name, catalog] of Object.entries({ fx, themed, responsive })) {
   it(`the Zod ${name} catalog matches catalogs/${name}.json`, () => {

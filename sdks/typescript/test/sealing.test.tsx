@@ -1,14 +1,14 @@
 /** @jsxImportSource @viewdat/server */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { type ViewdatError, components, createApp, event, ops, sequence, server, type Logger } from "@viewdat/server";
+import { type ViewdatError, components, createApp, event, ops, section, sequence, server } from "@viewdat/server";
 import { Sealer, Unsealable, routedPath } from "../src/seal.js";
 import { parseClient } from "../src/client.js";
 import { testClient } from "@viewdat/server/testing";
+import { quiet } from "./helpers.js";
 import { shop } from "./shop.js";
 
 const { Button, Stack } = components(shop);
-const quiet: Logger = { warn: () => {}, error: () => {} };
 const SECRET = "viewdat-test-secret-0123456789abcdef0123456789";
 const KEYS = [{ kid: "k1", secret: SECRET }];
 const SEALED_REMOVE = "k1.eyJlIjoiY2FydC5yZW1vdmUiLCJhIjp7InNrdSI6IkEiLCJxdHkiOjJ9LCJwIjoiL2NhcnQifQ.EPUN2Mt9rCDDXLSfmDor3Gaw2Oe2lFrG-lh97WGXA-c";
@@ -275,6 +275,18 @@ describe("sealing in published batches", () => {
     expect(m.ops!.map((o) => (o as { nodes: { id: string }[] }).nodes[0]!.id)).toEqual(["one", "three"]);
     expect(JSON.stringify(m)).toContain('"fb"');
     expect(lines.some((l) => /section "seals".*seals an action/.test(l))).toBe(true);
+    s.close();
+  });
+
+  it("a section whose output references another with a sealed fallback fails, though that fallback isn't shown", async () => {
+    const app = createApp({ catalog: shop, mode: "production", sealKeys: KEYS, logger: quiet });
+    app.channel("*", () => true);
+    app.section("plain", { render: () => <Text2 /> });
+    app.section("outer", { render: () => <Stack id="outer">{section("plain", {}, { fallback: sealed })}</Stack> });
+    const s = await testClient(app).stream({ channels: ["c"] });
+    await s.next();
+    await app.publish("c", [ops.insert("root", { section: "outer", fallback: { type: "Text", props: { text: "fb" } } })]);
+    expect((await s.next()).ops).toEqual([{ op: "insert", parent: "root", nodes: [{ type: "Text", props: { text: "fb" } }] }]);
     s.close();
   });
 

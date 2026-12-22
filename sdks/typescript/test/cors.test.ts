@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createApp, type Logger } from "@viewdat/server";
+import { createApp } from "@viewdat/server";
 import { CorsPolicy } from "../src/cors.js";
+import { quiet } from "./helpers.js";
 import { shop } from "./shop.js";
-
-const quiet: Logger = { warn: () => {}, error: () => {} };
 
 describe("cors configuration", () => {
   const bad = (o: unknown) => () => new CorsPolicy(o as never);

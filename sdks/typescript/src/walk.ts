@@ -1,7 +1,4 @@
-/**
- * The one tree walk over source (and wire) nodes: children, then slots by name, then the fallback. Everything that
- * visits or rebuilds a tree goes through these, so the traversal order is defined in one place (streaming §1.2).
- */
+/** Visiting and rebuilding trees of source (and wire) nodes in document order: children, then slots by name, then the fallback (streaming §1.2). */
 import { isNode, isSectionRef, type Source, type SourceNode } from "./types.js";
 
 /** The node shape the walk follows: a source `SourceNode` or a wire `Node`. */

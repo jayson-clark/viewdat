@@ -3,7 +3,9 @@ import { PROTOCOL_VERSION, isThemeId } from "@viewdat/protocol";
 import type { CatalogInfo, ThemeResource } from "@viewdat/catalog";
 import { ViewdatError } from "./errors.js";
 import { etagOf, matchesEtag } from "./etag.js";
-import type { Mode } from "./encode.js";
+import { methodNotAllowed, notFound } from "./http.js";
+import type { Pipeline } from "./pipeline.js";
+import { hasKeys } from "./util.js";
 
 export type { ThemeResource };
 
@@ -13,16 +15,6 @@ export type { ThemeResource };
  * cached by id, and `ctx` is an anonymous request context (no user, no `Viewdat-*` headers read).
  */
 export type ThemeResolver<Ctx> = (ctx: Ctx, id: string) => ThemeResource | null | undefined | Promise<ThemeResource | null | undefined>;
-
-/** What the endpoint needs from the app. */
-export interface ThemeHost<Ctx> {
-  resolver(): ThemeResolver<Ctx> | undefined;
-  info: CatalogInfo;
-  mode: Mode;
-  /** An anonymous context for this request (no `auth` call, no `Viewdat-*` headers parsed). */
-  context(request: Request, url: URL): Promise<Ctx>;
-  respond(request: Request, status: number, body: string, headers: Record<string, string>, head: boolean, type: string): Promise<Response>;
-}
 
 const CACHE_CONTROL = "public, max-age=31536000, immutable";
 
@@ -35,15 +27,12 @@ export function themesRoute(pathname: string, basePath: string): { id: string } 
   return id.includes("/") ? undefined : { id };
 }
 
-const notFound = (request: Request) => new ViewdatError("not_found", { status: 404, message: `no view at ${new URL(request.url).pathname}` });
-
 /** Serves `GET`/`HEAD` of a theme; the checks run in the order of http.md §10. `route` is undefined for a path with more segments. */
-export async function handleTheme<Ctx>(host: ThemeHost<Ctx>, request: Request, method: string, route: { id: string } | undefined): Promise<Response> {
-  const resolver = host.resolver();
+export async function handleTheme(pipeline: Pipeline, request: Request, method: string, route: { id: string } | undefined): Promise<Response> {
+  const { app } = pipeline;
+  const resolver = app.themes;
   if (!resolver || !route || route.id === "") throw notFound(request);
-  if (method !== "GET" && method !== "HEAD") {
-    throw new ViewdatError("method_not_allowed", { status: 405, message: `${method} is not allowed`, headers: { Allow: "GET, HEAD" } });
-  }
+  if (method !== "GET" && method !== "HEAD") throw methodNotAllowed(method, "GET, HEAD");
   let id: string | undefined;
   try {
     id = decodeURIComponent(route.id);
@@ -52,16 +41,16 @@ export async function handleTheme<Ctx>(host: ThemeHost<Ctx>, request: Request, m
   }
   const unknown = () => new ViewdatError("unknown_theme", { status: 404, message: `no theme "${route.id}"` });
   if (id === undefined || !isThemeId(id)) throw unknown();
-  const theme = await resolver(await host.context(request, new URL(request.url)), id);
+  const theme = await resolver((await pipeline.context(request, { anonymous: true })).ctx, id);
   if (theme === null || theme === undefined) throw unknown();
-  if (host.mode === "development") checkTheme(host.info, theme);
+  if (app.dev) checkTheme(app.info, theme);
 
   const body = JSON.stringify(canonical(theme));
   const etag = etagOf(body);
   const headers = { "Cache-Control": CACHE_CONTROL, ETag: etag, Vary: "Accept-Encoding" };
   if (matchesEtag(request.headers.get("if-none-match"), etag))
     return new Response(null, { status: 304, headers: { ...headers, "Viewdat-Protocol": PROTOCOL_VERSION } });
-  return host.respond(request, 200, body, headers, method === "HEAD", "application/json");
+  return pipeline.respond(request, 200, body, headers, "application/json");
 }
 
 /** Canonical encoding (protocol §15.2): an empty `tokens`, `dark`, or `fonts` is omitted. */
@@ -73,7 +62,6 @@ function canonical(t: ThemeResource): ThemeResource {
   return out;
 }
 
-const hasKeys = (o: object) => Object.keys(o).length > 0;
 const HTTPS_URL = /^https:\/\/[^\s/]\S*$/;
 
 /** Development (protocol §15.2): the groups and values must be the catalog's (whatever their `since`), and font files absolute `https:` URLs. */

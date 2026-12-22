@@ -7,3 +7,4 @@ export { catalogJsonOf, infoOf, isCatalog, isClientCatalog } from "./info.js";
 export { catalogJsonErrors } from "./compat.js";
 export { currentBreakpoint, hasDarkValues, mergeServerTheme, serverOverridableOf } from "./theme.js";
 export { breakpointWidthErrors } from "./breakpoints.js";
+export { tokenRefGroup } from "./token-ref.js";

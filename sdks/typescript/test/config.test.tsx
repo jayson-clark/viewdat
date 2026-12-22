@@ -5,12 +5,12 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { components, createApp, type Logger } from "@viewdat/server";
+import { components, createApp } from "@viewdat/server";
 import { toNodeListener } from "@viewdat/server/node";
+import { quiet } from "./helpers.js";
 import { shop } from "./shop.js";
 
 const { Stack, Text } = components(shop);
-const quiet: Logger = { warn: () => {}, error: () => {} };
 
 function withEnv<T>(env: Record<string, string | undefined>, fn: () => T): T {
   const saved: Record<string, string | undefined> = {};

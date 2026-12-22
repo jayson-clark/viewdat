@@ -1,19 +1,17 @@
-import type { CliIO } from "./index.js";
+import { UsageError } from "./args.js";
+import type { Call } from "./commands.js";
 
 /** `viewdat devtools [--port 7357] [--host 127.0.0.1] [--allow-origin <origin>]...`: serves the devtools UI until interrupted. */
-export async function runDevtools(flags: Map<string, string>, io: CliIO): Promise<number> {
+export async function runDevtools({ args, flags, io }: Call): Promise<number> {
+  if (args.length) throw new UsageError();
   const port = flags.has("port") ? Number(flags.get("port")) : 7357;
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    io.err(`--port must be an integer from 0 to 65535 (got "${flags.get("port")}")\n`);
-    return 2;
-  }
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError(`--port must be an integer from 0 to 65535 (got "${flags.get("port")}")`);
   let startDevtoolsServer: typeof import("@viewdat/devtools/server").startDevtoolsServer;
   try {
     ({ startDevtoolsServer } = await import("@viewdat/devtools/server"));
   } catch (e) {
     if ((e as { code?: string }).code !== "ERR_MODULE_NOT_FOUND") throw e;
-    io.err("viewdat devtools needs @viewdat/devtools. Install it next to @viewdat/cli: npm i -D @viewdat/devtools\n");
-    return 1;
+    throw new Error("viewdat devtools needs @viewdat/devtools. Install it next to @viewdat/cli: npm i -D @viewdat/devtools");
   }
   const server = await startDevtoolsServer({ port, host: flags.get("host"), allowOrigins: flags.get("allow-origin")?.split(",") });
   io.out(

@@ -2,6 +2,7 @@ import type { ClientCatalogJson } from "./client-catalog.js";
 import type { Catalog } from "./define.js";
 import type { CatalogJson, JsonSchema } from "./json.js";
 import { CATALOG_JSON } from "./marks.js";
+import { valueTokenGroup } from "./token-ref.js";
 
 /**
  * Precompiled lookup tables for one catalog.json: what the client core needs
@@ -59,19 +60,14 @@ interface ComponentInfo {
   bindable: string[];
 }
 
-function tokenOf(schema: JsonSchema | undefined): string | undefined {
-  if (!schema) return undefined;
-  const ref = (schema.$ref ?? (schema.items as JsonSchema | undefined)?.$ref) as string | undefined;
-  return typeof ref === "string" && ref.startsWith("#/$defs/tokens.") ? ref.slice("#/$defs/tokens.".length) : undefined;
-}
-
 function propsOf(schema: JsonSchema | undefined, since: number): Map<string, PropInfo> {
   const props = new Map<string, PropInfo>();
   const properties = (schema?.properties ?? {}) as Record<string, JsonSchema>;
   for (const [name, s] of Object.entries(properties)) {
     const ps = typeof s["x-viewdat-since"] === "number" ? (s["x-viewdat-since"] as number) : since;
-    if (s["x-viewdat-breakpoints"] === true) props.set(name, { since: ps, token: tokenOf((s.anyOf as JsonSchema[] | undefined)?.[0]), breakpoints: true });
-    else props.set(name, { since: ps, token: tokenOf(s) });
+    if (s["x-viewdat-breakpoints"] === true)
+      props.set(name, { since: ps, token: valueTokenGroup((s.anyOf as JsonSchema[] | undefined)?.[0]), breakpoints: true });
+    else props.set(name, { since: ps, token: valueTokenGroup(s) });
   }
   return props;
 }

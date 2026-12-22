@@ -160,7 +160,7 @@ export interface ThemeOptions<Cat extends Catalog<any, any, any>, Dk = Theme<Cat
 
 /**
  * Type-checks a built-in theme against the catalog's token groups and values. `dark` holds the built-in
- * values for the dark color scheme (read back with `darkOf`); `serverOverridable` marks the groups a server
+ * values for the dark color scheme (read back with `darkThemeOf`); `serverOverridable` marks the groups a server
  * theme resource may override (read back with `serverOverridableOf`).
  */
 export function defineTheme<Cat extends Catalog<any, any, any>, const Th extends Theme<Cat>, const Dk extends Theme<Cat> = {}>(

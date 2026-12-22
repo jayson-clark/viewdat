@@ -1,8 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { NDJSON_MEDIA_TYPE, PROTOCOL_VERSION } from "@viewdat/protocol";
+import { MEDIA_TYPE, NDJSON_MEDIA_TYPE, PROTOCOL_VERSION } from "@viewdat/protocol";
 import type { Logger } from "./errors.js";
-import { CONTENT_TYPE } from "./http.js";
 import { internals } from "./internal.js";
 
 /** Options for `toNodeListener`, the `node:http` adapter. */
@@ -254,7 +253,7 @@ async function readBody(req: IncomingMessage, max: number): Promise<Uint8Array<A
 
 /** An adapter-made error response, with the headers every Viewdat error carries. */
 function refusal(status: number, error: { code: string; message?: string }, close = false): Response {
-  const headers: Record<string, string> = { "Content-Type": CONTENT_TYPE, "Viewdat-Protocol": PROTOCOL_VERSION, "Cache-Control": "no-store" };
+  const headers: Record<string, string> = { "Content-Type": MEDIA_TYPE, "Viewdat-Protocol": PROTOCOL_VERSION, "Cache-Control": "no-store" };
   if (close) headers.Connection = "close"; // the rest of the request is never read
   return new Response(JSON.stringify({ error }), { status, headers });
 }

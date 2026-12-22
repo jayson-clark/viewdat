@@ -1,8 +1,11 @@
 import type { Op } from "@viewdat/protocol";
-import type { ChannelBackend, PublishedBatch } from "./memory-backend.js";
-import type { Logger } from "./errors.js";
-import { ALL_DIMENSIONS as DIMENSIONS, type SectionDef, type Dimension } from "./expand.js";
-import { ViewdatError } from "./errors.js";
+import type { ChannelBackend, PublishedBatch } from "./channel-backend.js";
+import type { SectionDef } from "./expand.js";
+import { validChannel } from "./routes.js";
+import { ALL_DIMENSIONS, type Dimension } from "./varies.js";
+import { ViewdatError, type Logger } from "./errors.js";
+import { baselineAge, DEFAULT_RECOVERY_WINDOW, helloFrame, PING, sseFrame } from "./sse.js";
+import { limiter } from "./util.js";
 import { StreamWriter } from "./writer.js";
 import { jcs } from "./jcs.js";
 import { isSectionRef, type Source, type SourceOp, type SourceNode } from "./types.js";
@@ -100,96 +103,6 @@ export interface StreamMetrics {
   histories: number;
 }
 
-// ── Framing (streaming §2.2) ────────────────────────────────────────────────
-
-const enc = new TextEncoder();
-const PING = enc.encode(": ping\n\n");
-
-/** Runs at most `n` of the queued tasks at once (bounded `authorize` concurrency per request). */
-export function limiter(n: number): <T>(task: () => Promise<T>) => Promise<T> {
-  let active = 0;
-  const waiting: (() => void)[] = [];
-  return async <T>(task: () => Promise<T>): Promise<T> => {
-    if (active >= n) await new Promise<void>((r) => waiting.push(r));
-    else active++;
-    try {
-      return await task();
-    } finally {
-      const next = waiting.shift();
-      if (next)
-        next(); // the slot passes to the next task
-      else active--;
-    }
-  };
-}
-
-/** One SSE message: a single `data:` line of JSON and a blank line. */
-export function sseFrame(json: string): Uint8Array {
-  return enc.encode(`data: ${json}\n\n`);
-}
-
-/**
- * Parses the `channels` query parameter: comma-separated, each name
- * percent-encoded on its own. Empty items are skipped and duplicates dropped.
- * Returns null if a name isn't valid percent-encoding.
- */
-export function parseChannels(param: string | null): string[] | null {
-  if (!param) return [];
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of param.split(",")) {
-    if (!raw) continue;
-    let name: string;
-    try {
-      name = decodeURIComponent(raw);
-    } catch {
-      return null;
-    }
-    if (!seen.has(name)) {
-      seen.add(name);
-      out.push(name);
-    }
-  }
-  return out;
-}
-
-/**
- * Parses `Last-Event-ID` (streaming §2.3): comma-separated `channel:seq`
- * pairs, each channel percent-encoded, the last `:` separating the seq.
- * Malformed pairs are ignored; for a repeated channel the last pair wins.
- */
-export function parseLastEventId(header: string | null): Map<string, number> {
-  const out = new Map<string, number>();
-  if (!header) return out;
-  for (const raw of header.split(",")) {
-    const item = raw.trim();
-    const at = item.lastIndexOf(":");
-    if (at <= 0) continue;
-    const seqText = item.slice(at + 1);
-    if (!/^\d{1,15}$/.test(seqText)) continue;
-    let name: string;
-    try {
-      name = decodeURIComponent(item.slice(0, at));
-    } catch {
-      continue;
-    }
-    out.set(name, Number(seqText));
-  }
-  return out;
-}
-
-/**
- * A baseline's `age` (streaming §2.2.1): rounded down to 0 or 250 ms times a power of two, so connections opened around
- * the same time get the same bytes and share their compression. Absent from 2 minutes on.
- */
-export function baselineAge(ms: number | null): number | undefined {
-  if (ms === null || ms >= 120_000) return undefined;
-  return ms < 250 ? 0 : 250 * 2 ** Math.floor(Math.log2(ms / 250));
-}
-
-/** Channel names are identifiers: non-empty, at most 256 characters (protocol §1). */
-export const validChannel = (c: unknown): c is string => typeof c === "string" && c.length > 0 && c.length <= 256;
-
 // ── Connections ─────────────────────────────────────────────────────────────
 
 /** Per-channel subscription state on a connection. */
@@ -210,7 +123,7 @@ let connectionSeq = 0;
  * for renders a remote section's platform forbids sharing (sections §8.1), stays in this process, and is never declared.
  */
 export type VariantKey = Dimension | "guest";
-const VARIANT_KEYS: readonly VariantKey[] = [...DIMENSIONS, "guest"];
+const VARIANT_KEYS: readonly VariantKey[] = [...ALL_DIMENSIONS, "guest"];
 
 /** One open stream. `context` is whatever the host needs to expand batches for it. */
 export class Connection<C = unknown> {
@@ -263,8 +176,10 @@ export interface HubHost<C> {
   logger: Logger;
   dev: boolean;
   sections: ReadonlyMap<string, SectionDef>;
-  /** Expands and encodes a source batch for a connection's context (production rules, streaming §2.2.2). */
-  /** Also returns the `varies` of every section it expanded, nested ones included (failed ones: everything). */
+  /**
+   * Expands and encodes a source batch for a connection's context (production rules, streaming §2.2.2). Also returns the
+   * `varies` of every section it expanded, nested ones included (failed ones: everything).
+   */
   render(conn: Connection<C>, ops: SourceOp[], label: string): Promise<{ ops: Op[]; varies: ReadonlySet<VariantKey> }>;
   /** Whether the connection's user may subscribe to the channel. */
   authorize(conn: Connection<C>, channel: string): Promise<boolean>;
@@ -322,15 +237,15 @@ export class StreamHub<C> {
   private readonly perUser = new Map<string, number>();
   /** Set by `closeAll`: new connections get `503 shutting_down`. */
   private closing = false;
-  readonly retry: number;
-  readonly recoveryWindow: number;
-  readonly pingInterval: number;
-  readonly maxBuffered: number;
-  readonly maxChannels: number;
-  readonly maxPerUser: number;
-  readonly maxConnections: number;
-  readonly maxReplay: number;
-  readonly maxAge: number;
+  /** What every connection starts with (streaming §2.2). One bytes object, so its compressed segment is shared too (§2.6). */
+  private readonly hello: Uint8Array;
+  private readonly pingInterval: number;
+  private readonly maxBuffered: number;
+  private readonly maxChannels: number;
+  private readonly maxPerUser: number;
+  private readonly maxConnections: number;
+  private readonly maxReplay: number;
+  private readonly maxAge: number;
   private readonly counters: Omit<StreamMetrics, "connections" | "channels" | "histories"> = {
     connects: 0,
     reconnects: 0,
@@ -348,8 +263,7 @@ export class StreamHub<C> {
     private readonly host: HubHost<C>,
     private readonly opts: StreamOptions,
   ) {
-    this.retry = opts.retry ?? 1000;
-    this.recoveryWindow = opts.recoveryWindow ?? 3000;
+    this.hello = helloFrame(opts.retry ?? 1000, opts.recoveryWindow ?? DEFAULT_RECOVERY_WINDOW);
     this.pingInterval = opts.pingInterval ?? 20_000;
     this.maxBuffered = opts.maxBufferedBytes ?? 1024 * 1024;
     this.maxChannels = opts.maxChannelsPerConnection ?? 100;
@@ -357,11 +271,6 @@ export class StreamHub<C> {
     this.maxConnections = opts.maxConnections ?? 10_000;
     this.maxReplay = opts.maxReplay ?? 1000;
     this.maxAge = opts.maxConnectionAge ?? 60 * 60 * 1000;
-  }
-
-  /** Whether `closeAll` ran: new connections are refused. */
-  get shuttingDown(): boolean {
-    return this.closing;
   }
 
   /**
@@ -387,11 +296,6 @@ export class StreamHub<C> {
     return { connections: this.conns.size, channels: this.channels.size, ...c, rendersPerPublish: { ...c.rendersPerPublish }, histories };
   }
 
-  /** Open connections (for tests and diagnostics). */
-  get size(): number {
-    return this.conns.size;
-  }
-
   // ── Connecting ────────────────────────────────────────────────────────────
 
   /**
@@ -406,7 +310,7 @@ export class StreamHub<C> {
     lastEventId: Map<string, number>;
     gzip: boolean;
     signal?: AbortSignal | undefined;
-  }): { connection: Connection<C>; body: ReadableStream<Uint8Array>; compressed: boolean } {
+  }): { body: ReadableStream<Uint8Array>; compressed: boolean } {
     this.admit(o.user);
     let conn!: Connection<C>;
     const writer = new StreamWriter(o.gzip ? "sse-gzip" : undefined, () => this.close(conn));
@@ -420,22 +324,14 @@ export class StreamHub<C> {
           conn.onClose = () => o.signal!.removeEventListener("abort", onAbort);
         }
       }
-      // The same bytes object for every connection, so its compressed segment is shared too (streaming §2.6).
-      writer.write((this.sseHello ??= enc.encode(`retry: ${this.retry}\ndata: ${JSON.stringify(this.hello())}\n\n`)));
+      writer.write(this.hello);
       if (o.lastEventId.size) this.counters.reconnects++;
       void this.initial(conn, o.channels, o.lastEventId).catch((e) => {
         this.host.logger.error(`stream ${conn.id}: the initial messages failed; closing`, e);
         this.close(conn);
       });
     });
-    return { connection: conn, body: writer.stream, compressed: writer.compressed };
-  }
-
-  /** The hello's members (streaming §2.2): `recoveryWindow` when it isn't the default. */
-  private sseHello: Uint8Array | undefined;
-
-  hello(): { recoveryWindow?: number } {
-    return this.recoveryWindow !== 3000 ? { recoveryWindow: this.recoveryWindow } : {};
+    return { body: writer.stream, compressed: writer.compressed };
   }
 
   private register(conn: Connection<C>, start: () => void) {
@@ -712,7 +608,7 @@ export class StreamHub<C> {
         const def = this.host.sections.get(s.section);
         names.add(s.section);
         // An unregistered section counts as varying on everything, like any failing one.
-        for (const v of def?.varies ?? DIMENSIONS) dims.add(v);
+        for (const v of def?.varies ?? ALL_DIMENSIONS) dims.add(v);
         return;
       }
       const n = s as SourceNode;
@@ -828,7 +724,7 @@ export class StreamHub<C> {
       const into = known;
       backend.widenings(namesKey).then(
         (dims) => {
-          for (const d of dims) if (DIMENSIONS.includes(d as Dimension)) into.add(d as Dimension);
+          for (const d of dims) if (ALL_DIMENSIONS.includes(d as Dimension)) into.add(d as Dimension);
         },
         (e) => this.host.logger.warn(`the backend's learned widenings couldn't be read: ${(e as Error)?.message ?? e}`),
       );
@@ -850,7 +746,7 @@ export class StreamHub<C> {
     if (!this.host.dev) return;
     for (const name of plan.sections) {
       if (this.warnedWidening.has(name)) continue;
-      const declared = this.host.sections.get(name)?.varies ?? DIMENSIONS;
+      const declared = this.host.sections.get(name)?.varies ?? ALL_DIMENSIONS;
       const extra = [...varies].filter((v) => v !== "guest" && !declared.includes(v));
       if (!extra.length) continue;
       this.warnedWidening.add(name);
@@ -863,7 +759,7 @@ export class StreamHub<C> {
   // ── Writing and lifecycle ─────────────────────────────────────────────────
 
   /** Writes a message, or a heartbeat when `msg` is null. */
-  write(conn: Connection<C>, msg: Uint8Array | null) {
+  private write(conn: Connection<C>, msg: Uint8Array | null) {
     if (conn.closed) return;
     // Checked before writing: one large message alone isn't a slow client.
     if (conn.writer.backlog > this.maxBuffered) {
@@ -879,7 +775,7 @@ export class StreamHub<C> {
   }
 
   /** Closes a connection and releases its subscriptions. `abort` drops unsent bytes and fails the body (slow clients). */
-  close(conn: Connection<C>, abort = false) {
+  private close(conn: Connection<C>, abort = false) {
     if (conn.closed) return;
     conn.closed = true;
     if (conn.ageTimer !== undefined) clearTimeout(conn.ageTimer);

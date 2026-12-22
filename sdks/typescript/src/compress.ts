@@ -13,7 +13,7 @@ const gz = promisify(gzip);
  * Brotli beats gzip on size, but below this many bytes the gain is small (~6%) and
  * brotli costs about twice the CPU, so smaller bodies get gzip when the client takes it.
  */
-export const BROTLI_MIN_BYTES = 4096;
+const BROTLI_MIN_BYTES = 4096;
 
 /**
  * Picks `br` or `gzip` for a body of `bytes` bytes from an Accept-Encoding header
@@ -35,7 +35,7 @@ export function pickEncoding(acceptEncoding: string | null, bytes: number): "br"
  * request and doubled RSS. A sync call frees its state when it returns, and blocks
  * the event loop for well under 1 ms at this size (64 KiB of JSON).
  */
-export const SYNC_COMPRESS_MAX = 64 * 1024;
+const SYNC_COMPRESS_MAX = 64 * 1024;
 
 /** Brotli's quality for responses (see `compress`). */
 export const BROTLI_QUALITY = 3;

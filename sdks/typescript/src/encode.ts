@@ -20,7 +20,8 @@ import { isBreakpointMap, type Catalog, type CatalogInfo, type ComponentDef, typ
 import type { z } from "zod";
 import { ViewdatError, consoleLogger, type Logger } from "./errors.js";
 import { routedPath, type Sealer, Unsealable } from "./seal.js";
-import { isDeferRef, isSectionRef, toOps, type OpList, type Source, type SourceDocument, type SourceOp, type SourceNode } from "./types.js";
+import { SrcMark, isDeferRef, isSectionRef, toOps, type OpList, type Source, type SourceDocument, type SourceOp, type SourceNode } from "./types.js";
+import { hasKeys } from "./util.js";
 
 /** The app's mode: `"development"` adds checks and warnings (output validation by default, undeclared `varies`); `"production"` is for deployed apps. */
 export type Mode = "development" | "production";
@@ -201,8 +202,7 @@ export class Encoder {
     const n = src as SourceNode;
     const t = this.checking() ? this.table(n.type) : undefined;
     if (t) {
-      const since = t.since;
-      if (since === undefined || since > this.version) {
+      if (t.since === undefined || t.since > this.version) {
         if (n.fallback) {
           // The client renders the fallback; the node itself stays so ops can still target it.
           this.path.push("fallback");
@@ -219,7 +219,7 @@ export class Encoder {
             }
           }
         }
-        this.reject(since === undefined ? `unknown component ${n.type}` : `component ${n.type} needs ${this.catalogAt(since)}`, "and has no valid fallback");
+        this.missing(t.since, `component ${n.type}`, "and has no valid fallback");
         return null;
       }
     }
@@ -380,7 +380,6 @@ export class Encoder {
   private body(n: SourceNode, t: TypeTable | undefined, skipFallback = false): Node {
     const info = this.info;
     const checking = t !== undefined;
-    const V = this.version;
     const out: Node = { type: n.type };
     if (n.id !== undefined) {
       out.id = n.id;
@@ -401,11 +400,8 @@ export class Encoder {
           let p = t.props.get(k);
           if (p === undefined)
             t.props.set(k, (p = { since: info!.propSince(n.type, k), token: info!.propTokenGroup(n.type, k), map: info!.propBreakpoints(n.type, k) }));
-          const since = p.since;
-          if (since === undefined || since > V) {
-            this.reject(since === undefined ? `unknown prop ${n.type}.${k}` : `prop ${n.type}.${k} needs ${this.catalogAt(since)}`);
-            keep = false;
-          } else if (p.map && isBreakpointMap(v)) {
+          if (!this.has(p.since, "prop", n.type, k)) keep = false;
+          else if (p.map && isBreakpointMap(v)) {
             const m = this.breakpointMap(v as Record<string, Value>, p.token, `${n.type}.${k}`);
             if (m === null) keep = false;
             else if (m !== v) {
@@ -452,13 +448,7 @@ export class Encoder {
       for (const s in n.slots) {
         const arr = n.slots[s];
         if (!arr?.length) continue;
-        if (checking) {
-          const since = info!.slotSince(n.type, s);
-          if (since === undefined || since > V) {
-            this.reject(since === undefined ? `unknown slot ${n.type}.${s}` : `slot ${n.type}.${s} needs ${this.catalogAt(since)}`);
-            continue;
-          }
-        }
+        if (checking && !this.has(info!.slotSince(n.type, s), "slot", n.type, s)) continue;
         this.path.push("slots");
         const list = this.list(arr, s, checking ? this.allowedTypes(n.type, s) : undefined);
         this.path.pop();
@@ -472,10 +462,7 @@ export class Encoder {
         if (checking) {
           let since = t!.events.get(e);
           if (since === undefined && !t!.events.has(e)) t!.events.set(e, (since = info!.eventSince(n.type, e)));
-          if (since === undefined || since > V) {
-            this.reject(since === undefined ? `unknown event ${n.type}.${e}` : `event ${n.type}.${e} needs ${this.catalogAt(since)}`);
-            continue;
-          }
+          if (!this.has(since, "event", n.type, e)) continue;
         }
         this.path.push("on", e);
         const act = this.encodeAction(a);
@@ -499,7 +486,7 @@ export class Encoder {
         this.unchecked--;
       }
     }
-    if (n.$src !== undefined && this.src) out.$src = n.$src;
+    if (this.src && n.$src instanceof SrcMark) out.$src = { ...n.$src };
     return out;
   }
 
@@ -622,7 +609,7 @@ export class Encoder {
       if (typeof a === "string" && this.hasTransitions && this.checking()) {
         const since = this.info!.tokenSince("transition", a);
         if (since === undefined || since > this.version) {
-          this.reject(since === undefined ? `unknown transition "${a}"` : `transition "${a}" needs ${this.catalogAt(since)}`, "(using the default animation)");
+          this.missing(since, `transition "${a}"`, "(using the default animation)");
           out.animate = true;
         } else out.animate = a;
       } else out.animate = a;
@@ -638,11 +625,7 @@ export class Encoder {
         this.reject(`unknown built-in action "${d}"`);
         return null;
       }
-      const since = this.info!.actionSince(d);
-      if (since === undefined || since > this.version) {
-        this.reject(since === undefined ? `unknown app action ${d}` : `app action ${d} needs ${this.catalogAt(since)}`);
-        return null;
-      }
+      if (!this.has(this.info!.actionSince(d), "app action", d)) return null;
     } else if (BUILTINS.has(d)) return { ...a }; // a built-in the switch didn't list (future minor version)
     const out: Record<string, unknown> = { do: d };
     for (const k in a) {
@@ -650,11 +633,7 @@ export class Encoder {
       const v = (a as Record<string, unknown>)[k];
       if (v === undefined) continue;
       if (checking) {
-        const since = this.info!.paramSince(d, k);
-        if (since === undefined || since > this.version) {
-          this.reject(since === undefined ? `unknown param ${d}.${k}` : `param ${d}.${k} needs ${this.catalogAt(since)}`);
-          continue;
-        }
+        if (!this.has(this.info!.paramSince(d, k), "param", d, k)) continue;
         const group = this.info!.paramTokenGroup(d, k);
         if (group !== undefined && !this.tokenOk(group, v as Value, `${d}.${k}`)) continue;
       }
@@ -795,6 +774,17 @@ export class Encoder {
     }
   }
 
+  /** Whether the client has what came to its catalog with version `since` (undefined: never). What it doesn't have is rejected. */
+  private has(since: number | undefined, kind: string, owner: string, key?: string): boolean {
+    if (since !== undefined && since <= this.version) return true;
+    this.missing(since, `${kind} ${key === undefined ? owner : `${owner}.${key}`}`);
+    return false;
+  }
+
+  private missing(since: number | undefined, what: string, suffix?: string) {
+    this.reject(since === undefined ? `unknown ${what}` : `${what} needs ${this.catalogAt(since)}`, suffix);
+  }
+
   /** Something too new or unknown: throws in development, records for the log in production. */
   private reject(what: string, suffix = "") {
     if (this.dev)
@@ -905,36 +895,6 @@ function validateShape(schema: z.ZodObject, values: Record<string, Value>, subje
   }
 }
 
-function hasKeys(o: object): boolean {
-  for (const _ in o) return true;
-  return false;
-}
-
 function describe(s: Source): string {
   return isSectionRef(s) ? `section ${s.section}` : isDeferRef(s) ? `defer ${s.defer}` : s.type;
-}
-
-/**
- * Canonical wire form of a source value, with no catalog checks: defaults
- * and empties omitted (protocol §1). `as` says what `value` is.
- */
-export function canonicalize(value: SourceDocument, as: "Document"): Document;
-export function canonicalize(value: Source, as?: "Node"): Node;
-export function canonicalize(value: SourceOp | Action, as: "Op"): Op;
-export function canonicalize(value: { ops: OpList }, as: "Batch"): { ops: Op[] };
-export function canonicalize(value: Action, as: "Action"): Action;
-export function canonicalize(value: unknown, as: "Node" | "Document" | "Op" | "Batch" | "Action" = "Node"): unknown {
-  const e = new Encoder({ mode: "development" });
-  switch (as) {
-    case "Document":
-      return e.document(value as SourceDocument);
-    case "Op":
-      return e.ops([value as SourceOp])[0];
-    case "Batch":
-      return { ops: e.ops((value as { ops: OpList }).ops) };
-    case "Action":
-      return e.action(value as Action);
-    default:
-      return e.node(value as Source);
-  }
 }

@@ -1,19 +1,14 @@
 /** @jsxImportSource @viewdat/server */
 import { describe, expect, it } from "vitest";
 import { createBrotliDecompress, createGunzip, constants as zc } from "node:zlib";
-import { components, createApp, defer, ops, section, server, type Logger } from "@viewdat/server";
+import { components, createApp, defer, ops, section, server } from "@viewdat/server";
 import { testClient } from "@viewdat/server/testing";
+import { logs, sleep } from "./helpers.js";
 import { shop } from "./shop.js";
 
 const { Stack, Text, Button, Carousel } = components(shop);
 const NDJSON = "application/vnd.viewdat+ndjson";
 const ACCEPT = `${NDJSON}, application/vnd.viewdat+json;q=0.9`;
-
-function logs() {
-  const lines: string[] = [];
-  const logger: Logger = { warn: (m) => lines.push(`warn: ${m}`), error: (m) => lines.push(`error: ${m}`) };
-  return { lines, logger };
-}
 
 /** A promise you resolve or reject from outside. */
 function gate<T = void>() {
@@ -22,8 +17,6 @@ function gate<T = void>() {
   const promise = new Promise<T>((a, b) => ((resolve = a), (reject = b)));
   return { promise, resolve, reject };
 }
-
-const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** Reads an NDJSON response line by line as it arrives. */
 async function* lines(res: Response): AsyncGenerator<unknown> {
@@ -399,7 +392,7 @@ describe("progressive documents (NDJSON)", () => {
     await reader.read();
     const signal = await started.promise;
     ac.abort();
-    await tick();
+    await sleep();
     expect(signal.aborted).toBe(true);
   });
 
@@ -497,5 +490,10 @@ describe("defer outside progressive responses", () => {
     const { app } = makeApp();
     app.event("x.go", () => [ops.replace(defer("a", <Text text="." />, async () => <Text text="A" />))]);
     expect(await testClient(app).event("/", "x.go")).toEqual([{ op: "replace", id: "a", node: { type: "Text", id: "a", props: { text: "A" } } }]);
+  });
+
+  it("defer() throws when the placeholder already has a different id", () => {
+    expect(() => defer("a", <Text id="b" text="." />, () => <Text text="x" />)).toThrow(/placeholder has another id/);
+    expect(() => defer("a", <Text id="a" text="." />, () => <Text text="x" />)).not.toThrow();
   });
 });

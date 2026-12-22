@@ -13,10 +13,13 @@ export interface Route<T> {
   value: T;
 }
 
+/** `text` as a regular expression that matches just it. */
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** A rest segment: `:name*`, the last segment of a pattern. */
 const REST = /^:([^/]+)\*$/;
 
-export function compile<T>(pattern: string, value: T): Route<T> {
+function compile<T>(pattern: string, value: T): Route<T> {
   if (!pattern.startsWith("/")) throw new Error(`route "${pattern}" must start with "/"`);
   const keys: string[] = [];
   const rank: number[] = [];
@@ -41,7 +44,7 @@ export function compile<T>(pattern: string, value: T): Route<T> {
       src += "([^/]+)";
     } else {
       rank.push(0);
-      src += seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      src += literal(seg);
     }
   });
   const shape = segs.map((s) => (REST.test(s) ? ":*" : s.startsWith(":") ? ":" : s)).join("/");
@@ -104,3 +107,43 @@ export function match<T>(routes: Route<T>[], path: string): { value: T; params: 
   }
   return undefined;
 }
+
+// ── Channels (streaming §2) ─────────────────────────────────────────────────
+
+export interface ChannelRoute<T> {
+  pattern: string;
+  re: RegExp;
+  keys: string[];
+  value: T;
+}
+
+/** Adds a channel pattern after the others: the first one that matches a name decides. */
+export function addChannel<T>(routes: ChannelRoute<T>[], pattern: string, value: T): void {
+  if (typeof pattern !== "string" || !pattern) throw new Error("channel pattern must be a non-empty string");
+  if (routes.some((r) => r.pattern === pattern)) throw new Error(`channel "${pattern}" is registered twice`);
+  const keys: string[] = [];
+  const segs = pattern.split("/").map((seg, i, all) => {
+    if (seg.startsWith(":") && seg.length > 1) {
+      keys.push(seg.slice(1));
+      return "([^/]+)";
+    }
+    if (seg === "*" && i === all.length - 1) {
+      keys.push("*");
+      return "(.+)";
+    }
+    return literal(seg);
+  });
+  routes.push({ pattern, re: new RegExp(`^${segs.join("/")}$`), keys, value });
+}
+
+/** The first pattern that matches `channel`, and what its `:param` and `*` segments hold, as written in the name. */
+export function matchChannel<T>(routes: ChannelRoute<T>[], channel: string): { value: T; params: Record<string, string> } | undefined {
+  for (const r of routes) {
+    const m = r.re.exec(channel);
+    if (m) return { value: r.value, params: Object.fromEntries(r.keys.map((k, i) => [k, m[i + 1]!])) };
+  }
+  return undefined;
+}
+
+/** Channel names are identifiers: non-empty, at most 256 characters (protocol §1). */
+export const validChannel = (c: unknown): c is string => typeof c === "string" && c.length > 0 && c.length <= 256;

@@ -28,7 +28,7 @@ const fmix = (h: number) => {
 const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 
 /** MurmurHash3_x86_128 (seed 0) of `b`, as 16 bytes (h1..h4, little-endian each). */
-export function murmur3x128(b: Uint8Array): Uint8Array {
+function murmur3x128(b: Uint8Array): Uint8Array {
   const len = b.length;
   const nblocks = len >>> 4;
   let h1 = 0;
