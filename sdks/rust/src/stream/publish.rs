@@ -25,7 +25,7 @@ impl crate::AppHandle {
                 ));
             }
             let mut ops = resolve_published_defers(&app, ops?).await?;
-            crate::ids::own_published(&app.inner, &mut ops);
+            crate::remote::ids::own_published(&app.inner, &mut ops);
             if app.inner.mode == Mode::Development {
                 warn_inline(&app, &channel, &ops);
             }

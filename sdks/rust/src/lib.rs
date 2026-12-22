@@ -74,7 +74,6 @@ mod encode;
 mod error;
 mod expand;
 pub mod http;
-mod ids;
 mod json;
 mod node;
 pub mod ops;
@@ -82,7 +81,6 @@ mod parse;
 mod progressive;
 #[cfg(feature = "redis")]
 mod redis_backend;
-#[cfg(feature = "remote")]
 mod remote;
 #[cfg(feature = "render-worker")]
 pub mod render_worker;

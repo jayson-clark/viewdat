@@ -13,9 +13,9 @@ use crate::expand::{
     Collect, Env, expand_defer_fallback, expand_document, inline, log_error, resolve_defer,
     stamp_element,
 };
-use crate::ids::{self, Ids, Part, Placeholders};
 use crate::node::{Defer, Element, Node};
 use crate::ops::{Animate, Op};
+use crate::remote::ids::{self, Ids, Part, Placeholders};
 use crate::util::lock;
 use bytes::Bytes;
 use futures::FutureExt;
