@@ -3,6 +3,7 @@ import type { CatalogInfo } from "@viewdat/catalog";
 import { ViewdatError, type Logger } from "./errors.js";
 import { opHoldsSeal, renderDefer } from "./expand.js";
 import { isDeferRef, isNode, isSectionRef, toOps, type DeferRef, type OpList, type Source, type SourceOp, type SourceNode } from "./types.js";
+import { isObject } from "./util.js";
 import { mapChildrenAsync, walk } from "./walk.js";
 
 export interface PublishHost {
@@ -12,7 +13,6 @@ export interface PublishHost {
   deferTimeout: number;
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isSource = (v: unknown) => isObject(v) && (typeof v.type === "string" || typeof v.section === "string" || typeof v.defer === "string");
 
 /**
@@ -61,7 +61,7 @@ async function resolveDefers(host: PublishHost, ops: SourceOp[]): Promise<Source
 
 /** A defer in a published batch: rendered now, keeping section references for the subscribers' expansion. */
 async function publishedDefer(host: PublishHost, d: DeferRef, tree: (s: Source) => Promise<Source | null>): Promise<Source | null> {
-  const withId = (s: Source): Source => (isNode(s) || isSectionRef(s) ? (s.id === undefined || s.id !== d.defer ? { ...s, id: d.defer } : s) : s);
+  const withId = (s: Source): Source => (isNode(s) || isSectionRef(s) ? (s.id !== d.defer ? { ...s, id: d.defer } : s) : s);
   try {
     const out = await renderDefer(d, host.deferTimeout);
     const r = await tree(out);

@@ -8,7 +8,7 @@ import type { Catalog, CatalogInfo } from "@viewdat/catalog";
 import type { z } from "zod";
 import type { AppOptions, ChannelAuthorize, Context, EventContext, EventHandler, ViewContext, ViewDef } from "./app.js";
 import { acceptsGzip } from "./accept.js";
-import { readBody } from "./body.js";
+import { readBody, readJson } from "./body.js";
 import { MemoryBackend, type ChannelBackend } from "./memory-backend.js";
 import { parseClient, type ClientInfo } from "./client.js";
 import { identityOf } from "./config.js";
@@ -16,7 +16,7 @@ import { CorsPolicy } from "./cors.js";
 import { Encoder, type Mode, type SealContext } from "./encode.js";
 import { ViewdatError, type Logger } from "./errors.js";
 import { expandDocument, expandOne, expandOps, type ExpandEnv, type SectionDef } from "./expand.js";
-import { cacheHeaders, respond } from "./http.js";
+import { cacheHeaders, methodNotAllowed, respond } from "./http.js";
 import { etagOf, matchesEtag } from "./etag.js";
 import { acceptsNdjson, progressiveResponse, renderProgressive, type ProgressiveHost } from "./progressive.js";
 import { match, type Route } from "./routes.js";
@@ -25,6 +25,7 @@ import { handleTheme, themesRoute, type ThemeHost, type ThemeResolver } from "./
 import { type Sealer, routedPath } from "./seal.js";
 import { StreamHub, parseChannels, parseLastEventId, type Connection, type VariantKey } from "./stream.js";
 import type { OpList, SectionRef, SourceDocument, SourceOp } from "./types.js";
+import { isObject, issuesText } from "./util.js";
 import { ALL_DIMENSIONS, guardContext, type Dimension } from "./varies.js";
 import { Forwarder } from "./remote/forward.js";
 import { RemoteIds } from "./remote/ids.js";
@@ -246,14 +247,14 @@ export class Pipeline {
         const publishTo = this.app.remotes.size ? remotePublishRoute(pathname, this.app.basePath) : undefined;
         const remote = publishTo === undefined ? undefined : this.app.remotes.get(publishTo);
         if (remote) {
-          if (method !== "POST") throw new ViewdatError("method_not_allowed", { status: 405, headers: { Allow: "POST" } });
+          if (method !== "POST") throw methodNotAllowed(method, "POST");
           const body = await readBody(request, this.app.maxBodyBytes);
           const batch = await remote.receiveBatch(request.headers.get("viewdat-signature"), body);
           await this.app.publish(batch.channel, batch.ops);
           return new Response(null, { status: 204, headers: { "Viewdat-Protocol": PROTOCOL_VERSION } });
         }
         if (this.app.channelRoutes.length && pathname === `${this.app.basePath}/_viewdat/stream`) {
-          if (method !== "GET") throw new ViewdatError("method_not_allowed", { status: 405, headers: { Allow: "GET" } });
+          if (method !== "GET") throw methodNotAllowed(method, "GET");
           return await this.openStream(request);
         }
       }
@@ -269,20 +270,13 @@ export class Pipeline {
         return this.respond(request, 200, r.body, headers, method === "HEAD");
       }
       if (method === "POST") {
-        if (!request.headers.get("viewdat-protocol")) {
-          throw new ViewdatError("missing_protocol", { status: 400, message: "event requests must send Viewdat-Protocol (CSRF protection)" });
-        }
-        if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? "")) {
-          throw new ViewdatError("unsupported_media_type", { status: 415, message: "event requests must be application/json" });
-        }
-        const text = await readBody(request, this.app.maxBodyBytes);
-        const body = parseEventRequest(text);
+        const body = checkEventRequest(await readJson(request, this.app.maxBodyBytes, "event requests"));
         where.event = body.event;
         const idempotencyKey = request.headers.get("viewdat-idempotency-key") ?? undefined;
         const r = await this.runEvent(request, body, { idempotencyKey });
         return this.respond(request, 200, r.body, { "Cache-Control": "no-store", Vary: "Accept-Encoding" }, false);
       }
-      throw new ViewdatError("method_not_allowed", { status: 405, message: `${method} is not allowed`, headers: { Allow: "GET, HEAD, POST" } });
+      throw methodNotAllowed(method, "GET, HEAD, POST");
     } catch (e) {
       return this.errorResponse(request, e, method === "HEAD", where.event);
     }
@@ -620,31 +614,22 @@ function parseWith(schema: z.ZodType | undefined, value: Record<string, Json>, c
   if (!schema) return value;
   const r = schema.safeParse(value);
   if (r.success) return r.data;
-  const detail = r.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
-  throw new ViewdatError(code, { status: 400, message: `invalid ${what}: ${detail}` });
+  throw new ViewdatError(code, { status: 400, message: `invalid ${what}: ${issuesText(r.error)}` });
 }
 
-function parseEventRequest(text: string): EventRequest {
-  let body: unknown;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    throw new ViewdatError("invalid_request", { status: 400, message: "the request body is not JSON" });
-  }
-  const b = body as Partial<EventRequest> | null;
-  const isObj = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
+function checkEventRequest(b: unknown): EventRequest {
   if (
-    !isObj(b) ||
-    typeof b!.event !== "string" ||
-    !b!.event ||
-    (b!.args !== undefined && !isObj(b!.args)) ||
-    (b!.state !== undefined && !isObj(b!.state)) ||
-    (b!.sectionId !== undefined && typeof b!.sectionId !== "string") ||
-    (b!.sealed !== undefined && typeof b!.sealed !== "string")
+    !isObject(b) ||
+    typeof b.event !== "string" ||
+    !b.event ||
+    (b.args !== undefined && !isObject(b.args)) ||
+    (b.state !== undefined && !isObject(b.state)) ||
+    (b.sectionId !== undefined && typeof b.sectionId !== "string") ||
+    (b.sealed !== undefined && typeof b.sealed !== "string")
   ) {
     throw new ViewdatError("invalid_request", { status: 400, message: "expected { event, args?, state?, sectionId?, sealed? }" });
   }
-  return b as EventRequest;
+  return b as unknown as EventRequest;
 }
 
 function errorBody(err: ViewdatError, dev: boolean): string {

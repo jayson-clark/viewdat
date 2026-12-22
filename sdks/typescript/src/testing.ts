@@ -9,12 +9,11 @@
  * Errors are thrown as `ViewdatError`. Nothing here is loaded by `@viewdat/server`.
  */
 import type { ChannelMessage, Document, EventRequest, Json, Node, Op, StreamHello } from "@viewdat/protocol";
-import { NDJSON_MEDIA_TYPE, PROTOCOL_VERSION } from "@viewdat/protocol";
+import { MEDIA_TYPE, NDJSON_MEDIA_TYPE, PROTOCOL_VERSION } from "@viewdat/protocol";
 import type { Catalog } from "@viewdat/catalog";
 import type { App } from "./app.js";
 import { ViewdatError } from "./errors.js";
 import { expandDocument } from "./expand.js";
-import { CONTENT_TYPE } from "./http.js";
 import { internals } from "./internal.js";
 import type { SourceDocument } from "./types.js";
 import { findById } from "./walk.js";
@@ -112,7 +111,7 @@ export function testClient<Cat extends Catalog<any, any, any>, U>(app: App<Cat, 
   const userOf = (opts: { user?: U }) => ("user" in opts ? { value: opts.user as U } : undefined);
 
   const request = (method: string, path: string, client: TestClientInfo = {}, extra: Record<string, string> = {}, signal?: AbortSignal): Request => {
-    const h = new Headers({ Accept: CONTENT_TYPE });
+    const h = new Headers({ Accept: MEDIA_TYPE });
     // The test client speaks this server's version unless a test says otherwise.
     h.set("Viewdat-Protocol", client.protocol ?? PROTOCOL_VERSION);
     if (client.catalog !== undefined) h.set("Viewdat-Catalog", typeof client.catalog === "number" ? `${app.catalog.name}@${client.catalog}` : client.catalog);
@@ -147,12 +146,12 @@ export function testClient<Cat extends Catalog<any, any, any>, U>(app: App<Cat, 
     },
 
     async progressive(path, opts = {}) {
-      const req = request("GET", path, opts.client, { Accept: `${NDJSON_MEDIA_TYPE}, ${CONTENT_TYPE};q=0.9`, ...opts.headers });
+      const req = request("GET", path, opts.client, { Accept: `${NDJSON_MEDIA_TYPE}, ${MEDIA_TYPE};q=0.9`, ...opts.headers });
       const r = await i.runView(req, { user: userOf(opts), validate: true, progressive: true });
       const headers: Record<string, string> = { ...r.headers };
       if (r.etag !== undefined) headers.ETag = r.etag;
-      if (r.status !== 200) return { status: r.status, headers, contentType: CONTENT_TYPE, lines: [] };
-      if (!r.parts) return { status: 200, headers, contentType: CONTENT_TYPE, lines: [r.document as unknown as Json] };
+      if (r.status !== 200) return { status: r.status, headers, contentType: MEDIA_TYPE, lines: [] };
+      if (!r.parts) return { status: 200, headers, contentType: MEDIA_TYPE, lines: [r.document as unknown as Json] };
       const lines: Json[] = [r.document as unknown as Json];
       for await (const line of r.parts) lines.push(JSON.parse(line) as Json);
       return { status: 200, headers, contentType: NDJSON_MEDIA_TYPE, lines };

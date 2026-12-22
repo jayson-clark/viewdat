@@ -2,12 +2,14 @@
 import type { Json } from "@viewdat/protocol";
 import type { Catalog } from "@viewdat/catalog";
 import { toJSONSchema } from "zod";
-import { readBody } from "./body.js";
+import { readJson } from "./body.js";
 import { Encoder, type Mode } from "./encode.js";
 import { ViewdatError, type Logger } from "./errors.js";
 import { expandDocument, expandOne, type ExpandEnv, type SectionDef } from "./expand.js";
+import { methodNotAllowed, notFound } from "./http.js";
 import { jcs } from "./jcs.js";
 import type { SectionRef, SourceDocument } from "./types.js";
+import { isObject, issuesText } from "./util.js";
 
 /** The section manifest (sections §6.1). */
 export interface SectionsManifest {
@@ -57,41 +59,25 @@ export function sectionsRoute(pathname: string, basePath: string): { name?: stri
   return { name: "" };
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
 /** The checks every endpoint starts with, in the order of sections §6.2: disabled, method, authentication, `authorize`. */
 async function admit(host: SectionEndpointHost, request: Request, method: string, want: string) {
-  if (!host.authorize) throw new ViewdatError("not_found", { status: 404, message: `no view at ${new URL(request.url).pathname}` });
-  if (method !== want) throw new ViewdatError("method_not_allowed", { status: 405, message: `${method} is not allowed`, headers: { Allow: want } });
+  if (!host.authorize) throw notFound(request);
+  if (method !== want) throw methodNotAllowed(method, want);
   const c = await host.context(request, new URL(request.url));
   if (!(await host.authorize(c.ctx))) throw new ViewdatError("forbidden", { status: 403, message: "not allowed to use the section endpoints" });
   return c;
-}
-
-/** The envelope of an event request: `Viewdat-Protocol`, `Content-Type`, the size limit, and a JSON body. */
-async function readEnvelope(host: SectionEndpointHost, request: Request, what: string): Promise<unknown> {
-  if (!request.headers.get("viewdat-protocol"))
-    throw new ViewdatError("missing_protocol", { status: 400, message: `${what} must send Viewdat-Protocol (CSRF protection)` });
-  if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? ""))
-    throw new ViewdatError("unsupported_media_type", { status: 415, message: `${what} must be application/json` });
-  try {
-    return JSON.parse(await readBody(request, host.maxBodyBytes));
-  } catch (e) {
-    if (e instanceof ViewdatError) throw e;
-    throw new ViewdatError("invalid_request", { status: 400, message: "the request body is not JSON" });
-  }
 }
 
 const NO_STORE = { "Cache-Control": "no-store", Vary: "Accept-Encoding" };
 
 export async function handleSections(host: SectionEndpointHost, request: Request, method: string, route: { name?: string }): Promise<Response> {
   // A path under `/sections/` that isn't a preview is 404 like any unknown path. Nothing about a section is revealed before `authorize` has passed.
-  if (route.name === "") throw new ViewdatError("not_found", { status: 404, message: `no view at ${new URL(request.url).pathname}` });
+  if (route.name === "") throw notFound(request);
   const { env, client } = await admit(host, request, method, route.name === undefined ? "GET" : "POST");
   const headers = NO_STORE;
   if (route.name === undefined) return host.respond(request, 200, JSON.stringify(sectionsManifest(host.sections)), headers, "application/json");
 
-  const body = await readEnvelope(host, request, "section previews");
+  const body = await readJson(request, host.maxBodyBytes, "section previews");
   const params = (body as { params?: unknown } | null)?.params;
   if (!isObject(body) || (params !== undefined && !isObject(params)))
     throw new ViewdatError("invalid_request", { status: 400, message: "expected { params?: object }" });
@@ -100,12 +86,7 @@ export async function handleSections(host: SectionEndpointHost, request: Request
   if (!def) throw new ViewdatError("not_found", { status: 404, message: `no section "${name}"` });
   if (def.params) {
     const r = def.params.safeParse(params ?? {});
-    if (!r.success) {
-      throw new ViewdatError("invalid_params", {
-        status: 400,
-        message: `invalid params: ${r.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")}`,
-      });
-    }
+    if (!r.success) throw new ViewdatError("invalid_params", { status: 400, message: `invalid params: ${issuesText(r.error)}` });
   }
   // Rendered as a reference in a document served to this request. No fallback exists, so the section's own failure is a 500.
   const ref: SectionRef = { section: name };
@@ -132,7 +113,7 @@ export async function handleSections(host: SectionEndpointHost, request: Request
  */
 export async function handlePreview(host: SectionEndpointHost, request: Request, method: string): Promise<Response> {
   const { env, client } = await admit(host, request, method, "POST");
-  const body = await readEnvelope(host, request, "previews");
+  const body = await readJson(request, host.maxBodyBytes, "previews");
   const doc = isObject(body) ? body.document : undefined;
   const root = isObject(doc) && "root" in doc ? doc.root : undefined;
   if (

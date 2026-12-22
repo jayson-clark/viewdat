@@ -1,8 +1,7 @@
-import { PROTOCOL_VERSION } from "@viewdat/protocol";
+import { MEDIA_TYPE, PROTOCOL_VERSION } from "@viewdat/protocol";
 import { COMPRESS_THRESHOLD, compress, pickEncoding } from "./compress.js";
+import { ViewdatError } from "./errors.js";
 import { ALL_DIMENSIONS, VARY_HEADER, type Dimension } from "./varies.js";
-
-export const CONTENT_TYPE = "application/vnd.viewdat+json";
 
 // ── Caching (http.md §7) ────────────────────────────────────────────────────
 
@@ -40,7 +39,7 @@ export async function respond(
   body: string | Uint8Array<ArrayBuffer>,
   headers: Record<string, string>,
   head: boolean,
-  type = CONTENT_TYPE,
+  type: string = MEDIA_TYPE,
 ): Promise<Response> {
   const h = new Headers(headers);
   h.set("Content-Type", type);
@@ -53,3 +52,9 @@ export async function respond(
   h.set("Content-Encoding", encoding);
   return new Response((await compress(bytes, encoding)) as Uint8Array<ArrayBuffer>, { status, headers: h });
 }
+
+export const notFound = (request: Request): ViewdatError =>
+  new ViewdatError("not_found", { status: 404, message: `no view at ${new URL(request.url).pathname}` });
+
+export const methodNotAllowed = (method: string, allow: string): ViewdatError =>
+  new ViewdatError("method_not_allowed", { status: 405, message: `${method} is not allowed`, headers: { Allow: allow } });

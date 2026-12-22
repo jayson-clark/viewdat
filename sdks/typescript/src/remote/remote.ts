@@ -3,15 +3,16 @@
  * as a section of this one (the host). The platform's ids, state keys, events, and channels are put in the remote's
  * namespace on the way out, and its events and channel batches are forwarded back.
  */
-import type { Json } from "@viewdat/protocol";
+import { MEDIA_TYPE, type Json } from "@viewdat/protocol";
 import { partVersion } from "@viewdat/catalog/runtime";
+import { readStream } from "../body.js";
 import type { ClientInfo } from "../client.js";
 import { ViewdatError } from "../errors.js";
-import { CONTENT_TYPE } from "../http.js";
 import { validChannel } from "../routes.js";
 import type { SourceNode, SourceOp } from "../types.js";
+import { isObject } from "../util.js";
 import { unguarded } from "../varies.js";
-import { Rewriter, failed, isObj } from "./rewrite.js";
+import { Rewriter, failed } from "./rewrite.js";
 import { verifySignature, type RemoteKey } from "./signature.js";
 import { REMOTE_SINK, addDocument, noteCaching, type RemoteSink } from "./sink.js";
 
@@ -71,7 +72,7 @@ export class Remote<C = any> {
       sink?.varies.add("catalog");
       return null;
     }
-    const res = await this.request(path, { method: "GET", headers: { ...headers, Accept: CONTENT_TYPE } });
+    const res = await this.request(path, { method: "GET", headers: { ...headers, Accept: MEDIA_TYPE } });
     if (res.status !== 200 && res.status !== 204) {
       await res.body?.cancel();
       throw failed(`GET ${path} answered ${res.status}`);
@@ -82,7 +83,7 @@ export class Remote<C = any> {
       return null;
     }
     const doc = await json(res, `GET ${path}`);
-    if (!isObj(doc) || !("root" in doc)) throw failed(`GET ${path} answered something that isn't a document`);
+    if (!isObject(doc) || !("root" in doc)) throw failed(`GET ${path} answered something that isn't a document`);
     // Events post to the path the platform says the view is at, which must be a platform path too.
     const at = typeof doc.path === "string" ? doc.path : path;
     if (!isPlatformPath(at)) throw failed(`GET ${path} answered a document whose path "${at}" isn't a platform path`);
@@ -148,7 +149,7 @@ export class Remote<C = any> {
       method: "POST",
       headers: {
         ...headers,
-        Accept: CONTENT_TYPE,
+        Accept: MEDIA_TYPE,
         "Content-Type": "application/json",
         ...(idempotencyKey ? { "Viewdat-Idempotency-Key": idempotencyKey } : {}),
       },
@@ -164,14 +165,14 @@ export class Remote<C = any> {
       throw failed(`POST ${where.path} answered a redirect (${res.status}), which isn't followed`);
     }
     const answer = await json(res, `POST ${where.path} (${res.status})`);
-    const list = isObj(answer) && Array.isArray(answer.ops) ? answer.ops : undefined;
+    const list = isObject(answer) && Array.isArray(answer.ops) ? answer.ops : undefined;
     const rw = new Rewriter(this.ns, where.path);
     if (res.ok) {
       if (!list) throw failed(`POST ${where.path} answered without ops`);
       return rw.batch(list);
     }
     // The platform's error is answered as it is, with those of its ops that can be shown.
-    const error = isObj(answer) && isObj(answer.error) ? answer.error : {};
+    const error = isObject(answer) && isObject(answer.error) ? answer.error : {};
     throw new ViewdatError(typeof error.code === "string" ? error.code : `http_${res.status}`, {
       status: errorStatus(res.status),
       message: typeof error.message === "string" ? error.message : `the platform answered ${res.status}`,
@@ -193,7 +194,7 @@ export class Remote<C = any> {
     } catch {
       throw invalid("the batch isn't JSON");
     }
-    if (!isObj(batch) || typeof batch.channel !== "string" || !Array.isArray(batch.ops)) throw invalid("a batch is { channel, ops, path? }");
+    if (!isObject(batch) || typeof batch.channel !== "string" || !Array.isArray(batch.ops)) throw invalid("a batch is { channel, ops, path? }");
     const channel = `${this.ns}/${batch.channel}`;
     if (!validChannel(channel)) throw invalid(`the channel "${channel}" is longer than 256 characters`);
     const path = batch.path === undefined ? "/" : batch.path;
@@ -218,44 +219,20 @@ function errorStatus(status: number): number {
 /** How long a request to a platform may take by default, in ms. */
 const REMOTE_TIMEOUT_MS = 10_000;
 
-/** A platform answer's JSON body, or `remote_failed`. */
+/** The largest platform answer read: 16 MiB, as in the other SDKs. */
+const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
+
+/** A platform answer's JSON body, read only up to `MAX_ANSWER_BYTES` (after decompression), or `remote_failed`. */
 async function json(res: Response, what: string): Promise<unknown> {
-  const bytes = await body(res, what);
+  const bytes = await readStream(res.body, MAX_ANSWER_BYTES).catch(() => {
+    throw failed(`${what}: the answer broke off`);
+  });
+  if (!bytes) throw failed(`${what}: the answer is larger than ${MAX_ANSWER_BYTES} bytes`);
   try {
     return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     throw failed(`${what} answered something that isn't JSON`);
   }
-}
-
-/** The largest platform answer read: 16 MiB, as in the other SDKs. */
-const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
-
-/** A platform answer's body, read only up to `MAX_ANSWER_BYTES` (after decompression). */
-async function body(res: Response, what: string): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  const reader = res.body?.getReader();
-  try {
-    for (let r = await reader?.read(); r && !r.done; r = await reader!.read()) {
-      size += r.value.length;
-      if (size > MAX_ANSWER_BYTES) break;
-      chunks.push(r.value);
-    }
-  } catch {
-    throw failed(`${what}: the answer broke off`);
-  }
-  if (size > MAX_ANSWER_BYTES) {
-    void reader!.cancel().catch(() => {});
-    throw failed(`${what}: the answer is larger than ${MAX_ANSWER_BYTES} bytes`);
-  }
-  const out = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.length;
-  }
-  return out;
 }
 
 // ── Platform paths (sections §8.3) ──────────────────────────────────────────

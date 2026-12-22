@@ -15,6 +15,7 @@ import {
   toOps,
 } from "./types.js";
 import type { RemoteIds } from "./remote/ids.js";
+import { issuesText } from "./util.js";
 import { ALL_DIMENSIONS, type Dimension } from "./varies.js";
 import { mapChildren, mapSame, walk } from "./walk.js";
 
@@ -357,12 +358,7 @@ async function expandRef(
     let params: unknown = ref.params ?? {};
     if (def.params) {
       const r = def.params.safeParse(params);
-      if (!r.success)
-        throw sectionError(
-          "invalid_params",
-          ref,
-          `has invalid params: ${r.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")}`,
-        );
+      if (!r.success) throw sectionError("invalid_params", ref, `has invalid params: ${issuesText(r.error)}`);
       params = r.data;
     }
     let out: Source | null;

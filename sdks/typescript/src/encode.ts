@@ -21,6 +21,7 @@ import type { z } from "zod";
 import { ViewdatError, consoleLogger, type Logger } from "./errors.js";
 import { routedPath, type Sealer, Unsealable } from "./seal.js";
 import { isDeferRef, isSectionRef, toOps, type OpList, type Source, type SourceDocument, type SourceOp, type SourceNode } from "./types.js";
+import { hasKeys } from "./util.js";
 
 /** The app's mode: `"development"` adds checks and warnings (output validation by default, undeclared `varies`); `"production"` is for deployed apps. */
 export type Mode = "development" | "production";
@@ -903,11 +904,6 @@ function validateShape(schema: z.ZodObject, values: Record<string, Value>, subje
     const r = s.safeParse(p);
     if (!r.success) report(`${subject}.${key}: ${r.error.issues.map((i) => i.message).join("; ")}`);
   }
-}
-
-function hasKeys(o: object): boolean {
-  for (const _ in o) return true;
-  return false;
 }
 
 function describe(s: Source): string {

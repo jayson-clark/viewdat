@@ -4,6 +4,8 @@ import type { CatalogInfo, ThemeResource } from "@viewdat/catalog";
 import { ViewdatError } from "./errors.js";
 import { etagOf, matchesEtag } from "./etag.js";
 import type { Mode } from "./encode.js";
+import { methodNotAllowed, notFound } from "./http.js";
+import { hasKeys } from "./util.js";
 
 export type { ThemeResource };
 
@@ -35,15 +37,11 @@ export function themesRoute(pathname: string, basePath: string): { id: string } 
   return id.includes("/") ? undefined : { id };
 }
 
-const notFound = (request: Request) => new ViewdatError("not_found", { status: 404, message: `no view at ${new URL(request.url).pathname}` });
-
 /** Serves `GET`/`HEAD` of a theme; the checks run in the order of http.md §10. `route` is undefined for a path with more segments. */
 export async function handleTheme<Ctx>(host: ThemeHost<Ctx>, request: Request, method: string, route: { id: string } | undefined): Promise<Response> {
   const resolver = host.resolver();
   if (!resolver || !route || route.id === "") throw notFound(request);
-  if (method !== "GET" && method !== "HEAD") {
-    throw new ViewdatError("method_not_allowed", { status: 405, message: `${method} is not allowed`, headers: { Allow: "GET, HEAD" } });
-  }
+  if (method !== "GET" && method !== "HEAD") throw methodNotAllowed(method, "GET, HEAD");
   let id: string | undefined;
   try {
     id = decodeURIComponent(route.id);
@@ -73,7 +71,6 @@ function canonical(t: ThemeResource): ThemeResource {
   return out;
 }
 
-const hasKeys = (o: object) => Object.keys(o).length > 0;
 const HTTPS_URL = /^https:\/\/[^\s/]\S*$/;
 
 /** Development (protocol §15.2): the groups and values must be the catalog's (whatever their `since`), and font files absolute `https:` URLs. */

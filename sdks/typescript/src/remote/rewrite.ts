@@ -4,9 +4,9 @@ import { OPTIMISTIC, sendsEvent } from "../encode.js";
 import { ViewdatError } from "../errors.js";
 import { validChannel } from "../routes.js";
 import type { SourceNode, SourceOp } from "../types.js";
+import { isObject } from "../util.js";
 
-export type Obj = Record<string, unknown>;
-export const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+type Obj = Record<string, unknown>;
 
 /** How far a document or an op may nest (its objects and lists): deeper ones would overflow a stack somewhere down the line. */
 const MAX_DEPTH = 120;
@@ -64,7 +64,7 @@ export class Rewriter {
   /** `literal`: inside a `$literal`, where other `$` keys are data. `actions`: whether an object with a `do` is an action. */
   private walk(v: unknown, literal: boolean, actions: boolean): unknown {
     if (Array.isArray(v)) return v.map((x) => this.walk(x, literal, actions));
-    if (!isObj(v)) return v;
+    if (!isObject(v)) return v;
     const keys = keysOf(v);
     const reference = !literal && keys.some((k) => k.startsWith("$"));
     if (reference) {
@@ -87,7 +87,7 @@ export class Rewriter {
   }
 
   private values(m: unknown): unknown {
-    if (!isObj(m)) throw malformed("values", m);
+    if (!isObject(m)) throw malformed("values", m);
     const out: Obj = {};
     for (const k in m) out[this.key(k)] = this.value(m[k]);
     return out;
@@ -99,7 +99,7 @@ export class Rewriter {
    * own fields are kept.
    */
   node(n: unknown): SourceNode | null {
-    if (!isObj(n) || typeof n.type !== "string") return null;
+    if (!isObject(n) || typeof n.type !== "string") return null;
     const out: Obj = { type: n.type };
     if (Object.hasOwn(n, "id")) out.id = this.name(n.id, "id");
     if (Object.hasOwn(n, "props")) out.props = this.props(n.props);
@@ -149,7 +149,7 @@ export class Rewriter {
 
   /** An action and everything in it. */
   action(a: unknown): unknown {
-    if (!isObj(a) || typeof a.do !== "string") throw malformed("an action", a);
+    if (!isObject(a) || typeof a.do !== "string") throw malformed("an action", a);
     const required = REQUIRED[a.do];
     if (required !== undefined && !Object.hasOwn(a, required)) throw malformed(`a ${a.do} action without ${required}`, a);
     const out: Obj = {};
@@ -206,14 +206,14 @@ export class Rewriter {
 
   private optimistic(v: unknown): SourceOp[] {
     const list = listOf(v, "optimistic");
-    for (const o of list) if (!isObj(o) || !OPTIMISTIC.has(o.op as string)) throw malformed("an optimistic op", o);
+    for (const o of list) if (!isObject(o) || !OPTIMISTIC.has(o.op as string)) throw malformed("an optimistic op", o);
     return this.ops(list);
   }
 
   private at(at: unknown): unknown {
     if (at === "start" || at === "end") return at;
-    if (isObj(at) && typeof at.before === "string") return { before: this.key(at.before) };
-    if (isObj(at) && typeof at.after === "string") return { after: this.key(at.after) };
+    if (isObject(at) && typeof at.before === "string") return { before: this.key(at.before) };
+    if (isObject(at) && typeof at.after === "string") return { after: this.key(at.after) };
     throw malformed("at", at);
   }
 
@@ -222,7 +222,7 @@ export class Rewriter {
    * the op's own fields are kept: anything else in it (a `do`, say) was never rewritten.
    */
   op(o: unknown): SourceOp | null {
-    if (!isObj(o)) throw malformed("an op", o);
+    if (!isObject(o)) throw malformed("an op", o);
     checkDepth(o, "an op");
     const op = o.op as string;
     const out: Obj = { op };
@@ -324,9 +324,9 @@ export class Rewriter {
    */
   document(doc: Obj): RewrittenDocument {
     checkDepth(doc, "a document");
-    const state = isObj(doc.state) ? (this.values(doc.state) as Record<string, Json>) : {};
+    const state = isObject(doc.state) ? (this.values(doc.state) as Record<string, Json>) : {};
     // Also as the client will read it: putting a key in the namespace can make a literal an ordinary object.
-    for (const values of [doc.state, state]) if (isObj(values)) for (const k in values) checkPlain(values[k]);
+    for (const values of [doc.state, state]) if (isObject(values)) for (const k in values) checkPlain(values[k]);
     const channels = doc.channels === undefined ? [] : this.channels(doc.channels);
     const root = this.node(doc.root);
     const size = noSize();
@@ -385,7 +385,7 @@ const keysOf = (o: Obj): string[] => Object.keys(o).filter((k) => k !== "__proto
 
 /** The entries of an object whose members are named (props, handlers, slots, an action): a `$` key would make it a reference. */
 function fieldsOf(v: unknown, what: string): [string, unknown][] {
-  if (!isObj(v)) throw malformed(what, v);
+  if (!isObject(v)) throw malformed(what, v);
   return keysOf(v).map((k) => {
     if (k.startsWith("$")) throw malformed(what, v);
     return [k, v[k]];
@@ -415,7 +415,7 @@ function checkPlain(v: unknown): void {
     for (const x of v) checkPlain(x);
     return;
   }
-  if (!isObj(v) || "$literal" in v) return;
+  if (!isObject(v) || "$literal" in v) return;
   if ("$state" in v || "$env" in v) throw malformed("a reference in state", v);
   for (const x of Object.values(v)) checkPlain(x);
 }

@@ -1,6 +1,7 @@
 /** What a request's remote sections add to the response (sections §8.1): state, channels, and limits on its caching. */
 import type { Json } from "@viewdat/protocol";
 import type { SourceOp } from "../types.js";
+import { hasKeys } from "../util.js";
 import { HEADER_DIMENSION, type Dimension } from "../varies.js";
 import { checkChannels, checkSize, noSize, type RewrittenDocument, type Size } from "./rewrite.js";
 
@@ -78,11 +79,6 @@ export function withSink<D extends { state?: Record<string, any>; channels?: str
   if (added.length) out.channels = [...own, ...added];
   return out;
 }
-
-const hasKeys = (o: object): boolean => {
-  for (const _ in o) return true;
-  return false;
-};
 
 /** Folds a platform answer's caching into the sink: no more shareable than the platform's answer to the headers `sent`. */
 export function noteCaching(sink: RemoteSink, headers: Headers, sent: Record<string, string>): void {

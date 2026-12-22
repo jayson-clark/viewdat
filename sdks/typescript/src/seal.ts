@@ -5,6 +5,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Json } from "@viewdat/protocol";
+import { isObject } from "./util.js";
 
 /** A key for sealed args (protocol §7.3.1): its id, sent in the seal, and its HMAC secret. */
 export interface SealKey {
@@ -16,8 +17,6 @@ export interface SealKey {
 
 const KID = /^[A-Za-z0-9_-]{1,32}$/;
 const SEALED = /^([A-Za-z0-9_-]{1,32})\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/;
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * The routed path of a document path or a request path (protocol §7.3.1): the query removed and percent-decoded
