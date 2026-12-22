@@ -312,6 +312,14 @@ describe("rewriting (sections §8.2)", () => {
     expect(await verifySignature(sig, "{}", [KEY], 1_766_000_100_000)).toBe(true);
     expect(await verifySignature(sig, "{ }", [KEY], 1_766_000_100_000)).toBe(false);
     expect(await verifySignature(sig, "{}", [{ kid: "k2", secret: SECRET }], 1_766_000_100_000)).toBe(false);
+    for (const v1 of ["", "x", "=".repeat(43), sig.split("v1=")[1]!.slice(1)])
+      expect(await verifySignature(sig.replace(/v1=.*/, `v1=${v1}`), "{}", [KEY], 1_766_000_100_000)).toBe(false);
+  });
+
+  it("neither signs nor verifies with an empty secret", async () => {
+    const empty = { kid: "k1", secret: "" };
+    await expect(signBatch("{}", empty)).rejects.toThrow(/no secret/);
+    await expect(verifySignature(await signBatch("{}", KEY), "{}", [empty])).rejects.toThrow(/no secret/);
   });
 });
 
