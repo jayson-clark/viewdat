@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import type { Json } from "@viewdat/protocol";
+import { isObj } from "@viewdat/client/internal";
 import { metaTitle, useViewSelector } from "@viewdat/react/internal";
 import { escapeJsonForScript } from "./document-script.js";
 
@@ -18,11 +19,10 @@ interface Head {
   tags: HeadTag[];
 }
 
-const isObject = (v: unknown): v is Record<string, Json> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === "string";
 
 function prefixed(map: unknown, prefix: string, attr: "property" | "name"): HeadTag[] {
-  if (!isObject(map)) return [];
+  if (!isObj(map)) return [];
   const out: HeadTag[] = [];
   for (const [k, v] of Object.entries(map)) if (str(v)) out.push({ tag: "meta", attrs: { [attr]: k.startsWith(prefix) ? k : prefix + k, content: v } });
   return out;
@@ -39,18 +39,18 @@ function headOf(meta: Readonly<Record<string, Json>> | undefined): Head {
   const title = metaTitle(meta);
   if (title !== undefined) head.title = title;
   const h = meta.head;
-  if (!isObject(h)) return head;
+  if (!isObj(h)) return head;
   const tags = head.tags;
   if (str(h.description)) tags.push({ tag: "meta", attrs: { name: "description", content: h.description } });
   if (str(h.robots)) tags.push({ tag: "meta", attrs: { name: "robots", content: h.robots } });
   if (str(h.canonical)) tags.push({ tag: "link", attrs: { rel: "canonical", href: h.canonical } });
   if (Array.isArray(h.alternates)) {
     for (const a of h.alternates)
-      if (isObject(a) && str(a.hreflang) && str(a.href)) tags.push({ tag: "link", attrs: { rel: "alternate", hreflang: a.hreflang, href: a.href } });
+      if (isObj(a) && str(a.hreflang) && str(a.href)) tags.push({ tag: "link", attrs: { rel: "alternate", hreflang: a.hreflang, href: a.href } });
   }
   tags.push(...prefixed(h.openGraph, "og:", "property"), ...prefixed(h.twitter, "twitter:", "name"));
   if (Array.isArray(h.jsonLd)) {
-    for (const o of h.jsonLd) if (isObject(o)) tags.push({ tag: "script", attrs: { type: "application/ld+json" }, text: JSON.stringify(o) });
+    for (const o of h.jsonLd) if (isObj(o)) tags.push({ tag: "script", attrs: { type: "application/ld+json" }, text: JSON.stringify(o) });
   }
   return head;
 }

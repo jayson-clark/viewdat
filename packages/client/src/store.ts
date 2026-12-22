@@ -12,7 +12,7 @@ import {
   type SideEffectOp,
   type Value,
 } from "@viewdat/protocol";
-import { resolve, setKey, type Env, type StateReader } from "./values.js";
+import { isObj, resolve, setKey, type Env, type StateReader } from "./values.js";
 
 // ── Public types ───────────────────────────────────────────────────────────
 
@@ -213,10 +213,6 @@ function addListener(map: Map<string, Set<Listener>>, key: string, fn: Listener)
     set!.delete(fn);
     if (set!.size === 0 && map.get(key) === set) map.delete(key);
   };
-}
-
-function isObj(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 /** A section reference (`{ section, params?, id?, fallback? }`): server-only, except in source mode. */

@@ -1,6 +1,7 @@
 import type { ThemeFont, ThemeResource } from "@viewdat/catalog/runtime";
 import type { ClientRuntime } from "./client.js";
 import type { Diagnostic } from "./store.js";
+import { isObj } from "./values.js";
 
 /** The result of `Transport.loadTheme`. */
 export type ThemeLoadResult =
@@ -14,7 +15,6 @@ export interface ThemeLoader {
   loadTheme(id: string, opts: { signal?: AbortSignal }): Promise<ThemeLoadResult>;
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const FONT_KEY = /^[1-9]00(italic)?$/;
 const HTTPS_URL = /^https:\/\/[^\s/?#]\S*$/;
 

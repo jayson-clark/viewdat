@@ -1,19 +1,8 @@
-import type { Node, StateRef } from "@viewdat/protocol";
+import type { Node } from "@viewdat/protocol";
+import { isPlainRef } from "./values.js";
 
 /** Bindable props per component type (from the catalog). */
 export type BindableLookup = (type: string) => readonly string[];
-
-function isPlainRef(v: unknown): v is StateRef {
-  return (
-    typeof v === "object" &&
-    v !== null &&
-    !Array.isArray(v) &&
-    typeof (v as StateRef).$state === "string" &&
-    !("eq" in v) &&
-    !("not" in v) &&
-    Object.keys(v).length === 1
-  );
-}
 
 /** State keys bound by bindable props anywhere in a tree (protocol §5.1, §6.10). */
 export function boundKeys(root: Node | null, bindable: BindableLookup, into = new Set<string>()): Set<string> {

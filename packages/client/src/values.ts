@@ -9,6 +9,16 @@ export function setKey<T>(obj: Record<string, T>, key: string, value: T): void {
   else obj[key] = value;
 }
 
+/** Whether `v` is a JSON object (not null, not an array). */
+export function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Whether `v` is a plain state reference, `{ $state }` and nothing else: what a bindable prop binds to (§5.1). */
+export function isPlainRef(v: unknown): v is { $state: string } {
+  return isObj(v) && typeof v.$state === "string" && Object.keys(v).length === 1;
+}
+
 /** Reads one state key; `undefined` means unset. */
 export type StateReader = (key: string) => Json | undefined;
 

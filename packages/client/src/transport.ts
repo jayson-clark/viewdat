@@ -2,6 +2,7 @@ import { MEDIA_TYPE, NDJSON_MEDIA_TYPE, PROTOCOL_VERSION, type Document, type Ev
 import type { EventResult, EventSender } from "./dispatcher.js";
 import type { ThemeLoadResult, ThemeLoader } from "./themes.js";
 import { isViewPath } from "./url.js";
+import { isObj } from "./values.js";
 
 export { MEDIA_TYPE };
 /** `Accept` for progressive loads (streaming §1.1). */
@@ -561,8 +562,4 @@ function parseJson(text: string): JsonBody {
   } catch (e) {
     return { ok: false, message: `invalid JSON: ${(e as Error)?.message}` };
   }
-}
-
-function isObj(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Json } from "@viewdat/protocol";
 import type { Diagnostic, View } from "@viewdat/client";
-import { isViewPath } from "@viewdat/client/internal";
+import { isObj, isViewPath } from "@viewdat/client/internal";
 import { useClientFor, useViewdatContext } from "./context.js";
 
 /*
@@ -56,8 +56,6 @@ export interface ParsedAppMenu {
   /** What was dropped, by path into `meta` (`menu.items[3].icon`, `menu.kind`, ...). */
   readonly ignored: readonly string[];
 }
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Reads a view's `meta` as the app menu under the app's rules. Pure: for tests and non-React shells. */
 export function parseAppMenu(meta: Readonly<Record<string, Json>> | undefined, rules: AppMenuRules): ParsedAppMenu {

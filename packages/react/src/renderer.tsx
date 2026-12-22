@@ -15,7 +15,7 @@ import {
 } from "react";
 import type { BoolOrRef, EnvKey, Json, Node as RNode, Value } from "@viewdat/protocol";
 import type { Env } from "@viewdat/client";
-import { collectRefKeys, resolve, truthy, type PreviousTree, type ViewStore, type StateReader } from "@viewdat/client/internal";
+import { collectRefKeys, isPlainRef, resolve, truthy, type PreviousTree, type ViewStore, type StateReader } from "@viewdat/client/internal";
 import { EditorContext, useViewdatContext, useViewContext, type EditorSeam, type ViewContextValue } from "./context.js";
 import { hiddenIn } from "./env.js";
 import { GuardContext, NodeGuard, ViewGuard, watched } from "./guard.js";
@@ -159,12 +159,6 @@ function resolveNode(
   };
   cache.current = { props, visible, values, envValues: envKeys.length === 0 ? NO_ENV_KEYS : envKeys.map((k) => env[k]), out };
   return out;
-}
-
-function isPlainRef(v: unknown): v is { $state: string } {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
-  const r = v as { $state?: unknown; eq?: unknown; not?: unknown };
-  return typeof r.$state === "string" && !("eq" in r) && (r.not === undefined || r.not === false);
 }
 
 // ── Instance keys: a `replace` remounts the component ──

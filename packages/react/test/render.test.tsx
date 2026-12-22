@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode, useEffect, useState, type ReactNode } from "react";
-import type { Document } from "@viewdat/protocol";
+import type { Document, Value } from "@viewdat/protocol";
 import type { Diagnostic } from "@viewdat/client";
 import type { ViewStore } from "@viewdat/client/internal";
 import { createRegistry, ViewdatView, type ViewdatProviderProps } from "@viewdat/react";
@@ -219,6 +219,14 @@ describe("events", () => {
     fireEvent.change(screen.getByLabelText("Search"), { target: { value: "boots" } });
     await act(async () => fireEvent.click(screen.getByTestId("go")));
     expect(toasts).toEqual(["boots"]);
+  });
+
+  it("binds only a plain `{ $state }`: a reference with `not`, whatever its value, is read-only", () => {
+    const field = (id: string, value: object) => ({ type: "TextField", id, props: { value: value as Value, label: id } });
+    mount(doc({ type: "Stack", children: [field("plain", { $state: "q" }), field("not", { $state: "q", not: false })] }, { q: "hat" }));
+    const readOnly = (id: string) => (screen.getByLabelText(id) as HTMLInputElement).readOnly;
+    expect([readOnly("plain"), readOnly("not")]).toEqual([false, true]);
+    expect((screen.getByLabelText("not") as HTMLInputElement).value).toBe("hat");
   });
 
   it("interceptAction can handle an event instead of dispatching it", async () => {

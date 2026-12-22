@@ -2,6 +2,7 @@ import type { Op } from "@viewdat/protocol";
 import type { ChannelStatus, ClientRuntime } from "../client.js";
 import type { View } from "../view.js";
 import { parseRetryAfter, type StreamingResponse, type StreamingTransport } from "../transport.js";
+import { isObj } from "../values.js";
 import { SseParser } from "./sse.js";
 
 /**
@@ -63,10 +64,6 @@ const LINGER_MS = 30_000;
 
 export interface ChannelManagerOptions {
   setStatus(status: ChannelStatus): void;
-}
-
-function isObj(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 /** The first of each list, then the second of each, and so on. */

@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { currentBreakpoint } from "@viewdat/catalog/internal";
 import type { ThemeValues } from "@viewdat/catalog/runtime";
 import type { Env } from "@viewdat/client";
+import { isObj } from "@viewdat/client/internal";
 import type { Document } from "@viewdat/protocol";
 import { ViewdatView, type AppActions, type ViewdatRegistry } from "@viewdat/react";
 import { CoreProvider } from "@viewdat/react/internal";
@@ -68,11 +69,9 @@ export function snapshotName(entry: Pick<NativeMatrixEntry, "width" | "px" | "en
   return parts.join(" ");
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
 function cleanValue(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(cleanValue);
-  if (!isRecord(v)) return v;
+  if (!isObj(v)) return v;
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(v).sort()) if (typeof v[key] !== "function" && v[key] !== undefined) out[key] = cleanValue(v[key]);
   return out;
@@ -81,10 +80,10 @@ function cleanValue(v: unknown): unknown {
 /** Makes a rendered tree snapshot-stable: function props (handlers, refs) are dropped, `undefined` props too, keys are sorted. */
 export function normalizeTree(tree: unknown): NativeMatrixEntry["tree"] {
   if (Array.isArray(tree)) return tree.map((t) => (typeof t === "string" ? t : (normalizeTree(t) as NativeNode)));
-  if (!isRecord(tree)) return null;
+  if (!isObj(tree)) return null;
   const node: NativeNode = { type: String(tree.type) };
   const props = cleanValue(tree.props);
-  if (isRecord(props) && Object.keys(props).length) node.props = props;
+  if (isObj(props) && Object.keys(props).length) node.props = props;
   if (Array.isArray(tree.children)) node.children = tree.children.map((c) => (typeof c === "string" ? c : (normalizeTree(c) as NativeNode)));
   return node;
 }
