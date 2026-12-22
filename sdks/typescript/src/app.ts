@@ -16,7 +16,7 @@ import type { ServeHandle, ServeOptions } from "./node.js";
 import { Pipeline } from "./pipeline.js";
 import { prepareBatch } from "./publish.js";
 import type { EventDef, Registry } from "./registry.js";
-import { add as addRoute, validChannel } from "./routes.js";
+import { add as addRoute, addChannel, validChannel } from "./routes.js";
 import { sectionsManifest, type SectionsManifest } from "./section-endpoints.js";
 import type { ThemeResolver } from "./themes.js";
 import { Sealer, type SealKey } from "./seal.js";
@@ -291,7 +291,7 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
       views: [],
       globalEvents: new Map(),
       sections: new Map(),
-      channelRoutes: [],
+      channels: [],
       themes: undefined,
       remotes: new Map(),
       publish: (channel, ops) => this.publish(channel, ops),
@@ -394,24 +394,7 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
    * Registering a channel turns on the `/_viewdat/stream` endpoint.
    */
   channel<P extends string>(pattern: P, authorize: ChannelAuthorize<U, ChannelParams<P>, Cat>): this {
-    if (typeof pattern !== "string" || !pattern) throw new Error("channel pattern must be a non-empty string");
-    if (this.registry.channelRoutes.some((r) => r.pattern === pattern)) throw new Error(`channel "${pattern}" is registered twice`);
-    const keys: string[] = [];
-    const segs = pattern.split("/");
-    const src = segs
-      .map((seg, i) => {
-        if (seg.startsWith(":") && seg.length > 1) {
-          keys.push(seg.slice(1));
-          return "([^/]+)";
-        }
-        if (seg === "*" && i === segs.length - 1) {
-          keys.push("*");
-          return "(.+)";
-        }
-        return seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      })
-      .join("/");
-    this.registry.channelRoutes.push({ pattern, re: new RegExp(`^${src}$`), keys, authorize });
+    addChannel(this.registry.channels, pattern, authorize);
     return this;
   }
 

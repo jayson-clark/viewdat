@@ -6,7 +6,7 @@ import type { Mode } from "./encode.js";
 import type { Logger } from "./errors.js";
 import type { SectionDef } from "./expand.js";
 import type { Remote } from "./remote/remote.js";
-import type { Route } from "./routes.js";
+import type { ChannelRoute, Route } from "./routes.js";
 import type { Sealer } from "./seal.js";
 import type { ThemeResolver } from "./themes.js";
 import type { SourceOp } from "./types.js";
@@ -39,7 +39,7 @@ export interface Registry {
   readonly views: Route<ViewEntry>[];
   readonly globalEvents: Map<string, EventDef>;
   readonly sections: Map<string, SectionDef>;
-  readonly channelRoutes: { pattern: string; re: RegExp; keys: string[]; authorize: ChannelAuthorize<any, any, any> }[];
+  readonly channels: ChannelRoute<ChannelAuthorize<any, any, any>>[];
   themes: ThemeResolver<any> | undefined;
   /** Platforms whose views this app shows as remote sections (sections §8), by namespace. */
   readonly remotes: Map<string, Remote>;

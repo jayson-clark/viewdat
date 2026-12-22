@@ -20,7 +20,7 @@ import { cacheHeaders, methodNotAllowed, respond } from "./http.js";
 import { etagOf, matchesEtag } from "./etag.js";
 import { acceptsNdjson, progressiveResponse, renderProgressive } from "./progressive.js";
 import type { Registry } from "./registry.js";
-import { match } from "./routes.js";
+import { match, matchChannel } from "./routes.js";
 import { handlePreview, handleSections, sectionsRoute } from "./section-endpoints.js";
 import { handleTheme, themesRoute } from "./themes.js";
 import { routedPath } from "./seal.js";
@@ -128,7 +128,7 @@ export class Pipeline {
       await app.publish(batch.channel, batch.ops);
       return new Response(null, { status: 204, headers: { "Viewdat-Protocol": PROTOCOL_VERSION } });
     }
-    if (app.channelRoutes.length && pathname === `${base}/stream`) {
+    if (app.channels.length && pathname === `${base}/stream`) {
       if (method !== "GET") throw methodNotAllowed(method, "GET");
       return this.openStream(request);
     }
@@ -428,14 +428,8 @@ export class Pipeline {
   }
 
   private async authorizeChannel(ctx: Context<any, any>, channel: string): Promise<boolean> {
-    for (const r of this.app.channelRoutes) {
-      const m = r.re.exec(channel);
-      if (!m) continue;
-      const params: Record<string, string> = {};
-      r.keys.forEach((k, i) => (params[k] = m[i + 1]!));
-      return !!(await r.authorize(ctx, params as never));
-    }
-    return false;
+    const m = matchChannel(this.app.channels, channel);
+    return !!m && !!(await m.value(ctx, m.params));
   }
 
   private async renderForConnection(conn: Connection<SectionScope>, ops: SourceOp[], label: string): Promise<{ ops: Op[]; varies: Set<VariantKey> }> {
