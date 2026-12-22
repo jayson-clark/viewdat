@@ -5,6 +5,9 @@ import type { Block, Inline, Mark } from "./schema.js";
 /** The `textStyle` token a heading level renders in. */
 export const HEADING_STYLES = ["display", "title", "heading", "subheading", "label", "label"] as const;
 
+/** A heading's level, 1 to 6 (props aren't validated in production, and it names an element). */
+export const headingLevel = (v: unknown): number => (typeof v === "number" && v >= 1 ? Math.min(6, Math.floor(v)) : 1);
+
 export const hasMark = (run: Inline, mark: Mark): boolean => run.marks?.includes(mark) ?? false;
 
 /** The text of a block's inline runs, for an accessible label. */
@@ -40,8 +43,8 @@ const positive = (v: unknown): number | undefined => (typeof v === "number" && N
 export function runLook(theme: ThemeValues, run: Inline): RunLook {
   const look: RunLook = {};
   // Production clients don't validate props: an unknown token is no value.
-  if (run.tone !== undefined) look.color = toneOf(theme, run.tone)?.color;
-  if (run.highlight !== undefined) look.background = toneOf(theme, run.highlight)?.subtle;
+  if (run.tone != null) look.color = toneOf(theme, run.tone)?.color;
+  if (run.highlight != null) look.background = toneOf(theme, run.highlight)?.subtle;
   if (typeof run.textStyle === "string") {
     const t = textStyleOf(theme, run.textStyle);
     if (t) {

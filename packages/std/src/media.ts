@@ -33,11 +33,14 @@ export function focalCrop(box: { width: number; height: number }, m: Media): { w
 
 const BASE83 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~";
 
+/** A CSS color. Production doesn't validate props, and a media value often holds stored content: no other CSS gets through. */
+const COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([\w\s.,%/+-]*\))$/i;
+
 /** The color to show while the image loads: the value's `color`, or the average color a blurhash begins with (before it is decoded). */
 export function placeholderColor(m: Media): string | undefined {
   const p = m.placeholder;
   if (!p) return undefined;
-  if ("color" in p) return p.color;
+  if ("color" in p) return typeof p.color === "string" && COLOR.test(p.color) ? p.color : undefined;
   let v = 0;
   for (const c of p.blurhash.slice(2, 6)) {
     const d = BASE83.indexOf(c);

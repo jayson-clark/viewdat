@@ -62,7 +62,7 @@ import { embedAllowed, useEmbedAllowed } from "./embed.js";
 import { datePickerModule, videoModule, webViewModule, type VideoModule } from "./optional.js";
 import { focalCrop, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { useLinkDispatch } from "./link.js";
-import { HEADING_STYLES, blockAlign, bolder, hasMark, listStart, runLook } from "./rich.js";
+import { HEADING_STYLES, blockAlign, bolder, hasMark, headingLevel, listStart, runLook } from "./rich.js";
 import { levelOf } from "@viewdat/catalog/runtime";
 import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
@@ -457,7 +457,7 @@ function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: Th
         );
       }
       case "heading": {
-        const style = aligned({ ...base, ...headingStyle(theme, block.level, ownFamily) }, block);
+        const style = aligned({ ...base, ...headingStyle(theme, headingLevel(block.level), ownFamily) }, block);
         return (
           <RNText key={key} accessibilityRole="header" style={style}>
             <Runs runs={block.content} theme={theme} base={style} />
