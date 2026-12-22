@@ -243,7 +243,7 @@ impl App {
             .stream
             .backend
             .clone()
-            .unwrap_or_else(|| Arc::new(crate::channels::MemoryBackend::new()));
+            .unwrap_or_else(|| Arc::new(crate::MemoryBackend::new()));
         let inner = Arc::new_cyclic(|weak| Inner {
             hub: Arc::new(Hub::new(weak.clone(), backend.clone(), cfg.stream.clone())),
             backend,

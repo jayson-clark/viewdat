@@ -75,6 +75,7 @@ mod error;
 mod expand;
 pub mod http;
 mod json;
+mod memory_backend;
 mod node;
 pub mod ops;
 mod parse;
@@ -115,9 +116,7 @@ pub use app::{Sealed, sealed};
 #[cfg(feature = "axum")]
 pub use axum::ViewdatService;
 pub use catalog::{Catalog, CatalogError};
-pub use channels::{
-    BoxFuture, ChannelBackend, Deliver, MemoryBackend, MemoryStats, PublishedBatch, Unlisten,
-};
+pub use channels::{BoxFuture, ChannelBackend, Deliver, PublishedBatch, Unlisten};
 pub use client::ClientInfo;
 pub use cors::Cors;
 pub use ctx::{Ctx, SectionCall};
@@ -125,6 +124,7 @@ pub use diff::{DiffError, diff};
 pub use document::Document;
 pub use encode::{Encoder, Mode};
 pub use error::{Error, Logger, Result, StderrLogger};
+pub use memory_backend::{MemoryBackend, MemoryStats};
 pub use node::{Defer, Element, Node, SectionRef, Str, defer, node, section};
 pub use ops::{
     Animate, FormErrors, InsertOp, MoveOp, Op, Position, RemoveOp, ReplaceOp, RootOp, UpdateOp,
