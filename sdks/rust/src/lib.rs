@@ -88,7 +88,7 @@ mod remote;
 pub mod render_worker;
 mod schema;
 mod seal;
-mod sections_api;
+mod section_endpoints;
 mod stream;
 mod testing;
 mod user;

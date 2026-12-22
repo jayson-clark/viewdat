@@ -75,7 +75,7 @@ pub(crate) type IdentityFn = Box<dyn Fn(&dyn ErasedUser) -> Option<String> + Sen
 pub(crate) type AuthorizeFn =
     Box<dyn Fn(Ctx, ChannelParams) -> BoxFuture<'static, Result<bool>> + Send + Sync>;
 /// `authorize` of the section manifest and preview endpoints.
-pub(crate) type AuthorizeSectionsFn =
+pub(crate) type AuthorizePreviewFn =
     Box<dyn Fn(Ctx) -> BoxFuture<'static, Result<bool>> + Send + Sync>;
 
 /// The theme resolver (http.md §10): the decoded id, and an anonymous context.
@@ -116,7 +116,7 @@ pub(crate) struct Config {
     pub(crate) sealing: Option<Arc<crate::seal::Keys>>,
     pub(crate) cors: Option<crate::cors::Cors>,
     /// `authorize` of the section manifest and preview endpoints; `None`: the endpoints are off.
-    pub(crate) sections_api: Option<AuthorizeSectionsFn>,
+    pub(crate) authorize_preview: Option<AuthorizePreviewFn>,
     /// The theme resolver; `None`: there is no theme endpoint.
     pub(crate) themes: Option<ThemeFn>,
     /// Platforms whose views this app shows as remote sections (sections §8), by namespace.
@@ -224,7 +224,7 @@ impl App {
                 shutdown_timeout: std::time::Duration::from_secs(10),
                 sealing: None,
                 cors: None,
-                sections_api: None,
+                authorize_preview: None,
                 themes: None,
                 #[cfg(feature = "remote")]
                 remotes: HashMap::new(),
@@ -382,7 +382,7 @@ impl App {
         Fut: Future<Output = R> + Send + 'static,
         R: IntoAuthorized + 'static,
     {
-        self.cfg.sections_api = Some(Box::new(move |ctx| {
+        self.cfg.authorize_preview = Some(Box::new(move |ctx| {
             authorize(ctx).map(IntoAuthorized::into_authorized).boxed()
         }));
         self

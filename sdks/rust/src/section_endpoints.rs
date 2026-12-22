@@ -74,7 +74,7 @@ impl AppHandle {
         ae: Option<&str>,
     ) -> Result<Response<Body>> {
         // 1. Disabled: exactly like a path that doesn't exist, whatever the method and headers.
-        let Some(authorize) = self.inner.sections_api.as_ref() else {
+        let Some(authorize) = self.inner.authorize_preview.as_ref() else {
             return Err(Error::not_found("no such path"));
         };
         let (want, allow) = match &route {
