@@ -11,7 +11,8 @@ use std::time::Duration;
 use support::{HandleBytes, Lines, shop_catalog};
 use viewdat::{
     App, AppHandle, ChannelParams, Ctx, Document, Encoder, Error, JsonSchema, Op, Route,
-    SectionDef, SectionParams, StreamOptions, feed_window, node, ops, sealed, section, server,
+    SectionDef, SectionParams, StreamOptions, defer, feed_window, node, ops, sealed, section,
+    server,
 };
 
 const SECRET: &str = "viewdat-test-secret-0123456789abcdef0123456789";
@@ -295,6 +296,68 @@ async fn a_references_fallback_cant_be_sealed_in_a_batch_even_if_it_isnt_shown()
         lines.joined().contains("renders a sealed action"),
         "{}",
         lines.joined()
+    );
+}
+
+#[tokio::test]
+async fn a_deferred_part_cant_be_sealed_in_a_batch() {
+    let buy = || {
+        node("Button")
+            .with_id("b")
+            .with_on("press", server("x.y").seal())
+    };
+    let text = |text: &str| node("Text").with_prop("text", text);
+    let late = move || defer("late", text("..."), async move { Ok(buy()) });
+    let lines = Lines::default();
+    let app = App::new(shop_catalog())
+        .logger(lines.clone())
+        .seal_keys([("k1", SECRET)])
+        .section(
+            "plain",
+            SectionDef::new(move |_ctx: Ctx| async move {
+                Ok::<_, Error>(node("Stack").with_child(late().with_fallback(text("later"))))
+            }),
+        )
+        .section(
+            "bare",
+            SectionDef::new(move |_ctx: Ctx| async move {
+                Ok::<_, Error>(node("Stack").with_child(late()))
+            }),
+        )
+        .section(
+            "sealed",
+            SectionDef::new(move |_ctx: Ctx| async move {
+                Ok::<_, Error>(node("Stack").with_child(late().with_fallback(buy())))
+            }),
+        )
+        .channel("*", |_c: Ctx, _p: ChannelParams| async { true })
+        .build();
+    let s = app.test().stream().channels(["c"]).await.unwrap();
+    s.next().await;
+    for (name, shown) in [
+        (
+            "plain",
+            json!([{ "type": "Stack", "children": [
+                { "type": "Text", "id": "late", "props": { "text": "later" } }
+            ] }]),
+        ),
+        ("bare", json!([{ "type": "Stack" }])),
+        // As when the section itself renders one.
+        (
+            "sealed",
+            json!([{ "type": "Text", "props": { "text": "unavailable" } }]),
+        ),
+    ] {
+        let nodes = [section(name, ()).with_fallback(text("unavailable"))];
+        app.publish("c", ops![ops::insert("list", nodes)])
+            .await
+            .unwrap();
+        assert_eq!(s.next().await["ops"][0]["nodes"], shown, "{name}");
+    }
+    let log = lines.joined();
+    assert!(
+        log.contains("defer \"late\" renders a sealed action"),
+        "{log}"
     );
 }
 

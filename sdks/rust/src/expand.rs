@@ -455,6 +455,9 @@ pub(crate) async fn run_defer(d: &Defer, default_timeout: std::time::Duration) -
 /// another id is given the defer's id, with a warning in development.
 pub(crate) async fn resolve_defer(d: &Defer, at: &At, ctx: &Ctx) -> Result<Element> {
     let mut node = run_defer(d, ctx.inner.app.defer_timeout).await?;
+    if cant_seal(ctx, &node) {
+        return Err(defer_error(d, format_args!("renders {SEALED}")));
+    }
     if let Node::Element(e) = &mut node {
         named(ctx, e, &d.id);
     }
@@ -481,6 +484,9 @@ pub(crate) async fn expand_defer_fallback(d: &Defer, at: &At, ctx: &Ctx) -> Resu
     let Some(fb) = &d.fallback else {
         return Ok(Shown::Removed);
     };
+    if cant_seal(ctx, fb) {
+        return Err(defer_error(d, format_args!("has a fallback with {SEALED}")));
+    }
     let mut fb = with_defer_id((**fb).clone(), &d.id);
     ids::ready(ctx).await;
     ids::own(ctx, &mut fb, Some(&d.id));
@@ -691,9 +697,12 @@ async fn render_ref(r: &SectionRef, within: &At, ctx: &Ctx) -> Result<Option<Nod
         def.varies.as_deref(),
         reads.as_deref(),
     )?;
-    if env(ctx).is_some_and(|e| e.no_sealing) && out.as_ref().is_some_and(node_seals) {
-        let what = "renders a sealed action, which a published batch can't carry (it has no view path to bind the seal to)";
-        return Err(section_error("render_failed", r, what));
+    if out.as_ref().is_some_and(|n| cant_seal(ctx, n)) {
+        return Err(section_error(
+            "render_failed",
+            r,
+            format!("renders {SEALED}"),
+        ));
     }
     Ok(out)
 }
@@ -795,8 +804,15 @@ fn stamp_op(o: &mut Op, sid: &str) {
 
 // ── Sealed actions in channel output (protocol §7.3.1) ──────────────────────
 
-/// Whether a section's own output has a `seal: true` action. A reference in it counts for its fallback only: what
-/// it renders is checked when it expands.
+const SEALED: &str = "a sealed action, which a published batch can't carry (it has no view path to bind the seal to)";
+
+/// Whether `n`, the output of a section or a deferred part, holds a sealed action where there can't be one.
+fn cant_seal(ctx: &Ctx, n: &Node) -> bool {
+    env(ctx).is_some_and(|e| e.no_sealing) && node_seals(n)
+}
+
+/// Whether there is a `seal: true` action in `n`. A reference in it counts for its fallback only, and a defer not at
+/// all: what they render is checked once they have.
 fn node_seals(n: &Node) -> bool {
     match n {
         Node::Element(e) => element_seals(e),
