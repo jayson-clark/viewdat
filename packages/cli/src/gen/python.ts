@@ -102,6 +102,18 @@ class PyGen {
     this.componentNames = Object.keys(catalog.components).sort();
     this.actionNames = Object.keys(catalog.actions ?? {}).sort();
     const taken = new Set<string>([...this.componentNames, ...this.actionNames.map(snakeCase), "CATALOG"]);
+    const actions = new Map<string, string>();
+    for (const a of this.actionNames) {
+      const py = snakeCase(a);
+      if (actions.has(py)) throw new Error(`actions "${actions.get(py)}" and "${a}" both map to "${py}"`);
+      actions.set(py, a);
+    }
+    // A builder's parameter hides an import of the same name inside it (`action(...)` in one with an `action` param).
+    const params = new Set(
+      [...Object.values(catalog.components).map((c) => c.props), ...Object.values(catalog.actions ?? {}).map((a) => a.params)].flatMap((s) =>
+        Object.keys((s?.properties ?? {}) as object).map(snakeCase),
+      ),
+    );
     // Imported names are aliased with a leading underscore if the catalog uses them.
     const imports = [
       "Any",
@@ -119,7 +131,7 @@ class PyGen {
       "build_node",
       "loads",
     ];
-    this.names = new Map(imports.map((n) => [n, taken.has(n) ? `_${n}` : n]));
+    this.names = new Map(imports.map((n) => [n, taken.has(n) || params.has(n) ? `_${n}` : n]));
     for (const n of this.names.values()) taken.add(n);
     for (const group of Object.keys(catalog.tokens ?? {}).sort()) {
       let name = pascalCase(group);

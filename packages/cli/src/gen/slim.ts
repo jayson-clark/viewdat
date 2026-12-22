@@ -29,6 +29,7 @@ export function slimCatalog(c: CatalogJson): Record<string, unknown> {
   for (const name of Object.keys(c.actions ?? {}).sort()) actions[name] = strip(c.actions![name]);
   const out: Record<string, unknown> = { name: c.name, version: c.version, minProtocol: c.minProtocol, tokens: c.tokens ?? {} };
   if (c.breakpoints) out.breakpoints = c.breakpoints;
+  if (c.parts) out.parts = c.parts; // which versions of a remote section's part a client's version has (sections §8.1)
   if (c.$defs) out.$defs = strip(c.$defs, true);
   out.components = components;
   out.actions = actions;

@@ -23,6 +23,7 @@ describe("slimCatalog", () => {
     } as unknown as CatalogJson;
     const out = slimCatalog(c) as { $defs: Record<string, unknown>; components: Record<string, unknown> };
     expect(out.$defs).toEqual({ Size: { enum: ["description"], type: "string" }, description: { type: "number" } });
+    expect(slimCatalog({ ...c, parts: { menu: { "3": 2 } } } as CatalogJson).parts).toEqual({ menu: { "3": 2 } });
     expect(out.components).toEqual({ Text: { since: 1, props: { type: "object", properties: { description: { type: "string" } } } } });
   });
 });

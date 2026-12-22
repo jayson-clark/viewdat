@@ -89,6 +89,16 @@ describe("viewdat gen --lang python", () => {
     expect(out).toContain(") -> _Node:");
   });
 
+  it("aliases an import that a parameter would hide, and refuses actions with one Python name", () => {
+    const params = { type: "object", properties: { action: { type: "string" } } };
+    const base = { name: "x", version: 1, minProtocol: "1.0", components: {} };
+    const out = generatePython({ ...base, actions: { "log.add": { since: 1, params } } } as CatalogJson, {});
+    expect(out).toContain("action as _action");
+    expect(out).toContain('    return _action(\n        "log.add",\n        {"action": action},');
+    const clash = { ...base, actions: { "cart.add": { since: 1 }, cart_add: { since: 1 } } } as unknown as CatalogJson;
+    expect(() => generatePython(clash, {})).toThrow(/"cart.add" and "cart_add" both map to "cart_add"/);
+  });
+
   it("maps names to snake_case", () => {
     expect(["a11yLabel", "endReached", "URLPath", "class", "aspectRatio", "x-y"].map(snakeCase)).toEqual([
       "a11y_label",
