@@ -7,13 +7,13 @@ import asyncio
 import dataclasses
 import random
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from . import _json
 from ._client import ClientInfo, parse_client
 from ._encode import PROTOCOL_VERSION, Encoder
-from ._errors import PrefixedLogger, ViewdatError
+from ._errors import Logger, PrefixedLogger, ViewdatError
 from ._expand import (
     DeferEnv,
     ExpandEnv,
@@ -213,7 +213,7 @@ class Pipeline:
 
     async def _connect(
         self, request: Request, rel: str, user: Any
-    ) -> tuple[str, tuple[Context, ExpandEnv, ClientInfo], dict[str, str]]:
+    ) -> tuple[str, tuple[Context, ExpandEnv], dict[str, str]]:
         """Authenticates a stream connection and returns its identity, its
         context (what rendering needs, not the request that opened it), and its variant parts."""
         self._admit_stream()
@@ -237,7 +237,7 @@ class Pipeline:
             "catalog": f"{client.catalog.name}@{client.catalog.version}",
             "user": identity,
         }
-        return identity, (ctx, env, client), parts
+        return identity, (ctx, env), parts
 
     async def open_stream(self, request: Request, user: Any) -> Response:
         """``GET /_viewdat/stream``: authenticates, then opens a connection with the channels of
@@ -373,17 +373,45 @@ class Pipeline:
             self.app._sections,
             self.app.dev,
             self.app.logger,
-            ctx._copy,
-            self.app._threaded,
+            threaded=self.app._threaded,
             defer=DeferEnv(self.app.defer_timeout),
             src=self.app.dev if src is None else src,
         )
-        ctx._env = env
-        if self.app._remotes:
-            # What remote sections add to the response (sections §8.1).
-            ctx._remote_sink = RemoteSink()
-            env.ids = RemoteIds(self.app._remotes, self.app.logger)
+        self._bind(ctx, env)
         return ctx, env
+
+    def _bind(self, ctx: Context, env: ExpandEnv) -> None:
+        """Makes ``env`` the environment ``ctx`` expands sections in, for one response or batch:
+        what remote sections add goes with it (sections §8.1)."""
+        ctx._env = env
+        env.ctx = ctx._copy
+        if self.app._remotes:
+            ctx._remote_sink = RemoteSink()
+            env.ids = RemoteIds(self.app._remotes, env.logger)
+
+    def _batch_scope(
+        self,
+        scope: tuple[Context, ExpandEnv],
+        logger: Logger,
+        track: Callable[[Sequence[Dimension]], Any] | None = None,
+    ) -> tuple[Context, ExpandEnv]:
+        """A context and environment to expand one published batch with, for the client of
+        ``scope``. Production rules, whatever the mode: failures are removed, too-new output
+        stripped (streaming §2.2.2)."""
+        ctx = scope[0]._copy(scope[0].section_id)
+        env = dataclasses.replace(scope[1], lenient=True, no_seal=True, logger=logger, track=track)
+        self._bind(ctx, env)
+        return ctx, env
+
+    def _batch_encoder(self, client: ClientInfo, logger: Logger, *, validate: bool) -> Encoder:
+        """An encoder for one published batch, by the same rules."""
+        return Encoder(
+            self.app.info,
+            version=client.catalog.version,
+            mode="production",
+            validate=validate,
+            logger=logger,
+        )
 
     def encoder(
         self,
@@ -514,116 +542,120 @@ class Pipeline:
         ``viewdat.testing``. Returns the encoded ops and the response body."""
         rel = self.rel_path(request.path)
         name = req["event"]
-        if self.app._remotes:
-            # A remote's event (``ns/event``) goes to its platform, after the visitor is
-            # authenticated (sections §8.3).
-            slash = name.find("/")
-            remote = self.app._remotes.get(name[:slash]) if slash > 0 else None
-            if remote is not None:
-                rctx, _ = await self.context(request, rel, {}, user)
-                encoder = self.encoder(rctx.client, validate)
-                try:
-                    forwarded = encoder.ops(await remote._forward(rctx, req, idempotency_key))
-                except ViewdatError as e:
-                    if not e.ops:
-                        raise
-                    raise ViewdatError(
-                        e.code,
-                        e.message,
-                        status=e.status,
-                        ops=encoder.ops(e.ops),
-                        headers=e.headers,
-                    ) from e
-                return forwarded, dumps({"ops": forwarded})
-        route: tuple[EventDef, dict[str, str]] | None = None
-        scoped = self.app._path_events.get(name)
-        if scoped is not None:
-            route = scoped.match(rel)
-        if route is None:
-            g = self.app._global_events.get(name)
-            if g is not None:
-                route = (g, {})
-        if route is None:
-            raise ViewdatError(
-                "unknown_event", f'no handler for event "{name}" at {rel}', status=400
-            )
-        d, params = route
+        # A remote's event (``ns/event``) goes to its platform.
+        remote = self.app._remotes.get(name.partition("/")[0]) if "/" in name else None
+        if remote is not None:
+            ctx, _ = await self.context(request, rel, {}, user)
+            ops = await self._forward_event(remote, ctx, req, idempotency_key, validate)
+            return ops, dumps({"ops": ops})
+        d, params = self._event_route(name, rel)
         ctx, env = await self.context(request, rel, params, user)
-        # After authentication (in ``_context``). A ``sealed`` sent to a handler that isn't sealed
-        # is a misconfiguration (``seal=True`` on the action, no ``sealed`` on the handler).
-        if not d.sealed and req.get("sealed") is not None:
-            raise ViewdatError(
-                "invalid_seal",
-                f'the event "{name}" carries a sealed, but its handler is not registered sealed',
-                status=400,
-            )
-        sealed_args = None
-        if d.sealed:
-            assert self.app._keys is not None
-            sealed_args = open_request(self.app._keys, req.get("sealed"), name, rel)
-        args = None
-        if d.parse_args is not None:
-            args = d.parse_args(sealed_args if sealed_args is not None else req.get("args") or {})
+        args = self._event_args(d, req, rel)
         ctx.event = name
         ctx.state = d.parse_state(req.get("state") or {})
-        sid = req.get("sectionId")
-        if sid is not None:
-            ctx.section_id = sid
-        if idempotency_key:
-            ctx.idempotency_key = idempotency_key
+        ctx.section_id = req.get("sectionId")
+        ctx.idempotency_key = idempotency_key or None
 
-        async def finish(lst: Sequence[Any]) -> list[Op]:
-            expanded = with_sink_ops(await expand_ops(lst, env), ctx._remote_sink)
+        async def finish(ops: Sequence[Any]) -> list[Op]:
+            expanded = with_sink_ops(await expand_ops(ops, env), ctx._remote_sink)
             return self.encoder(ctx.client, validate, rel).ops(expanded)
 
-        async def execute() -> tuple[list[Op], bytes]:
-            dedupe = self.app.dedupe
-            if dedupe is not None and idempotency_key:
-                in_thread = self.app._in_thread(dedupe.get)
-                cached = await call(dedupe.get, idempotency_key, ctx, thread=in_thread)
-                if cached is not None:
-                    raw = cached.encode() if isinstance(cached, str) else bytes(cached)
-                    return _json.loads(raw)["ops"], raw
+        async def run() -> tuple[list[Op], bytes]:
+            if (answer := await self._recall(ctx)) is not None:
+                return _json.loads(answer)["ops"], answer
             try:
-                extra = () if d.parse_args is None else (args,)
-                result = await call(d.fn, ctx, *extra, thread=d.thread)
+                result = await call(d.fn, ctx, *args, thread=d.thread)
             except ViewdatError as e:
                 # Encode recovery ops on an error in this client's context too.
-                # Never change e: an app may raise the same error for every client.
                 if not e.ops:
                     raise
-                raise ViewdatError(
-                    e.code,
-                    e.message,
-                    status=e.status,
-                    ops=await finish(e.ops),
-                    headers=e.headers,
-                ) from e
+                raise _with_ops(e, await finish(e.ops)) from e
             if not isinstance(result, (list, tuple)):
                 raise ViewdatError(
                     "internal", f'event "{name}" must return a list of ops', status=500
                 )
             ops = await finish(result)
-            body = dumps({"ops": ops})
-            if dedupe is not None and idempotency_key:
-                try:
-                    in_thread = self.app._in_thread(dedupe.set)
-                    await call(dedupe.set, idempotency_key, ctx, body, thread=in_thread)
-                except Exception as e:  # noqa: BLE001
-                    # The event ran: failing it now would invite the user to run it again.
-                    self.app.logger.error(f'dedupe.set failed for event "{name}"', exc_info=e)
-            return ops, body
+            answer = dumps({"ops": ops})
+            await self._remember(ctx, answer)
+            return ops, answer
 
         if self.app.dedupe is None or not idempotency_key:
-            return await execute()
+            return await run()
         # Single-flight (http.md §5): a retry that arrives while the first attempt is running
         # waits for its result instead of running the handler again.
         key = (ctx.identity, idempotency_key)
         flight = self._flights.get(key)
         if flight is None:
-            flight = self._flights[key] = asyncio.ensure_future(execute())
+            flight = self._flights[key] = asyncio.ensure_future(run())
             flight.add_done_callback(lambda _: self._flights.pop(key, None))
         return await asyncio.shield(flight)
+
+    async def _forward_event(
+        self,
+        remote: Remote,
+        ctx: Context,
+        req: Mapping[str, Any],
+        idempotency_key: str | None,
+        validate: bool | None,
+    ) -> list[Op]:
+        """The answer of a remote's platform to an event (sections §8.3), encoded."""
+        encoder = self.encoder(ctx.client, validate)
+        try:
+            return encoder.ops(await remote._forward(ctx, req, idempotency_key))
+        except ViewdatError as e:
+            if not e.ops:
+                raise
+            raise _with_ops(e, encoder.ops(e.ops)) from e
+
+    def _event_route(self, name: str, rel: str) -> tuple[EventDef, dict[str, str]]:
+        """The handler of an event at ``rel`` and its path parameters: one registered for the
+        path wins over a global one."""
+        scoped = self.app._path_events.get(name)
+        if scoped is not None and (route := scoped.match(rel)) is not None:
+            return route
+        d = self.app._global_events.get(name)
+        if d is None:
+            raise ViewdatError(
+                "unknown_event", f'no handler for event "{name}" at {rel}', status=400
+            )
+        return d, {}
+
+    def _event_args(self, d: EventDef, req: Mapping[str, Any], rel: str) -> tuple[Any, ...]:
+        """What a handler takes besides ``ctx``: its validated args, if it takes any. A handler
+        registered sealed gets them from ``sealed`` (protocol §7.3.1)."""
+        name, args, sealed = req["event"], req.get("args"), req.get("sealed")
+        if d.sealed:
+            assert self.app._keys is not None
+            args = open_request(self.app._keys, sealed, name, rel)
+        elif sealed is not None:
+            # A misconfiguration: ``seal=True`` on the action, no ``sealed`` on the handler.
+            raise ViewdatError(
+                "invalid_seal",
+                f'the event "{name}" carries a sealed, but its handler is not registered sealed',
+                status=400,
+            )
+        return () if d.parse_args is None else (d.parse_args(args or {}),)
+
+    async def _recall(self, ctx: Context) -> bytes | None:
+        """The answer the dedupe store has for the request's idempotency key."""
+        dedupe, key = self.app.dedupe, ctx.idempotency_key
+        if dedupe is None or key is None:
+            return None
+        answer = await call(dedupe.get, key, ctx, thread=self.app._in_thread(dedupe.get))
+        if answer is None:
+            return None
+        return answer.encode() if isinstance(answer, str) else bytes(answer)
+
+    async def _remember(self, ctx: Context, answer: bytes) -> None:
+        """Puts the answer in the dedupe store, for the request's idempotency key."""
+        dedupe, key = self.app.dedupe, ctx.idempotency_key
+        if dedupe is None or key is None:
+            return
+        try:
+            await call(dedupe.set, key, ctx, answer, thread=self.app._in_thread(dedupe.set))
+        except Exception as e:  # noqa: BLE001
+            # The event ran: failing it now would invite the user to run it again.
+            self.app.logger.error(f'dedupe.set failed for event "{ctx.event}"', exc_info=e)
 
     # ── Channels (called by the stream hub) ────────────────────────────────
 
@@ -645,25 +677,13 @@ class Pipeline:
     async def render_for_connection(
         self, conn: Any, ops: list[Any], label: str
     ) -> tuple[list[Op], set[VariantKey]]:
-        ctx, env, client = conn.context
         logger = PrefixedLogger(self.app.logger, label)
         # Every section this render expands (nested ones and ctx.section() calls included)
         # reports its `varies`.
         varies: set[VariantKey] = set()
-        # Production rules for every subscriber: failures are removed, too-new output stripped
-        # (streaming §2.2.2).
-        renv = dataclasses.replace(
-            env, lenient=True, logger=logger, track=varies.update, no_seal=True
-        )
-        base = ctx._copy(ctx.section_id)
-        base._env = renv
-        # A fresh sink per render: what this render's remote sections add goes to its own
-        # subscribers.
-        sink = base._remote_sink = RemoteSink() if self.app._remotes else None
-        renv.ctx = base._copy
-        if sink is not None:
-            renv.ids = RemoteIds(self.app._remotes, logger)
-        expanded = with_sink_ops(await expand_ops(ops, renv), sink)
+        ctx, env = self._batch_scope(conn.context, logger, varies.update)
+        sink = ctx._remote_sink
+        expanded = with_sink_ops(await expand_ops(ops, env), sink)
         if sink is not None:
             # The platform's answers say what they vary on; one it forbids storing is rendered
             # per subscriber (sections §8.1), guests too: the platform may tell visitors apart
@@ -671,29 +691,23 @@ class Pipeline:
             varies.update(sink.varies)
             if sink.personal:
                 varies.update(("user", "guest"))
-        enc = Encoder(
-            self.app.info,
-            version=client.catalog.version,
-            mode="production",
-            validate=self._should_validate(None),
-            logger=logger,
-        )
-        return enc.ops(expanded), varies
+        encoder = self._batch_encoder(ctx.client, logger, validate=self._should_validate(None))
+        return encoder.ops(expanded), varies
 
     async def encode_for_hosts(self, ops: Sequence[Any]) -> list[Op]:
         """A published batch as the hosts that show this app's views get it (sections §8.4):
         expanded with a context that has no user, encoded for this app's own catalog version."""
-        ctx, env = await self.context(Request("GET", self.app.base_path + "/"), "/", {}, None)
-        renv = dataclasses.replace(env, lenient=True, no_seal=True)
-        base = ctx._copy(None)
-        base._env = renv
-        renv.ctx = base._copy
-        return Encoder(
-            self.app.info,
-            version=ctx.client.catalog.version,
-            mode="production",
-            logger=self.app.logger,
-        ).ops(await expand_ops(ops, renv))
+        logger = self.app.logger
+        scope = await self.context(Request("GET", self.app.base_path + "/"), "/", {}, None)
+        ctx, env = self._batch_scope(scope, logger)
+        encoder = self._batch_encoder(ctx.client, logger, validate=False)
+        return encoder.ops(await expand_ops(ops, env))
+
+
+def _with_ops(e: ViewdatError, ops: Sequence[Any]) -> ViewdatError:
+    """``e`` with other recovery ops: a new error, since an app may raise the same one for every
+    client."""
+    return ViewdatError(e.code, e.message, status=e.status, ops=ops, headers=e.headers)
 
 
 def _event_label(body: Mapping[str, Any]) -> str:
