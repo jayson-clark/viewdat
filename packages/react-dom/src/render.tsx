@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { renderToReadableStream, renderToString } from "react-dom/server";
 import { ViewdatView, type AppActions, type DiagnosticHandler, type NavigationAdapter, type ViewdatProviderProps, type ViewdatRegistry } from "@viewdat/react";
-import { CoreProvider, isForeign } from "@viewdat/react/internal";
+import { CoreProvider, isFrameworkError } from "@viewdat/react/internal";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import type { Document } from "@viewdat/protocol";
 import { webPlatform } from "./platform.js";
@@ -54,16 +54,16 @@ export interface RenderDocumentStreamOptions extends RenderDocumentOptions {
 }
 
 /**
- * What the browser hydrates. `guarded`: after a component of the first try threw, each node shows its `fallback`, or
- * nothing, when its component throws. The browser finds other markup than it expects there, and renders the page itself.
+ * What the browser hydrates. With `onComponentError` (the second try, after a component threw), each node whose component
+ * throws shows its `fallback`, or nothing. The browser finds other markup than it expects there, and renders the page itself.
  */
-function tree(doc: Document, o: RenderDocumentOptions, guarded?: (error: unknown) => void): ReactElement {
+function tree(doc: Document, o: RenderDocumentOptions, onComponentError?: (error: unknown) => void): ReactElement {
   const bare = <ViewdatView document={doc} {...(o.initialTheme && { theme: o.initialTheme })} />;
   const view = o.as === "region" ? bare : <RouteFrame path={doc.path}>{bare}</RouteFrame>;
   return (
     <CoreProvider
       platform={webPlatform}
-      {...(guarded && { guarded })}
+      onComponentError={onComponentError}
       registry={o.registry}
       {...(o.initialEnv && { initialEnv: o.initialEnv })}
       {...(o.breakpoints && { breakpoints: o.breakpoints })}
@@ -76,22 +76,6 @@ function tree(doc: Document, o: RenderDocumentOptions, guarded?: (error: unknown
       {o.wrap ? o.wrap(view) : view}
     </CoreProvider>
   );
-}
-
-/** The first error for the framework around the app (`isForeign`), also when a node of a platform threw before it. */
-function firstForeign(first: unknown) {
-  let found: { error: unknown } | undefined;
-  const note = (error: unknown): void => {
-    if (isForeign(error)) found ??= { error };
-  };
-  const rethrow = (unused?: ReadableStream): void => {
-    if (!found) return;
-    void unused?.cancel();
-    throw found.error;
-  };
-  note(first);
-  rethrow();
-  return { note, rethrow };
 }
 
 function report(doc: Document, o: RenderDocumentOptions, error: unknown): void {
@@ -109,9 +93,11 @@ export function renderDocumentToString(document: Document, options: RenderDocume
   try {
     return renderToString(tree(document, options));
   } catch (e) {
-    const foreign = firstForeign(e);
-    const html = renderToString(tree(document, options, foreign.note));
-    foreign.rethrow();
+    if (isFrameworkError(e)) throw e;
+    const thrown: unknown[] = [];
+    const html = renderToString(tree(document, options, (error) => thrown.push(error)));
+    const forFramework = thrown.find(isFrameworkError);
+    if (forFramework) throw forFramework;
     report(document, options, e);
     return html;
   }
@@ -129,10 +115,14 @@ export async function renderDocumentToStream(document: Document, options: Render
       ...(nonce && { nonce }),
     });
   const stream = await render(tree(document, options)).catch(async (e: unknown) => {
-    if (signal?.aborted) throw e;
-    const foreign = firstForeign(e);
-    const again = await render(tree(document, options, foreign.note));
-    foreign.rethrow(again);
+    if (signal?.aborted || isFrameworkError(e)) throw e;
+    const thrown: unknown[] = [];
+    const again = await render(tree(document, options, (error) => thrown.push(error)));
+    const forFramework = thrown.find(isFrameworkError);
+    if (forFramework) {
+      void again.cancel();
+      throw forFramework;
+    }
     report(document, options, e);
     return again;
   });
