@@ -1,8 +1,8 @@
 //! Response compression (http.md §8) with per-thread reuse of the encoders'
 //! working memory, so each response doesn't allocate, fault in, and free it.
 //!
-//! **brotli.** Every encoder allocates a hash table (up to 512 KiB)
-//!, plus a ring buffer and command buffer sized to the input. With the
+//! **brotli.** Every encoder allocates a hash table (up to 512 KiB), plus a
+//! ring buffer and command buffer sized to the input. With the
 //! stock allocator these are allocated, zero-filled, and freed on every
 //! response. Here each thread keeps them for the next one.
 //!
@@ -59,30 +59,25 @@ thread_local! {
 
 /// gzip, level 6: the same bytes as `GzEncoder::new(_, Compression::new(6))`.
 pub(crate) fn gzip(body: &[u8]) -> Vec<u8> {
-    // GzEncoder's default header: no name or mtime, XFL 0, OS 255 (unknown).
     let mut out = Vec::with_capacity(body.len() / 4 + 32);
-    out.extend_from_slice(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff]);
-    DEFLATE.with(|d| {
-        let mut d = d.borrow_mut();
-        d.reset();
-        loop {
-            if out.capacity() - out.len() < 64 {
-                out.reserve(out.capacity());
-            }
-            let read = d.total_in() as usize;
-            let status = d
-                .compress_vec(&body[read..], &mut out, flate2::FlushCompress::Finish)
-                .expect("in-memory gzip");
-            if status == flate2::Status::StreamEnd {
-                break;
-            }
-        }
+    out.extend_from_slice(&GZIP_HEADER);
+    DEFLATE.with_borrow_mut(|z| {
+        z.reset();
+        deflate_into(z, body, &mut out, flate2::FlushCompress::Finish);
     });
     let mut crc = flate2::Crc::new();
     crc.update(body);
+    gzip_trailer(&crc, &mut out);
+    out
+}
+
+/// The gzip header `GzEncoder` writes (no name or mtime, XFL 0, OS 255).
+pub(crate) const GZIP_HEADER: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+
+/// The end of a gzip body: the checksum and length of what was compressed.
+fn gzip_trailer(crc: &flate2::Crc, out: &mut Vec<u8>) {
     out.extend_from_slice(&crc.sum().to_le_bytes());
     out.extend_from_slice(&crc.amount().to_le_bytes());
-    out
 }
 
 /// Buffers smaller than this come from the global allocator as usual.
@@ -189,9 +184,6 @@ fn segment(dictionary: &[u8], bytes: &[u8]) -> Vec<u8> {
     });
     out
 }
-
-/// The gzip header `GzEncoder` writes (no name or mtime, XFL 0, OS 255).
-pub(crate) const GZIP_HEADER: [u8; 10] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
 
 /// History a shared SSE compression state keeps (streaming §2.6): the bytes a
 /// client's gzip decoder has most recently received, which the next message is
@@ -374,8 +366,7 @@ impl SseGzip {
         let mut out = Vec::with_capacity(16);
         // A final, empty fixed-Huffman block.
         out.extend_from_slice(&[0x03, 0x00]);
-        out.extend_from_slice(&self.crc.sum().to_le_bytes());
-        out.extend_from_slice(&self.crc.amount().to_le_bytes());
+        gzip_trailer(&self.crc, &mut out);
         out
     }
 }
@@ -444,8 +435,7 @@ impl LineEncoder {
                     out.extend_from_slice(&GZIP_HEADER);
                 }
                 deflate_into(&mut z, &[], &mut out, flate2::FlushCompress::Finish);
-                out.extend_from_slice(&crc.sum().to_le_bytes());
-                out.extend_from_slice(&crc.amount().to_le_bytes());
+                gzip_trailer(&crc, &mut out);
                 out
             }
             LineEncoder::Br(w) => w.into_inner(),
@@ -681,7 +671,7 @@ mod tests {
     /// The history tests share the process-wide `EMPTY` state, whose small transition table another test could evict from: they run one at a time.
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         static M: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        M.lock().unwrap_or_else(|e| e.into_inner())
+        crate::util::lock(&M)
     }
 
     fn frame(n: usize, extra: &str) -> Bytes {

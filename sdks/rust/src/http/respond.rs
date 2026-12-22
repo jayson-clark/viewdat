@@ -14,7 +14,7 @@ use http::{Response, StatusCode};
 /// `application/vnd.viewdat+json`.
 pub const CONTENT_TYPE_JSON: &str = "application/vnd.viewdat+json";
 
-pub(crate) const VIEWDAT_PROTOCOL: HeaderName = HeaderName::from_static("viewdat-protocol");
+const VIEWDAT_PROTOCOL: HeaderName = HeaderName::from_static("viewdat-protocol");
 const PROTOCOL: HeaderValue = HeaderValue::from_static(crate::PROTOCOL_VERSION);
 const JSON: HeaderValue = HeaderValue::from_static(CONTENT_TYPE_JSON);
 pub(crate) const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
@@ -36,8 +36,9 @@ pub(crate) fn status_of(status: u16) -> StatusCode {
     StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-/// A complete response with `headers` as they are.
-pub(crate) fn build(status: u16, headers: HeaderMap, body: Bytes) -> Response<Bytes> {
+/// A response with `headers` and `Viewdat-Protocol`.
+pub(crate) fn build(status: u16, mut headers: HeaderMap, body: Bytes) -> Response<Bytes> {
+    headers.insert(VIEWDAT_PROTOCOL, PROTOCOL);
     let mut res = Response::new(body);
     *res.status_mut() = status_of(status);
     *res.headers_mut() = headers;
@@ -79,8 +80,8 @@ async fn compress_async(body: Bytes, encoding: &'static str) -> Vec<u8> {
 impl AppHandle {
     /// A complete JSON response, compressed when it is large enough and the client accepts it.
     /// Whenever compression is on, `Vary` includes `Accept-Encoding` (errors and event responses
-    /// too). `headers` are the response's own (`Cache-Control`, `ETag`, ...); the content type
-    /// and protocol are added unless already there.
+    /// too). `h` are the response's own headers (`Cache-Control`, `ETag`, ...); the content type
+    /// is added unless it is there.
     pub(crate) async fn respond(
         &self,
         accept_encoding: Option<&str>,
@@ -90,7 +91,6 @@ impl AppHandle {
         head: bool,
     ) -> Response<Bytes> {
         h.entry(CONTENT_TYPE).or_insert(JSON);
-        h.insert(VIEWDAT_PROTOCOL, PROTOCOL);
         if self.inner.compress && cfg!(feature = "compression") {
             vary_on_encoding(&mut h);
         }

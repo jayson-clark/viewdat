@@ -1,6 +1,7 @@
 //! Nodes (protocol §3) and section references (sections §1).
 
 use crate::action::Action;
+use crate::util::lock;
 use crate::value::Object;
 use futures::future::BoxFuture;
 use serde::Serialize;
@@ -403,7 +404,7 @@ impl Defer {
     }
     /// Takes the render future (`None` if it was already taken).
     pub(crate) fn take_render(&self) -> Option<DeferFuture> {
-        self.render.lock().unwrap_or_else(|e| e.into_inner()).take()
+        lock(&self.render).take()
     }
 }
 

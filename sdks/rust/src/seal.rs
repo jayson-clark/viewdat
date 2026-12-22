@@ -2,7 +2,7 @@
 //! base64url of the JSON `{"e": event, "a": args, "p": path}` and `mac` is the base64url of
 //! HMAC-SHA256 over `"<kid>.<payload>"`. A seal makes the args tamper-proof, not secret.
 
-use crate::util::{b64_decode, b64_encode_into, is_b64url};
+use crate::util::{b64_decode, b64_encode_into, is_b64url, percent_decode_strict};
 use crate::value::Object;
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::Value;
@@ -104,21 +104,7 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 /// doesn't start with `/`, has an invalid percent sequence, or the bytes aren't UTF-8.
 pub(crate) fn routed_path(path: &str) -> Option<String> {
     let path = path.split('?').next().unwrap_or("");
-    let b = path.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' {
-            let hex = |x: Option<&u8>| x.and_then(|c| (*c as char).to_digit(16));
-            let (h, l) = (hex(b.get(i + 1))?, hex(b.get(i + 2))?);
-            out.push((h * 16 + l) as u8);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok().filter(|d| d.starts_with('/'))
+    percent_decode_strict(path).filter(|p| p.starts_with('/'))
 }
 
 #[cfg(test)]

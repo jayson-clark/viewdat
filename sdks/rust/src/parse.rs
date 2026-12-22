@@ -154,16 +154,11 @@ impl Element {
 
 /// An op of a `server` action's `optimistic` (protocol §7.3.2).
 fn optimistic_op(v: &Value) -> R<Op> {
-    match Op::from_json(v)? {
-        op @ (Op::Replace { .. }
-        | Op::Update { .. }
-        | Op::Insert { .. }
-        | Op::Remove { .. }
-        | Op::Move { .. }
-        | Op::Root { .. }
-        | Op::SetState { .. }) => Ok(op),
-        _ => perr(format!("not allowed in optimistic (protocol §7.3.2): {v}")),
+    let op = Op::from_json(v)?;
+    if !op.allowed_in_optimistic() {
+        return perr(format!("not allowed in optimistic (protocol §7.3.2): {v}"));
     }
+    Ok(op)
 }
 
 impl Action {

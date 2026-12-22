@@ -11,6 +11,7 @@
 //! `format` checks `date-time`, `date`, `email`, `uri`, and `uuid`; unknown
 //! formats are ignored, as JSON Schema says.
 
+use crate::util::lock;
 use fancy_regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -51,7 +52,7 @@ pub(crate) fn pattern_ok(pattern: &str, text: &str) -> bool {
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let re = {
-        let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = lock(cache);
         map.entry(pattern.to_owned())
             .or_insert_with(|| Regex::new(pattern).ok().map(Arc::new))
             .clone()

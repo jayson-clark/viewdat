@@ -213,12 +213,7 @@ impl AppHandle {
                     .and_then(|v| v.to_str().ok());
                 let (channel, ops) = remote.receive_batch(signature, &body)?;
                 self.publish(channel, ops).await?;
-                let mut h = respond::headers();
-                h.insert(
-                    respond::VIEWDAT_PROTOCOL,
-                    HeaderValue::from_static(crate::PROTOCOL_VERSION),
-                );
-                return Ok(full(respond::build(204, h, Bytes::new())));
+                return Ok(full(respond::build(204, respond::headers(), Bytes::new())));
             }
             if let Some(id) = self.theme_route(path) {
                 return self.handle_theme(parts, id, ae).await;
@@ -240,13 +235,7 @@ impl AppHandle {
                 }
                 return Ok(match (out.body, out.parts) {
                     // 304 and 204 (an empty view): no body, no content type or encoding.
-                    (None, _) => {
-                        h.insert(
-                            respond::VIEWDAT_PROTOCOL,
-                            HeaderValue::from_static(crate::PROTOCOL_VERSION),
-                        );
-                        full(respond::build(out.status, h, Bytes::new()))
-                    }
+                    (None, _) => full(respond::build(out.status, h, Bytes::new())),
                     (Some(first), Some(p)) => self.respond_progressive(ae, first, p, h),
                     (Some(body), None) => full(self.respond(ae, 200, body, h, head).await),
                 });
@@ -312,10 +301,6 @@ impl AppHandle {
         h.insert(
             CT,
             HeaderValue::from_static(crate::progressive::NDJSON_CONTENT_TYPE),
-        );
-        h.insert(
-            respond::VIEWDAT_PROTOCOL,
-            HeaderValue::from_static(crate::PROTOCOL_VERSION),
         );
         // The size isn't known up front, and line 1 is rarely under the 1 KiB threshold: compress whenever accepted.
         let encoding = if self.inner.compress {

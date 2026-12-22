@@ -4,11 +4,12 @@
 use crate::ctx::{Ctx, deserialize, from_json};
 use crate::document::Document;
 #[cfg(feature = "schema")]
-#[cfg(feature = "schema")]
 use crate::error::Error;
 use crate::error::Result;
 use crate::node::Node;
 use crate::ops::Op;
+#[cfg(feature = "schema")]
+use crate::util::lock;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
@@ -240,10 +241,7 @@ pub(crate) fn cached_schema_of<A: schemars::JsonSchema + 'static>() -> std::sync
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
     static SCHEMAS: OnceLock<Mutex<HashMap<TypeId, Arc<Value>>>> = OnceLock::new();
-    let mut map = SCHEMAS
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut map = lock(SCHEMAS.get_or_init(Default::default));
     map.entry(TypeId::of::<A>())
         .or_insert_with(|| Arc::new(schema_of::<A>()))
         .clone()

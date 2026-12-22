@@ -313,7 +313,7 @@ impl MemoryBackend {
                 let Some(inner) = weak.upgrade() else {
                     return;
                 };
-                ret.sweep(&mut inner.lock().unwrap_or_else(|e| e.into_inner()));
+                ret.sweep(&mut crate::util::lock(&inner));
             }
         });
     }

@@ -2,6 +2,7 @@
 //! lookup tables used by version checks, and a small JSON Schema validator for
 //! development-mode output validation.
 
+use crate::json::json_eq;
 use serde_json::{Map, Value};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -587,22 +588,6 @@ fn json_type(v: &Value) -> &'static str {
         Value::String(_) => "string",
         Value::Array(_) => "array",
         Value::Object(_) => "object",
-    }
-}
-
-/// JSON deep equality with numbers compared by value.
-pub(crate) fn json_eq(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| json_eq(a, b))
-        }
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(k, v)| y.get(k).is_some_and(|w| json_eq(v, w)))
-        }
-        _ => a == b,
     }
 }
 

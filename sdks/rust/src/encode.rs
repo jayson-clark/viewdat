@@ -892,16 +892,7 @@ impl<'a> Encoder<'a> {
                     let mut first = true;
                     for (i, o) in s.optimistic.iter().enumerate() {
                         self.path.push(Seg::Index("optimistic", i));
-                        if !matches!(
-                            o,
-                            Op::Replace { .. }
-                                | Op::Root { .. }
-                                | Op::Update { .. }
-                                | Op::Insert { .. }
-                                | Op::Remove { .. }
-                                | Op::Move { .. }
-                                | Op::SetState { .. }
-                        ) {
+                        if !o.allowed_in_optimistic() {
                             return Err(self.fail(
                                 "invalid_output",
                                 format!(

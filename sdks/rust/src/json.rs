@@ -258,10 +258,31 @@ pub(crate) fn write_jcs(out: &mut Vec<u8>, v: &Value) {
     }
 }
 
+/// UTF-16 code unit order (the order of canonical JSON keys), which isn't `str` order for non-BMP characters.
+pub(crate) fn utf16_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
+/// JSON deep equality with numbers compared by value.
+pub(crate) fn json_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| json_eq(a, b))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|w| json_eq(v, w)))
+        }
+        _ => a == b,
+    }
+}
+
 /// An object as JCS.
 pub(crate) fn write_jcs_map(out: &mut Vec<u8>, m: &serde_json::Map<String, Value>) {
     let mut keys: Vec<&String> = m.keys().collect();
-    keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    keys.sort_by(|a, b| utf16_cmp(a, b));
     out.push(b'{');
     for (i, k) in keys.into_iter().enumerate() {
         if i > 0 {

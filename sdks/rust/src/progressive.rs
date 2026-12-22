@@ -16,6 +16,7 @@ use crate::expand::{
 use crate::ids::{self, Ids, Part, Placeholders};
 use crate::node::{Defer, Element, Node};
 use crate::ops::{Animate, Op};
+use crate::util::lock;
 use bytes::Bytes;
 use futures::FutureExt;
 use std::collections::{HashMap, HashSet};
@@ -46,29 +47,19 @@ pub(crate) struct Parts {
 
 impl Parts {
     fn abort_all(&self) {
-        for h in self
-            .tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-        {
+        for h in lock(&self.tasks).values() {
             h.abort();
         }
     }
 
     fn abort(&self, id: &str) {
-        if let Some(h) = self.tasks.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
+        if let Some(h) = lock(&self.tasks).get(id) {
             h.abort();
         }
     }
 
     fn ids(&self) -> HashSet<String> {
-        self.tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .keys()
-            .cloned()
-            .collect()
+        lock(&self.tasks).keys().cloned().collect()
     }
 }
 
@@ -83,7 +74,7 @@ impl Drop for Parts {
 
 impl Collect for Parts {
     fn collect(&self, d: Defer, sid: Option<Arc<str>>, depth: u32, ctx: &Ctx) -> Result<()> {
-        let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut tasks = lock(&self.tasks);
         if tasks.contains_key(&d.id) {
             return Err(Error::new("invalid_output")
                 .with_message(format!("two defers have the id \"{}\"", d.id)));
@@ -313,12 +304,7 @@ pub(crate) async fn render(
         first.push_str(&w.into_string());
     }
     first.push_str("]}");
-    let rx = parts
-        .rx
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .expect("taken once");
+    let rx = lock(&parts.rx).take().expect("taken once");
     Ok((
         first,
         Some(Progressive {
