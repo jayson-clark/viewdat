@@ -1,29 +1,27 @@
 import {
   createElement,
   Fragment,
-  Suspense,
   isValidElement,
   memo,
   useCallback,
   useEffect,
   useMemo,
   useContext,
-  useRef,
   useSyncExternalStore,
   type ReactElement,
   type ReactNode,
 } from "react";
-import type { EnvKey, Json, Node as RNode } from "@viewdat/protocol";
-import { collectRefKeys, isPlainRef } from "@viewdat/client/internal";
+import type { Json, Node as RNode } from "@viewdat/protocol";
+import { isPlainRef, type ViewStore } from "@viewdat/client/internal";
 import { EditorContext, useViewdatContext, useViewContext, type EditorSeam, type ViewContextValue } from "./context.js";
 import { hiddenIn } from "./env.js";
-import { GuardContext, NodeGuard, ViewGuard, reportingErrors } from "./guard.js";
+import { GuardContext, ViewGuard, guarded } from "./guard.js";
 import { actionHref } from "./href.js";
 import { carryPrevious, instanceKey } from "./instance-keys.js";
-import { NO_ENV, NO_ENV_KEYS, resolveNode, type ResolveCache } from "./resolved.js";
+import { useResolved } from "./resolved.js";
 import type { Runtime } from "./runtime.js";
 import { useShellSnapshot } from "./shell.js";
-import type { NodeInfo } from "./types.js";
+import type { NodeInfo, TypeEntry } from "./types.js";
 
 /**
  * The fine-grained renderer (architecture: "Rendering model").
@@ -42,7 +40,6 @@ import type { NodeInfo } from "./types.js";
 
 const EMPTY_LIST: ReactNode[] = [];
 const EMPTY_OBJ: Readonly<Record<string, never>> = Object.freeze({});
-const noop = () => {};
 
 // ── Events ──
 
@@ -78,6 +75,46 @@ function renderChild(child: RNode, path: string | undefined, positionKey: string
     : createElement(NodeByValue, { key: positionKey, node: child, path });
 }
 
+// ── Diagnostics ──
+
+/** Names a node in a message: `Button#save`, or `Button` without an id. */
+const label = ({ type, id }: NodeInfo) => (id === undefined ? type : `${type}#${id}`);
+
+/**
+ * Reports a node of an unknown type without a fallback (in every mode: it renders nothing, which production needs to
+ * know about), and in development props that don't match the component's schema.
+ */
+function useNodeDiagnostics(
+  rt: Runtime,
+  store: ViewStore,
+  node: RNode | undefined,
+  info: NodeInfo | null,
+  entry: TypeEntry | undefined,
+  unknown: boolean,
+  resolved: Record<string, Json>,
+): void {
+  const missing = unknown && node?.fallback === undefined;
+  // Null when nothing checks them, so the effect doesn't run again for each change.
+  const checked = entry?.validate && rt.validate ? resolved : null;
+  const props = node?.props;
+  useEffect(() => {
+    if (!info) return;
+    if (missing) {
+      const at = info.id === undefined ? "" : ` (#${info.id})`;
+      rt.diagnostic({ code: "unknown_type", message: `no registry implementation for "${info.type}"${at}`, detail: info }, store.getPath());
+    }
+    if (!checked || !entry?.validate) return;
+    const r = entry.validate(checked);
+    // A bound prop without a value (a cleared field) is normal, whatever the schema requires.
+    const empty = (i: { path: PropertyKey[] }) =>
+      i.path.length === 1 && entry.bindable.includes(i.path[0] as string) && isPlainRef(props?.[i.path[0] as string]);
+    if (!r.success && !(r.error.issues as { path: PropertyKey[] }[] | undefined)?.every(empty)) {
+      const detail = { ...info, issues: r.error.issues };
+      rt.diagnostic({ code: "invalid_props", message: `${label(info)}: ${r.error.message}`, detail }, store.getPath());
+    }
+  }, [missing, entry, checked, props, rt, info, store]);
+}
+
 // ── The node renderer ──
 
 function useNodeElement(node: RNode | undefined, path: string | undefined): ReactNode {
@@ -95,42 +132,7 @@ function useNodeElement(node: RNode | undefined, path: string | undefined): Reac
   const hidden = useMemo(() => (hideBy && breakpoints ? hiddenIn(nodeVis, breakpoints) : null), [hideBy, breakpoints, nodeVis]);
   const vis = hidden ? undefined : nodeVis;
 
-  // Exactly the state keys and environment keys this node's props and `visible` read.
-  const refs = useMemo(() => {
-    const s = new Set<string>();
-    const e = new Set<EnvKey>();
-    if (props) collectRefKeys(props, s, e);
-    if (vis !== undefined && typeof vis === "object") collectRefKeys(vis, s, e);
-    return { keys: [...s], env: e.size ? [...e] : NO_ENV_KEYS };
-  }, [props, vis]);
-  const { keys, env: envKeys } = refs;
-  const subscribe = useCallback(
-    (cb: () => void) => {
-      if (keys.length === 0 && envKeys.length === 0) return noop;
-      const gated = rt.animator ? rt.animator.gate(store, cb) : cb;
-      if (envKeys.length === 0) {
-        if (keys.length === 1) return store.subscribeState(keys[0]!, gated);
-        const offs = keys.map((k) => store.subscribeState(k, gated));
-        return () => {
-          for (const off of offs) off();
-        };
-      }
-      const offs = keys.map((k) => store.subscribeState(k, gated));
-      for (const k of envKeys) offs.push(facts.subscribe(gated, k));
-      return () => {
-        for (const off of offs) off();
-      };
-    },
-    [store, keys, envKeys, rt, facts],
-  );
-  const cache = useRef<ResolveCache | null>(null);
-  const getResolved = () => resolveNode(cache, props, vis, keys, store.readState, envKeys, () => store.getEnv(), store.getBreakpoints());
-  // Server rendering and hydration read `$env` from the provider's `initialEnv`; the device's facts apply after.
-  const getServerResolved =
-    envKeys.length === 0
-      ? getResolved
-      : () => resolveNode(cache, props, vis, keys, store.readState, envKeys, () => rt.initialEnv ?? NO_ENV, store.getBreakpoints());
-  const resolved = useSyncExternalStore(subscribe, getResolved, getServerResolved);
+  const resolved = useResolved(rt, store, facts, props, vis);
 
   const bind = useMemo(() => {
     if (!entry || entry.bindable.length === 0 || !props) return EMPTY_OBJ;
@@ -185,56 +187,23 @@ function useNodeElement(node: RNode | undefined, path: string | undefined): Reac
 
   const custom = node && !entry ? editor?.renderUnknown?.(node) : undefined;
   const unknown = node !== undefined && !entry && custom === undefined;
-  const hasFallback = node?.fallback !== undefined;
-  // Reported in every mode: without a fallback the node renders nothing, which production needs to know about.
-  // Props are checked (dev) only for a node with an implementation, so the checked props are null for the rest.
-  const checked = entry?.validate && rt.validate ? resolved.props : null;
-  useEffect(() => {
-    if (unknown) {
-      if (!hasFallback) {
-        rt.diagnostic(
-          { code: "unknown_type", message: `no registry implementation for "${type}"${id !== undefined ? ` (#${id})` : ""}`, detail: { type, id } },
-          store.getPath(),
-        );
-      }
-      return;
-    }
-    if (!checked || !entry?.validate) return;
-    const r = entry.validate(checked);
-    // A bound prop without a value (a cleared field) is normal, whatever the schema requires.
-    const empty = (i: { path: PropertyKey[] }) =>
-      i.path.length === 1 && entry.bindable.includes(i.path[0] as string) && isPlainRef(props?.[i.path[0] as string]);
-    if (!r.success && !(r.error.issues as { path: PropertyKey[] }[] | undefined)?.every(empty)) {
-      rt.diagnostic(
-        {
-          code: "invalid_props",
-          message: `${type}${id !== undefined ? `#${id}` : ""}: ${r.error.message}`,
-          detail: { type, id, issues: r.error.issues },
-        },
-        store.getPath(),
-      );
-    }
-  }, [unknown, hasFallback, entry, checked, props, rt, type, id, store]);
+  useNodeDiagnostics(rt, store, node, info, entry, unknown, resolved.props);
 
   if (!node || !resolved.visible) return null;
 
   const hide = hidden && hidden.length > 0 && hideBy ? (el: ReactNode) => hideBy(el, hidden, breakpoints!.widths) : null;
   let element: ReactNode;
   const fallbackOf = () => (node.fallback ? renderChild(node.fallback, path === undefined ? undefined : `${path}/fallback`, "fallback") : null);
-  if (entry) {
-    const key = instanceKey(store, node);
+  if (entry && info) {
     const implProps = { props: resolved.props, bind, events, links, children, slots, node: info };
-    // A server renderer has no error boundaries, but renders the fallback of a `Suspense` whose content throws.
-    if (rt.onComponentError) element = createElement(Suspense, { key, fallback: fallbackOf() }, reportingErrors(entry.impl, implProps, rt.onComponentError));
-    else element = createElement(entry.impl, { key, ...implProps });
-    if (guard && !rt.onComponentError) {
-      const onError = (e: unknown) =>
-        rt.diagnostic(
-          { code: "render_error", message: `${type}${id !== undefined ? `#${id}` : ""}: ${(e as Error)?.message ?? String(e)}`, detail: e },
-          store.getPath(),
-        );
-      element = createElement(NodeGuard, { key, node, resolved: resolved.props, fallback: fallbackOf(), onError }, element);
-    }
+    element = guarded(entry.impl, implProps, {
+      key: instanceKey(store, node),
+      node,
+      fallback: fallbackOf,
+      guard,
+      onServerError: rt.onComponentError,
+      onError: (e) => rt.diagnostic({ code: "render_error", message: `${label(info)}: ${(e as Error)?.message ?? String(e)}`, detail: e }, store.getPath()),
+    });
   } else if (custom !== undefined) {
     element = custom;
   } else if (node.fallback) {

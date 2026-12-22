@@ -1,4 +1,4 @@
-import { Component, createContext, createElement, type ComponentType, type ReactNode } from "react";
+import { Component, createContext, createElement, Suspense, type ComponentType, type ReactNode } from "react";
 import type { Json, Node as RNode } from "@viewdat/protocol";
 
 /**
@@ -29,7 +29,7 @@ function ReportErrors({ impl, props, onError }: ReportErrorsProps): ReactNode {
 }
 
 /** The element of `impl`, with its errors told to `onError` when it is a function React would call the same way. */
-export function reportingErrors(impl: ComponentType<any>, props: object, onError: (error: unknown) => void): ReactNode {
+function reportingErrors(impl: ComponentType<any>, props: object, onError: (error: unknown) => void): ReactNode {
   const plain = typeof impl === "function" && !(impl.prototype as { isReactComponent?: unknown } | undefined)?.isReactComponent;
   return plain ? createElement(ReportErrors, { impl: impl as ReportErrorsProps["impl"], props, onError }) : createElement(impl, props);
 }
@@ -75,7 +75,7 @@ interface NodeGuardState {
   resolved: Record<string, Json>;
 }
 
-export class NodeGuard extends Component<NodeGuardProps, NodeGuardState> {
+class NodeGuard extends Component<NodeGuardProps, NodeGuardState> {
   override state: NodeGuardState = { caught: null, node: this.props.node, resolved: this.props.resolved };
 
   static getDerivedStateFromError(error: unknown) {
@@ -96,4 +96,25 @@ export class NodeGuard extends Component<NodeGuardProps, NodeGuardState> {
     if (isFrameworkError(caught.error)) throw caught.error;
     return this.props.fallback;
   }
+}
+
+interface GuardedOptions {
+  key: number | undefined;
+  node: RNode;
+  /** What renders in place of the component when it throws. */
+  fallback: () => ReactNode;
+  /** The view has caught an error, so each node is guarded (`GuardContext`). */
+  guard: boolean;
+  /** Set on a server, which has no error boundaries, but renders the fallback of a `Suspense` whose content throws. */
+  onServerError: ((error: unknown) => void) | undefined;
+  onError: (error: unknown) => void;
+}
+
+/** The element of a node's component, with what keeps an error it throws to that node. */
+export function guarded(impl: ComponentType<any>, props: { props: Record<string, Json> }, o: GuardedOptions): ReactNode {
+  const { key, node, fallback, onError } = o;
+  if (o.onServerError) return createElement(Suspense, { key, fallback: fallback() }, reportingErrors(impl, props, o.onServerError));
+  const element = createElement(impl, { key, ...props });
+  if (o.guard) return createElement(NodeGuard, { key, node, resolved: props.props, fallback: fallback(), onError }, element);
+  return element;
 }
