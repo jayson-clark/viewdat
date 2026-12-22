@@ -12,11 +12,11 @@
 //! Features: `compression` (default: gzip/brotli responses and
 //! gzip for SSE), `schema` (default: `Args` and
 //! `Ctx::state_validated` check event args and state against the JSON
-//! Schema `schemars` derives), `sealing` (default: sealed
-//! server actions, `App::seal_keys` and `sealed(handler)`, protocol §7.3.1),
-//! `axum` (`AppHandle::serve`, `into_service`, `into_router`), `redis`
-//! (`RedisBackend`, the multi-instance channel backend), and `remote` (remote
-//! sections, sections §8: `App::remote`, `Remote`, `App::forward_publishes`).
+//! Schema `schemars` derives), `axum` (`AppHandle::serve`,
+//! `into_service`, `into_router`), `redis` (`RedisBackend`, the
+//! multi-instance channel backend), `render-worker` (`RenderWorker`, HTML
+//! pages), and `remote` (remote sections, sections §8: `App::remote`,
+//! `Remote`, `App::forward_publishes`).
 //!
 //! The mode is production unless `VIEWDAT_MODE=development` (or
 //! [`App::mode`]); production sends no message with a 5xx and strips what
@@ -87,7 +87,6 @@ mod remote;
 #[cfg(feature = "render-worker")]
 pub mod render_worker;
 mod schema;
-#[cfg(feature = "sealing")]
 mod seal;
 mod sections_api;
 mod stream;
@@ -114,7 +113,6 @@ pub use app::{
 };
 #[cfg(feature = "schema")]
 pub use app::{Args, SectionParams};
-#[cfg(feature = "sealing")]
 pub use app::{Sealed, sealed};
 #[cfg(feature = "axum")]
 pub use axum::ViewdatService;

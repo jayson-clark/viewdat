@@ -30,7 +30,6 @@ pub(crate) type EventFuture = BoxFuture<'static, Result<Vec<Op>>>;
 #[doc(hidden)]
 pub struct EventEntry {
     pub(crate) call: EventFn,
-    #[cfg_attr(not(feature = "sealing"), allow(dead_code))]
     pub(crate) sealed: bool,
 }
 
@@ -171,16 +170,13 @@ pub trait EventHandler<M>: Send + Sync + 'static {
 /// `Route::new(cart).event("cart.remove", sealed(remove))`. It answers a missing (plain `args`
 /// included), malformed, or wrong seal with `400 invalid_seal`, and only then validates the sealed args.
 /// Register it after [`App::seal_keys`](crate::App::seal_keys).
-#[cfg(feature = "sealing")]
 pub struct Sealed<H>(H);
 
 /// Registers `handler` as sealed. See [`Sealed`].
-#[cfg(feature = "sealing")]
 pub fn sealed<M, H: EventHandler<M>>(handler: H) -> Sealed<H> {
     Sealed(handler)
 }
 
-#[cfg(feature = "sealing")]
 impl<M, H: EventHandler<M>> EventHandler<(Sealed<()>, M)> for Sealed<H> {
     fn into_event(self) -> EventEntry {
         EventEntry {

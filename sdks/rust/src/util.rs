@@ -1,8 +1,6 @@
 //! Small helpers shared by the modules: a poison-tolerant lock, unpadded
 //! base64url, and percent-decoding.
 
-#![cfg_attr(not(feature = "sealing"), allow(dead_code))]
-
 use std::sync::{Mutex, MutexGuard};
 
 /// Locks `m`, ignoring poisoning: the data these locks guard stays consistent

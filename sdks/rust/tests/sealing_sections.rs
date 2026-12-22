@@ -1,4 +1,4 @@
-#![cfg(all(feature = "sealing", feature = "schema"))]
+#![cfg(feature = "schema")]
 //! Behavior beyond the conformance fixtures: sealed args, the section manifest, and the windowing helper.
 
 mod support;

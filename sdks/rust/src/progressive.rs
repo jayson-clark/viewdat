@@ -31,18 +31,12 @@ pub const NDJSON_CONTENT_TYPE: &str = "application/vnd.viewdat+ndjson";
 /// A finished part: its id and line (`None`: the id stays unresolved).
 type Done = (String, Option<String>);
 
-/// How a part seals its actions (protocol §7.3.1): with the document's own path, like line 1.
-#[derive(Clone)]
-struct Seal {
-    #[cfg(feature = "sealing")]
-    path: Option<String>,
-}
-
 /// Collects a progressive document's defers and renders each on its own task.
 pub(crate) struct Parts {
     app: AppHandle,
     validate: bool,
-    seal: Seal,
+    /// The document's own routed path, which its parts are sealed with, like line 1 (protocol §7.3.1).
+    seal_path: Option<String>,
     tasks: Mutex<HashMap<String, AbortHandle>>,
     /// The remote ids each placeholder shows, once the document is expanded.
     placeholders: watch::Sender<Option<Arc<Placeholders>>>,
@@ -102,16 +96,16 @@ impl Collect for Parts {
                 ..ctx.env.as_deref().cloned().unwrap_or_default()
             })));
         }
-        let (tx, app, validate, seal) = (
+        let (tx, app, validate, seal_path) = (
             self.tx.clone(),
             self.app.clone(),
             self.validate,
-            self.seal.clone(),
+            self.seal_path.clone(),
         );
         let task = tokio::spawn(async move {
             let id = d.id.clone();
             let line = std::panic::AssertUnwindSafe(render_part(
-                &app, d, sid, depth, &ctx, validate, &seal,
+                &app, d, sid, depth, &ctx, validate, seal_path,
             ))
             .catch_unwind()
             .await
@@ -145,7 +139,7 @@ async fn render_part(
     depth: u32,
     ctx: &Ctx,
     validate: bool,
-    #[cfg_attr(not(feature = "sealing"), allow(unused_variables))] seal: &Seal,
+    seal_path: Option<String>,
 ) -> Option<String> {
     let line = |mut node: Element| -> Result<String> {
         if let Some(sid) = &sid {
@@ -159,12 +153,10 @@ async fn render_part(
         }];
         // A remote section rendered in this part adds its state and channels after it (sections §8.1).
         ctx.push_remote_ops(&mut ops);
-        let mut enc = app.encoder(ctx.client_info(), validate);
-        #[cfg(feature = "sealing")]
-        {
-            enc = enc.sealing(app.inner.sealing.clone(), seal.path.clone());
-        }
-        let ops = enc.ops(&ops)?;
+        let ops = app
+            .encoder(ctx.client_info(), validate)
+            .sealing(app.inner.sealing.clone(), seal_path.clone())
+            .ops(&ops)?;
         if ops == "[]" {
             return Err(Error::new("catalog_incompatible").with_message(format!(
                 "defer \"{}\": the rendered node isn't available at the client's catalog",
@@ -253,14 +245,10 @@ pub(crate) async fn render(
     validate: bool,
 ) -> Result<(String, Option<Progressive>)> {
     let (tx, rx) = mpsc::unbounded_channel();
-    let seal = Seal {
-        #[cfg(feature = "sealing")]
-        path: crate::seal::routed_path(doc.path.as_deref().unwrap_or("/")),
-    };
     let parts = Arc::new(Parts {
         app: app.clone(),
         validate,
-        seal,
+        seal_path: crate::seal::routed_path(doc.path.as_deref().unwrap_or("/")),
         tasks: Mutex::default(),
         placeholders: watch::Sender::new(None),
         tx,

@@ -14,7 +14,6 @@ pub use handlers::{
     EventHandler, IntoAuthorized, IntoOps, IntoSection, IntoTheme, IntoVersion, IntoView,
     SectionRender, ViewHandler,
 };
-#[cfg(feature = "sealing")]
 pub use handlers::{Sealed, sealed};
 #[cfg(feature = "schema")]
 pub(crate) use handlers::{cached_schema_of, check_schema};
@@ -112,7 +111,6 @@ pub(crate) struct Config {
     pub(crate) defer_timeout: std::time::Duration,
     pub(crate) channels: Vec<ChannelRoute>,
     pub(crate) stream: crate::stream::StreamOptions,
-    #[cfg(feature = "sealing")]
     pub(crate) sealing: Option<Arc<crate::seal::Keys>>,
     pub(crate) cors: Option<crate::cors::Cors>,
     /// `authorize` of the section manifest and preview endpoints; `None`: the endpoints are off.
@@ -221,7 +219,6 @@ impl App {
                 defer_timeout: crate::expand::DEFAULT_DEFER_TIMEOUT,
                 channels: Vec::new(),
                 stream: crate::stream::StreamOptions::default(),
-                #[cfg(feature = "sealing")]
                 sealing: None,
                 cors: None,
                 sections_api: None,
@@ -344,7 +341,6 @@ impl App {
     ///
     /// # Panics
     /// At startup, on no keys, a malformed or duplicate `kid`, or a short secret.
-    #[cfg(feature = "sealing")]
     pub fn seal_keys<K: Into<String>, S: Into<String>>(
         mut self,
         keys: impl IntoIterator<Item = (K, S)>,
@@ -598,13 +594,10 @@ impl App {
 
     /// A sealed handler needs the app's keys first (protocol §7.3.1: a startup error).
     fn check_sealed(&self, name: &str, entry: &EventEntry) {
-        #[cfg(feature = "sealing")]
         assert!(
             !entry.sealed || self.cfg.sealing.is_some(),
             "viewdat: event \"{name}\" is sealed, but the app has no seal keys: call App::seal_keys before registering it"
         );
-        #[cfg(not(feature = "sealing"))]
-        let _ = (name, entry);
     }
 }
 

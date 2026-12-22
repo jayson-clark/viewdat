@@ -125,7 +125,6 @@ impl AppHandle {
         let ctx = self
             .context(parts, rel.clone(), params, user, req.section_id)
             .await?;
-        #[cfg(feature = "sealing")]
         let args = if entry.sealed {
             self.open_seal(&rel, &req.event, req.sealed.as_deref())?
         } else if req.sealed.is_some() {
@@ -139,8 +138,6 @@ impl AppHandle {
         } else {
             req.args
         };
-        #[cfg(not(feature = "sealing"))]
-        let args = req.args;
         let info = ctx.inner.event.get_or_init(|| EventInfo {
             name: req.event,
             args,
@@ -210,7 +207,6 @@ impl AppHandle {
 
     /// The checks of a sealed handler (protocol §7.3.1, http.md §4): the seal is genuine and made
     /// for this event and path (`400 invalid_seal`). Returns the sealed args.
-    #[cfg(feature = "sealing")]
     fn open_seal(&self, rel: &str, event: &str, sealed: Option<&str>) -> Result<serde_json::Value> {
         let invalid = || {
             Error::bad_request(

@@ -90,7 +90,6 @@ pub(crate) enum Sealing {
     Preview,
     /// A view or an event response. Without keys it fails, and so does a path that can't be sealed;
     /// `sealed` replaces `args` for every client.
-    #[cfg(feature = "sealing")]
     On {
         keys: Option<std::sync::Arc<crate::seal::Keys>>,
         /// The routed path (`None`: it doesn't decode). A document seals its own `path` instead.
@@ -98,11 +97,8 @@ pub(crate) enum Sealing {
     },
 }
 
-#[cfg(feature = "sealing")]
 const NO_PATH: &str =
     "a sealed action needs a view or event response (there is no view path to bind the seal to)";
-#[cfg(not(feature = "sealing"))]
-const NO_PATH: &str = "sealed args need the `sealing` feature of the viewdat crate";
 
 /// Encodes one response. Too new (or unknown) for the client:
 /// - a component: the node is kept if it has a `fallback` valid at the
@@ -158,7 +154,6 @@ impl<'a> Encoder<'a> {
     }
 
     /// Seals the `seal: true` actions of this response (views and event responses).
-    #[cfg(feature = "sealing")]
     pub(crate) fn sealing(
         mut self,
         keys: Option<std::sync::Arc<crate::seal::Keys>>,
@@ -249,7 +244,6 @@ impl<'a> Encoder<'a> {
         self.ids = self.dev.then(HashSet::new);
         self.path.clear();
         // A document seals its own `path`, spelled however it likes (protocol §7.3.1).
-        #[cfg(feature = "sealing")]
         if let Sealing::On { path, .. } = &mut self.sealing {
             *path = crate::seal::routed_path(d.path.as_deref().unwrap_or("/"));
         }
@@ -1056,7 +1050,6 @@ impl<'a> Encoder<'a> {
         match &self.sealing {
             Sealing::Preview => Ok(None),
             Sealing::Unavailable(why) => Err(fail(why)),
-            #[cfg(feature = "sealing")]
             Sealing::On { keys, path } => {
                 let Some(keys) = keys else {
                     return Err(fail(

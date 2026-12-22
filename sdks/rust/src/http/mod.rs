@@ -79,15 +79,14 @@ impl AppHandle {
     /// The encoder of a response to this request's view or event: sealed actions are sealed
     /// (protocol §7.3.1) with the request's routed path.
     pub(crate) fn encoder_for(&self, ctx: &Ctx, force_validate: bool) -> Encoder<'_> {
-        let enc = self.encoder(ctx.client_info(), force_validate);
-        #[cfg(feature = "sealing")]
-        let enc = enc.sealing(
+        self.encoder(ctx.client_info(), force_validate).sealing(
             self.inner.sealing.clone(),
             crate::seal::routed_path(&ctx.inner.rel),
-        );
-        enc
+        )
     }
 
+    /// An encoder with no path to bind a seal to: a sealed action fails, unless [`Encoder::sealing`] or
+    /// [`Encoder::preview`] says otherwise.
     pub(crate) fn encoder(&self, client: &ParsedClient, force_validate: bool) -> Encoder<'_> {
         Encoder::with_catalog(&self.inner.catalog)
             .version(client.catalog_version)
