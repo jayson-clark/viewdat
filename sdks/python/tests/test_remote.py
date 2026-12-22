@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 import pydantic
 import pytest
+from conftest import Lines
 
 from viewdat import App, Request, ViewdatError, _json, defer, node, ops, server
 from viewdat._remote.remote import is_platform_path, split_section_id
@@ -153,8 +154,8 @@ class Platform:
             return []
 
 
-def host(p: Platform, cache: str = "max-age=300") -> App:
-    app = App(SHOP_CATALOG, mode="production")
+def host(p: Platform, cache: str = "max-age=300", **kw: Any) -> App:
+    app = App(SHOP_CATALOG, mode="production", **kw)
     acme = app.remote(
         "acme",
         base_url="https://menu.acme.test",
@@ -1033,6 +1034,47 @@ async def test_a_no_store_platform_answer_in_a_channel_batch_is_rendered_per_sub
         {"op": "setState", "values": {"acme/who": "ann"}},
         {"op": "setState", "values": {"acme/who": "bob"}},
     ]
+
+
+def to_mall(posted: list[Any]) -> ForwardTarget:
+    """A host that shows the shop's views in turn, which records the batches it gets."""
+
+    async def mall(method: str, url: str, h: Mapping[str, str], body: bytes | None) -> Any:
+        posted.append(_json.loads(body or b""))
+        return RemoteResponse(204, {}, b"")
+
+    return ForwardTarget(url="https://mall.test/x", key=KEY, transport=mall)
+
+
+@pytest.mark.anyio
+async def test_a_forwarded_batch_carries_what_its_own_remote_sections_add() -> None:
+    posted: list[Any] = []
+    h = host(Platform(), forward_publishes=[to_mall(posted)])
+    await h.publish("page", [ops.replace("x", {"section": "menu", "params": {"store": "8"}})])
+    await forwarded(h)
+    (batch,) = posted
+    shown, *added = batch["ops"]
+    assert (shown["op"], shown["id"], shown["node"]["type"]) == ("replace", "x", "MenuList")
+    assert shown["node"]["children"][0]["props"] == {"label": {"$state": "acme/label"}}
+    assert added == [
+        {"op": "setState", "values": {"acme/label": "Tea (8)"}},
+        {"op": "subscribe", "channel": "acme/menu:8"},
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("validate", [True, False])
+async def test_a_forwarded_batch_is_validated_as_the_app_is_set_to(validate: bool) -> None:
+    pytest.importorskip("jsonschema")
+    posted: list[Any] = []
+    lines = Lines()
+    h = host(
+        Platform(), forward_publishes=[to_mall(posted)], validate_output=validate, logger=lines
+    )
+    await h.publish("page", [ops.replace("x", node("MenuItem", props={"label": 5}))])
+    await forwarded(h)
+    assert len(posted) == 1  # in production, what isn't valid is sent and logged
+    assert any("invalid output: " in ln for ln in lines) is validate
 
 
 @pytest.mark.anyio

@@ -390,29 +390,29 @@ class Pipeline:
             ctx._remote_sink = RemoteSink()
             env.ids = RemoteIds(self.app._remotes, env.logger)
 
-    def _batch_scope(
+    async def _render_batch(
         self,
         scope: tuple[Context, ExpandEnv],
+        ops: Sequence[Any],
         logger: Logger,
         track: Callable[[Sequence[Dimension]], Any] | None = None,
-    ) -> tuple[Context, ExpandEnv]:
-        """A context and environment to expand one published batch with, for the client of
-        ``scope``. Production rules, whatever the mode: failures are removed, too-new output
-        stripped (streaming §2.2.2)."""
+    ) -> tuple[list[Op], RemoteSink | None]:
+        """Expands and encodes one published batch for the client of ``scope``, with what its
+        remote sections add to it (sections §8.1), and their sink. Production rules, whatever the
+        mode: failures are removed, too-new output stripped (streaming §2.2.2)."""
         ctx = scope[0]._copy(scope[0].section_id)
         env = dataclasses.replace(scope[1], lenient=True, no_seal=True, logger=logger, track=track)
         self._bind(ctx, env)
-        return ctx, env
-
-    def _batch_encoder(self, client: ClientInfo, logger: Logger, *, validate: bool) -> Encoder:
-        """An encoder for one published batch, by the same rules."""
-        return Encoder(
+        sink = ctx._remote_sink
+        expanded = with_sink_ops(await expand_ops(ops, env), sink)
+        encoder = Encoder(
             self.app.info,
-            version=client.catalog.version,
+            version=ctx.client.catalog.version,
             mode="production",
-            validate=validate,
+            validate=self._should_validate(None),
             logger=logger,
         )
+        return encoder.ops(expanded), sink
 
     def encoder(
         self,
@@ -682,9 +682,7 @@ class Pipeline:
         # Every section this render expands (nested ones and ctx.section() calls included)
         # reports its `varies`.
         varies: set[VariantKey] = set()
-        ctx, env = self._batch_scope(conn.context, logger, varies.update)
-        sink = ctx._remote_sink
-        expanded = with_sink_ops(await expand_ops(ops, env), sink)
+        encoded, sink = await self._render_batch(conn.context, ops, logger, varies.update)
         if sink is not None:
             # The platform's answers say what they vary on; one it forbids storing is rendered
             # per subscriber (sections §8.1), guests too: the platform may tell visitors apart
@@ -692,17 +690,13 @@ class Pipeline:
             varies.update(sink.varies)
             if sink.personal:
                 varies.update(("user", "guest"))
-        encoder = self._batch_encoder(ctx.client, logger, validate=self._should_validate(None))
-        return encoder.ops(expanded), varies
+        return encoded, varies
 
     async def encode_for_hosts(self, ops: Sequence[Any]) -> list[Op]:
         """A published batch as the hosts that show this app's views get it (sections §8.4):
         expanded with a context that has no user, encoded for this app's own catalog version."""
-        logger = self.app.logger
         scope = await self.context(Request("GET", self.app.base_path + "/"), "/", {}, None)
-        ctx, env = self._batch_scope(scope, logger)
-        encoder = self._batch_encoder(ctx.client, logger, validate=False)
-        return encoder.ops(await expand_ops(ops, env))
+        return (await self._render_batch(scope, ops, self.app.logger))[0]
 
 
 def _with_ops(e: ViewdatError, ops: Sequence[Any]) -> ViewdatError:
