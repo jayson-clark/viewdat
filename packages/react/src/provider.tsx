@@ -114,7 +114,6 @@ export function CoreProvider(props: CoreProviderProps): ReactNode {
     rt.initialEnv = props.initialEnv;
     rt.onComponentError = props.onComponentError;
     rt.allowUrls = props.allowUrls;
-    rt.hydrationSetup = { theme: props.theme, breakpoints: props.breakpoints };
     rt.ownEnv = new EnvStore(props.breakpoints);
     if (props.initialEnv) rt.ownEnv.set(props.initialEnv);
     rtRef.current = rt;

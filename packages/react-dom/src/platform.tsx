@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import type { ViewdatPlatform } from "@viewdat/react";
+import { devBuild } from "@viewdat/client/internal";
 import { useLatest } from "@viewdat/react/internal";
 import type { ThemeFont } from "@viewdat/catalog/runtime";
 
@@ -162,4 +163,8 @@ export const webPlatform: ViewdatPlatform = {
   Region,
   serverFonts,
   loadFonts,
+  checkHydration(doc, setup, report) {
+    // Behind `devBuild`, so production bundles don't carry the check.
+    if (devBuild) void import("./hydration-check.js").then((m) => m.checkHydration(doc, setup, report));
+  },
 };

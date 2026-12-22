@@ -17,7 +17,7 @@ import {
 import { actionHref } from "./href.js";
 import { useLatest } from "./latest.js";
 import { ViewdatRoot } from "./renderer.js";
-import type { ViewdatPlatform } from "./platform.js";
+import type { RenderSetup, ViewdatPlatform } from "./platform.js";
 import type { Runtime } from "./runtime.js";
 import { useColorScheme, type MergedTheme } from "./theme.js";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
@@ -162,7 +162,7 @@ function RemoteView({
   theme,
   onThemeIgnored,
 }: RemoteViewProps): ReactNode {
-  const { rt, registry } = useViewdatContext();
+  const { rt, registry, breakpoints, themes } = useViewdatContext();
   const { navigation, viewDefaults } = useContext(ViewSettingsContext);
   const routeScreen = useContext(RouteScreenContext);
   const loading = ownLoading !== undefined ? ownLoading : (viewDefaults?.loading ?? null);
@@ -203,10 +203,17 @@ function RemoteView({
         void client.persister?.then((p) => p?.saveTheme(id, initialTheme));
       }
       s.setDocument(doc, initialEtag);
-      // Loaded only in development builds, so production bundles don't carry the check.
       if (devBuild && fromPre) {
-        const [d, route] = [doc, routeScreen !== null];
-        void import("./hydration-check.js").then((m) => m.checkHydration(rt, client, registry, d, route, initialTheme));
+        const setup: RenderSetup = {
+          as: routeScreen ? "route" : "region",
+          registry,
+          initialEnv: rt.initialEnv,
+          breakpoints: breakpoints?.byName,
+          theme: themes?.builtIn,
+          initialTheme,
+          allowUrls: client.options.allowUrls,
+        };
+        rt.platform?.checkHydration?.(doc, setup, (d) => rt.diagnostic(d, path));
       }
       const installed = s.getSnapshot().store;
       if (fromPre && pre && installed) {

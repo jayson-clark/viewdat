@@ -77,8 +77,6 @@ export class Runtime {
   onComponentError: ((error: unknown) => void) | undefined;
   /** The URL allowlist where there is no client (fixed at creation). */
   allowUrls: UrlAllowList | undefined;
-  /** The provider's `theme` and `breakpoints` (fixed at creation), for the development hydration check. */
-  hydrationSetup: { theme?: unknown; breakpoints?: Readonly<Record<string, number>> | undefined } = {};
   /** The environment without a client. */
   ownEnv!: EnvStore;
   /** Theme ids whose ignored overrides were reported, and resources whose fonts were checked. */

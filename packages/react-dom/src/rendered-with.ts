@@ -1,6 +1,5 @@
 import type { Document } from "@viewdat/protocol";
-import type { Env } from "@viewdat/client";
-import type { ViewdatRegistry } from "./types.js";
+import type { RenderSetup } from "@viewdat/react/internal";
 
 /**
  * The setup a document was server-rendered with, as far as it decides the markup: written next to the document in
@@ -27,15 +26,33 @@ export interface RenderedWith {
   allowUrls?: string;
 }
 
-/** What `renderedWith` reads: the render options on the server, the provider's and view's setup on the client. */
-export interface RenderSetup {
-  as: "route" | "region";
-  registry: ViewdatRegistry<any>;
-  initialEnv?: Partial<Env> | undefined;
-  breakpoints?: Readonly<Record<string, number>> | undefined;
-  theme?: unknown;
-  initialTheme?: unknown;
-  allowUrls?: unknown;
+/** FNV-1a, as 8 hex digits: enough to tell two values apart in a development check. */
+function hash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+/** JSON with object keys sorted, so equal values print the same whatever their key order. */
+function stable(value: unknown): string {
+  return JSON.stringify(value, (_k, v) =>
+    v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v,
+  );
+}
+
+/** The fingerprint of a setup (`RenderedWith`). */
+export function renderedWith(s: RenderSetup): RenderedWith {
+  const info = s.registry.info;
+  const implemented = Object.keys(info.json.components)
+    .filter((t) => s.registry.get(t) !== undefined)
+    .sort();
+  const out: RenderedWith = { as: s.as, catalog: `${info.name}@${info.version}`, components: hash(implemented.join(",")) };
+  if (s.initialEnv && Object.keys(s.initialEnv).length) out.env = stable(s.initialEnv);
+  if (s.breakpoints && Object.keys(s.breakpoints).length) out.breakpoints = stable(s.breakpoints);
+  if (s.theme) out.theme = hash(stable(s.theme));
+  if (s.initialTheme) out.initialTheme = hash(stable(s.initialTheme));
+  if (s.allowUrls) out.allowUrls = typeof s.allowUrls === "function" ? "function" : hash(stable(s.allowUrls));
+  return out;
 }
 
 /** Documents read from a page (`readDocumentScript`) and the setup the server rendered them with. */

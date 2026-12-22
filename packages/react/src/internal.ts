@@ -17,8 +17,7 @@ export { NestedView } from "./nested.js";
 export { isFrameworkError } from "./guard.js";
 export { useLatest } from "./latest.js";
 export { useStableAdapter } from "./stable-adapter.js";
-export { setRenderedWith, type RenderedWith, type RenderSetup } from "./hydration.js";
-export { hydrationDifferences, renderedWith } from "./hydration-check.js";
+export type { RenderSetup } from "./platform.js";
 
 /** What a route component passes to `<ViewdatView>`: everything but `path`, which the route supplies. */
 export type ViewdatRouteScreenProps = Omit<RemoteViewProps, "path">;

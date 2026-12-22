@@ -1,8 +1,9 @@
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import type { Document as ViewdatDocument } from "@viewdat/protocol";
 import { isSnapshot, type Snapshot } from "@viewdat/client";
-import { renderedWith, setRenderedWith, type RenderSetup, type RenderedWith } from "@viewdat/react/internal";
+import type { RenderSetup } from "@viewdat/react/internal";
 import { devBuild } from "@viewdat/client/internal";
+import { renderedWith, setRenderedWith, type RenderedWith } from "./rendered-with.js";
 
 /** What `documentScript` reads from the options the page was rendered with (`RenderDocumentOptions`). */
 export type DocumentScriptRender = Omit<RenderSetup, "as" | "initialTheme"> & { as?: "route" | "region" | undefined; initialTheme?: unknown };
