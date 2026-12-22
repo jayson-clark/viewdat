@@ -16,7 +16,7 @@
 //! server actions, `App::seal_keys` and `sealed(handler)`, protocol §7.3.1),
 //! `axum` (`AppHandle::serve`, `into_service`, `into_router`), `redis`
 //! (`RedisBackend`, the multi-instance channel backend), and `remote` (remote
-//! sections, sections §8: `App::remote`, `Remote`, `App::forward_publishes_to`).
+//! sections, sections §8: `App::remote`, `Remote`, `App::forward_publishes`).
 //!
 //! The mode is production unless `VIEWDAT_MODE=development` (or
 //! [`App::mode`]); production sends no message with a 5xx and strips what

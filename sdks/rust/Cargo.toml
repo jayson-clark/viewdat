@@ -35,7 +35,7 @@ redis = ["dep:redis", "dep:sha2", "tokio/macros"]
 ## `RenderWorker`: HTML pages from the app's render worker process (`viewdat render-worker init`), over stdin and stdout.
 render-worker = ["tokio/process", "tokio/io-util"]
 ## Remote sections (sections §8): `App::remote`, `Remote` (show another Viewdat server's views as sections, forward
-## their events, publish their signed channel batches) and `App::forward_publishes_to` (the platform side). Needs
+## their events, publish their signed channel batches) and `App::forward_publishes` (the platform side). Needs
 ## `sealing` (HMAC-SHA256 signatures). The default transport is `reqwest` (rustls, no default features); set
 ## `Remote::transport` / `ForwardTarget::transport` to use another client (or to route requests in-process in tests).
 remote = ["sealing", "dep:reqwest"]

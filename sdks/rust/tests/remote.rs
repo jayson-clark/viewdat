@@ -443,7 +443,7 @@ async fn publishes_a_platforms_signed_batches_on_the_hosts_channel_rewritten() {
     let plat = App::new(menu_catalog())
         .mode(Mode::Production)
         .logger(Lines::default())
-        .forward_publishes_to(
+        .forward_publishes(
             ForwardTarget::new(
                 "https://shop.test/_viewdat/remote/acme/publish",
                 "k1",
@@ -1539,7 +1539,7 @@ async fn forwards_a_channels_batches_in_order() {
     let plat = App::new(menu_catalog())
         .mode(Mode::Production)
         .logger(Lines::default())
-        .forward_publishes_to(
+        .forward_publishes(
             ForwardTarget::new("https://shop.test/publish", "k1", SECRET).transport(
                 move |req: http::Request<Bytes>| {
                     let b: Value = serde_json::from_slice(req.body()).unwrap();

@@ -1584,7 +1584,7 @@ pub fn verify_signature<K: AsRef<str>, S: AsRef<str>>(
 /// A forward target's platform path for a channel.
 type PathFn = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
-/// A host that shows this app's views as remote sections: [`App::forward_publishes_to`](crate::App::forward_publishes_to)
+/// A host that shows this app's views as remote sections: [`App::forward_publishes`](crate::App::forward_publishes)
 /// posts each batch published on a channel it takes there, signed (sections §8.4).
 ///
 /// ```
