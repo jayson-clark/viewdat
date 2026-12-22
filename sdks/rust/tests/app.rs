@@ -861,11 +861,11 @@ async fn a_section_that_renders_itself_fails_at_the_depth_limit() {
             "loop",
             viewdat::SectionDef::new(move |ctx: Ctx| {
                 n.fetch_add(1, Ordering::SeqCst);
-                async move { ctx.section("loop", ()).await?.ok_or(Error::new("none")) }
+                async move { ctx.section("loop", ()).await }
             }),
         )
         .event("x.go", |ctx: Ctx| async move {
-            let node = ctx.section("loop", ()).await?.ok_or(Error::new("none"))?;
+            let node = ctx.section("loop", ()).await?;
             Ok::<_, Error>(vec![ops::replace(node)])
         })
         .build();

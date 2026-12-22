@@ -586,8 +586,8 @@ fn expand_element(mut e: Element, at: At, ctx: Ctx) -> BoxFuture<'static, Result
 
 const CHANNEL_SECTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Expands one reference. `strict` (for `ctx.section`) makes a failure
-/// without a fallback an error in production too, and nothing to show a failure.
+/// Expands one reference. `strict` (for `ctx.section`) gives a node or an error: a failure without a fallback is one in
+/// production too, and so is nothing to show.
 pub(crate) fn expand_ref(
     r: SectionRef,
     at: At,
@@ -640,10 +640,14 @@ pub(crate) fn expand_ref(
             Ok(Shown::Nothing) => return Ok(Shown::Nothing),
             // Its output's root failed (production) and was removed.
             Ok(Shown::Removed) => {
-                return Ok(match r.fallback {
-                    Some(fb) => Shown::Node(as_is(&ctx, *fb, &r.id)),
-                    None => Shown::Removed,
-                });
+                return match r.fallback {
+                    Some(fb) => Ok(Shown::Node(as_is(&ctx, *fb, &r.id))),
+                    None if strict => {
+                        let what = "rendered a section that failed and has no fallback";
+                        Err(section_error("render_failed", &r, what))
+                    }
+                    None => Ok(Shown::Removed),
+                };
             }
             Err(e) => {
                 if let Some(claim) = claimed {

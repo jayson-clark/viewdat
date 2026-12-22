@@ -4,7 +4,7 @@ use crate::app::{AppHandle, Dimension, Inner, PathParams};
 use crate::client::{ClientInfo, ParsedClient};
 use crate::encode::Mode;
 use crate::error::{Error, Result};
-use crate::expand::{At, Env, dimension_bit, expand_ref};
+use crate::expand::{At, Env, Shown, dimension_bit, expand_ref};
 use crate::node::{Element, Node, SectionRef, section};
 use crate::remote::{RemoteIds, SinkRef};
 use crate::user::ViewdatUser;
@@ -350,11 +350,8 @@ impl Ctx {
     /// `ctx.section("row", json!({ "sku": "A" })).with_id("r-A").await?` (params are any
     /// `Serialize` JSON object, or `()` for none).
     ///
-    /// If the section fails (unknown, invalid params, its render errors, too
-    /// deep) and has no fallback, the call fails, in every mode; with a
-    /// fallback it yields the fallback. It yields `Ok(None)` only in production, when the section rendered fine but its
-    /// output's root was itself a section reference (or defer) that failed
-    /// without a fallback and was removed.
+    /// If the section fails (unknown, invalid params, its render errors, too deep) or has nothing to show, it yields the
+    /// fallback; without one the call fails, in every mode.
     pub fn section(&self, name: impl Into<String>, params: impl Serialize) -> SectionCall {
         SectionCall {
             ctx: self.clone(),
@@ -450,8 +447,8 @@ impl SectionCall {
 }
 
 impl IntoFuture for SectionCall {
-    type Output = Result<Option<Node>>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Result<Option<Node>>> + Send>>;
+    type Output = Result<Node>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Result<Node>> + Send>>;
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
             let at = At {
@@ -459,8 +456,10 @@ impl IntoFuture for SectionCall {
                 sid: self.ctx.section_id.clone(),
                 ..At::default()
             };
-            let shown = expand_ref(self.r, at, self.ctx, true).await?;
-            Ok(shown.into_node().map(Node::Element))
+            match expand_ref(self.r, at, self.ctx, true).await? {
+                Shown::Node(e) => Ok(Node::Element(e)),
+                Shown::Nothing | Shown::Removed => unreachable!("strict: a node or an error"),
+            }
         })
     }
 }

@@ -700,7 +700,7 @@ async fn a_nested_section_varying_on_more_splits_the_group_and_widens_later_publ
                 async move {
                     // Nested through ctx.section(), not a reference in the output.
                     let inner = ctx.section("hello", ()).await?;
-                    Ok::<_, Error>(node("Stack").with_children(inner))
+                    Ok::<_, Error>(node("Stack").with_child(inner))
                 }
             })
             .varies([Dimension::Locale]),

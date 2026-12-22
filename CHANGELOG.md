@@ -32,11 +32,15 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 - **std:** `stdComponents()` returns the type `StdComponents`, so an app can build on its parts. `StdComponents` and `StdComponentProps` are exported from `@viewdat/std/web` and `@viewdat/std/native`.
 - **`ForwardTarget.timeout`** in `@viewdat/server`, in ms (10,000 by default), as in Python and Rust.
+- **Rust: `App::shutdown_timeout`**, how long open responses get at shutdown (10 seconds by default).
 - **std text runs** take their own `tone`, `highlight` (the tone's tint behind the words) and `textStyle`, and with `raw`, hex colors and font props. A link takes its run's tone.
 - **std `RichText`:** `align` and the raw font props of `Text`, a `divider` block (clients without it show nothing there), `start` on ordered lists, and `align` on paragraphs, headings and quotes.
 
 ### Changed
 
+- **Rust: `ctx.section(..).await`** gives a `Node`, not an `Option<Node>`. A section whose output failed without a fallback is an error in production too, as in the other SDKs.
+- **Rust: `App::forward_publishes_to`** is `forward_publishes`, as in the other SDKs.
+- **Rust: the `sealing` feature is gone.** Sealed args are always there: remove it from your `features`.
 - **Python: `viewdat.nodes` is gone.** Generated builders import `build_node` from the new, documented `viewdat.codegen`: run `viewdat gen` again. `node`, `section` and `defer` are in `viewdat`, as before.
 - **Python: `app.serve()`** gives open responses 10 seconds at shutdown (`shutdown_timeout`), as the other SDKs do. It was 5.
 - **Python: `viewdat.remote`** has only its documented names.
@@ -61,7 +65,9 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
-- **Sealed actions in channel batches:** one that a deferred part of a section renders fails that part, whose `fallback` applies. TypeScript dropped the whole batch, and Python sent the action with plain `args`, which its handler refuses.
+- **Rust:** a page with sealed actions was a 500 for clients that accept a progressive response.
+- **Rust:** the params of a section take `2.0` for an integer, as args and state do.
+- **Sealed actions in channel batches:** one that a deferred part of a section renders fails that part, whose `fallback` applies. TypeScript and Rust dropped the whole batch, and Python sent the action with plain `args`, which its handler refuses.
 - **Python:** a section registered with a plain function that returns a coroutine works when plain functions run in threads.
 - **std:** `createRegistry(catalog, { ...stdComponents() })` was a type error for a catalog that uses `defineStd({ raw })`.
 - **React:** a prop bound to a reference with `not: false` gets no setter, as protocol §5.1 says.

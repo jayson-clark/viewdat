@@ -1229,7 +1229,7 @@ fn host_of(children: Vec<viewdat::SectionRef>) -> AppHandle {
             "wraps",
             SectionDef::new(|ctx: Ctx, p: At| async move {
                 let inner = ctx.section("menu", json!({ "path": p.path })).await?;
-                Ok::<_, Error>(node("Page").with_id("w").with_children(inner))
+                Ok::<_, Error>(node("Page").with_id("w").with_child(inner))
             }),
         )
         .view(
@@ -1264,7 +1264,7 @@ fn host_of(children: Vec<viewdat::SectionRef>) -> AppHandle {
             })
             .event("swapChildDirectly", |ctx: Ctx| async move {
                 let shown = ctx.section("menu", json!({ "path": "/plain" })).await?;
-                Ok::<_, Error>(vec![ops::replace_with("acme/list", shown.expect("a node"))])
+                Ok::<_, Error>(vec![ops::replace_with("acme/list", shown)])
             })
             .event("swapDirectly", |ctx: Ctx| async move {
                 Ok::<_, Error>(vec![ops::replace_with("host", direct(&ctx, "menu").await?)])
@@ -1351,8 +1351,7 @@ fn host_of(children: Vec<viewdat::SectionRef>) -> AppHandle {
 }
 
 async fn direct(ctx: &Ctx, name: &'static str) -> Result<viewdat::Node, Error> {
-    let shown = ctx.section(name, json!({ "path": "/list" })).await?;
-    Ok(shown.expect("a node"))
+    ctx.section(name, json!({ "path": "/list" })).await
 }
 
 /// The lines of a progressive answer.

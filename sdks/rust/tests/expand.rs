@@ -243,9 +243,7 @@ async fn gives_sections_section_id_and_ctx_section_and_stamps_nested_ids() {
         .section(
             "recs",
             SectionDef::new(|ctx: Ctx| async move {
-                Ok::<_, Error>(
-                    Stack::new().children(ctx.section("row", json!({ "sku": "A" })).await?),
-                )
+                Ok::<_, Error>(Stack::new().child(ctx.section("row", json!({ "sku": "A" })).await?))
             }),
         )
         .build();
@@ -325,7 +323,7 @@ async fn expands_event_ops_and_drops_ops_whose_node_failed_in_production() {
 }
 
 #[tokio::test]
-async fn ctx_section_yields_none_when_the_output_root_was_removed_in_production() {
+async fn ctx_section_fails_when_the_output_root_was_removed_in_production() {
     let build = |mode| {
         App::new(shop_catalog())
             .mode(mode)
@@ -342,8 +340,11 @@ async fn ctx_section_yields_none_when_the_output_root_was_removed_in_production(
             .section(
                 "page",
                 SectionDef::new(|ctx: Ctx| async move {
-                    let found = ctx.section("outer", ()).await?;
-                    Ok::<_, Error>(Text::new(if found.is_some() { "some" } else { "none" }))
+                    let failed = ctx.section("outer", ()).await.unwrap_err();
+                    let shown = ctx.section("outer", ()).with_fallback(Text::new("fb"));
+                    let shown = serde_json::to_value(shown.await?).unwrap();
+                    let text = format!("{}; {}", failed.message(), shown["props"]["text"]);
+                    Ok::<_, Error>(Text::new(text))
                 }),
             )
             .build()
@@ -356,7 +357,7 @@ async fn ctx_section_yields_none_when_the_output_root_was_removed_in_production(
         .unwrap();
     assert_eq!(
         serde_json::to_value(&doc).unwrap()["root"]["children"][0]["props"]["text"],
-        "none"
+        "section \"outer\" rendered a section that failed and has no fallback; \"fb\""
     );
 }
 
