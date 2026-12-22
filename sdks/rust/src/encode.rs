@@ -40,14 +40,18 @@ impl Mode {
     /// At startup, with a clear message, if `VIEWDAT_MODE` is set to anything
     /// else (a typo must not silently run the wrong mode).
     pub fn from_env() -> Mode {
-        let var = match std::env::var("VIEWDAT_MODE") {
-            Ok(v) => Some(v),
+        Mode::resolve(Mode::env_value().as_deref()).unwrap_or_else(|msg| panic!("{msg}"))
+    }
+
+    /// The value of `VIEWDAT_MODE`; `None` when it is unset or empty.
+    pub(crate) fn env_value() -> Option<String> {
+        match std::env::var("VIEWDAT_MODE") {
+            Ok(v) => Some(v).filter(|v| !v.trim().is_empty()),
             Err(std::env::VarError::NotPresent) => None,
             Err(std::env::VarError::NotUnicode(_)) => panic!(
                 "viewdat: VIEWDAT_MODE is not valid unicode; expected \"development\" or \"production\""
             ),
-        };
-        Mode::resolve(var.as_deref()).unwrap_or_else(|msg| panic!("{msg}"))
+        }
     }
 
     /// The mode for a `VIEWDAT_MODE` value (`None`: unset). Whitespace around

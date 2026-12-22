@@ -110,16 +110,16 @@ impl Route {
 
 /// `.view(path, handler)` takes a handler or a [`Route`].
 pub trait IntoRoute<M> {
-    /// The definition.
-    fn into_view_def(self) -> Route;
+    /// The route.
+    fn into_route(self) -> Route;
 }
 impl IntoRoute<()> for Route {
-    fn into_view_def(self) -> Route {
+    fn into_route(self) -> Route {
         self
     }
 }
 impl<M, H: ViewHandler<M>> IntoRoute<(M,)> for H {
-    fn into_view_def(self) -> Route {
+    fn into_route(self) -> Route {
         Route::new(self)
     }
 }

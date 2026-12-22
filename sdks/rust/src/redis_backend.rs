@@ -20,6 +20,16 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
+/// How long what a section's output was found to vary on is kept (Appendix A.6).
+const WIDEN_MS: u32 = 86_400_000;
+/// How long a rendered variant is kept (Appendix A.5).
+const EXPANSION_MS: u32 = 30_000;
+/// How long an instance holds the lock of a variant it renders.
+const LOCK_MS: u32 = 5_000;
+/// How often the others look for the value, and how long before they render their own.
+const EXPANSION_POLL: Duration = Duration::from_millis(25);
+const EXPANSION_WAIT: Duration = Duration::from_secs(5);
+
 /// The publish script (Appendix A.3), verbatim.
 const PUBLISH: &str = r#"local t = redis.call('TIME')
 local now = t[1] * 1000 + math.floor(t[2] / 1000)
@@ -634,7 +644,7 @@ impl ChannelBackend for RedisBackend {
             let k = format!("{}:widen:{}", i.p, sha256_hex(key));
             let mut p = redis::pipe();
             p.cmd("SADD").arg(&k).arg(dims).ignore();
-            p.cmd("PEXPIRE").arg(&k).arg(86_400_000).ignore();
+            p.cmd("PEXPIRE").arg(&k).arg(WIDEN_MS).ignore();
             let mut conn = i.conn.clone();
             p.query_async::<()>(&mut conn).await?;
             // The next planning of these sections reads it, without waiting out the cache.
@@ -648,95 +658,83 @@ impl ChannelBackend for RedisBackend {
 // ── The shared expansion cache (Appendix A.5) ───────────────────────────────
 
 impl Inner {
-    /// `expansion(key, render)`: the cached value, or the one render of the whole tier (a lock
-    /// with 25 ms polling). Redis failing only costs the sharing: the instance renders its own.
-    async fn expansion(&self, key: &str, compute: BoxFuture<'static, String>) -> String {
+    /// `expansion(key, render)`: the cached value, or the one render of the whole tier (a lock, polled
+    /// by the instances that don't hold it). Redis failing only costs the sharing: the instance renders its own.
+    async fn expansion(&self, key: &str, mut render: BoxFuture<'static, String>) -> String {
+        match self.shared_expansion(key, &mut render).await {
+            Some(value) => value,
+            None => render.await,
+        }
+    }
+
+    /// The value of the whole tier. `None`, with `render` not run, when Redis fails or another instance's render takes
+    /// too long.
+    async fn shared_expansion(
+        &self,
+        key: &str,
+        render: &mut BoxFuture<'static, String>,
+    ) -> Option<String> {
         let h = sha256_hex(key);
         let (exp, lck) = (
             format!("{}:exp:{h}", self.p),
             format!("{}:lock:{h}", self.p),
         );
-        let mut compute = Some(compute);
         let started = Instant::now();
         loop {
-            let cached: Result<Option<String>> = self.command(redis::cmd("GET").arg(&exp)).await;
-            match cached {
-                Ok(Some(v)) => return v,
-                Ok(None) => {}
-                Err(_) => break,
+            if let Some(v) = self.get(&exp).await.ok()? {
+                return Some(v);
             }
-            let locked: Result<Option<String>> = self
-                .command(
-                    redis::cmd("SET")
-                        .arg(&lck)
-                        .arg(1)
-                        .arg("NX")
-                        .arg("PX")
-                        .arg(5000),
-                )
-                .await;
-            match locked {
-                Ok(Some(_)) => {
-                    let unlock = Unlock::new(self.conn.clone(), lck.clone());
-                    // The winner may have stored its value and released the lock between our GET and our SET NX.
-                    if let Ok(Some(v)) = self
-                        .command::<Option<String>>(redis::cmd("GET").arg(&exp))
-                        .await
-                    {
-                        unlock.release().await;
-                        return v;
-                    }
-                    let value = compute.take().expect("rendered once").await;
-                    let set: Result<Option<String>> = self
-                        .command(
-                            redis::cmd("SET")
-                                .arg(&exp)
-                                .arg(&value)
-                                .arg("NX")
-                                .arg("PX")
-                                .arg(30_000),
-                        )
-                        .await;
-                    // Another writer was first: use what is there, so every instance sends the same bytes.
-                    let value = match set {
-                        Ok(None) => self
-                            .command(redis::cmd("GET").arg(&exp))
-                            .await
-                            .ok()
-                            .flatten()
-                            .unwrap_or(value),
-                        _ => value,
-                    };
+            if self.set_new(&lck, "1", LOCK_MS).await.ok()? {
+                let unlock = Unlock::new(self.conn.clone(), lck.clone());
+                // The winner may have stored its value and released the lock between our GET and our SET NX.
+                if let Ok(Some(v)) = self.get(&exp).await {
                     unlock.release().await;
-                    return value;
+                    return Some(v);
                 }
-                Ok(None) => {
-                    // Another instance is rendering: poll for its value, up to 5 s in all.
-                    loop {
-                        if started.elapsed() >= Duration::from_secs(5) {
-                            return compute.take().expect("rendered once").await;
-                        }
-                        tokio::time::sleep(Duration::from_millis(25)).await;
-                        match self
-                            .command::<Option<String>>(redis::cmd("GET").arg(&exp))
-                            .await
-                        {
-                            Ok(Some(v)) => return v,
-                            Ok(None) => {}
-                            Err(_) => return compute.take().expect("rendered once").await,
-                        }
-                        // The lock is gone and the value is missing: the winner failed. Start again.
-                        match self.command::<i64>(redis::cmd("EXISTS").arg(&lck)).await {
-                            Ok(0) => break,
-                            Ok(_) => {}
-                            Err(_) => return compute.take().expect("rendered once").await,
-                        }
-                    }
+                let value = render.await;
+                // Another writer was first: use what is there, so every instance sends the same bytes.
+                let stored = match self.set_new(&exp, &value, EXPANSION_MS).await {
+                    Ok(false) => self.get(&exp).await.ok().flatten(),
+                    _ => None,
+                };
+                unlock.release().await;
+                return Some(stored.unwrap_or(value));
+            }
+            // Another instance is rendering: poll for its value.
+            loop {
+                if started.elapsed() >= EXPANSION_WAIT {
+                    return None;
                 }
-                Err(_) => break,
+                tokio::time::sleep(EXPANSION_POLL).await;
+                if let Some(v) = self.get(&exp).await.ok()? {
+                    return Some(v);
+                }
+                // The lock is gone and the value is missing: the winner failed. Start again.
+                let locked: i64 = self.command(redis::cmd("EXISTS").arg(&lck)).await.ok()?;
+                if locked == 0 {
+                    break;
+                }
             }
         }
-        compute.take().expect("rendered once").await
+    }
+
+    async fn get(&self, key: &str) -> Result<Option<String>> {
+        self.command(redis::cmd("GET").arg(key)).await
+    }
+
+    /// `SET key value NX PX ms`: whether the key was new.
+    async fn set_new(&self, key: &str, value: &str, ms: u32) -> Result<bool> {
+        let set: Option<String> = self
+            .command(
+                redis::cmd("SET")
+                    .arg(key)
+                    .arg(value)
+                    .arg("NX")
+                    .arg("PX")
+                    .arg(ms),
+            )
+            .await?;
+        Ok(set.is_some())
     }
 }
 

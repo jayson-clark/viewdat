@@ -52,12 +52,7 @@ impl AppHandle {
     pub async fn expand(&self, doc: Document) -> Result<Document> {
         let path = doc.path.clone().unwrap_or_else(|| "/".into());
         let parts = request_parts(self, "GET", &path, &Options::default());
-        let rel = parts.uri.path().to_owned();
-        let rel = rel
-            .strip_prefix(self.inner.base_path.as_str())
-            .filter(|r| r.starts_with('/'))
-            .map(str::to_owned)
-            .unwrap_or(rel);
+        let rel = self.rel_path(parts.uri.path())?.to_owned();
         let ctx = self
             .context(parts, rel, Default::default(), None, None)
             .await?;
@@ -383,7 +378,7 @@ client_options!(TestProgressiveRequest);
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct TestProgressive {
-    /// 200, or 304 when `If-None-Match` matched.
+    /// 200, 204 for an empty view, or 304 when `If-None-Match` matched.
     pub status: u16,
     /// `Vary`, `Cache-Control`, and `ETag` (present only with a version function or for plain JSON).
     pub headers: Vec<(String, String)>,
@@ -421,6 +416,7 @@ impl IntoFuture for TestProgressiveRequest {
             }
             let parse =
                 |l: &str| serde_json::from_str::<Value>(l).expect("the encoder writes valid JSON");
+            let status = out.status;
             let (content_type, lines) = match (out.body, out.parts) {
                 (None, _) => (crate::http::CONTENT_TYPE, Vec::new()),
                 (Some(body), None) => (crate::http::CONTENT_TYPE, vec![parse(&body)]),
@@ -438,7 +434,7 @@ impl IntoFuture for TestProgressiveRequest {
                 }
             };
             Ok(TestProgressive {
-                status: if lines.is_empty() { 304 } else { 200 },
+                status,
                 headers,
                 content_type: content_type.to_owned(),
                 lines,

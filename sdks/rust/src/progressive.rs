@@ -42,7 +42,6 @@ pub(crate) struct Parts {
     /// The remote ids each placeholder shows, once the document is expanded.
     placeholders: watch::Sender<Option<Arc<Placeholders>>>,
     tx: mpsc::UnboundedSender<Done>,
-    rx: Mutex<Option<mpsc::UnboundedReceiver<Done>>>,
 }
 
 impl Parts {
@@ -167,20 +166,9 @@ async fn render_part(
     let msg = error.message().to_owned();
     if d.fallback.is_some() {
         log_error(ctx, &format!("{msg}; using its fallback"));
-        match expand_defer_fallback(&d, depth, sid.clone(), ctx).await {
-            Ok(Some(fb)) => match line(fb) {
-                Ok(l) => return Some(l),
-                Err(e) => {
-                    log_error(
-                        ctx,
-                        &format!(
-                            "defer \"{}\": its fallback failed too ({e}); the id stays unresolved",
-                            d.id
-                        ),
-                    );
-                    return None;
-                }
-            },
+        let fallback = expand_defer_fallback(&d, depth, sid.clone(), ctx).await;
+        match fallback.and_then(|node| node.map(line).transpose()) {
+            Ok(Some(l)) => return Some(l),
             Ok(None) => {}
             Err(e) => {
                 log_error(
@@ -243,7 +231,6 @@ pub(crate) async fn render(
         tasks: Mutex::default(),
         placeholders: watch::Sender::new(None),
         tx,
-        rx: Mutex::new(Some(rx)),
     });
     let pctx = ctx.with_env(Some(Arc::new(Env {
         collect: Some(parts.clone()),
@@ -292,21 +279,18 @@ pub(crate) async fn render(
     if deferred.is_empty() {
         return Ok((json, None));
     }
-    let mut first = String::with_capacity(json.len() + 32 * deferred.len());
-    first.push_str(&json[..json.len() - 1]);
-    first.push_str(",\"deferred\":[");
+    let mut first = crate::json::Writer::with_capacity(json.len() + 32 * deferred.len());
+    first.raw(&json[..json.len() - 1]);
+    first.raw(",\"deferred\":[");
     for (i, id) in deferred.iter().enumerate() {
         if i > 0 {
-            first.push(',');
+            first.byte(b',');
         }
-        let mut w = crate::json::Writer::with_capacity(id.len() + 2);
-        w.str(id);
-        first.push_str(&w.into_string());
+        first.str(id);
     }
-    first.push_str("]}");
-    let rx = lock(&parts.rx).take().expect("taken once");
+    first.raw("]}");
     Ok((
-        first,
+        first.into_string(),
         Some(Progressive {
             deferred,
             parts,

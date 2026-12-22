@@ -234,12 +234,10 @@ impl Ctx {
     ) -> (Ctx, Option<Arc<AtomicU8>>) {
         let reads = (self.inner.app.mode == Mode::Development).then(Arc::<AtomicU8>::default);
         let ctx = Ctx {
-            inner: self.inner.clone(),
             section_id: sid.clone(),
             depth,
-            env: self.env.clone(),
             reads: reads.clone(),
-            remote: self.remote.clone(),
+            ..self.clone()
         };
         (ctx, reads)
     }
@@ -254,12 +252,9 @@ impl Ctx {
     /// The same context with another expansion env.
     pub(crate) fn with_env(&self, env: Option<Arc<crate::expand::Env>>) -> Ctx {
         Ctx {
-            inner: self.inner.clone(),
-            section_id: self.section_id.clone(),
-            depth: self.depth,
             env,
-            reads: self.reads.clone(),
             remote: self.remote.clone(),
+            ..self.clone()
         }
     }
 
@@ -267,9 +262,10 @@ impl Ctx {
     /// isn't the section's own read (the platform's `Vary` is added instead, sections §8.1).
     #[cfg(feature = "remote")]
     pub(crate) fn untracked(&self) -> Ctx {
-        let mut c = self.clone();
-        c.reads = None;
-        c
+        Ctx {
+            reads: None,
+            ..self.clone()
+        }
     }
 
     /// The same context with its own remote-section sink, when the app has remotes: one channel render's
@@ -341,21 +337,17 @@ impl Ctx {
     }
     /// The event's raw args (`{}` outside events).
     pub fn args_value(&self) -> &Value {
-        static EMPTY: OnceLock<Value> = OnceLock::new();
-        self.inner
-            .event
-            .get()
-            .map(|e| &e.args)
-            .unwrap_or_else(|| EMPTY.get_or_init(|| Value::Object(Default::default())))
+        match self.inner.event.get() {
+            Some(e) => &e.args,
+            None => empty_object(),
+        }
     }
     /// The state keys the action sent, raw (`{}` outside events).
     pub fn state_value(&self) -> &Value {
-        static EMPTY: OnceLock<Value> = OnceLock::new();
-        self.inner
-            .event
-            .get()
-            .map(|e| &e.state)
-            .unwrap_or_else(|| EMPTY.get_or_init(|| Value::Object(Default::default())))
+        match self.inner.event.get() {
+            Some(e) => &e.state,
+            None => empty_object(),
+        }
     }
     /// The sent state, deserialized; 400 `invalid_state` if it doesn't fit `T`.
     pub fn state<T: DeserializeOwned>(&self) -> Result<T> {
@@ -382,8 +374,7 @@ impl Ctx {
     ///
     /// If the section fails (unknown, invalid params, its render errors, too
     /// deep) and has no fallback, the call fails, in every mode; with a
-    /// fallback it yields the fallback. It yields `Ok(None)` (TypeScript:
-    /// `null`) only in production, when the section rendered fine but its
+    /// fallback it yields the fallback. It yields `Ok(None)` only in production, when the section rendered fine but its
     /// output's root was itself a section reference (or defer) that failed
     /// without a fallback and was removed.
     pub fn section(&self, name: impl Into<String>, params: impl Serialize) -> SectionCall {
@@ -394,16 +385,22 @@ impl Ctx {
     }
 }
 
+fn empty_object() -> &'static Value {
+    static EMPTY: OnceLock<Value> = OnceLock::new();
+    EMPTY.get_or_init(|| Value::Object(Default::default()))
+}
+
 /// Numbers with a zero fractional part (`2.0`) as integers: JSON compares
 /// numbers by value (protocol §1), and serde won't read `2.0` as a `u32`.
 fn integral(v: &Value) -> std::borrow::Cow<'_, Value> {
+    /// The integer a float such as `2.0` is.
+    fn whole(n: &serde_json::Number) -> Option<i64> {
+        let f = n.as_f64().filter(|_| n.is_f64())?;
+        (f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15).then_some(f as i64)
+    }
     fn needs(v: &Value) -> bool {
         match v {
-            Value::Number(n) => {
-                n.is_f64()
-                    && n.as_f64()
-                        .is_some_and(|f| f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15)
-            }
+            Value::Number(n) => whole(n).is_some(),
             Value::Array(a) => a.iter().any(needs),
             Value::Object(m) => m.values().any(needs),
             _ => false,
@@ -412,10 +409,8 @@ fn integral(v: &Value) -> std::borrow::Cow<'_, Value> {
     fn fix(v: &mut Value) {
         match v {
             Value::Number(n) => {
-                if let Some(f) = n.as_f64().filter(|f| {
-                    n.is_f64() && f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15
-                }) {
-                    *v = Value::from(f as i64);
+                if let Some(i) = whole(n) {
+                    *v = Value::from(i);
                 }
             }
             Value::Array(a) => a.iter_mut().for_each(fix),

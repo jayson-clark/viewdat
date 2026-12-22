@@ -196,12 +196,11 @@ impl App {
     /// # Panics
     /// If `VIEWDAT_MODE` is set to something other than `development` or `production`.
     pub fn new(catalog: Catalog) -> App {
-        let env_set = std::env::var("VIEWDAT_MODE").is_ok_and(|v| !v.trim().is_empty());
         App {
             cfg: Config {
                 catalog: Arc::new(catalog),
                 mode: Mode::from_env(),
-                mode_source: if env_set {
+                mode_source: if Mode::env_value().is_some() {
                     "VIEWDAT_MODE"
                 } else {
                     "the default; set VIEWDAT_MODE=development for development"
@@ -517,7 +516,7 @@ impl App {
             !self.cfg.views.iter().any(|r| r.same_shape(&route)),
             "viewdat: view \"{path}\" is registered twice"
         );
-        let mut def = def.into_view_def();
+        let mut def = def.into_route();
         for (name, entry) in &def.events {
             self.check_sealed(name, entry);
         }
