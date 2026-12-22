@@ -642,6 +642,7 @@ Clients report problems to developers through **diagnostics**: a `code`, a messa
 | `view_error` | A view failed to load or its document was invalid; the view shows its error UI. |
 | `unknown_type` | A node's `type` is not in the client's registry (§3.1). |
 | `invalid_props` | A node's props failed the component's schema and were rendered best-effort or dropped. |
+| `render_error` | A component threw while rendering (for example on a prop of the wrong type); its node shows its `fallback`, or nothing, as one of an unknown type does (§3.1). |
 | `no_event_handler` | A `server` action ran in an embedded document with no `onEvent` handler to receive it. |
 | `no_navigation` | A `navigate`, `back`, or `openUrl` action ran in a host with no navigation. |
 | `refresh_unsupported` | A `refresh` ran in an embedded document, which has no server to reload from. |

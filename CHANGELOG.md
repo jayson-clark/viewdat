@@ -55,6 +55,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **Remote sections (Python):** the default transport gives up on a slow answer after its timeout as a whole, not per read, so it can't delay the server's exit.
 - **`run` ops** with a `server` action inside a `sequence` are refused, as ones with it directly are (protocol §6.9).
 - **Remote sections:** malformed platform output (or `seal: true` on a host without seal keys) shows the section's `fallback` instead of failing the host's page, and an answer that isn't shown no longer changes the host's caching.
+- **A component that throws** (on a prop of the wrong type, say) took the whole app down, in the browser and in server rendering, also when a state change caused it. Its node now shows its `fallback`, or nothing, with a `render_error` diagnostic, and is tried again when its props change.
 
 ## [0.1.0-rc.4] - 2026-12-17
 

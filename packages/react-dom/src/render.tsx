@@ -1,9 +1,10 @@
 import type { ReactElement } from "react";
 import { renderToReadableStream, renderToString } from "react-dom/server";
 import { ViewdatView, type AppActions, type DiagnosticHandler, type NavigationAdapter, type ViewdatProviderProps, type ViewdatRegistry } from "@viewdat/react";
+import { CoreProvider } from "@viewdat/react/internal";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import type { Document } from "@viewdat/protocol";
-import { ViewdatProvider } from "./provider.js";
+import { webPlatform } from "./platform.js";
 import { RouteFrame } from "./route-frame.js";
 
 /** Options for `renderDocumentToString`: what the client tree it hydrates under is given. */
@@ -52,11 +53,17 @@ export interface RenderDocumentStreamOptions extends RenderDocumentOptions {
   nonce?: string;
 }
 
-function tree(doc: Document, o: RenderDocumentOptions): ReactElement {
+/**
+ * What the browser hydrates. `guarded`: after a component of the first try threw, each node shows its `fallback`, or
+ * nothing, when its component throws. The browser finds other markup than it expects there, and renders the page itself.
+ */
+function tree(doc: Document, o: RenderDocumentOptions, guarded = false): ReactElement {
   const bare = <ViewdatView document={doc} {...(o.initialTheme && { theme: o.initialTheme })} />;
   const view = o.as === "region" ? bare : <RouteFrame path={doc.path}>{bare}</RouteFrame>;
   return (
-    <ViewdatProvider
+    <CoreProvider
+      platform={webPlatform}
+      guarded={guarded}
       registry={o.registry}
       {...(o.initialEnv && { initialEnv: o.initialEnv })}
       {...(o.breakpoints && { breakpoints: o.breakpoints })}
@@ -67,24 +74,46 @@ function tree(doc: Document, o: RenderDocumentOptions): ReactElement {
       {...(o.onDiagnostic && { onDiagnostic: o.onDiagnostic })}
     >
       {o.wrap ? o.wrap(view) : view}
-    </ViewdatProvider>
+    </CoreProvider>
   );
 }
 
-/** Renders a Viewdat document to HTML with no client and no network. Hydrate it with `<ViewdatView initialDocument>`. */
+function report(doc: Document, o: RenderDocumentOptions, error: unknown): void {
+  const message = `a component threw, and its node shows its fallback: ${(error as Error)?.message ?? String(error)}`;
+  if (o.onDiagnostic) o.onDiagnostic({ code: "render_error", message, detail: error, path: doc.path });
+  else console.error(`viewdat: ${doc.path}: ${message}`);
+}
+
+/**
+ * Renders a Viewdat document to HTML with no client and no network. Hydrate it with `<ViewdatView initialDocument>`.
+ * When a component throws, its node shows its `fallback`, or nothing (a `render_error` diagnostic).
+ */
 export function renderDocumentToString(document: Document, options: RenderDocumentOptions): string {
-  return renderToString(tree(document, options));
+  try {
+    return renderToString(tree(document, options));
+  } catch (e) {
+    const html = renderToString(tree(document, options, true));
+    report(document, options, e);
+    return html;
+  }
 }
 
 /** `renderDocumentToString` as a web `ReadableStream` of UTF-8 HTML (`react-dom/server`'s `renderToReadableStream`). */
 export async function renderDocumentToStream(document: Document, options: RenderDocumentStreamOptions): Promise<ReadableStream<Uint8Array>> {
   const { signal, onError, bootstrapScripts, bootstrapModules, nonce } = options;
-  const stream = await renderToReadableStream(tree(document, options), {
-    ...(signal && { signal }),
-    ...(onError && { onError }),
-    ...(bootstrapScripts && { bootstrapScripts }),
-    ...(bootstrapModules && { bootstrapModules }),
-    ...(nonce && { nonce }),
+  const render = (el: ReactElement) =>
+    renderToReadableStream(el, {
+      ...(signal && { signal }),
+      ...(onError && { onError }),
+      ...(bootstrapScripts && { bootstrapScripts }),
+      ...(bootstrapModules && { bootstrapModules }),
+      ...(nonce && { nonce }),
+    });
+  const stream = await render(tree(document, options)).catch(async (e: unknown) => {
+    if (signal?.aborted) throw e;
+    const again = await render(tree(document, options, true));
+    report(document, options, e);
+    return again;
   });
   if (options.waitForAll) await stream.allReady;
   return stream;

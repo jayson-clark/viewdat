@@ -1,6 +1,7 @@
 import {
   createElement,
   Fragment,
+  Suspense,
   isValidElement,
   memo,
   useCallback,
@@ -17,6 +18,7 @@ import type { Env } from "@viewdat/client";
 import { collectRefKeys, resolve, truthy, type PreviousTree, type ViewStore, type StateReader } from "@viewdat/client/internal";
 import { EditorContext, useViewdatContext, useViewContext, type EditorSeam, type ViewContextValue } from "./context.js";
 import { hiddenIn } from "./env.js";
+import { GuardContext, NodeGuard, ViewGuard } from "./guard.js";
 import { actionHref } from "./href.js";
 import type { Runtime } from "./runtime.js";
 import type { NodeInfo } from "./types.js";
@@ -261,6 +263,7 @@ function useNodeElement(node: RNode | undefined, path: string | undefined): Reac
   const { rt, registry, env: facts, breakpoints } = useViewdatContext();
   const view = useViewContext();
   const editor = useContext(EditorContext);
+  const guard = useContext(GuardContext);
   const { store } = view;
   const type = node?.type;
   const entry = type !== undefined ? registry.get(type) : undefined;
@@ -396,9 +399,11 @@ function useNodeElement(node: RNode | undefined, path: string | undefined): Reac
 
   const hide = hidden && hidden.length > 0 && hideBy ? (el: ReactNode) => hideBy(el, hidden, breakpoints!.widths) : null;
   let element: ReactNode;
+  const fallbackOf = () => (node.fallback ? renderChild(node.fallback, path === undefined ? undefined : `${path}/fallback`, "fallback") : null);
   if (entry) {
+    const key = instanceKey(store, node);
     element = createElement(entry.impl, {
-      key: instanceKey(store, node),
+      key,
       props: resolved.props,
       bind,
       events,
@@ -407,11 +412,21 @@ function useNodeElement(node: RNode | undefined, path: string | undefined): Reac
       slots,
       node: info,
     });
+    // A server renderer has no error boundaries, but renders the fallback of a `Suspense` whose content throws.
+    if (rt.guarded) element = createElement(Suspense, { key, fallback: fallbackOf() }, element);
+    else if (guard) {
+      const onError = (e: unknown) =>
+        rt.diagnostic(
+          { code: "render_error", message: `${type}${id !== undefined ? `#${id}` : ""}: ${(e as Error)?.message ?? String(e)}`, detail: e },
+          store.getPath(),
+        );
+      element = createElement(NodeGuard, { key, node, resolved: resolved.props, fallback: fallbackOf(), onError }, element);
+    }
   } else if (custom !== undefined) {
     element = custom;
   } else if (node.fallback) {
     // Unknown type: the fallback renders in place (§3.1) and is decorated itself.
-    const fallback = renderChild(node.fallback, path === undefined ? undefined : `${path}/fallback`, "fallback");
+    const fallback = fallbackOf();
     return hide ? hide(fallback) : fallback;
   } else {
     return null;
@@ -447,5 +462,5 @@ export function ViewdatRoot(): ReactNode {
   const root = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   carryPrevious(store, root);
   // An empty view (protocol §2.1) renders nothing.
-  return root ? renderChild(root, editor?.decorate ? "" : undefined, "root") : null;
+  return root ? createElement(ViewGuard, null, renderChild(root, editor?.decorate ? "" : undefined, "root")) : null;
 }

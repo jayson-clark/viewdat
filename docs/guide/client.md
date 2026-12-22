@@ -640,6 +640,8 @@ On React Native, use `await renderMatrixNative(...)` from `@viewdat/react-native
 
 In development the client checks every document and update against the protocol's schema, and every node's props and app action's params against the catalog. Problems go to `onDiagnostic`. In production it checks only structure and limits. `validate: "always"` keeps the catalog checks on there. The catalog checks need the TypeScript catalog, not `catalog.json`.
 
+A component that throws while rendering, in the browser or on the server, doesn't take the page with it: its node shows its `fallback`, or nothing, and `onDiagnostic` gets `render_error`. It is tried again when its props change. The first time this happens in a view, the view's components start over, so what they hold in React state is lost.
+
 [Devtools](devtools.md) show the live tree, state, updates, and network of a running app.
 
 ### Observing the client (devtools, analytics)

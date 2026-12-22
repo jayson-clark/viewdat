@@ -57,6 +57,43 @@ describe("renderDocumentToStream", () => {
   });
 });
 
+describe("a component that throws on the server", () => {
+  const text = (value: unknown, extra: object = {}) => ({ type: "Text", props: { text: value as string }, ...extra });
+  const broken = (): Document =>
+    doc({
+      type: "Stack",
+      id: "root",
+      children: [text("one"), text({ a: 1 }, { fallback: text("instead") }), text({ a: 1 }), text("two")],
+    } as Document["root"]);
+
+  it("shows its fallback, or nothing, in the string and in the stream", async () => {
+    const onDiagnostic = vi.fn();
+    const want = /one.*instead.*two/s;
+    expect(renderDocumentToString(broken(), { registry, onDiagnostic })).toMatch(want);
+    expect(onDiagnostic.mock.calls.map(([d]) => d.code)).toEqual(["render_error"]);
+    const stream = await renderDocumentToStream(broken(), { registry, onDiagnostic, onError: () => {}, waitForAll: true });
+    expect(await new Response(stream).text()).toMatch(want);
+  });
+
+  it("hydrates to the same page", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    document.body.innerHTML = `<div id="app">${renderDocumentToString(broken(), { registry, onDiagnostic: () => {} })}</div>`;
+    const app = document.getElementById("app")!;
+    await act(async () => {
+      root = hydrateRoot(
+        app,
+        <ViewdatProvider registry={registry} onDiagnostic={() => {}}>
+          <RouteFrame path="/">
+            <ViewdatView document={broken()} />
+          </RouteFrame>
+        </ViewdatProvider>,
+        { onRecoverableError: () => {} },
+      );
+    });
+    expect(app.textContent).toBe("oneinsteadtwo");
+  });
+});
+
 const Boom = (): never => {
   throw new Error("shell failed");
 };
