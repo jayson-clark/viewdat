@@ -79,7 +79,7 @@ Server code is the same whether the client accepts NDJSON or not.
 - A **channel** is a server-defined name such as `order/881`, `chat/room-4`, or `user/u_1/notifications`.
 - A document lists channels in `channels`. Ops `subscribe`/`unsubscribe` change the list while the view is mounted.
 - The server publishes **batches** to a channel. Every client subscribed to it, on any view, applies them to the view that subscribed.
-- A channel name for `publish` is 1 to 256 characters. Anything else is a programming error in the publisher, not a protocol error: `publish` throws a `TypeError` (TypeScript, Python) or returns an `internal` error (Rust), and nothing is published.
+- A channel name for `publish` is 1 to 256 UTF-16 code units (what JavaScript calls its length). Anything else is a programming error in the publisher, not a protocol error: `publish` throws a `TypeError` (TypeScript, Python) or returns an `internal` error (Rust), and nothing is published.
 - Channels carry ops. Ops naturally target ids, so a channel batch addresses the ids that the subscribing view's server rendered. That gives one rule: **the code that renders a section also publishes its updates** (see the [server guide](../docs/guide/server.md#live-updates)).
 
 ### 2.1.1 Published batches are expanded per subscriber

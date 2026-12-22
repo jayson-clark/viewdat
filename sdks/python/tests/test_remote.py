@@ -14,6 +14,7 @@ import pytest
 
 from viewdat import App, Request, ViewdatError, _json, defer, node, ops, server
 from viewdat._remote import Rewriter, is_platform_path, split_section_id
+from viewdat._sse import valid_channel
 from viewdat.remote import (
     ForwardTarget,
     RemoteKey,
@@ -1343,3 +1344,11 @@ async def test_refuses_an_op_that_isnt_named_and_a_batch_with_an_odd_path() -> N
         headers = {"Content-Type": "application/json", "Viewdat-Signature": sign_batch(body, KEY)}
         req = Request("POST", "/_viewdat/remote/acme/publish", headers=headers, body=body)
         assert (await host_of([]).handle(req)).status == 400, path
+
+
+@pytest.mark.parametrize(
+    "name, valid",
+    [("", False), ("a" * 256, True), ("a" * 257, False), ("🍵" * 128, True), ("🍵" * 129, False)],
+)
+def test_a_channel_names_length_is_what_javascript_calls_it(name: str, valid: bool) -> None:
+    assert valid_channel(name) is valid

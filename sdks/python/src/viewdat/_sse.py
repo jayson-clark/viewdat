@@ -97,8 +97,11 @@ def raw_query_param(query: str, name: str) -> str | None:
 
 
 def valid_channel(c: Any) -> bool:
-    """Channel names are identifiers: non-empty, at most 256 characters (protocol §1)."""
-    return isinstance(c, str) and 0 < len(c) <= 256
+    """Channel names are identifiers: non-empty, at most 256 characters (protocol §1), counted as
+    the other SDKs do: one outside the basic plane, such as an emoji, is two."""
+    if not isinstance(c, str) or not 0 < len(c) <= 256:
+        return False
+    return len(c) <= 128 or len(c.encode("utf-16-le", "surrogatepass")) <= 512
 
 
 class StreamWriter:
