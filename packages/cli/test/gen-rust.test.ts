@@ -146,7 +146,7 @@ describe("viewdat gen --lang rust", () => {
     expect(code).toContain("pub struct TextStyleAction(viewdat::AppAction);"); // `TextStyle` is a component
     expect(code).toContain("pub enum TextKind {");
     expect(code).toContain("r#type: impl Into<viewdat::Prop<String>>,");
-    expect(code).toContain("this_: impl Into<viewdat::Prop<f64>>");
+    expect(code).toContain("this_arg: impl Into<viewdat::Prop<f64>>");
     expect(code).toContain("    pub fn self_(mut self");
     expect(code).toContain("    pub fn id_prop(mut self");
     expect(code).toContain("    pub fn header_slot(mut self"); // the prop `header` came first
@@ -155,6 +155,22 @@ describe("viewdat gen --lang rust", () => {
     expect(code).toContain("    Self2,"); // `Self` can't be a variant name
     expect(code).toContain("    FadeIn2,");
     expect(code).toContain("pub enum EmptyGroup {}");
+  });
+
+  it("gives two required props that map to one Rust name arguments of their own", () => {
+    const props = { type: "object", properties: { storeId: { type: "string" }, store_id: { type: "string" }, this: { type: "string" } } };
+    const out = generateRust(
+      {
+        name: "c",
+        version: 1,
+        components: { Shop: { since: 1, props: { ...props, required: ["storeId", "store_id", "this"] } } },
+        tokens: {},
+      } as unknown as CatalogJson,
+      {},
+    );
+    const args = [...out.matchAll(/(\w+): impl Into<viewdat::Prop<String>>/g)].map((m) => m[1]);
+    expect(args).toEqual(["store_id", "store_id_arg", "this_arg"]);
+    expect(out).toContain('this.0.set_prop("store_id", store_id_arg.into().into_value());');
   });
 
   it("aliases another SDK path to `viewdat`", () => {

@@ -129,10 +129,10 @@ interface Field {
   method: string | undefined;
 }
 
-/** Gives out method names that don't clash; `suffix` tells a name apart from one that is taken. */
-type MethodNames = (base: string, suffix: string) => string;
+/** Gives out names that don't clash; `suffix` tells a name apart from one that is taken. */
+type UniqueNames = (base: string, suffix: string) => string;
 
-function methodNames(fixed: string[]): MethodNames {
+function uniqueNames(fixed: string[]): UniqueNames {
   const taken = new Set(fixed);
   return (base, suffix) => {
     let m = ident(base);
@@ -327,7 +327,7 @@ class RustGen {
   }
 
   /** The props or params of `schema`. `method` names the setters of the optional ones, and `suffix` tells one apart from a name that is taken. */
-  private fields(schema: JsonSchema | undefined, owner: string, method: MethodNames, suffix: string): Field[] {
+  private fields(schema: JsonSchema | undefined, owner: string, method: UniqueNames, suffix: string): Field[] {
     const required = new Set((schema?.required as string[] | undefined) ?? []);
     return Object.entries((schema?.properties ?? {}) as Record<string, JsonSchema>).map(([name, s]) => {
       const since = s["x-viewdat-since"];
@@ -353,12 +353,8 @@ class RustGen {
 
   /** `new(...)` with the required fields: `make` creates the inner value, whose method `set` sets each. */
   private newFn(fields: Field[], make: string, set: string) {
-    const params = fields
-      .filter((f) => f.method === undefined)
-      .map((f) => {
-        const param = ident(snake(f.name));
-        return { ...f, param: param === "this" ? "this_" : param };
-      });
+    const name = uniqueNames(["this"]);
+    const params = fields.filter((f) => f.method === undefined).map((f) => ({ ...f, param: name(snake(f.name), "arg") }));
     this.fnHead(
       "    ",
       "pub fn new",
@@ -408,7 +404,7 @@ class RustGen {
     const children = def.children !== undefined && def.children !== false;
 
     // Method names: fixed ones first, then props, events, slots.
-    const method = methodNames(["new", "id", "visible", "fallback", "into_element", ...(children ? ["child", "children"] : [])]);
+    const method = uniqueNames(["new", "id", "visible", "fallback", "into_element", ...(children ? ["child", "children"] : [])]);
     const props = this.fields(def.props, name, method, "prop");
     const eventMethods = events.map(([e, v]) => ({ name: e, since: v.since, method: method(`on_${snake(e)}`, "event") }));
     const slotMethods = slots.map(([s, v]) => ({ name: s, since: v.since, one: method(snake(s), "slot"), many: method(`${snake(s)}_nodes`, "slot") }));
@@ -482,7 +478,7 @@ class RustGen {
   private action(name: string) {
     const def = this.catalog.actions![name]!;
     const rust = this.claim(pascal(name), "Action");
-    const params = this.fields(def.params, name, methodNames(["new", "once", "into_action"]), "param");
+    const params = this.fields(def.params, name, uniqueNames(["new", "once", "into_action"]), "param");
     this.struct(rust, "viewdat::AppAction", `App action \`${name}\``, def);
     this.emit(`    pub const NAME: &'static str = ${rustStr(name)};`, `    pub const SINCE: u32 = ${def.since};`, "");
     this.newFn(params, "viewdat::action(Self::NAME)", "set_param");
