@@ -4,13 +4,13 @@ import type { Catalog } from "@viewdat/catalog";
 import { realScheduler, type Scheduler } from "./dispatcher.js";
 import { View, type ViewHost } from "./view.js";
 import { DEFAULT_LIMITS, type Diagnostic, type Limits } from "./store.js";
-import { devBuild } from "./env.js";
+import { devBuild } from "./dev-build.js";
 import { EnvStore } from "./environment.js";
 import { defaultAllowedUrls, urlAllowed } from "./url.js";
 import { HttpTransport, type Transport } from "./transport.js";
 import { PrefetchCache } from "./cache.js";
 import type { ClientOptions } from "./options.js";
-import type { Persister } from "./persist.js";
+import type { Persister } from "./persister.js";
 import { snapshotFits, type Snapshot } from "./snapshot.js";
 import type { ClientEvent, ObserveHooks, ViewInspection } from "./observe.js";
 import { LazyChannels, type Channels } from "./stream/lazy-channels.js";
@@ -215,7 +215,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
   let holders = 0;
   // The persistence code is its own chunk, loaded only when `persistence` is configured.
   const persister: Promise<Persister | null> | null = options.persistence
-    ? import("./persist.js").then(
+    ? import("./persister.js").then(
         (m) => m.createPersister(client, locale),
         () => null,
       )

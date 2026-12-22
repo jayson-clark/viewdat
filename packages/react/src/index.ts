@@ -16,7 +16,7 @@ export {
   type ParsedAppMenu,
 } from "./app-menu.js";
 export { useTheme, useEnv, useBreakpoints } from "./theme.js";
-export type { BreakpointTable } from "./env.js";
+export type { BreakpointTable } from "./breakpoints.js";
 export type { EnvFacts, ViewdatPlatform } from "./platform.js";
 export { usePlaceholderHeight, type PlaceholderHeight } from "./placeholder-height.js";
 export type { Animator } from "./animation.js";

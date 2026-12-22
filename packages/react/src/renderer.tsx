@@ -14,7 +14,7 @@ import {
 import type { Json, Node as RNode } from "@viewdat/protocol";
 import { isPlainRef, type ViewStore } from "@viewdat/client/internal";
 import { EditorContext, useViewdatContext, useViewContext, type EditorSeam, type ViewContextValue } from "./context.js";
-import { hiddenIn } from "./env.js";
+import { hiddenIn } from "./breakpoints.js";
 import { GuardContext, ViewGuard, guarded } from "./guard.js";
 import { actionHref } from "./href.js";
 import { carryPrevious, instanceKey } from "./instance-keys.js";

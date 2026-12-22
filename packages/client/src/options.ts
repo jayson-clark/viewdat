@@ -1,6 +1,6 @@
 import type { Catalog } from "@viewdat/catalog";
 import type { CatalogJson, ClientCatalogJson } from "@viewdat/catalog/runtime";
-import type { Persistence } from "./persist.js";
+import type { Persistence } from "./persister.js";
 import type { Snapshot } from "./snapshot.js";
 import type { Diagnostic, Limits } from "./store.js";
 import type { StreamFetch } from "./text-stream.js";

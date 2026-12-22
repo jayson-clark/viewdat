@@ -4,7 +4,7 @@ import type { ThemeValues } from "@viewdat/catalog/runtime";
 import { EnvStore, devBuild, runtimeOf } from "@viewdat/client/internal";
 import { PresentedContext, ViewSettingsContext, ViewdatContext, useViewdatContext, type ViewdatContextValue } from "./context.js";
 import type { Animator } from "./animation.js";
-import { breakpointTable } from "./env.js";
+import { breakpointTable } from "./breakpoints.js";
 import type { EnvFacts, ViewdatPlatform } from "./platform.js";
 import { ThemeHost } from "./theme.js";
 import { Runtime } from "./runtime.js";

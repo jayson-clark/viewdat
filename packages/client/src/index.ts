@@ -8,7 +8,7 @@ export type { ClientEvent, ViewInspection } from "./observe.js";
 export type { View, ViewError, ViewHost, ViewSnapshot, ViewTheme } from "./view.js";
 export type { EnvStore } from "./environment.js";
 export type { Env, EnvKey } from "./values.js";
-export type { Persistence } from "./persist.js";
+export type { Persistence } from "./persister.js";
 export { isSnapshot, type Snapshot } from "./snapshot.js";
 export { DEFAULT_ALLOWED_URLS, type UrlAllowList } from "./url.js";
 export type { Diagnostic, LimitName, Limits } from "./store.js";

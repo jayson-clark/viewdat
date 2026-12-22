@@ -23,4 +23,4 @@ export { collectRefKeys, deepEqual, isObj, isPlainRef, resolve, truthy, type Sta
 export { currentBreakpoint } from "@viewdat/catalog/internal";
 export { EnvStore } from "./environment.js";
 export { checkFontUrls } from "./themes.js";
-export { devBuild } from "./env.js";
+export { devBuild } from "./dev-build.js";

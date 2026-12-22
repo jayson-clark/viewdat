@@ -4,7 +4,7 @@ import { checkFontUrls } from "@viewdat/client/internal";
 import { hasDarkValues, mergeServerTheme, serverOverridableOf } from "@viewdat/catalog/internal";
 import { darkThemeOf, type ThemeFont, type ThemeResource, type ThemeValues } from "@viewdat/catalog/runtime";
 import { ThemeContext, useViewdatContext } from "./context.js";
-import type { BreakpointTable } from "./env.js";
+import type { BreakpointTable } from "./breakpoints.js";
 import { useLatest } from "./latest.js";
 import type { Runtime } from "./runtime.js";
 

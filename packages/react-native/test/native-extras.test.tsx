@@ -91,7 +91,7 @@ vi.mock("../src/expo-fetch.js", async (importOriginal) => {
 });
 
 const native = await import("@viewdat/react-native");
-const { PATH_PARAM } = await import("../src/logic.js");
+const { PATH_PARAM } = await import("../src/routes.js");
 const { NativeModalPresenter } = await import("../src/modal.js");
 const animate = await import("@viewdat/react-native/animate");
 const rnav = await import("@viewdat/react-native/react-navigation");

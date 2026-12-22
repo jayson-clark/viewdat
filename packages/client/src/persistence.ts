@@ -1,6 +1,6 @@
-import type { Persistence } from "./persist.js";
+import type { Persistence } from "./persister.js";
 
-export type { Persistence } from "./persist.js";
+export type { Persistence } from "./persister.js";
 
 /** In-memory persistence: tests, SSR, or a session-long offline cache. */
 export function memoryPersistence(): Persistence {

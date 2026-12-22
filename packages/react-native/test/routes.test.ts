@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 // Only the platform-free module: React Native itself can't load under Node.
 import { isExternalUrl } from "@viewdat/client/internal";
-import { DEFAULT_PRESENTATION_ROUTES, PATH_PARAM, expoNavigation } from "../src/logic.js";
+import { DEFAULT_PRESENTATION_ROUTES, PATH_PARAM, expoNavigation, viewdatPathFromParams } from "../src/routes.js";
 
 describe("Expo Router mapping", () => {
   const id = (to: string) => to;
@@ -33,7 +33,6 @@ describe("Expo Router mapping", () => {
   });
 });
 
-import { viewdatPathFromParams } from "../src/logic.js";
 describe("viewdatPathFromParams", () => {
   it("keeps the query string from search params", () => {
     expect(viewdatPathFromParams({ viewdat: ["welcome"], email: "a@b.c" })).toBe("/welcome?email=a%40b.c");
