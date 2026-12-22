@@ -1,10 +1,12 @@
 import type { Op } from "@viewdat/protocol";
-import type { ChannelBackend, PublishedBatch } from "./memory-backend.js";
+import type { ChannelBackend, PublishedBatch } from "./channel-backend.js";
 import type { Logger } from "./errors.js";
 import type { SectionDef } from "./expand.js";
 import { validChannel } from "./routes.js";
 import { ALL_DIMENSIONS as DIMENSIONS, type Dimension } from "./varies.js";
 import { ViewdatError } from "./errors.js";
+import { baselineAge, PING, sseFrame } from "./sse.js";
+import { limiter } from "./util.js";
 import { StreamWriter } from "./writer.js";
 import { jcs } from "./jcs.js";
 import { isSectionRef, type Source, type SourceOp, type SourceNode } from "./types.js";
@@ -100,93 +102,6 @@ export interface StreamMetrics {
   refused: number;
   /** Gzip connections currently holding compression history (idle ones forget it; streaming §2.6). */
   histories: number;
-}
-
-// ── Framing (streaming §2.2) ────────────────────────────────────────────────
-
-const enc = new TextEncoder();
-const PING = enc.encode(": ping\n\n");
-
-/** Runs at most `n` of the queued tasks at once (bounded `authorize` concurrency per request). */
-export function limiter(n: number): <T>(task: () => Promise<T>) => Promise<T> {
-  let active = 0;
-  const waiting: (() => void)[] = [];
-  return async <T>(task: () => Promise<T>): Promise<T> => {
-    if (active >= n) await new Promise<void>((r) => waiting.push(r));
-    else active++;
-    try {
-      return await task();
-    } finally {
-      const next = waiting.shift();
-      if (next)
-        next(); // the slot passes to the next task
-      else active--;
-    }
-  };
-}
-
-/** One SSE message: a single `data:` line of JSON and a blank line. */
-export function sseFrame(json: string): Uint8Array {
-  return enc.encode(`data: ${json}\n\n`);
-}
-
-/**
- * Parses the `channels` query parameter: comma-separated, each name
- * percent-encoded on its own. Empty items are skipped and duplicates dropped.
- * Returns null if a name isn't valid percent-encoding.
- */
-export function parseChannels(param: string | null): string[] | null {
-  if (!param) return [];
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of param.split(",")) {
-    if (!raw) continue;
-    let name: string;
-    try {
-      name = decodeURIComponent(raw);
-    } catch {
-      return null;
-    }
-    if (!seen.has(name)) {
-      seen.add(name);
-      out.push(name);
-    }
-  }
-  return out;
-}
-
-/**
- * Parses `Last-Event-ID` (streaming §2.3): comma-separated `channel:seq`
- * pairs, each channel percent-encoded, the last `:` separating the seq.
- * Malformed pairs are ignored; for a repeated channel the last pair wins.
- */
-export function parseLastEventId(header: string | null): Map<string, number> {
-  const out = new Map<string, number>();
-  if (!header) return out;
-  for (const raw of header.split(",")) {
-    const item = raw.trim();
-    const at = item.lastIndexOf(":");
-    if (at <= 0) continue;
-    const seqText = item.slice(at + 1);
-    if (!/^\d{1,15}$/.test(seqText)) continue;
-    let name: string;
-    try {
-      name = decodeURIComponent(item.slice(0, at));
-    } catch {
-      continue;
-    }
-    out.set(name, Number(seqText));
-  }
-  return out;
-}
-
-/**
- * A baseline's `age` (streaming §2.2.1): rounded down to 0 or 250 ms times a power of two, so connections opened around
- * the same time get the same bytes and share their compression. Absent from 2 minutes on.
- */
-export function baselineAge(ms: number | null): number | undefined {
-  if (ms === null || ms >= 120_000) return undefined;
-  return ms < 250 ? 0 : 250 * 2 ** Math.floor(Math.log2(ms / 250));
 }
 
 // ── Connections ─────────────────────────────────────────────────────────────
@@ -420,7 +335,7 @@ export class StreamHub<C> {
         }
       }
       // The same bytes object for every connection, so its compressed segment is shared too (streaming §2.6).
-      writer.write((this.sseHello ??= enc.encode(`retry: ${this.retry}\ndata: ${JSON.stringify(this.hello())}\n\n`)));
+      writer.write((this.sseHello ??= new TextEncoder().encode(`retry: ${this.retry}\ndata: ${JSON.stringify(this.hello())}\n\n`)));
       if (o.lastEventId.size) this.counters.reconnects++;
       void this.initial(conn, o.channels, o.lastEventId).catch((e) => {
         this.host.logger.error(`stream ${conn.id}: the initial messages failed; closing`, e);

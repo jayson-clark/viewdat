@@ -4,7 +4,8 @@
  * shape of the fixture's `expect`, so the test can compare and report.
  */
 import { createApp, defer, type Logger, type Source, type Dimension } from "@viewdat/server";
-import { MemoryBackend, type ChannelBackend } from "../src/memory-backend.js";
+import type { ChannelBackend } from "../src/channel-backend.js";
+import { MemoryBackend } from "../src/memory-backend.js";
 import { jcs } from "../src/jcs.js";
 import { shop } from "./shop.js";
 

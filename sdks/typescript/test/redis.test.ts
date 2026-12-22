@@ -6,7 +6,7 @@ import { createClient } from "redis";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createApp, type Logger } from "@viewdat/server";
 import { jcs } from "../src/jcs.js";
-import type { ChannelBackend } from "../src/memory-backend.js";
+import type { ChannelBackend } from "../src/channel-backend.js";
 import { testClient } from "@viewdat/server/testing";
 import { AGE_SCRIPT, PUBLISH_SCRIPT, READ_SCRIPT, RedisBackend } from "@viewdat/server/redis";
 import { runStream } from "./streaming-fixtures.js";

@@ -4,7 +4,7 @@ import { Remote, type RemoteOptions } from "./remote/remote.js";
 import { infoOf, isClientCatalog } from "@viewdat/catalog/internal";
 import type { Catalog } from "@viewdat/catalog";
 import type { z } from "zod";
-import type { ChannelBackend } from "./memory-backend.js";
+import type { ChannelBackend } from "./channel-backend.js";
 import type { ClientInfo } from "./client.js";
 import { processEnv, resolveMode } from "./config.js";
 import type { Cors } from "./cors.js";

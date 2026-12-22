@@ -4,7 +4,7 @@ import { createGunzip, gunzipSync, constants as zc } from "node:zlib";
 import { z } from "zod";
 import { ViewdatError, components, createApp, defer, ops, section, type Logger, type StreamOptions } from "@viewdat/server";
 import { MemoryBackend } from "../src/memory-backend.js";
-import { parseChannels, parseLastEventId } from "../src/stream.js";
+import { parseChannels, parseLastEventId } from "../src/sse.js";
 import { testClient } from "@viewdat/server/testing";
 import { shop } from "./shop.js";
 

@@ -9,7 +9,7 @@
  */
 import { createHash } from "node:crypto";
 import { createClient } from "redis";
-import type { ChannelBackend, PublishedBatch } from "./memory-backend.js";
+import type { ChannelBackend, PublishedBatch } from "./channel-backend.js";
 import { consoleLogger, type Logger } from "./errors.js";
 
 /** The publish script (A.3): the only writer of a channel's `seq` and `log`. */
