@@ -225,12 +225,7 @@ class Encoder:
                         self._unchecked -= 1
                     out["fallback"] = fb
                     return out
-            self._reject(
-                f"unknown component {t}"
-                if since is None
-                else f"component {t} needs {self._at(since)}",
-                "and has no valid fallback",
-            )
+            self._reject_name(f"component {t}", since, "and has no valid fallback")
             return None
         return self._body(n, cv)
 
@@ -269,11 +264,7 @@ class Encoder:
                     tok = allowed.get(k, _MISSING)
                     if tok is _MISSING:
                         since = self.info.prop_since(t, k)  # type: ignore[union-attr]
-                        self._reject(
-                            f"unknown prop {t}.{k}"
-                            if since is None
-                            else f"prop {t}.{k} needs {self._at(since)}"
-                        )
+                        self._reject_name(f"prop {t}.{k}", since)
                         dirty = True
                         continue
                     if k in cv.maps and isinstance(v, Mapping) and "base" in v:
@@ -310,11 +301,7 @@ class Encoder:
                     continue
                 if cv is not None and s not in cv.slots and s != "children":
                     since = self.info.slot_since(t, s)  # type: ignore[union-attr]
-                    self._reject(
-                        f"unknown slot {t}.{s}"
-                        if since is None
-                        else f"slot {t}.{s} needs {self._at(since)}"
-                    )
+                    self._reject_name(f"slot {t}.{s}", since)
                     continue
                 types = self._allowed_types(t, s, cv) if self.validate else None
                 lst = self._list(arr, "slots." + s, types)
@@ -332,11 +319,7 @@ class Encoder:
                     continue
                 if cv is not None and e not in cv.events:
                     since = self.info.event_since(t, e)  # type: ignore[union-attr]
-                    self._reject(
-                        f"unknown event {t}.{e}"
-                        if since is None
-                        else f"event {t}.{e} needs {self._at(since)}"
-                    )
+                    self._reject_name(f"event {t}.{e}", since)
                     continue
                 self._path.append("on." + e)
                 act = self._action(a)
@@ -526,11 +509,7 @@ class Encoder:
             allowed = view.actions.get(d)  # type: ignore[union-attr]
             if allowed is None:
                 since = self.info.action_since(d)  # type: ignore[union-attr]
-                self._reject(
-                    f"unknown app action {d}"
-                    if since is None
-                    else f"app action {d} needs {self._at(since)}"
-                )
+                self._reject_name(f"app action {d}", since)
                 return None
         elif d in BUILTIN_ACTIONS:
             return dict(a)  # a built-in this encoder doesn't list (a future minor version)
@@ -542,11 +521,7 @@ class Encoder:
                 tok = allowed.get(k, _MISSING)
                 if tok is _MISSING:
                     since = self.info.param_since(d, k)  # type: ignore[union-attr]
-                    self._reject(
-                        f"unknown param {d}.{k}"
-                        if since is None
-                        else f"param {d}.{k} needs {self._at(since)}"
-                    )
+                    self._reject_name(f"param {d}.{k}", since)
                     continue
                 if tok is not None and not self._token_ok(tok, v, d, k, True):
                     continue
@@ -677,12 +652,7 @@ class Encoder:
                     out["animate"] = a
                 else:
                     since = self.info.token_since("transition", a)  # type: ignore[union-attr]
-                    self._reject(
-                        f'unknown transition "{a}"'
-                        if since is None
-                        else f'transition "{a}" needs {self._at(since)}',
-                        "(using the default animation)",
-                    )
+                    self._reject_name(f'transition "{a}"', since, "(using the default animation)")
                     out["animate"] = True
             else:
                 out["animate"] = a
@@ -758,7 +728,7 @@ class Encoder:
         if view is None or self._unchecked or name in view.tokens.get("breakpoint", ()):
             return
         since = self.info.token_since("breakpoint", name)  # type: ignore[union-attr]
-        self._reject(f"$env breakpoint {name} needs {self._at(since or 0)}")
+        self._reject_name(f"$env breakpoint {name}", since)
 
     def _breakpoint_map(
         self, v: Mapping[str, Any], tok: frozenset[str] | None, t: str, k: str
@@ -773,10 +743,10 @@ class Encoder:
         for key in v:
             if key != "base" and key not in bps:
                 since = self.info.token_since("breakpoint", key)  # type: ignore[union-attr]
-                self._reject(
-                    f'{t}.{k}: "{key}" is not a breakpoint token'
-                    if since is None
-                    else f"{t}.{k}: breakpoint {key} needs {self._at(since)}"
+                self._reject_name(
+                    f"{t}.{k}: breakpoint {key}",
+                    since,
+                    unknown=f'{t}.{k}: "{key}" is not a breakpoint token',
                 )
                 out = {b: x for b, x in v.items() if b == "base" or b in bps}
                 break
@@ -807,11 +777,10 @@ class Encoder:
         else:
             group = info.components[owner].props.token.get(key, "?")
         since = info.token_since(group, value)
-        subject = f"{owner}.{key}"
-        self._reject(
-            f'{subject}: "{value}" is not a {group} token'
-            if since is None
-            else f"{subject}: token {group}.{value} needs {self._at(since)}"
+        self._reject_name(
+            f"{owner}.{key}: token {group}.{value}",
+            since,
+            unknown=f'{owner}.{key}: "{value}" is not a {group} token',
         )
         return False
 
@@ -837,6 +806,16 @@ class Encoder:
         )
 
     # ── Reporting ─────────────────────────────────────────────────────────
+
+    def _reject_name(
+        self, what: str, since: int | None, suffix: str = "", *, unknown: str | None = None
+    ) -> None:
+        """Rejects ``what``, which the client's catalog version doesn't have: it is new in
+        version ``since``, or ``None`` if no version has it (``unknown`` then says so)."""
+        if since is None:
+            self._reject(unknown or f"unknown {what}", suffix)
+        else:
+            self._reject(f"{what} needs {self._catalog_at(since)}", suffix)
 
     def _reject(self, what: str, suffix: str = "") -> None:
         """Something too new or unknown: raises in development, records for the log in
@@ -879,10 +858,10 @@ class Encoder:
         return ".".join(_seg(s) for s in self._path) or "(top)"
 
     def _client_name(self) -> str:
-        return f"{self.info.name if self.info else 'catalog'}@{self.version}"
+        return self._catalog_at(self.version)
 
-    def _at(self, since: int) -> str:
-        return f"{self.info.name if self.info else 'catalog'}@{since}"
+    def _catalog_at(self, version: int) -> str:
+        return f"{self.info.name if self.info else 'catalog'}@{version}"
 
 
 def _describe(s: Any) -> str:
