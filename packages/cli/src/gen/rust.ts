@@ -1,4 +1,5 @@
 import type { CatalogJson, JsonSchema } from "@viewdat/catalog";
+import { tokenRefGroup } from "@viewdat/catalog/internal";
 import type { GenOptions } from "./index.js";
 import { slimCatalog } from "./slim.js";
 
@@ -298,11 +299,8 @@ class RustGen {
       const plain = this.propType((schema.anyOf as JsonSchema[])[0], owner, prop);
       return `viewdat::Responsive<${plain}, ${breakpoint.name}>`;
     }
-    const ref = schema.$ref;
-    if (typeof ref === "string" && ref.startsWith("#/$defs/tokens.")) {
-      const e = this.tokenEnums.get(ref.slice("#/$defs/tokens.".length));
-      if (e) return e.name;
-    }
+    const tokens = this.tokenEnums.get(tokenRefGroup(schema) ?? "");
+    if (tokens) return tokens.name;
     const en = schema.enum;
     if (Array.isArray(en) && en.length && en.every((v) => typeof v === "string")) {
       const name = this.claim(`${pascal(owner)}${pascal(prop)}`, "Enum");

@@ -1,5 +1,6 @@
 import type { CatalogJson, JsonSchema } from "./json.js";
 import { narrowings, obj, typeWidened } from "./schema-compat.js";
+import { valueTokenGroup } from "./token-ref.js";
 
 /**
  * Checks catalog evolution (catalog-format §3). Returns violation codes such as
@@ -185,9 +186,8 @@ export function checkCatalog(cat: CatalogJson): string[] {
     for (const [p, raw] of Object.entries((schema?.properties ?? {}) as Record<string, JsonSchema>)) {
       const map = raw["x-viewdat-breakpoints"] === true;
       const s = map ? (((raw.anyOf as JsonSchema[] | undefined)?.[0] ?? {}) as JsonSchema) : raw;
-      const ref = s.$ref ?? (s.items as JsonSchema | undefined)?.$ref;
-      if (typeof ref === "string" && ref.startsWith("#/$defs/tokens.") && !cat.$defs?.[ref.slice(8)]) out.push(`missing_token_group:${name}.${p}`);
-      else if (map && !cat.$defs?.["tokens.breakpoint"]) out.push(`missing_token_group:${name}.${p}`);
+      const groups = [valueTokenGroup(s), map ? "breakpoint" : undefined];
+      if (groups.some((g) => g !== undefined && !cat.$defs?.[`tokens.${g}`])) out.push(`missing_token_group:${name}.${p}`);
     }
   };
   for (const [name, c] of Object.entries(cat.components ?? {})) refs(name, c.props);

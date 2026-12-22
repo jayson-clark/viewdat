@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ActionDef, Catalog, ComponentDef, SlotSpec } from "./define.js";
 import { BREAKPOINTS_MARK, readMark } from "./marks.js";
 import { WRAPPERS, defOf, tokenGroupOf } from "./schema-info.js";
+import { tokenRef } from "./token-ref.js";
 
 /** catalog.json (spec/catalog-format.md). */
 export interface CatalogJson {
@@ -63,7 +64,7 @@ export function toJsonSchema(schema: z.ZodType): JsonSchema {
             type: "object",
             properties: { base: value },
             required: ["base"],
-            propertyNames: { anyOf: [{ const: "base" }, { $ref: "#/$defs/tokens.breakpoint" }] },
+            propertyNames: { anyOf: [{ const: "base" }, tokenRef("breakpoint")] },
             additionalProperties: value,
           },
         ];
@@ -74,7 +75,7 @@ export function toJsonSchema(schema: z.ZodType): JsonSchema {
       if (group && !WRAPPERS.has(defOf(zs)!.type)) {
         const since = js.since;
         for (const k of Object.keys(js)) delete js[k];
-        js.$ref = `#/$defs/tokens.${group}`;
+        Object.assign(js, tokenRef(group));
         if (since !== undefined) js["x-viewdat-since"] = since;
         return;
       }
