@@ -104,3 +104,6 @@ export function match<T>(routes: Route<T>[], path: string): { value: T; params: 
   }
   return undefined;
 }
+
+/** Channel names are identifiers: non-empty, at most 256 characters (protocol §1). */
+export const validChannel = (c: unknown): c is string => typeof c === "string" && c.length > 0 && c.length <= 256;

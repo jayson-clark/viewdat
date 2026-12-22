@@ -8,9 +8,8 @@ import { partVersion } from "@viewdat/catalog/runtime";
 import { OPTIMISTIC, sendsEvent } from "./encode.js";
 import { ViewdatError, type Logger } from "./errors.js";
 import { CONTENT_TYPE } from "./http.js";
-import { validChannel } from "./stream.js";
-import { unguarded } from "./varies.js";
-import type { Dimension } from "./expand.js";
+import { validChannel } from "./routes.js";
+import { HEADER_DIMENSION, unguarded, type Dimension } from "./varies.js";
 import type { ClientInfo } from "./client.js";
 import { isNode, type Source, type SourceNode, type SourceOp } from "./types.js";
 import { mapChildren } from "./walk.js";
@@ -763,16 +762,6 @@ export function withSink<D extends { state?: Record<string, any>; channels?: str
 const hasKeys = (o: object): boolean => {
   for (const _ in o) return true;
   return false;
-};
-
-/** `Vary` headers of a platform answer, as the dimensions they vary on. */
-const HEADER_DIMENSION: Record<string, Dimension> = {
-  "viewdat-locale": "locale",
-  "viewdat-timezone": "timezone",
-  "viewdat-platform": "platform",
-  "viewdat-catalog": "catalog",
-  authorization: "user",
-  cookie: "user",
 };
 
 /** Folds a platform answer's caching into the sink: no more shareable than the platform's answer to the headers `sent`. */

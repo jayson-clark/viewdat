@@ -1,7 +1,9 @@
 import type { Op } from "@viewdat/protocol";
 import type { ChannelBackend, PublishedBatch } from "./memory-backend.js";
 import type { Logger } from "./errors.js";
-import { ALL_DIMENSIONS as DIMENSIONS, type SectionDef, type Dimension } from "./expand.js";
+import type { SectionDef } from "./expand.js";
+import { validChannel } from "./routes.js";
+import { ALL_DIMENSIONS as DIMENSIONS, type Dimension } from "./varies.js";
 import { ViewdatError } from "./errors.js";
 import { StreamWriter } from "./writer.js";
 import { jcs } from "./jcs.js";
@@ -186,9 +188,6 @@ export function baselineAge(ms: number | null): number | undefined {
   if (ms === null || ms >= 120_000) return undefined;
   return ms < 250 ? 0 : 250 * 2 ** Math.floor(Math.log2(ms / 250));
 }
-
-/** Channel names are identifiers: non-empty, at most 256 characters (protocol §1). */
-export const validChannel = (c: unknown): c is string => typeof c === "string" && c.length > 0 && c.length <= 256;
 
 // ── Connections ─────────────────────────────────────────────────────────────
 

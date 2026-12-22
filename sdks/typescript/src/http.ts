@@ -1,18 +1,10 @@
 import { PROTOCOL_VERSION } from "@viewdat/protocol";
 import { COMPRESS_THRESHOLD, compress, pickEncoding } from "./compress.js";
-import { ALL_DIMENSIONS, type Dimension } from "./expand.js";
+import { ALL_DIMENSIONS, VARY_HEADER, type Dimension } from "./varies.js";
 
 export const CONTENT_TYPE = "application/vnd.viewdat+json";
 
 // ── Caching (http.md §7) ────────────────────────────────────────────────────
-
-/** The request header behind each `varies` dimension (`user` has none: it is `Authorization`/cookies, covered by `private`). */
-const VARY_HEADER: Record<Exclude<Dimension, "user">, string> = {
-  locale: "Viewdat-Locale",
-  timezone: "Viewdat-Timezone",
-  platform: "Viewdat-Platform",
-  catalog: "Viewdat-Catalog",
-};
 
 /** `Vary` and `Cache-Control` for a view. No `varies` means it varies on everything, including the user. */
 export function cacheHeaders(varies: readonly Dimension[] | undefined, cache: string | undefined): { vary: string; cacheControl: string } {

@@ -15,10 +15,8 @@ import {
   toOps,
 } from "./types.js";
 import type { RemoteIds } from "./remote.js";
+import { ALL_DIMENSIONS, type Dimension } from "./varies.js";
 import { mapChildren, mapSame, walk } from "./walk.js";
-
-/** Context dimensions a section's (or view's) output may depend on (sections §2, http.md §7). */
-export type Dimension = "locale" | "timezone" | "catalog" | "platform" | "user";
 
 export interface SectionDef<Ctx = any, P = any> {
   params?: z.ZodType<P, any>;
@@ -78,9 +76,6 @@ export interface DeferEnv {
 
 /** Default timeout of a deferred render (streaming §1.3). */
 export const DEFAULT_DEFER_TIMEOUT = 30_000;
-
-/** Every context dimension, in canonical order. */
-export const ALL_DIMENSIONS: readonly Dimension[] = ["locale", "timezone", "platform", "catalog", "user"];
 
 /** A reference in the source is depth 1; a reference in its output depth 2; ... (sections §3). */
 export const MAX_SECTION_DEPTH = 8;

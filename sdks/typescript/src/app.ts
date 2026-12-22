@@ -9,17 +9,18 @@ import { processEnv, resolveMode } from "./config.js";
 import type { Cors } from "./cors.js";
 import type { Mode } from "./encode.js";
 import { consoleLogger, type Logger } from "./errors.js";
-import { DEFAULT_DEFER_TIMEOUT, type SectionDef, type Dimension } from "./expand.js";
+import { DEFAULT_DEFER_TIMEOUT, type SectionDef } from "./expand.js";
 import { internals } from "./internal.js";
 import type { ServeHandle, ServeOptions } from "./node.js";
 import { Pipeline, type EventDef, type Registry } from "./pipeline.js";
 import { prepareBatch, type PublishHost } from "./publish.js";
-import { add as addRoute } from "./routes.js";
+import { add as addRoute, validChannel } from "./routes.js";
 import { sectionsManifest, type SectionsManifest } from "./section-endpoints.js";
 import type { ThemeResolver } from "./themes.js";
 import { Sealer, type SealKey } from "./seal.js";
-import { validChannel, type StreamMetrics, type StreamOptions } from "./stream.js";
+import type { StreamMetrics, StreamOptions } from "./stream.js";
 import type { OpList, Source, SourceDocument, SourceNode } from "./types.js";
+import type { Dimension } from "./varies.js";
 
 // ── Public types ────────────────────────────────────────────────────────────
 

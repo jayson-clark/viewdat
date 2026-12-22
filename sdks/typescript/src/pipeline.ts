@@ -15,7 +15,7 @@ import { identityOf } from "./config.js";
 import { CorsPolicy } from "./cors.js";
 import { Encoder, type Mode, type SealContext } from "./encode.js";
 import { ViewdatError, type Logger } from "./errors.js";
-import { ALL_DIMENSIONS, expandDocument, expandOne, expandOps, type ExpandEnv, type SectionDef, type Dimension } from "./expand.js";
+import { expandDocument, expandOne, expandOps, type ExpandEnv, type SectionDef } from "./expand.js";
 import { cacheHeaders, respond } from "./http.js";
 import { etagOf, matchesEtag } from "./etag.js";
 import { acceptsNdjson, progressiveResponse, renderProgressive, type ProgressiveHost } from "./progressive.js";
@@ -25,7 +25,7 @@ import { handleTheme, themesRoute, type ThemeHost, type ThemeResolver } from "./
 import { type Sealer, routedPath } from "./seal.js";
 import { StreamHub, parseChannels, parseLastEventId, type Connection, type VariantKey } from "./stream.js";
 import type { OpList, SectionRef, SourceDocument, SourceOp } from "./types.js";
-import { guardContext } from "./varies.js";
+import { ALL_DIMENSIONS, guardContext, type Dimension } from "./varies.js";
 import {
   REMOTE_SINK,
   mergedCache,
