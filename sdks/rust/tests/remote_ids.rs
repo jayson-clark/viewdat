@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
-use support::remote::{always, get, json_of, post, remote_views, shop_catalog};
-use support::{HandleBytes, Lines};
+use support::remote::{always, get, post, remote_views, shop_catalog};
+use support::{HandleBytes, Lines, json_of};
 use viewdat::{
     App, AppHandle, Ctx, Document, Error, Mode, Remote, Route, SectionDef, node, ops, section,
 };

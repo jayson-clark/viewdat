@@ -3,14 +3,11 @@
 
 mod support;
 
-use bytes::Bytes;
 use serde_json::{Value, json};
 use std::time::SystemTime;
-use support::HandleBytes;
-use support::remote::{
-    SECRET, event, get_home, host, host_answered, host_with, json_of, platform, post,
-};
-use viewdat::{Ctx, ops, section, sign_batch};
+use support::remote::{event, forwarded, get_home, host, host_answered, host_with, platform, post};
+use support::{HandleBytes, json_of};
+use viewdat::{Ctx, ops, section};
 
 #[tokio::test]
 async fn forwards_the_platforms_events_and_rewrites_the_answer() {
@@ -191,11 +188,7 @@ async fn an_answer_that_isnt_an_object_is_remote_failed_or_a_bad_batch() {
         let h = host_answered(200, &[], body.clone());
         let res = h.handle_bytes(post(event("/menu/5"), None)).await;
         assert_eq!(res.status(), 502, "{body}");
-        let sig = sign_batch(body.to_string().as_bytes(), "k1", SECRET, SystemTime::now());
-        let batch = http::Request::post("/_viewdat/remote/acme/publish")
-            .header("Viewdat-Signature", sig)
-            .body(Bytes::from(body.to_string()))
-            .unwrap();
+        let batch = forwarded(&body, SystemTime::now());
         assert_eq!(h.handle_bytes(batch).await.status(), 400, "{body}");
     }
 }

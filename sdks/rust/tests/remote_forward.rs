@@ -10,9 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use support::remote::{
-    SECRET, host, host_answered, host_with, json_of, menu_catalog, platform, shop_catalog,
+    SECRET, forwarded, forwarded_with, host, host_answered, host_with, menu_catalog, platform,
+    shop_catalog,
 };
-use support::{HandleBytes, Lines};
+use support::{HandleBytes, Lines, eventually, get, json_of};
 use viewdat::{
     App, ForwardTarget, Mode, Op, PublishedBatch, Remote, Validate, node, ops, section, server,
     sign_batch, verify_signature,
@@ -74,12 +75,7 @@ async fn publishes_a_platforms_signed_batches_on_the_hosts_channel_rewritten() {
         .await
         .unwrap();
     // Forwarding runs in a task of its own: publish doesn't wait for the host.
-    for _ in 0..100 {
-        if !got.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    eventually("a post", || async { !got.lock().unwrap().is_empty() }).await;
     assert_eq!(*posts.lock().unwrap(), 1);
     let got = got.lock().unwrap();
     assert_eq!(got.len(), 1);
@@ -154,12 +150,7 @@ async fn a_forwarded_batch_carries_what_its_own_remote_sections_add() {
     shop.publish("home", vec![ops::insert("page", [menu])])
         .await
         .unwrap();
-    for _ in 0..100 {
-        if !posted.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    eventually("a post", || async { !posted.lock().unwrap().is_empty() }).await;
     let posted = posted.lock().unwrap();
     assert_eq!(posted.len(), 1);
     let ops = posted[0]["ops"].as_array().unwrap();
@@ -205,13 +196,7 @@ async fn a_forwarded_batch_is_validated_as_the_apps_other_output_is() {
         app.publish("menu:5", vec![ops::insert("list", [wrong])])
             .await
             .unwrap();
-        for _ in 0..100 {
-            if posted.load(Ordering::SeqCst) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        assert!(posted.load(Ordering::SeqCst));
+        eventually("a post", || async { posted.load(Ordering::SeqCst) }).await;
         let log = lines.joined();
         assert_eq!(log.matches("invalid output").count(), reports, "{log}");
     }
@@ -220,30 +205,15 @@ async fn a_forwarded_batch_is_validated_as_the_apps_other_output_is() {
 #[tokio::test]
 async fn refuses_forwarded_batches_with_a_bad_path_a_long_channel_or_a_large_body() {
     let h = host_answered(200, &[], json!({}));
-    let send = |body: String| {
-        let h = h.clone();
-        async move {
-            let sig = sign_batch(body.as_bytes(), "k1", SECRET, SystemTime::now());
-            h.handle_bytes(
-                http::Request::post("/_viewdat/remote/acme/publish")
-                    .header("Content-Type", "application/json")
-                    .header("Viewdat-Signature", sig)
-                    .body(Bytes::from(body))
-                    .unwrap(),
-            )
-            .await
-        }
-    };
-    let bad_path =
-        send(json!({ "channel": "menu:5", "ops": [], "path": "/../x" }).to_string()).await;
+    let send = async |body: Value| h.handle_bytes(forwarded(&body, SystemTime::now())).await;
+    let bad_path = send(json!({ "channel": "menu:5", "ops": [], "path": "/../x" })).await;
     assert_eq!(bad_path.status(), 400);
     assert_eq!(json_of(&bad_path)["error"]["code"], "invalid_request");
-    let long = send(json!({ "channel": "c".repeat(252), "ops": [] }).to_string()).await;
+    let long = send(json!({ "channel": "c".repeat(252), "ops": [] })).await;
     assert_eq!(long.status(), 400);
-    let fits = send(json!({ "channel": "c".repeat(251), "ops": [] }).to_string()).await;
+    let fits = send(json!({ "channel": "c".repeat(251), "ops": [] })).await;
     assert_eq!(fits.status(), 204);
-    let large =
-        send(json!({ "channel": "menu:5", "ops": [], "pad": "x".repeat(5000) }).to_string()).await;
+    let large = send(json!({ "channel": "menu:5", "ops": [], "pad": "x".repeat(5000) })).await;
     assert_eq!(large.status(), 413);
 }
 
@@ -251,19 +221,7 @@ async fn refuses_forwarded_batches_with_a_bad_path_a_long_channel_or_a_large_bod
 async fn refuses_a_batch_with_a_bad_or_old_signature() {
     let h = host(&platform(None, false));
     let body = json!({ "channel": "menu:5", "ops": [] }).to_string();
-    let send = |sig: String| {
-        let (h, body) = (h.clone(), body.clone());
-        async move {
-            h.handle_bytes(
-                http::Request::post("/_viewdat/remote/acme/publish")
-                    .header("Content-Type", "application/json")
-                    .header("Viewdat-Signature", sig)
-                    .body(Bytes::from(body))
-                    .unwrap(),
-            )
-            .await
-        }
-    };
+    let send = async |sig: String| h.handle_bytes(forwarded_with(&sig, body.clone())).await;
     let now = SystemTime::now();
     let wrong = send(sign_batch(
         body.as_bytes(),
@@ -285,11 +243,7 @@ async fn refuses_a_batch_with_a_bad_or_old_signature() {
     let ok = send(sign_batch(body.as_bytes(), "k1", SECRET, now)).await;
     assert_eq!(ok.status(), 204);
     let get = h
-        .handle_bytes(
-            http::Request::get("/_viewdat/remote/acme/publish")
-                .body(Bytes::new())
-                .unwrap(),
-        )
+        .handle_bytes(get("/_viewdat/remote/acme/publish", &[]))
         .await;
     assert_eq!(get.status(), 405);
 }
@@ -357,16 +311,9 @@ async fn publish_keys_follow_the_rule_of_seal_keys() {
         .logger(Lines::default())
         .remote(Remote::new("acme", "https://menu.acme.test", "acme-menu"))
         .build();
-    let body = json!({ "channel": "menu:5", "ops": [] }).to_string();
-    let sig = sign_batch(body.as_bytes(), "k1", SECRET, SystemTime::now());
-    let res = app
-        .handle_bytes(
-            http::Request::post("/_viewdat/remote/acme/publish")
-                .header("Viewdat-Signature", sig)
-                .body(Bytes::from(body))
-                .unwrap(),
-        )
-        .await;
+    let batch = json!({ "channel": "menu:5", "ops": [] });
+    let batch = forwarded(&batch, SystemTime::now());
+    let res = app.handle_bytes(batch).await;
     assert_eq!(res.status(), 401);
 }
 

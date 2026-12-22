@@ -5,11 +5,10 @@ mod support;
 
 use bytes::Bytes;
 use serde::Deserialize;
-use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use support::shop::*;
-use support::{HandleBytes, Lines, shop_catalog};
+use support::{HandleBytes, Lines, header, json_of, shop_catalog};
 use viewdat::{
     App, AppHandle, BoxFuture, Ctx, DedupeStore, Dimension, Document, Error, Mode, Route,
     SectionDef, json, ops, section, server, state,
@@ -251,15 +250,6 @@ async fn post(
     .await
 }
 
-fn hdr<'a>(r: &'a http::Response<Bytes>, name: &str) -> Option<&'a str> {
-    r.headers().get(name).and_then(|v| v.to_str().ok())
-}
-
-fn json_of(r: &http::Response<Bytes>) -> Value {
-    serde_json::from_slice(r.body())
-        .unwrap_or_else(|e| panic!("{e}: {:?}", String::from_utf8_lossy(r.body())))
-}
-
 fn status_code(r: &http::Response<Bytes>) -> (u16, String) {
     (
         r.status().as_u16(),
@@ -285,18 +275,18 @@ async fn serves_a_canonical_document_with_protocol_cache_and_etag_headers() {
     .await;
     assert_eq!(res.status(), 200);
     assert_eq!(
-        hdr(&res, "content-type"),
+        header(&res, "content-type"),
         Some("application/vnd.viewdat+json")
     );
-    assert_eq!(hdr(&res, "viewdat-protocol"), Some("1.0"));
-    assert_eq!(hdr(&res, "cache-control"), Some("private, no-cache"));
+    assert_eq!(header(&res, "viewdat-protocol"), Some("1.0"));
+    assert_eq!(header(&res, "cache-control"), Some("private, no-cache"));
     assert_eq!(
-        hdr(&res, "vary"),
+        header(&res, "vary"),
         Some(
             "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Viewdat-Timezone, Viewdat-Platform, Viewdat-Catalog"
         )
     );
-    let etag = hdr(&res, "etag").unwrap();
+    let etag = header(&res, "etag").unwrap();
     assert!(
         etag.len() == 24 && etag.starts_with('"') && etag.ends_with('"'),
         "{etag}"
@@ -323,11 +313,11 @@ async fn answers_304_from_a_version_function_before_rendering() {
     let (app, renders) = make_app(Mode::Development);
     let first = get(&app, "/cart", &[]).await;
     assert_eq!(renders.load(Ordering::SeqCst), 1);
-    let etag = hdr(&first, "etag").unwrap().to_owned();
+    let etag = header(&first, "etag").unwrap().to_owned();
     let again = get(&app, "/cart", &[("If-None-Match", &etag)]).await;
     assert_eq!(again.status(), 304);
-    assert_eq!(hdr(&again, "etag"), Some(etag.as_str()));
-    assert_eq!(hdr(&again, "viewdat-protocol"), Some("1.0"));
+    assert_eq!(header(&again, "etag"), Some(etag.as_str()));
+    assert_eq!(header(&again, "viewdat-protocol"), Some("1.0"));
     assert!(again.body().is_empty());
     assert_eq!(renders.load(Ordering::SeqCst), 1);
     // A varying header changes the tag, so it renders again.
@@ -345,7 +335,7 @@ async fn answers_304_from_a_version_function_before_rendering() {
 async fn answers_304_from_the_content_hash_without_a_version_function() {
     let (app, _) = make_app(Mode::Development);
     let first = get(&app, "/p/shoes?q=red", &[]).await;
-    let etag = hdr(&first, "etag").unwrap().to_owned();
+    let etag = header(&first, "etag").unwrap().to_owned();
     assert_eq!(
         get(
             &app,
@@ -369,12 +359,12 @@ async fn derives_vary_and_cache_control_from_varies() {
     let (app, _) = make_app(Mode::Development);
     let page = get(&app, "/p/shoes", &[]).await;
     assert_eq!(
-        hdr(&page, "vary"),
+        header(&page, "vary"),
         Some("Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Viewdat-Catalog")
     );
-    assert_eq!(hdr(&page, "cache-control"), Some("public, max-age=300"));
+    assert_eq!(header(&page, "cache-control"), Some("public, max-age=300"));
     let big = get(&app, "/big", &[]).await;
-    assert_eq!(hdr(&big, "cache-control"), Some("private, max-age=60"));
+    assert_eq!(header(&big, "cache-control"), Some("private, max-age=60"));
 }
 
 #[tokio::test]
@@ -398,10 +388,10 @@ async fn compresses_responses_over_1_kib_with_brotli_or_gzip() {
     let plain = get(&app, "/big", &[]).await;
     let text = String::from_utf8(plain.body().to_vec()).unwrap();
     assert!(text.len() > 1024);
-    assert_eq!(hdr(&plain, "content-encoding"), None);
+    assert_eq!(header(&plain, "content-encoding"), None);
 
     let br = get(&app, "/big", &[("Accept-Encoding", "gzip, br")]).await;
-    assert_eq!(hdr(&br, "content-encoding"), Some("br"));
+    assert_eq!(header(&br, "content-encoding"), Some("br"));
     assert!(br.body().len() < text.len() / 4);
     let mut out = String::new();
     brotli::Decompressor::new(&br.body()[..], 4096)
@@ -410,7 +400,7 @@ async fn compresses_responses_over_1_kib_with_brotli_or_gzip() {
     assert_eq!(out, text);
 
     let gz = get(&app, "/big", &[("Accept-Encoding", "br;q=0, gzip")]).await;
-    assert_eq!(hdr(&gz, "content-encoding"), Some("gzip"));
+    assert_eq!(header(&gz, "content-encoding"), Some("gzip"));
     let mut out = String::new();
     flate2::read::GzDecoder::new(&gz.body()[..])
         .read_to_string(&mut out)
@@ -418,7 +408,7 @@ async fn compresses_responses_over_1_kib_with_brotli_or_gzip() {
     assert_eq!(out, text);
 
     let small = get(&app, "/p/shoes", &[("Accept-Encoding", "br")]).await;
-    assert_eq!(hdr(&small, "content-encoding"), None);
+    assert_eq!(header(&small, "content-encoding"), None);
 }
 
 /// gzip below `BROTLI_MIN_BYTES` (4 KiB) when the client takes it, brotli from there up.
@@ -439,7 +429,7 @@ async fn picks_gzip_for_small_bodies_and_brotli_for_large_ones() {
             let res = get(&app, &format!("/sized?n={n}"), &[("Accept-Encoding", ae)]).await;
             let plain = get(&app, &format!("/sized?n={n}"), &[]).await;
             (
-                hdr(&res, "content-encoding").map(str::to_owned),
+                header(&res, "content-encoding").map(str::to_owned),
                 plain.body().len(),
             )
         }
@@ -548,7 +538,7 @@ async fn head_answers_headers_without_a_body() {
         ))
         .await;
     assert_eq!(r.status(), 200);
-    assert!(hdr(&r, "etag").is_some());
+    assert!(header(&r, "etag").is_some());
     assert!(r.body().is_empty());
 }
 
@@ -565,7 +555,7 @@ async fn posts_an_event_and_returns_encoded_ops() {
     )
     .await;
     assert_eq!(res.status(), 200);
-    assert_eq!(hdr(&res, "cache-control"), Some("no-store"));
+    assert_eq!(header(&res, "cache-control"), Some("no-store"));
     assert_eq!(
         json_of(&res),
         json!({ "ops": [
@@ -1069,8 +1059,8 @@ async fn version_etags_include_the_user_unless_varies_excludes_it() {
     let (app, renders) = versioned_app(None, true);
     let a = get(&app, "/v", &alice).await;
     let b = get(&app, "/v", &bob).await;
-    let ta = hdr(&a, "etag").unwrap().to_owned();
-    assert_ne!(ta, hdr(&b, "etag").unwrap());
+    let ta = header(&a, "etag").unwrap().to_owned();
+    assert_ne!(ta, header(&b, "etag").unwrap());
     let again = get(
         &app,
         "/v",
@@ -1092,12 +1082,12 @@ async fn version_etags_include_the_user_unless_varies_excludes_it() {
     let (app, _) = versioned_app(Some(vec![Dimension::Locale]), true);
     let a = get(&app, "/v", &alice).await;
     let b = get(&app, "/v", &bob).await;
-    assert_eq!(hdr(&a, "etag"), hdr(&b, "etag"));
+    assert_eq!(header(&a, "etag"), header(&b, "etag"));
 
     // No user at all (no auth hook): nothing is mixed in; the tag is stable and 304s work.
     let (anon_app, renders) = versioned_app(None, false);
     let first = get(&anon_app, "/v", &[]).await;
-    let tag = hdr(&first, "etag").unwrap().to_owned();
+    let tag = header(&first, "etag").unwrap().to_owned();
     let again = get(&anon_app, "/v", &[("If-None-Match", &tag)]).await;
     assert_eq!(again.status().as_u16(), 304);
     assert_eq!(renders.load(Ordering::SeqCst), 1);
@@ -1108,7 +1098,7 @@ async fn not_modified_responses_carry_the_localized_vary() {
     let (app, _) = versioned_app(Some(vec![Dimension::Locale]), true);
     let h = [("Authorization", "Bearer alice")];
     let first = get(&app, "/v", &h).await;
-    let tag = hdr(&first, "etag").unwrap().to_owned();
+    let tag = header(&first, "etag").unwrap().to_owned();
     let again = get(
         &app,
         "/v",
@@ -1117,7 +1107,7 @@ async fn not_modified_responses_carry_the_localized_vary() {
     .await;
     assert_eq!(again.status().as_u16(), 304);
     assert_eq!(
-        hdr(&again, "vary"),
+        header(&again, "vary"),
         Some("Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale")
     );
 }

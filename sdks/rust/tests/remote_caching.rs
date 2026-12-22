@@ -8,11 +8,10 @@ use serde_json::json;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use support::HandleBytes;
 use support::remote::{
-    always, get, get_home, header, host, host_answered, host_varying, json_of, platform,
-    remote_views,
+    always, get, get_home, host, host_answered, host_varying, platform, remote_views,
 };
+use support::{HandleBytes, header, json_of};
 use viewdat::{Ctx, Document, Error, Mode, Remote, Route, node, ops, section};
 
 #[tokio::test]
@@ -20,11 +19,11 @@ async fn is_no_more_shareable_than_the_platforms_answer() {
     let no_store = host(&platform(Some("no-store"), false))
         .handle_bytes(get_home("shop@5"))
         .await;
-    assert_eq!(header(&no_store, "cache-control"), "no-store");
+    assert_eq!(header(&no_store, "cache-control"), Some("no-store"));
     let revalidated = host(&platform(None, false))
         .handle_bytes(get_home("shop@5"))
         .await;
-    assert_eq!(header(&revalidated, "cache-control"), "no-cache");
+    assert_eq!(header(&revalidated, "cache-control"), Some("no-cache"));
 }
 
 #[tokio::test]
@@ -35,6 +34,7 @@ async fn reading_the_visitors_context_for_the_platform_is_not_an_undeclared_read
     assert_eq!(res.status(), 200, "{}", String::from_utf8_lossy(res.body()));
     assert!(
         header(&res, "vary")
+            .unwrap()
             .to_ascii_lowercase()
             .contains("viewdat-locale")
     );
@@ -48,7 +48,7 @@ async fn a_failed_platform_answer_uses_the_fallback_and_leaves_the_hosts_caching
         .handle_bytes(get_home("shop@5"))
         .await;
     assert_eq!(res.status(), 200);
-    assert_eq!(header(&res, "cache-control"), "max-age=300");
+    assert_eq!(header(&res, "cache-control"), Some("max-age=300"));
     assert_eq!(
         json_of(&res)["root"]["children"][0],
         json!({ "type": "Page", "id": "menu" })
@@ -65,7 +65,10 @@ async fn a_vary_the_host_cant_name_makes_its_response_unshareable() {
             item.clone(),
         );
         let res = h.handle_bytes(get("/home", "shop@5")).await;
-        assert_eq!(header(&res, "cache-control").contains("no-store"), expected);
+        assert_eq!(
+            header(&res, "cache-control").unwrap().contains("no-store"),
+            expected
+        );
     }
 }
 
@@ -75,10 +78,15 @@ async fn varies_on_the_catalog_without_the_platforms_part() {
     let res = h.handle_bytes(get("/one", "shop@1")).await;
     assert!(
         header(&res, "vary")
+            .unwrap()
             .to_ascii_lowercase()
             .contains("viewdat-catalog")
     );
-    assert!(header(&res, "cache-control").contains("max-age=60"));
+    assert!(
+        header(&res, "cache-control")
+            .unwrap()
+            .contains("max-age=60")
+    );
 }
 
 #[tokio::test]
@@ -96,7 +104,7 @@ async fn reads_every_cache_control_line_of_an_answer() {
     );
     let h = remote_views(acme, |a| a);
     let res = h.handle_bytes(get("/one", "shop@5")).await;
-    assert_eq!(header(&res, "cache-control"), "no-store");
+    assert_eq!(header(&res, "cache-control"), Some("no-store"));
 }
 
 #[tokio::test]
@@ -120,15 +128,15 @@ async fn reads_a_header_with_characters_outside_ascii() {
     let res = remote_views(acme, |a| a)
         .handle_bytes(get("/one", "shop@5"))
         .await;
-    assert_eq!(header(&res, "cache-control"), "no-store");
-    let vary = header(&res, "vary").to_ascii_lowercase();
+    assert_eq!(header(&res, "cache-control"), Some("no-store"));
+    let vary = header(&res, "vary").unwrap().to_ascii_lowercase();
     assert!(vary.contains("viewdat-locale"), "{vary}");
 }
 
-#[tokio::test]
-async fn an_auth_hook_may_answer_nobody_and_each_guest_is_rendered_apart() {
+/// A platform whose every answer is private, and has a number of its own.
+fn numbered() -> Remote {
     let n = Arc::new(std::sync::atomic::AtomicU32::new(0));
-    let acme = Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
+    Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
         move |_req: http::Request<Bytes>| {
             let who = n.fetch_add(1, Ordering::SeqCst);
             let doc = json!({ "root": { "type": "MenuItem" }, "state": { "who": who } });
@@ -137,8 +145,12 @@ async fn an_auth_hook_may_answer_nobody_and_each_guest_is_rendered_apart() {
                 .insert("cache-control", http::HeaderValue::from_static("private"));
             async move { Ok::<_, Infallible>(res) }
         },
-    );
-    let h = remote_views(acme, |a| {
+    )
+}
+
+#[tokio::test]
+async fn an_auth_hook_may_answer_nobody_and_each_guest_is_rendered_apart() {
+    let h = remote_views(numbered(), |a| {
         a.auth(|ctx: Ctx| async move {
             let user: Option<String> = ctx.header("x-user").map(str::to_owned);
             Ok(user)
@@ -178,18 +190,7 @@ async fn an_auth_hook_may_answer_nobody_and_each_guest_is_rendered_apart() {
 
 #[tokio::test]
 async fn a_private_answer_in_a_channel_batch_is_rendered_for_each_guest() {
-    let n = Arc::new(std::sync::atomic::AtomicU32::new(0));
-    let acme = Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
-        move |_req: http::Request<Bytes>| {
-            let who = n.fetch_add(1, Ordering::SeqCst);
-            let doc = json!({ "root": { "type": "MenuItem" }, "state": { "who": who } });
-            let mut res = http::Response::new(Bytes::from(doc.to_string()));
-            res.headers_mut()
-                .insert("cache-control", http::HeaderValue::from_static("private"));
-            async move { Ok::<_, Infallible>(res) }
-        },
-    );
-    let h = remote_views(acme, |a| a);
+    let h = remote_views(numbered(), |a| a);
     let mut guests = Vec::new();
     for _ in 0..3 {
         let s = h.test().stream().channels(["page"]).await.unwrap();

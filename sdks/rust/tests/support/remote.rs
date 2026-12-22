@@ -1,7 +1,7 @@
 //! Two apps in one process, a platform and a host whose requests to the platform go straight into the platform app
 //! (sections §8).
 
-use super::{HandleBytes, Lines};
+use super::{HandleBytes, Lines, json_of};
 use bytes::Bytes;
 use futures::future::BoxFuture;
 use serde::Deserialize;
@@ -9,9 +9,10 @@ use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 use viewdat::{
     App, AppHandle, Catalog, Ctx, Dimension, Document, Error, Mode, Op, Remote, Route, SectionDef,
-    node, ops, sealed, section, server, state,
+    node, ops, sealed, section, server, sign_batch, state,
 };
 
 pub const SECRET: &str = "remote-test-secret-0123456789abcdef0123456789";
@@ -369,29 +370,42 @@ pub fn remote_views(acme: Remote, extra: impl FnOnce(App) -> App) -> AppHandle {
     extra(app).build()
 }
 
+/// What every request of these tests has besides its catalog.
+const HEADERS: [(&str, &str); 2] = [("Viewdat-Protocol", "1.0"), ("Viewdat-Locale", "en")];
+
 pub fn get(path: &str, catalog: &str) -> http::Request<Bytes> {
-    http::Request::get(path)
-        .header("Viewdat-Protocol", "1.0")
-        .header("Viewdat-Locale", "en")
-        .header("Viewdat-Catalog", catalog)
-        .body(Bytes::new())
-        .unwrap()
+    let [protocol, locale] = HEADERS;
+    super::get(path, &[protocol, locale, ("Viewdat-Catalog", catalog)])
 }
 
 pub fn get_home(catalog: &str) -> http::Request<Bytes> {
     get("/home", catalog)
 }
 
+/// An event of `/home`.
 pub fn post(body: Value, idempotency_key: Option<&str>) -> http::Request<Bytes> {
-    let mut r = http::Request::post("/home")
-        .header("Viewdat-Protocol", "1.0")
-        .header("Viewdat-Locale", "en")
-        .header("Viewdat-Catalog", "shop@5")
-        .header("Content-Type", "application/json");
-    if let Some(k) = idempotency_key {
-        r = r.header("Viewdat-Idempotency-Key", k);
-    }
-    r.body(Bytes::from(body.to_string())).unwrap()
+    let mut headers = vec![
+        ("Viewdat-Catalog", "shop@5"),
+        ("Content-Type", "application/json"),
+    ];
+    headers.extend(HEADERS);
+    headers.extend(idempotency_key.map(|k| ("Viewdat-Idempotency-Key", k)));
+    super::post("/home", &headers, body.to_string())
+}
+
+/// A batch the platform forwards to the host, signed with the key they share at `at`.
+pub fn forwarded(body: &Value, at: SystemTime) -> http::Request<Bytes> {
+    let body = body.to_string();
+    let sig = sign_batch(body.as_bytes(), "k1", SECRET, at);
+    forwarded_with(&sig, body)
+}
+
+pub fn forwarded_with(signature: &str, body: String) -> http::Request<Bytes> {
+    let headers = [
+        ("Content-Type", "application/json"),
+        ("Viewdat-Signature", signature),
+    ];
+    super::post("/_viewdat/remote/acme/publish", &headers, body)
 }
 
 pub fn event(sid: &str) -> Value {
@@ -402,15 +416,4 @@ pub async fn shown(h: &AppHandle, path: &str) -> Value {
     let res = h.handle_bytes(get(path, "shop@5")).await;
     assert_eq!(res.status(), 200, "{}", String::from_utf8_lossy(res.body()));
     json_of(&res)["root"]["children"][0].clone()
-}
-
-pub fn json_of(res: &http::Response<Bytes>) -> Value {
-    serde_json::from_slice(res.body()).unwrap()
-}
-
-pub fn header<'a>(res: &'a http::Response<Bytes>, name: &str) -> &'a str {
-    res.headers()
-        .get(name)
-        .map(|v| v.to_str().unwrap())
-        .unwrap_or_default()
 }

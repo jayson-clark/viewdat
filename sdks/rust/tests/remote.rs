@@ -8,10 +8,9 @@ use bytes::Bytes;
 use serde_json::{Value, json};
 use std::convert::Infallible;
 use support::remote::{
-    get, get_home, header, host, host_answered, host_varying, json_of, platform, post,
-    shop_catalog, shown,
+    get, get_home, host, host_answered, host_varying, platform, post, shop_catalog, shown,
 };
-use support::{HandleBytes, Lines};
+use support::{HandleBytes, Lines, header, json_of};
 use viewdat::{App, Ctx, Document, Mode, Remote, Route, SectionDef, node, section};
 
 #[tokio::test]
@@ -19,7 +18,7 @@ async fn shows_a_platform_view_as_a_section_in_the_remotes_namespace() {
     let p = platform(Some("max-age=60"), false);
     let res = host(&p).handle_bytes(get_home("shop@5")).await;
     assert_eq!(res.status(), 200);
-    assert_eq!(header(&res, "cache-control"), "max-age=60");
+    assert_eq!(header(&res, "cache-control"), Some("max-age=60"));
     let doc = json_of(&res);
     assert_eq!(doc["state"], json!({ "acme/label": "Tea (5)" }));
     assert_eq!(doc["channels"], json!(["acme/menu:5"]));
@@ -132,7 +131,7 @@ async fn malformed_output_uses_the_fallback_and_the_host_never_seals_for_the_pla
         let h = host_answered(200, &[("cache-control", "no-store")], item(press));
         let res = h.handle_bytes(get("/home", "shop@5")).await;
         assert_eq!(res.status(), 200);
-        assert_ne!(header(&res, "cache-control"), "no-store");
+        assert_ne!(header(&res, "cache-control"), Some("no-store"));
         assert_eq!(
             json_of(&res)["root"]["children"][0],
             json!({ "type": "Page", "id": "fb" })

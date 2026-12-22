@@ -2,10 +2,9 @@
 
 mod support;
 
-use bytes::Bytes;
 use futures::StreamExt;
 use std::time::Duration;
-use support::{HandleBytes, Lines, shop_catalog};
+use support::{HandleBytes, Lines, get, header, json_of, shop_catalog};
 use viewdat::{
     App, AppHandle, ChannelParams, Ctx, Document, Encoder, Error, Op, Route, SectionDef,
     StreamOptions, Value, defer, json, node, ops, sealed, section, server,
@@ -30,28 +29,19 @@ fn app() -> AppHandle {
         .build()
 }
 
-async fn get(app: &AppHandle, protocol: Option<&str>) -> (u16, Value, String) {
-    let mut r = http::Request::get("/cart").header("Accept", "application/vnd.viewdat+json");
-    if let Some(p) = protocol {
-        r = r.header("Viewdat-Protocol", p);
-    }
-    let res = app.handle_bytes(r.body(Bytes::new()).unwrap()).await;
-    let version = res.headers()["viewdat-protocol"]
-        .to_str()
-        .unwrap()
-        .to_owned();
-    (
-        res.status().as_u16(),
-        serde_json::from_slice(res.body()).unwrap_or(Value::Null),
-        version,
-    )
+async fn cart(app: &AppHandle, protocol: Option<&str>) -> (u16, Value, String) {
+    let mut headers = vec![("Accept", "application/vnd.viewdat+json")];
+    headers.extend(protocol.map(|p| ("Viewdat-Protocol", p)));
+    let res = app.handle_bytes(get("/cart", &headers)).await;
+    let version = header(&res, "viewdat-protocol").unwrap().to_owned();
+    (res.status().as_u16(), json_of(&res), version)
 }
 
 #[tokio::test]
 async fn every_client_gets_a_seal_and_the_protocol_is_1_0() {
     let app = app();
     for protocol in [Some("1.0"), Some("1.1"), None] {
-        let (status, body, version) = get(&app, protocol).await;
+        let (status, body, version) = cart(&app, protocol).await;
         assert_eq!(
             (status, version.as_str(), body["viewdat"].as_str()),
             (200, "1.0", Some("1.0"))
@@ -64,7 +54,7 @@ async fn every_client_gets_a_seal_and_the_protocol_is_1_0() {
         assert!(press.get("seal").is_none(), "`seal` never reaches the wire");
     }
     // An unknown major is refused, as for any other response.
-    assert_eq!(get(&app, Some("2.0")).await.0, 426);
+    assert_eq!(cart(&app, Some("2.0")).await.0, 426);
 }
 
 #[tokio::test]
@@ -79,7 +69,7 @@ async fn sealing_without_keys_or_with_a_path_that_doesnt_decode_is_a_500_for_eve
             )
         })
         .build();
-    assert_eq!(get(&unsealed, Some("1.0")).await.0, 500);
+    assert_eq!(cart(&unsealed, Some("1.0")).await.0, 500);
     let bad = App::new(shop_catalog())
         .logger(Lines::default())
         .seal_keys([("k1", SECRET)])
@@ -93,12 +83,7 @@ async fn sealing_without_keys_or_with_a_path_that_doesnt_decode_is_a_500_for_eve
         })
         .build();
     let res = bad
-        .handle_bytes(
-            http::Request::get("/bad")
-                .header("Viewdat-Protocol", "1.0")
-                .body(Bytes::new())
-                .unwrap(),
-        )
+        .handle_bytes(get("/bad", &[("Viewdat-Protocol", "1.0")]))
         .await;
     assert_eq!(res.status(), 500);
     // The standalone encoder has no view to bind a seal to.
@@ -199,13 +184,7 @@ async fn a_published_batch_cant_carry_a_sealed_action() {
         .stream(StreamOptions::new())
         .channel("*", |_c: Ctx, _p: ChannelParams| async { true })
         .build();
-    let res = app
-        .handle(
-            http::Request::get("/_viewdat/stream?channels=c")
-                .body(Bytes::new())
-                .unwrap(),
-        )
-        .await;
+    let res = app.handle(get("/_viewdat/stream?channels=c", &[])).await;
     let mut body = res.into_body().boxed();
     let mut read = async || {
         let chunk = tokio::time::timeout(Duration::from_secs(5), body.next())
@@ -397,24 +376,17 @@ async fn a_sealed_action_inside_a_deferred_part_is_sealed_with_the_documents_pat
         .view("/progressive", view(true))
         .view("/plain", view(false))
         .build();
-    let get = |path: &str, accept: &str| {
-        http::Request::get(path)
-            .header("Accept", accept)
-            .header("Viewdat-Protocol", "1.1")
-            .body(Bytes::new())
-            .unwrap()
+    let load = async |path: &str, accept: &str| {
+        let headers = [("Accept", accept), ("Viewdat-Protocol", "1.1")];
+        app.handle_bytes(get(path, &headers)).await
     };
-    let plain = app
-        .handle_bytes(get("/plain", "application/vnd.viewdat+json"))
-        .await;
-    let plain: Value = serde_json::from_slice(plain.body()).unwrap();
+    let plain = load("/plain", "application/vnd.viewdat+json").await;
+    let plain = json_of(&plain);
     let want = plain["root"]["children"][0]["on"]["press"]["sealed"]
         .as_str()
         .expect("a seal")
         .to_owned();
-    let res = app
-        .handle_bytes(get("/progressive", "application/vnd.viewdat+ndjson"))
-        .await;
+    let res = load("/progressive", "application/vnd.viewdat+ndjson").await;
     let text = String::from_utf8(res.body().to_vec()).unwrap();
     let lines: Vec<Value> = text
         .lines()
@@ -444,8 +416,7 @@ async fn a_client_that_accepts_ndjson_gets_the_same_seals() {
         })
         .build();
     let load = async |url: &str, accept: &str| {
-        let req = http::Request::get(url).header("Accept", accept);
-        let res = app.handle_bytes(req.body(Bytes::new()).unwrap()).await;
+        let res = app.handle_bytes(get(url, &[("Accept", accept)])).await;
         assert_eq!(res.status(), 200, "{url} {accept}");
         let text = String::from_utf8(res.body().to_vec()).unwrap();
         serde_json::from_str::<Value>(text.lines().next().unwrap()).unwrap()

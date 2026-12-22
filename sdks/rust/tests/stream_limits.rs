@@ -4,7 +4,7 @@ mod support;
 
 use bytes::Bytes;
 use std::time::Duration;
-use support::{Lines, shop_catalog};
+use support::{Lines, get, header, shop_catalog};
 use viewdat::http::Body;
 use viewdat::{App, AppHandle, ChannelParams, Ctx, Mode, StreamOptions, Value, json};
 
@@ -21,19 +21,16 @@ fn app(options: StreamOptions) -> (AppHandle, Lines) {
 }
 
 fn open_req(user: &str, channels: &str) -> http::Request<Bytes> {
-    http::Request::get(format!("/_viewdat/stream?channels={channels}"))
-        .header("Authorization", user)
-        .body(Bytes::new())
-        .unwrap()
+    get(
+        &format!("/_viewdat/stream?channels={channels}"),
+        &[("Authorization", user)],
+    )
 }
 
 async fn status(app: &AppHandle, req: http::Request<Bytes>) -> (u16, Value, Option<String>, Body) {
     let res = app.handle(req).await;
     let s = res.status().as_u16();
-    let retry = res
-        .headers()
-        .get("retry-after")
-        .map(|v| v.to_str().unwrap().to_owned());
+    let retry = header(&res, "retry-after").map(str::to_owned);
     let body = res.into_body();
     if body.is_streaming() {
         return (s, Value::Null, retry, body);

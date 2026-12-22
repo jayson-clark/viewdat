@@ -3,13 +3,12 @@
 
 mod support;
 
-use bytes::Bytes;
 use futures::StreamExt;
 use serde_json::Value;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use support::{Lines, base, get, json_of, send, shop_catalog, text};
+use support::{Lines, base, get, json_of, post, shop_catalog, text, whole};
 use viewdat::http::Body;
 use viewdat::{
     App, AppHandle, ChannelBackend, ChannelParams, Ctx, Dimension, Error, MemoryBackend, Mode,
@@ -39,11 +38,10 @@ fn stream_app(options: StreamOptions) -> (App, Lines, MemoryBackend) {
 
 /// Opens a stream through the HTTP core and returns the response.
 async fn connect(app: &AppHandle, query: &str, headers: &[(&str, &str)]) -> http::Response<Body> {
-    let mut b = get(&format!("/_viewdat/stream{query}")).header("Accept", "text/event-stream");
-    for (k, v) in headers {
-        b = b.header(*k, *v);
-    }
-    send(app, b.body(Bytes::new()).unwrap()).await
+    let mut all = vec![("Accept", "text/event-stream")];
+    all.extend_from_slice(headers);
+    app.handle(get(&format!("/_viewdat/stream{query}"), &all))
+        .await
 }
 
 /// Reads SSE text until it contains `n` blank-line-terminated blocks (or a second passes).
@@ -61,8 +59,7 @@ async fn read_blocks(body: &mut Body, text: &mut String, n: usize) {
 async fn without_channels_the_stream_endpoint_is_404() {
     let (app, _) = base(Mode::Development);
     let app = app.build();
-    let (status, _) = json_of(connect(&app, "", &[]).await);
-    assert_eq!(status, 404);
+    assert_eq!(connect(&app, "", &[]).await.status(), 404);
 }
 
 #[tokio::test(start_paused = true)]
@@ -92,24 +89,13 @@ async fn frames_exactly_retry_hello_then_one_message_per_channel() {
 async fn authenticates_before_the_response_starts_and_rejects_bad_channel_encoding() {
     let (app, _, _) = stream_app(StreamOptions::new());
     let app = app.build();
-    let (status, body) =
-        json_of(connect(&app, "?channels=a", &[("Authorization", "nobody")]).await);
-    assert_eq!(
-        (status, body["error"]["code"].as_str()),
-        (401, Some("unauthorized"))
-    );
-    let (status, body) = json_of(connect(&app, "?channels=%E0%A4%A", &[]).await);
-    assert_eq!(
-        (status, body["error"]["code"].as_str()),
-        (400, Some("invalid_request"))
-    );
-    let res = send(
-        &app,
-        http::Request::post("/_viewdat/stream")
-            .body(Bytes::new())
-            .unwrap(),
-    )
-    .await;
+    let res = whole(connect(&app, "?channels=a", &[("Authorization", "nobody")]).await);
+    assert_eq!(res.status(), 401);
+    assert_eq!(json_of(&res)["error"]["code"], "unauthorized");
+    let res = whole(connect(&app, "?channels=%E0%A4%A", &[]).await);
+    assert_eq!(res.status(), 400);
+    assert_eq!(json_of(&res)["error"]["code"], "invalid_request");
+    let res = app.handle(post("/_viewdat/stream", &[], "")).await;
     assert_eq!(res.status(), 405);
     assert_eq!(res.headers()["allow"], "GET");
 }
@@ -269,7 +255,7 @@ async fn gzip_subscribers_get_the_same_bytes_for_a_published_batch_and_each_stre
         let res = connect(&app, "?channels=order%2F1", &[("Accept-Encoding", "gzip")]).await;
         bodies.push(res.into_body());
     }
-    let mut chunks: Vec<Vec<Bytes>> = vec![Vec::new(); 3];
+    let mut chunks: Vec<Vec<bytes::Bytes>> = vec![Vec::new(); 3];
     // The header, the hello, and the initial message.
     for (body, got) in bodies.iter_mut().zip(&mut chunks) {
         for _ in 0..3 {

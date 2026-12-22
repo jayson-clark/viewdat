@@ -2,9 +2,8 @@
 
 mod support;
 
-use bytes::Bytes;
 use std::borrow::Cow;
-use support::{HandleBytes, Lines, shop_catalog};
+use support::{HandleBytes, Lines, get, shop_catalog};
 use viewdat::{App, AppHandle, Ctx, Document, Error, Mode, ViewdatUser, node};
 
 struct Anonymous;
@@ -33,9 +32,7 @@ async fn a_user_without_identity_works_until_something_asks_for_it() {
             Document::new(node("Text").with_prop("text", "x"))
         })
         .build();
-    let res = app
-        .handle_bytes(http::Request::get("/").body(Bytes::new()).unwrap())
-        .await;
+    let res = app.handle_bytes(get("/", &[])).await;
     assert_eq!(res.status(), 200);
 }
 
@@ -53,9 +50,7 @@ async fn a_user_without_identity_is_a_500_configuration_error_unless_identity_is
         .auth(|_ctx: Ctx| async { Ok(Anonymous) })
         .view("/", view)
         .build();
-    let res = app
-        .handle_bytes(http::Request::get("/").body(Bytes::new()).unwrap())
-        .await;
+    let res = app.handle_bytes(get("/", &[])).await;
     assert_eq!(res.status(), 500);
     assert!(
         lines.joined().contains("App::identity"),
@@ -85,28 +80,24 @@ async fn an_empty_identity_is_a_500_configuration_error() {
             node("Text").with_prop("text", ctx.identity()?),
         ))
     };
-    let get = |app: AppHandle| async move {
-        app.handle_bytes(http::Request::get("/").body(Bytes::new()).unwrap())
-            .await
-            .status()
-    };
+    let status = |app: AppHandle| async move { app.handle_bytes(get("/", &[])).await.status() };
     let app = App::new(shop_catalog())
         .logger(Lines::default())
         .auth(|_ctx: Ctx| async { Ok(EmptyId) })
         .view("/", view)
         .build();
-    assert_eq!(get(app).await, 500);
+    assert_eq!(status(app).await, 500);
     let app = App::new(shop_catalog())
         .logger(Lines::default())
         .auth(|_ctx: Ctx| async { Ok(Anonymous) })
         .identity(|_u: &Anonymous| String::new())
         .view("/", view)
         .build();
-    assert_eq!(get(app).await, 500);
+    assert_eq!(status(app).await, 500);
     let app = App::new(shop_catalog())
         .logger(Lines::default())
         .auth(|_ctx: Ctx| async { Ok(serde_json::json!({ "id": "" })) })
         .view("/", view)
         .build();
-    assert_eq!(get(app).await, 500);
+    assert_eq!(status(app).await, 500);
 }
