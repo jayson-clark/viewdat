@@ -22,9 +22,6 @@ _HEADERS = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
 async def handle_sections(pipeline: Pipeline, request: Request, rest: str) -> Response:
     """The checks come in the order of sections §6.2, and the first that fails answers."""
     app = pipeline.app
-    cfg = app._authorize_preview
-    if cfg is None:
-        raise not_found(request.path)
     name: str | None = None
     if rest:
         parts = rest.split("/")
@@ -33,7 +30,7 @@ async def handle_sections(pipeline: Pipeline, request: Request, rest: str) -> Re
         try:
             name = decode_component(parts[1])
         except ValueError:
-            name = parts[1]  # not a section: answered 404 below
+            name = parts[1]  # not a section: 404 below
     ctx, env = await _admit(
         pipeline, request, "POST" if name is not None else "GET", "/_viewdat/sections"
     )
@@ -43,7 +40,6 @@ async def handle_sections(pipeline: Pipeline, request: Request, rest: str) -> Re
             200,
             _json.dumps(app.sections_manifest(), sort_keys=True),
             _HEADERS,
-            False,
             "application/json",
         )
     body = await pipeline.read_json(request, "previews")
@@ -67,24 +63,23 @@ async def handle_sections(pipeline: Pipeline, request: Request, rest: str) -> Re
             f'section "{name}" is not available at the client\'s catalog version',
             status=426,
         )
-    return await pipeline.respond(
-        request, 200, dumps({"node": out}), _HEADERS, False, "application/json"
-    )
+    return await pipeline.respond(request, 200, dumps({"node": out}), _HEADERS, "application/json")
 
 
 async def _admit(
     pipeline: Pipeline, request: Request, allow: str, rel: str, src: bool | None = None
 ) -> tuple[Context, ExpandEnv]:
-    """The checks of sections §6.2 up to the envelope: the method, authentication, and
-    ``authorize``. Returns the request's context."""
+    """The checks of sections §6.2 up to the envelope: whether the endpoints are on, the method,
+    authentication, and ``authorize``. Returns the request's context."""
     app = pipeline.app
-    cfg = app._authorize_preview
-    assert cfg is not None
+    authorize = app._authorize_preview
+    if authorize is None:
+        raise not_found(request.path)
     if request.method != allow:
         raise method_not_allowed(request.method, allow)
     ctx, env = await pipeline.context(request, rel, {}, UNSET, src)
     try:
-        ok = await call(cfg, ctx, thread=app._in_thread(cfg))
+        ok = await call(authorize, ctx, thread=app._in_thread(authorize))
     except ViewdatError:
         raise
     except Exception as e:  # noqa: BLE001 - a failing authorize is not an allow
@@ -96,8 +91,6 @@ async def _admit(
 
 async def handle_preview(pipeline: Pipeline, request: Request) -> Response:
     """``POST /_viewdat/preview``: a whole source document, expanded (sections §6.3)."""
-    if pipeline.app._authorize_preview is None:
-        raise not_found(request.path)
     ctx, env = await _admit(pipeline, request, "POST", "/_viewdat/preview", True)
     body = await pipeline.read_json(request, "previews")
     doc: Any = body.get("document") if isinstance(body, dict) and len(body) == 1 else None
@@ -118,5 +111,5 @@ async def handle_preview(pipeline: Pipeline, request: Request) -> Response:
     expanded = await expand_document(doc, env)
     out = pipeline.encoder(ctx.client, None, preview=True, src=True).document(expanded)
     return await pipeline.respond(
-        request, 200, dumps({"document": out}), _HEADERS, False, "application/json"
+        request, 200, dumps({"document": out}), _HEADERS, "application/json"
     )

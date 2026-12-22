@@ -144,16 +144,16 @@ class Pipeline:
                         request.headers.get("accept-encoding") if self.app.compress else None,
                         self.app.logger,
                     )
-                return await self.respond(request, 200, r.body, headers, method == "HEAD")
+                return await self.respond(request, 200, r.body, headers)
             if method == "POST":
                 body = _event_envelope(await self.read_json(request, "event requests"))
                 label = _event_label(body)
                 idempotency_key = request.headers.get("viewdat-idempotency-key") or None
                 _, out = await self.run_event(request, body, UNSET, idempotency_key, None)
-                return await self.respond(request, 200, out, _EVENT_HEADERS, False)
+                return await self.respond(request, 200, out, _EVENT_HEADERS)
             raise method_not_allowed(method, "GET, HEAD, POST")
         except Exception as e:  # noqa: BLE001 - every failure becomes an error envelope
-            return await self._error_response(request, e, method == "HEAD", label)
+            return await self._error_response(request, e, label)
 
     async def _remote_publish(self, request: Request, remote: Remote) -> Response:
         """``POST /_viewdat/remote/{ns}/publish``: a platform's signed channel batch, published
@@ -288,9 +288,9 @@ class Pipeline:
         status: int,
         body: bytes,
         headers: Mapping[str, str],
-        head: bool,
         content_type: str = CONTENT_TYPE,
     ) -> Response:
+        """A response with a body, compressed if the client takes that (and none for ``HEAD``)."""
         h = [
             (k, v)
             for k, v in headers.items()
@@ -298,7 +298,7 @@ class Pipeline:
         ]
         h.append(("Content-Type", content_type))
         h.append(("Viewdat-Protocol", PROTOCOL_VERSION))
-        if head:
+        if request.method == "HEAD":
             return Response(status, h)
         if self.app.compress and len(body) > COMPRESS_THRESHOLD:
             enc = pick_encoding(request.headers.get("accept-encoding"), len(body))
@@ -319,13 +319,11 @@ class Pipeline:
         return err
 
     async def _error_response(
-        self, request: Request, e: Exception, head: bool, label: str | None = None
+        self, request: Request, e: Exception, label: str | None = None
     ) -> Response:
         err = self.failure(request, e, label)
         headers = {"Cache-Control": "no-store", **(err.headers or {})}
-        return await self.respond(
-            request, err.status, _error_body(err, self.app.dev), headers, head
-        )
+        return await self.respond(request, err.status, _error_body(err, self.app.dev), headers)
 
     # ── Pipelines (shared by HTTP and viewdat.testing) ─────────────────────
 

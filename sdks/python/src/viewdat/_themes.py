@@ -63,9 +63,7 @@ async def handle_theme(pipeline: Pipeline, request: Request, rest: str) -> Respo
     headers = {**_HEADERS, "ETag": etag}
     if matches_etag(request.headers.get("if-none-match"), etag):
         return Response(304, [*headers.items(), ("Viewdat-Protocol", PROTOCOL_VERSION)])
-    return await pipeline.respond(
-        request, 200, body, headers, request.method == "HEAD", "application/json"
-    )
+    return await pipeline.respond(request, 200, body, headers, "application/json")
 
 
 def _check_theme(info: CatalogInfo, theme: Mapping[str, Any]) -> None:
