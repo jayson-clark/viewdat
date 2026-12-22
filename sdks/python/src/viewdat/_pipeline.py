@@ -9,20 +9,15 @@ import random
 import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
-
-import pydantic
 
 from . import _json
-from ._catalog import CatalogInfo
-from ._client import CatalogRef, ClientInfo, parse_client
+from ._client import ClientInfo, parse_client
 from ._encode import PROTOCOL_VERSION, Encoder
 from ._errors import PrefixedLogger, ViewdatError
 from ._expand import (
     DeferEnv,
     ExpandEnv,
     expand_document,
-    expand_one,
     expand_ops,
 )
 from ._http import (
@@ -31,7 +26,6 @@ from ._http import (
     accepts_gzip,
     cache_headers,
     compress_body,
-    decode_component,
     dumps,
     etag_of,
     matches_etag,
@@ -51,19 +45,18 @@ from ._request import (
     too_large,
 )
 from ._seal import Sealing, open_request
+from ._section_endpoints import handle_preview, handle_sections
 from ._sse import parse_channels, parse_last_event_id, raw_query_param
 from ._tasks import call
-from ._types import DIMENSIONS, Dimension, Op, VariantKey, as_source_document, is_theme_id
+from ._themes import handle_theme
+from ._types import DIMENSIONS, Dimension, Op, VariantKey, as_source_document
 from .remote import ForwardTarget, Remote, shared_transport, sign_batch
 
 if TYPE_CHECKING:
     from ._app import App
 
 _JSON_CT = re.compile(r"^application/json\b", re.I)
-#: Section manifest and preview responses: compressed, so they vary by Accept-Encoding.
-_JSON_HEADERS = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
 _EVENT_HEADERS = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
-_THEME_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable", "Vary": "Accept-Encoding"}
 #: The fields of an encoded empty document with nothing else: answered 204 (http.md §3.2).
 _EMPTY_KEYS = {"viewdat", "path", "root"}
 _REMOTE_PUBLISH = re.compile(r"/_viewdat/remote/([^/]+)/publish")
@@ -118,12 +111,12 @@ class Pipeline:
             p = request.path
             base = self.app._sections_base
             if p.startswith(base) and (len(p) == len(base) or p[len(base)] == "/"):
-                return await self._handle_sections(request, p[len(base) :])
+                return await handle_sections(self, request, p[len(base) :])
             tb = self.app._themes_base
             if p.startswith(tb) and (len(p) == len(tb) or p[len(tb)] == "/"):
-                return await self._handle_theme(request, p[len(tb) :])
+                return await handle_theme(self, request, p[len(tb) :])
             if p == self.app._preview_path:
-                return await self._handle_preview(request)
+                return await handle_preview(self, request)
             if self.app._remotes and p.startswith(self.app.base_path + "/_viewdat/remote/"):
                 rm = _REMOTE_PUBLISH.fullmatch(p[len(self.app.base_path) :])
                 remote = self.app._remotes.get(rm.group(1)) if rm else None
@@ -151,13 +144,13 @@ class Pipeline:
                         request.headers.get("accept-encoding") if self.app.compress else None,
                         self.app.logger,
                     )
-                return await self._respond(request, 200, r.body, headers, method == "HEAD")
+                return await self.respond(request, 200, r.body, headers, method == "HEAD")
             if method == "POST":
-                body = _event_envelope(await self._read_json(request, "event requests"))
+                body = _event_envelope(await self.read_json(request, "event requests"))
                 label = _event_label(body)
                 idempotency_key = request.headers.get("viewdat-idempotency-key") or None
                 _, out = await self.run_event(request, body, UNSET, idempotency_key, None)
-                return await self._respond(request, 200, out, _EVENT_HEADERS, False)
+                return await self.respond(request, 200, out, _EVENT_HEADERS, False)
             raise method_not_allowed(method, "GET, HEAD, POST")
         except Exception as e:  # noqa: BLE001 - every failure becomes an error envelope
             return await self._error_response(request, e, method == "HEAD", label)
@@ -173,7 +166,7 @@ class Pipeline:
         await self.app.publish(channel, ops)
         return Response(204, [("Viewdat-Protocol", PROTOCOL_VERSION)])
 
-    async def _read_json(self, request: Request, what: str) -> Any:
+    async def read_json(self, request: Request, what: str) -> Any:
         """The JSON body of an event request or a preview: ``Viewdat-Protocol`` present (CSRF
         protection), ``application/json``, within ``max_body_bytes``."""
         if not request.headers.get("viewdat-protocol"):
@@ -289,152 +282,7 @@ class Pipeline:
             set_abort_handler=writer.set_abort_handler,
         )
 
-    # ── Section manifest and preview (sections §6.2) ───────────────────────
-
-    async def _handle_sections(self, request: Request, rest: str) -> Response:
-        """The checks come in the order of sections §6.2, and the first that fails answers."""
-        cfg = self.app._authorize_preview
-        if cfg is None:
-            raise not_found(request.path)
-        name: str | None = None
-        if rest:
-            parts = rest.split("/")
-            if len(parts) != 3 or parts[0] or parts[2] != "preview" or not parts[1]:
-                raise not_found(request.path)
-            try:
-                name = decode_component(parts[1])
-            except ValueError:
-                name = parts[1]  # not a section: answered 404 below
-        ctx, env = await self._section_gate(
-            request, "POST" if name is not None else "GET", "/_viewdat/sections"
-        )
-        if name is None:
-            return await self._respond(
-                request,
-                200,
-                _json.dumps(self.app.sections_manifest(), sort_keys=True),
-                _JSON_HEADERS,
-                False,
-                "application/json",
-            )
-        body = await self._read_json(request, "previews")
-        if not isinstance(body, dict) or (
-            "params" in body and not isinstance(body["params"], dict)
-        ):
-            raise ViewdatError("invalid_request", "expected { params? }", status=400)
-        section = self.app._sections.get(name)
-        if section is None:
-            raise ViewdatError("not_found", f'no section "{name}"', status=404)
-        params = body.get("params") or {}
-        if section.parse is not None:
-            try:
-                section.parse(params)
-            except ValueError as e:
-                raise ViewdatError("invalid_params", str(e), status=400) from None
-        # The reference has no id, so nothing is stamped; a preview never seals.
-        node = await expand_one({"section": name, "params": params}, env, None, 1)
-        out = self._encoder(ctx.client, None, None, preview=True).node(node)
-        if out is None:
-            raise ViewdatError(
-                "upgrade_required",
-                f'section "{name}" is not available at the client\'s catalog version',
-                status=426,
-            )
-        return await self._respond(
-            request, 200, dumps({"node": out}), _JSON_HEADERS, False, "application/json"
-        )
-
-    async def _section_gate(
-        self, request: Request, allow: str, rel: str, src: bool | None = None
-    ) -> tuple[Context, ExpandEnv]:
-        """The checks of sections §6.2 up to the envelope: the method, authentication, and
-        ``authorize``. Returns the request's context."""
-        cfg = self.app._authorize_preview
-        assert cfg is not None
-        if request.method != allow:
-            raise method_not_allowed(request.method, allow)
-        ctx, env = await self.context(request, rel, {}, UNSET, src)
-        try:
-            ok = await call(cfg, ctx, thread=self.app._in_thread(cfg))
-        except ViewdatError:
-            raise
-        except Exception as e:  # noqa: BLE001 - a failing authorize is not an allow
-            raise ViewdatError("internal", f"sections authorize raised: {e}", status=500) from e
-        if not ok:
-            raise ViewdatError("forbidden", "not allowed to use the section endpoints", status=403)
-        return ctx, env
-
-    async def _handle_preview(self, request: Request) -> Response:
-        """``POST /_viewdat/preview``: a whole source document, expanded (sections §6.3)."""
-        if self.app._authorize_preview is None:
-            raise not_found(request.path)
-        ctx, env = await self._section_gate(request, "POST", "/_viewdat/preview", True)
-        body = await self._read_json(request, "previews")
-        doc: Any = body.get("document") if isinstance(body, dict) and len(body) == 1 else None
-        root = doc.get("root", False) if isinstance(doc, dict) else False
-        path = doc.get("path") if isinstance(doc, dict) else None
-        if (
-            not (
-                root is None
-                or isinstance(root, dict)
-                and (isinstance(root.get("type"), str) or isinstance(root.get("section"), str))
-            )
-            or not isinstance(path, str)
-            or not path.startswith("/")
-        ):
-            raise ViewdatError(
-                "invalid_request", "expected { document: <source document> }", status=400
-            )
-        expanded = await expand_document(doc, env)
-        out = self._encoder(ctx.client, None, preview=True, src=True).document(expanded)
-        return await self._respond(
-            request, 200, dumps({"document": out}), _JSON_HEADERS, False, "application/json"
-        )
-
-    async def _handle_theme(self, request: Request, rest: str) -> Response:
-        """``GET /_viewdat/themes/{id}``: public and immutable (http.md §10)."""
-        fn = self.app._theme_resolver
-        if fn is None:
-            raise not_found(request.path)
-        if request.method not in ("GET", "HEAD"):
-            raise method_not_allowed(request.method, "GET, HEAD")
-        parts = rest.split("/")
-        if len(parts) != 2 or parts[0] or not parts[1]:
-            raise not_found(request.path)
-        try:
-            tid = decode_component(parts[1])
-        except ValueError:
-            tid = ""
-        if not is_theme_id(tid):
-            raise ViewdatError("unknown_theme", "no such theme", status=404)
-        info = self.app.info
-        ctx = Context(
-            request,
-            "/_viewdat/themes",
-            {},
-            None,
-            ClientInfo("1.0", CatalogRef(info.name, info.version), _info=info),
-            self.app.mode,
-            self.app.identity_of,
-        )
-        theme = await call(fn, ctx, tid, thread=self.app._in_thread(fn))
-        if theme is None:
-            raise ViewdatError("unknown_theme", "no such theme", status=404)
-        if isinstance(theme, pydantic.BaseModel):
-            theme = theme.model_dump(mode="json", exclude_none=True)
-        theme = {k: v for k, v in theme.items() if v}
-        if self.app.dev:
-            _check_theme(self.app.info, theme)
-        body = dumps(theme)
-        etag = etag_of(body)
-        headers = {**_THEME_HEADERS, "ETag": etag}
-        if matches_etag(request.headers.get("if-none-match"), etag):
-            return Response(304, [*headers.items(), ("Viewdat-Protocol", PROTOCOL_VERSION)])
-        return await self._respond(
-            request, 200, body, headers, request.method == "HEAD", "application/json"
-        )
-
-    async def _respond(
+    async def respond(
         self,
         request: Request,
         status: int,
@@ -475,7 +323,7 @@ class Pipeline:
     ) -> Response:
         err = self.failure(request, e, label)
         headers = {"Cache-Control": "no-store", **(err.headers or {})}
-        return await self._respond(
+        return await self.respond(
             request, err.status, _error_body(err, self.app.dev), headers, head
         )
 
@@ -540,7 +388,7 @@ class Pipeline:
             env.ids = RemoteIds(self.app._remotes, self.app.logger)
         return ctx, env
 
-    def _encoder(
+    def encoder(
         self,
         client: ClientInfo,
         validate: bool | None,
@@ -629,7 +477,7 @@ class Pipeline:
             out = await render_progressive(
                 source,
                 env,
-                encoder=lambda path: self._encoder(client, validate, path),
+                encoder=lambda path: self.encoder(client, validate, path),
                 logger=self.app.logger,
                 defer_timeout=self.app.defer_timeout,
                 version_tag=version_tag,
@@ -642,7 +490,7 @@ class Pipeline:
             assert document is not None
         else:
             expanded = await expand_document(source, env)
-            document = self._encoder(client, validate).document(with_sink(expanded, sink))
+            document = self.encoder(client, validate).document(with_sink(expanded, sink))
         headers = final()
         if (
             document["root"] is None
@@ -676,7 +524,7 @@ class Pipeline:
             remote = self.app._remotes.get(name[:slash]) if slash > 0 else None
             if remote is not None:
                 rctx, _ = await self.context(request, rel, {}, user)
-                encoder = self._encoder(rctx.client, validate)
+                encoder = self.encoder(rctx.client, validate)
                 try:
                     forwarded = encoder.ops(await remote._forward(rctx, req, idempotency_key))
                 except ViewdatError as e:
@@ -729,7 +577,7 @@ class Pipeline:
 
         async def finish(lst: Sequence[Any]) -> list[Op]:
             expanded = with_sink_ops(await expand_ops(lst, env), ctx._remote_sink)
-            return self._encoder(ctx.client, validate, rel).ops(expanded)
+            return self.encoder(ctx.client, validate, rel).ops(expanded)
 
         async def execute() -> tuple[list[Op], bytes]:
             dedupe = self.app.dedupe
@@ -912,31 +760,6 @@ class Pipeline:
             self.app.logger.error(
                 f'forwarding a batch of "{channel}" to {t.url} failed', exc_info=e
             )
-
-
-def _check_theme(info: CatalogInfo, theme: Mapping[str, Any]) -> None:
-    """Development: a theme resource may only set groups and values the catalog declares (never
-    ``breakpoint``: widths are client configuration), and load fonts from absolute ``https:``
-    URLs (protocol §15.2)."""
-
-    def bad(what: str) -> ViewdatError:
-        return ViewdatError("invalid_output", f"invalid theme: {what}", status=500)
-
-    for part in ("tokens", "dark"):
-        for group, values in (theme.get(part) or {}).items():
-            if group == "breakpoint":
-                raise bad(f"{part}.breakpoint: breakpoint widths are client configuration")
-            declared = info.tokens.get(group)
-            if declared is None:
-                raise bad(f"{part}.{group} is not a token group of the catalog")
-            for value in values:
-                if value not in declared:
-                    raise bad(f'{part}.{group}.{value} is not a value of the "{group}" group')
-    for name, font in (theme.get("fonts") or {}).items():
-        for weight, url in ((font or {}).get("files") or {}).items():
-            u = urlsplit(url) if isinstance(url, str) else None
-            if u is None or u.scheme != "https" or not u.netloc:
-                raise bad(f"fonts.{name}.files.{weight} must be an absolute https: URL")
 
 
 def _event_label(body: Mapping[str, Any]) -> str:
