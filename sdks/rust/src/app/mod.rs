@@ -111,6 +111,8 @@ pub(crate) struct Config {
     pub(crate) defer_timeout: std::time::Duration,
     pub(crate) channels: Vec<ChannelRoute>,
     pub(crate) stream: crate::stream::StreamOptions,
+    #[cfg(feature = "axum")]
+    pub(crate) shutdown_timeout: std::time::Duration,
     pub(crate) sealing: Option<Arc<crate::seal::Keys>>,
     pub(crate) cors: Option<crate::cors::Cors>,
     /// `authorize` of the section manifest and preview endpoints; `None`: the endpoints are off.
@@ -160,7 +162,7 @@ impl std::ops::Deref for Inner {
 /// ```
 #[must_use]
 pub struct App {
-    cfg: Config,
+    pub(crate) cfg: Config,
 }
 
 impl std::fmt::Debug for App {
@@ -219,6 +221,8 @@ impl App {
                 defer_timeout: crate::expand::DEFAULT_DEFER_TIMEOUT,
                 channels: Vec::new(),
                 stream: crate::stream::StreamOptions::default(),
+                #[cfg(feature = "axum")]
+                shutdown_timeout: std::time::Duration::from_secs(10),
                 sealing: None,
                 cors: None,
                 sections_api: None,
