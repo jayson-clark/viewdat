@@ -15,7 +15,8 @@ from ._encode import OPTIMISTIC_OPS, sends_event
 from ._errors import Logger, ViewdatError
 from ._http import decode_component, dumps
 from ._sse import valid_channel
-from ._types import Dimension, Op
+from ._types import Dimension, Op, is_node
+from ._walk import below, map_children
 
 if TYPE_CHECKING:
     from .remote import RemoteResponse, Transport
@@ -161,13 +162,8 @@ def _measure(n: Mapping[str, Any], size: Size, ids: set[str] | None, depth: int 
         if n["id"] in ids:
             raise _malformed("a duplicate id", n["id"])
         ids.add(n["id"])
-    for c in n.get("children", ()):
+    for c in below(n):
         _measure(c, size, ids, depth + 1)
-    for lst in n.get("slots", {}).values():
-        for c in lst:
-            _measure(c, size, ids, depth + 1)
-    if "fallback" in n:
-        _measure(n["fallback"], size, ids, depth + 1)
 
 
 class RemoteIds:
@@ -232,15 +228,12 @@ class RemoteIds:
     def within(self, out: Any) -> list[str]:
         """The remote ids in ``out``. What a section reference or a defer in it shows isn't
         there yet."""
-        if not isinstance(out, Mapping) or "type" not in out:
+        if not is_node(out):
             return []
         ids = [out["id"]] if self.remote(out.get("id")) else []
-        for c in out.get("children") or ():
+        for c in below(out):
             ids += self.within(c)
-        for lst in (out.get("slots") or {}).values():
-            for c in lst or ():
-                ids += self.within(c)
-        return ids + self.within(out.get("fallback"))
+        return ids
 
     def claim(self, out: Any) -> Callable[[], None]:
         """Takes the ids in the output of a section or a deferred part, which fails when one of
@@ -259,12 +252,11 @@ class RemoteIds:
         ``remote.view()`` returned among them. There is no fallback to show in place of an id that
         comes again, so that node goes without one. ``name``: the id a ``replace`` is for, which
         its node has to have."""
-        if not isinstance(n, Mapping) or "type" not in n:
+        if not is_node(n):
             return n
-        out: Any = n
         nid = n.get("id")
         if name is not None and nid != name and self.remote(name if nid is None else nid):
-            out = {**n, "id": name}
+            n = {**n, "id": name}
             nid = name
         if self.remote(nid):
             if self._taken(nid):
@@ -272,18 +264,10 @@ class RemoteIds:
                     f'two nodes of one response have the remote id "{nid}": the second is sent '
                     "without it"
                 )
-                out = {k: v for k, v in out.items() if k != "id"}
+                n = {k: v for k, v in n.items() if k != "id"}
             else:
                 self._take((nid,))
-        if n.get("children") and (c := self._own_all(n["children"])) is not n["children"]:
-            out = {**out, "children": c}
-        if slots := n.get("slots"):
-            owned = {k: self._own_all(v) if v else v for k, v in slots.items()}
-            if any(owned[k] is not slots[k] for k in slots):
-                out = {**out, "slots": owned}
-        if (fb := n.get("fallback")) and (f := self.own(fb)) is not fb:
-            out = {**out, "fallback": f}
-        return out
+        return map_children(n, self.own)
 
     def own_ops(self, ops: Sequence[Any]) -> list[Any]:
         """``own`` for the ops of a batch, in their order: an id is free again once an op took
@@ -297,17 +281,13 @@ class RemoteIds:
             inside.setdefault(parent, []).append(nid)
 
         def place(n: Any, parent: str | None) -> None:
-            if not isinstance(n, Mapping) or "type" not in n:
+            if not is_node(n):
                 return
             if (nid := n.get("id")) is not None:
                 put(nid, parent)
                 parent = nid
-            for c in n.get("children") or ():
+            for c in below(n):
                 place(c, parent)
-            for lst in (n.get("slots") or {}).values():
-                for c in lst or ():
-                    place(c, parent)
-            place(n.get("fallback"), parent)
 
         def gone(ids: list[str]) -> None:
             while ids:
@@ -330,7 +310,7 @@ class RemoteIds:
                     gone([target])
                 node = self.own(o["node"], target)
                 o = {**o, "node": node}
-                if target is not None and isinstance(node, Mapping) and "type" in node:
+                if target is not None and is_node(node):
                     node = {**node, "id": target}
                 place(node, parent)
             elif kind == "root":
@@ -344,10 +324,6 @@ class RemoteIds:
                 put(target, o.get("parent"))
             out.append(o)
         return out
-
-    def _own_all(self, lst: Any) -> Any:
-        out = [self.own(c) for c in lst]
-        return lst if all(a is b for a, b in zip(out, lst, strict=True)) else out
 
 
 class Rewriter:

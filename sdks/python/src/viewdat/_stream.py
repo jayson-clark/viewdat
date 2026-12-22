@@ -18,7 +18,8 @@ from . import _json
 from ._errors import Logger, ViewdatError
 from ._sse import PING_FRAME, Frame, StreamWriter, sse_frame, valid_channel
 from ._tasks import gather
-from ._types import DIMENSIONS, VARIANT_KEYS, VariantKey
+from ._types import DIMENSIONS, VARIANT_KEYS, VariantKey, is_ref
+from ._walk import below
 from .channels import ChannelBackend, PublishedBatch
 
 # ── Options and metrics ─────────────────────────────────────────────────────
@@ -755,7 +756,7 @@ class StreamHub:
         def visit(s: Any) -> None:
             if not isinstance(s, dict):
                 return
-            if "type" not in s and isinstance(s.get("section"), str):
+            if is_ref(s):
                 name = s["section"]
                 names.add(name)
                 d = sections.get(name)
@@ -763,14 +764,8 @@ class StreamHub:
                 v = d.varies if d is not None and d.varies is not None else DIMENSIONS
                 dims.update(v)
                 return
-            for c in s.get("children") or ():
-                visit(c)
-            for lst in (s.get("slots") or {}).values():
-                for c in lst:
-                    visit(c)
-            fb = s.get("fallback")
-            if fb:
-                visit(fb)
+            for x in below(s):
+                visit(x)
 
         for o in ops:
             if not isinstance(o, dict):

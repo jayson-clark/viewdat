@@ -6,11 +6,10 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ._errors import ViewdatError
-from ._expand import (
-    is_defer,
-    run_defer,
-)
+from ._expand import run_defer
 from ._tasks import gather
+from ._types import is_defer, is_node
+from ._walk import map_children_async
 
 if TYPE_CHECKING:
     from ._app import App
@@ -21,45 +20,9 @@ async def resolve_defers(app: App, lst: list[Any]) -> list[Any]:
     subscriber's server expands them."""
 
     async def tree(s: Any) -> Any:
-        if not isinstance(s, Mapping):
-            return s
-        if "type" not in s and isinstance(s.get("section"), str):
-            return s
         if is_defer(s):
             return await _defer(app, s, tree)
-
-        async def lst_of(items: Sequence[Any]) -> Sequence[Any]:
-            r = await gather(*(tree(x) for x in items))
-            if all(x is y for x, y in zip(r, items, strict=True)):
-                return items
-            return [x for x in r if x is not None]
-
-        out: dict[str, Any] | None = None
-        ch = s.get("children")
-        if ch:
-            c = await lst_of(ch)
-            if c is not ch:
-                out = dict(s)
-                out["children"] = c
-        slots = s.get("slots")
-        if slots:
-            for k, items in slots.items():
-                c = await lst_of(items)
-                if c is not items:
-                    if out is None:
-                        out = dict(s)
-                    out["slots"] = {**out["slots"], k: c}
-        fb = s.get("fallback")
-        if fb:
-            f = await tree(fb)
-            if f is not fb:
-                if out is None:
-                    out = dict(s)
-                if f is None:
-                    del out["fallback"]
-                else:
-                    out["fallback"] = f
-        return s if out is None else out
+        return await map_children_async(s, tree) if is_node(s) else s
 
     async def op(o: Any) -> Any:
         if not isinstance(o, Mapping):

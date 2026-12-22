@@ -24,10 +24,10 @@ from ._expand import (
     stamp_node,
 )
 from ._http import NDJSON_CONTENT_TYPE, LineCompressor, dumps, pick_encoding
-from ._nodes import find_node
 from ._remote import RemoteSink, with_sink, with_sink_ops
 from ._request import Response
 from ._types import Node
+from ._walk import find_node, walk
 
 #: Builds an encoder for one response; the argument is the view path seals are bound to
 #: (``None``: a document uses its own).
@@ -108,27 +108,8 @@ def accepts_ndjson(accept: str | None) -> bool:
 
 
 def deferred_ids(root: Mapping[str, Any], tasks: Mapping[str, Any]) -> list[str]:
-    """Ids of ``tasks`` in document order: depth first, a node before its children, then its
-    slots by name, then its fallback."""
-    out: dict[str, None] = {}
-
-    def walk(n: Mapping[str, Any]) -> None:
-        nid = n.get("id")
-        if nid is not None and nid in tasks:
-            out[nid] = None
-        for c in n.get("children") or ():
-            walk(c)
-        slots = n.get("slots")
-        if slots:
-            for k in sorted(slots):
-                for c in slots[k]:
-                    walk(c)
-        fb = n.get("fallback")
-        if fb:
-            walk(fb)
-
-    walk(root)
-    return list(out)
+    """The ids of ``tasks`` that are in the document, in document order."""
+    return list(dict.fromkeys(n["id"] for n in walk(root) if n.get("id") in tasks))
 
 
 async def render_progressive(

@@ -1,3 +1,5 @@
+"""Builders of nodes, section references, and defers, and the lists they take."""
+
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping
@@ -183,20 +185,3 @@ def defer(
     if timeout is not None:
         d["timeout"] = timeout
     return d
-
-
-def find_node(n: Mapping[str, Any], id: str) -> Node | None:
-    """Finds a node by id anywhere in a tree (children, slots, fallbacks)."""
-    if n.get("id") == id:
-        return n  # type: ignore[return-value]
-    for c in n.get("children") or ():
-        f = find_node(c, id)
-        if f is not None:
-            return f
-    for lst in (n.get("slots") or {}).values():
-        for c in lst:
-            f = find_node(c, id)
-            if f is not None:
-                return f
-    fb = n.get("fallback")
-    return find_node(fb, id) if fb else None

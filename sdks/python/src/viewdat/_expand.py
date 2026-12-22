@@ -6,7 +6,7 @@ import asyncio
 import dataclasses
 import inspect
 import math
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import CoroutineType
 from typing import TYPE_CHECKING, Any
@@ -15,7 +15,8 @@ from ._errors import Logger, ViewdatError
 from ._nodes import to_ops
 from ._probe import check, probe
 from ._tasks import call, gather, is_async, maybe
-from ._types import DIMENSIONS, Dimension, Node, Op, SrcMark
+from ._types import DIMENSIONS, Dimension, Node, Op, SrcMark, is_defer, is_node
+from ._walk import map_children, map_same, walk
 
 if TYPE_CHECKING:
     from ._remote import RemoteIds
@@ -96,20 +97,6 @@ class _Nothing:
 #: fallback it is left out like a removed failure, but a document root becomes empty, a
 #: ``replace`` a ``remove``, and a reference to it shows nothing.
 NOTHING: Any = _Nothing()
-
-
-def _is_ref(s: Mapping[str, Any]) -> bool:
-    return "type" not in s and isinstance(s.get("section"), str)
-
-
-def is_defer(s: Any) -> bool:
-    """Whether ``s`` is a ``defer(...)`` part (streaming §1.3)."""
-    return (
-        isinstance(s, Mapping)
-        and "type" not in s
-        and isinstance(s.get("defer"), str)
-        and "render" in s
-    )
 
 
 async def expand_document[D: Mapping[str, Any]](doc: D, env: ExpandEnv) -> D:
@@ -634,104 +621,57 @@ def sealed_event(s: Any) -> str | None:
     """The event of the first ``seal: true`` server action in a node, action, or op, or
     ``None``. A section reference counts for its fallback only: its rendering is checked when it
     expands."""
+    return next(_sealed_events(s), None)
+
+
+def _sealed_events(s: Any) -> Iterator[str]:
     if not isinstance(s, Mapping):
-        return None
-    d = s.get("do")
-    if d == "server":
+        return
+    do, op = s.get("do"), s.get("op")
+    inner: Iterable[Any] = ()
+    if do == "server":
         if s.get("seal") is True:
-            return str(s.get("event"))
-        for o in s.get("optimistic") or ():
-            if (e := sealed_event(o)) is not None:
-                return e
-        e = s.get("onError")
-        return sealed_event(e) if e else None
-    if d == "sequence":
-        return next((e for a in s["actions"] if (e := sealed_event(a)) is not None), None)
-    if d == "apply":
-        return next((e for o in s["ops"] if (e := sealed_event(o)) is not None), None)
-    if d is not None:
-        return None
-    kind = s.get("op")
-    if kind is not None:
-        if kind == "replace" or kind == "root":
-            return sealed_event(s.get("node"))
-        if kind == "insert":
-            return next((e for n in s["nodes"] if (e := sealed_event(n)) is not None), None)
-        if kind == "update" or kind == "run":
-            nodes: list[Any] = [s.get("action"), *(s.get("on") or {}).values()]
-        else:
-            return None
-    elif "type" in s:
-        nodes = [*(s.get("on") or {}).values(), *(s.get("children") or ()), s.get("fallback")]
-        for lst in (s.get("slots") or {}).values():
-            nodes.extend(lst)
-    elif _is_ref(s):
-        nodes = [s.get("fallback")]
-    else:
-        return None  # a defer
-    return next((e for n in nodes if n and (e := sealed_event(n)) is not None), None)
+            yield str(s.get("event"))
+        inner = [*(s.get("optimistic") or ()), s.get("onError")]
+    elif do == "sequence":
+        inner = s["actions"]
+    elif do == "apply":
+        inner = s["ops"]
+    elif do is not None:
+        return
+    elif op == "replace" or op == "root":
+        inner = [s.get("node")]
+    elif op == "insert":
+        inner = s["nodes"]
+    elif op == "update":
+        inner = (s.get("on") or {}).values()
+    elif op == "run":
+        inner = [s.get("action")]
+    elif op is None:
+        inner = (a for n in walk(s) for a in (n.get("on") or {}).values())
+    for x in inner:
+        yield from _sealed_events(x)
 
 
 # ── Stamping `sectionId` on server actions (sections §5) ──────────────────────
 
 
-def _map_same(lst: Sequence[Any], f: Callable[[Any], Any]) -> Any:
-    """Maps ``lst`` with ``f``, returning ``lst`` itself if nothing changed."""
-    out = None
-    for i, x in enumerate(lst):
-        y = f(x)
-        if y is not x:
-            if out is None:
-                out = list(lst)
-            out[i] = y
-    return lst if out is None else out
-
-
-def _stamp_src(s: Any, sid: str) -> Any:
-    return s if not isinstance(s, Mapping) or _is_ref(s) else stamp_node(s, sid)
-
-
 def stamp_node(n: Mapping[str, Any], sid: str) -> Any:
-    out: dict[str, Any] | None = None
-    on = n.get("on")
-    if on:
-        new_on = None
-        for e, a in on.items():
-            if not a:
-                continue
-            s = _stamp_action(a, sid)
-            if s is not a:
-                if new_on is None:
-                    new_on = dict(on)
-                new_on[e] = s
-        if new_on is not None:
-            out = dict(n)
-            out["on"] = new_on
-    ch = n.get("children")
-    if ch:
-        c = _map_same(ch, lambda x: _stamp_src(x, sid))
-        if c is not ch:
-            if out is None:
-                out = dict(n)
-            out["children"] = c
-    slots = n.get("slots")
-    if slots:
-        for k, lst in slots.items():
-            c = _map_same(lst, lambda x: _stamp_src(x, sid))
-            if c is not lst:
-                if out is None:
-                    out = dict(n)
-                if out["slots"] is slots:
-                    out["slots"] = dict(slots)
-                out["slots"][k] = c
-    fb = n.get("fallback")
-    if fb:
-        f = _stamp_src(fb, sid)
-        if f is not fb:
-            if out is None:
-                out = dict(n)
-            out["fallback"] = f
-    return n if out is None else out
+    """``n`` with ``sectionId: sid`` on the ``server`` actions in it that have none."""
+    return map_children(_stamp_handlers(n, sid), lambda s: _stamp_source(s, sid))
+
+
+def _stamp_source(s: Any, sid: str) -> Any:
+    return stamp_node(s, sid) if is_node(s) else s
+
+
+def _stamp_handlers(x: Mapping[str, Any], sid: str) -> Mapping[str, Any]:
+    """Stamps the actions in the ``on`` of a node or an ``update`` op."""
+    on = x.get("on")
+    if not on:
+        return x
+    new = {e: _stamp_action(a, sid) if a else a for e, a in on.items()}
+    return x if all(new[e] is on[e] for e in on) else {**x, "on": new}
 
 
 def _stamp_action(a: Mapping[str, Any], sid: str) -> Any:
@@ -740,7 +680,7 @@ def _stamp_action(a: Mapping[str, Any], sid: str) -> Any:
         on_error = a.get("onError")
         e = _stamp_action(on_error, sid) if on_error else on_error
         opt = a.get("optimistic")
-        p = _map_same(opt, lambda o: _stamp_op(o, sid)) if opt else opt
+        p = map_same(opt, lambda o: _stamp_op(o, sid)) if opt else opt
         needs = a.get("sectionId") is None
         if not needs and e is on_error and p is opt:
             return a
@@ -754,11 +694,11 @@ def _stamp_action(a: Mapping[str, Any], sid: str) -> Any:
         return out
     if d == "sequence":
         lst = a["actions"]
-        s = _map_same(lst, lambda x: _stamp_action(x, sid))
+        s = map_same(lst, lambda x: _stamp_action(x, sid))
         return a if s is lst else {**a, "actions": s}
     if d == "apply":
         lst = a["ops"]
-        s = _map_same(lst, lambda o: _stamp_op(o, sid))
+        s = map_same(lst, lambda o: _stamp_op(o, sid))
         return a if s is lst else {**a, "ops": s}
     return a
 
@@ -766,26 +706,12 @@ def _stamp_action(a: Mapping[str, Any], sid: str) -> Any:
 def _stamp_op(o: Mapping[str, Any], sid: str) -> Any:
     kind = o.get("op")
     if kind == "replace" or kind == "root":
-        n = _stamp_src(o["node"], sid)
+        n = _stamp_source(o["node"], sid)
         return o if n is o["node"] else {**o, "node": n}
     if kind == "insert":
-        n = _map_same(o["nodes"], lambda x: _stamp_src(x, sid))
-        return o if n is o["nodes"] else {**o, "nodes": n}
-    if kind == "update":
-        on = o.get("on")
-        if not on:
-            return o
-        new_on = None
-        for e, a in on.items():
-            if not a:
-                continue
-            s = _stamp_action(a, sid)
-            if s is not a:
-                if new_on is None:
-                    new_on = dict(on)
-                new_on[e] = s
-        return o if new_on is None else {**o, "on": new_on}
-    return o
+        nodes = map_same(o["nodes"], lambda x: _stamp_source(x, sid))
+        return o if nodes is o["nodes"] else {**o, "nodes": nodes}
+    return _stamp_handlers(o, sid) if kind == "update" else o
 
 
 __all__ = [

@@ -27,10 +27,10 @@ from . import _json
 from ._app import App
 from ._expand import expand_document
 from ._http import CONTENT_TYPE, NDJSON_CONTENT_TYPE
-from ._nodes import find_node
 from ._plan import UNSET
 from ._request import Request, Response
 from ._types import Document, Node, Op, as_source_document
+from ._walk import find_node
 
 
 @dataclass(slots=True)
