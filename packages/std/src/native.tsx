@@ -16,19 +16,10 @@ import {
   type ViewStyle,
 } from "react-native";
 import type { ThemeValues } from "@viewdat/catalog";
-import {
-  AppearViewport,
-  a11yProps,
-  createRegistry,
-  notifyAppearScroll,
-  useAppear,
-  useBreakpoints,
-  useEnv,
-  type RegistryImpls,
-  type ViewdatRegistry,
-} from "@viewdat/react-native";
+import { AppearViewport, a11yProps, createRegistry, notifyAppearScroll, useAppear, useBreakpoints, useEnv, type ViewdatRegistry } from "@viewdat/react-native";
 import { NestedView, ThemeContext, useSchemeTheme } from "@viewdat/react/internal";
 import type { Std } from "./catalog.js";
+import type { PartProps, StdComponents } from "./components.js";
 import { stdRuntime } from "./runtime.js";
 import {
   ParentContext,
@@ -66,6 +57,8 @@ import { HEADING_STYLES, blockAlign, bolder, hasMark, headingLevel, listStart, r
 import { levelOf } from "@viewdat/catalog/runtime";
 import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
+
+export type { StdComponentProps, StdComponents } from "./components.js";
 
 type Props = Record<string, any>;
 
@@ -270,17 +263,7 @@ function useSlots(children: ReactNode, { layers, layered, ordered }: { layers: b
 const NO_ORDERS: ReadonlyMap<string, number> = new Map();
 const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
 
-function Stack({
-  props,
-  children,
-  events,
-  links,
-}: {
-  props: Props;
-  children: ReactNode;
-  events: { press?: (() => void) | undefined; appear?: (() => void) | undefined };
-  links?: { press?: string };
-}) {
+function Stack({ props, children, events = {}, links }: PartProps<"Stack">) {
   // The container's own colors are in its scheme too.
   const merged = useSchemeTheme(props.colorScheme);
   const around = useLook();
@@ -324,7 +307,7 @@ function Stack({
   );
 }
 
-function Scroll({ props, children }: { props: Props; children: ReactNode }) {
+function Scroll({ props, children }: PartProps<"Scroll">) {
   const theme = useLook();
   const { parent, level } = usePlace(props);
   const dir = props.horizontal ? "row" : "column";
@@ -357,14 +340,14 @@ function Scroll({ props, children }: { props: Props; children: ReactNode }) {
   );
 }
 
-function Spacer({ props }: { props: Props }) {
+function Spacer({ props }: PartProps<"Spacer">) {
   const theme = useLook();
   const size = spacing(theme, at(props.size, useLevel(props, null)));
   const style: ViewStyle = size === undefined ? { flexGrow: 1, flexShrink: 1, flexBasis: 0 } : { flexGrow: 0, flexShrink: 0, flexBasis: size };
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={style} />;
 }
 
-function Divider({ props }: { props: Props }) {
+function Divider({ props }: PartProps<"Divider">) {
   const theme = useLook();
   const line = surfaceOf(theme, "border");
   const style: ViewStyle = props.vertical
@@ -375,7 +358,7 @@ function Divider({ props }: { props: Props }) {
 
 // ── Content ──
 
-function Text({ props }: { props: Props }) {
+function Text({ props }: PartProps<"Text">) {
   const theme = useLook();
   const { parent, level } = usePlace(props);
   const align = at<keyof typeof ALIGN>(props.align, level);
@@ -508,7 +491,7 @@ function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: Th
   });
 }
 
-function RichText({ props }: { props: Props }) {
+function RichText({ props }: PartProps<"RichText">) {
   const theme = useLook();
   const { parent, level } = usePlace(props);
   const align = at<keyof typeof ALIGN>(props.align, level);
@@ -563,7 +546,7 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
   );
 }
 
-function Image({ props, events }: { props: Props; events: { appear?: (() => void) | undefined } }) {
+function Image({ props, events = {} }: PartProps<"Image">) {
   const theme = useLook();
   const { parent, level } = usePlace(props);
   const m = props.media as Media;
@@ -645,7 +628,7 @@ function Poster({ v, width }: { v: VideoValue; width: number }) {
   return <RNImage source={{ uri: pickSource(m, width * PixelRatio.get()) }} resizeMode="cover" accessible={false} style={FILL} />;
 }
 
-function Video({ props, events }: { props: Props; events: VideoEvents }) {
+function Video({ props, events = {} }: PartProps<"Video">) {
   const theme = useLook();
   const { parent, level } = usePlace(props);
   const v = props.video as VideoValue;
@@ -764,7 +747,7 @@ function ExpoVideo({
 }
 
 /** Another view, loaded in its own request, in a column box like a Stack's. */
-function Region({ props }: { props: Props }) {
+function Region({ props }: PartProps<"Region">) {
   const theme = useLook();
   const { parent, level } = usePlace(props);
   const ref = useRef<any>(null);
@@ -779,7 +762,7 @@ function Region({ props }: { props: Props }) {
   );
 }
 
-function Embed({ props, events, embeds }: { props: Props; events: { appear?: (() => void) | undefined }; embeds: StdOptions["embeds"] }) {
+function Embed({ props, events = {}, embeds }: PartProps<"Embed"> & { embeds: StdOptions["embeds"] }) {
   const theme = useLook();
   const { parent, level } = usePlace(props);
   const ref = useRef<any>(null);
@@ -836,7 +819,7 @@ function Embed({ props, events, embeds }: { props: Props; events: { appear?: (()
   );
 }
 
-function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["icons"]> }) {
+function Icon({ props, icons }: PartProps<"Icon"> & { icons: NonNullable<StdOptions["icons"]> }) {
   const theme = useLook();
   const level = useLevel(props, null);
   const Glyph = icons[props.name];
@@ -859,15 +842,7 @@ function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["i
 
 // ── Inputs ──
 
-function Button({
-  props,
-  events,
-  icons,
-}: {
-  props: Props;
-  events: { press?: (() => void) | undefined; appear?: (() => void) | undefined };
-  icons: NonNullable<StdOptions["icons"]>;
-}) {
+function Button({ props, events = {}, icons }: PartProps<"Button"> & { icons: NonNullable<StdOptions["icons"]> }) {
   const theme = useLook();
   const { parent, level } = usePlace(props);
   const ref = useRef<any>(null);
@@ -1022,7 +997,7 @@ function Dialog({ open, onClose, title, children }: { open: boolean; onClose: ()
   );
 }
 
-function Select({ props, bind, events }: { props: Props; bind: { value?: ((v: string) => void) | undefined }; events: { change?: (() => void) | undefined } }) {
+function Select({ props, bind = {}, events = {} }: PartProps<"Select">) {
   const theme = useLook();
   const [open, setOpen] = useState(false);
   const options: { value: string; label: string; disabled?: boolean }[] = props.options ?? [];
@@ -1067,15 +1042,7 @@ function Select({ props, bind, events }: { props: Props; bind: { value?: ((v: st
   );
 }
 
-function DateField({
-  props,
-  bind,
-  events,
-}: {
-  props: Props;
-  bind: { value?: ((v: string) => void) | undefined };
-  events: { change?: (() => void) | undefined };
-}) {
+function DateField({ props, bind = {}, events = {} }: PartProps<"DateField">) {
   const theme = useLook();
   const scheme = useContext(ThemeContext)?.scheme ?? "light";
   const picker = datePickerModule();
@@ -1176,15 +1143,7 @@ function DateText({
 
 const KEYBOARDS = { text: "default", email: "email-address", number: "decimal-pad", phone: "phone-pad", url: "url", search: "web-search" } as const;
 
-function TextField({
-  props,
-  bind,
-  events,
-}: {
-  props: Props;
-  bind: { value?: ((v: string) => void) | undefined };
-  events: { change?: (() => void) | undefined; submit?: (() => void) | undefined };
-}) {
+function TextField({ props, bind = {}, events = {} }: PartProps<"TextField">) {
   const theme = useLook();
   return (
     <Field props={props}>
@@ -1216,15 +1175,7 @@ function TextField({
   );
 }
 
-function Checkbox({
-  props,
-  bind,
-  events,
-}: {
-  props: Props;
-  bind: { checked?: ((v: boolean) => void) | undefined };
-  events: { change?: (() => void) | undefined };
-}) {
+function Checkbox({ props, bind = {}, events = {} }: PartProps<"Checkbox">) {
   const theme = useLook();
   const on = !!props.checked;
   const dead = props.disabled || !bind.checked;
@@ -1266,15 +1217,7 @@ function Checkbox({
   );
 }
 
-function Switch({
-  props,
-  bind,
-  events,
-}: {
-  props: Props;
-  bind: { checked?: ((v: boolean) => void) | undefined };
-  events: { change?: (() => void) | undefined };
-}) {
+function Switch({ props, bind = {}, events = {} }: PartProps<"Switch">) {
   const theme = useLook();
   const on = !!props.checked;
   const dead = props.disabled || !bind.checked;
@@ -1312,7 +1255,7 @@ function Switch({
  * `textStyle`, and `breakpoint` values of the nearest view's theme (the default `stdTheme` fills what an app theme lacks);
  * breakpoint maps resolve from the window width.
  */
-export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
+export function stdComponents(options: StdOptions = {}): StdComponents {
   const icons = options.icons ?? {};
   return {
     Stack,
@@ -1324,18 +1267,18 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Image,
     Video,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
-    Icon: (p: any) => <Icon {...p} icons={icons} />,
+    Icon: (p) => <Icon {...p} icons={icons} />,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
-    Embed: (p: any) => <Embed {...p} embeds={options.embeds} />,
+    Embed: (p) => <Embed {...p} embeds={options.embeds} />,
     Region,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
-    Button: (p: any) => <Button {...p} icons={icons} />,
+    Button: (p) => <Button {...p} icons={icons} />,
     TextField,
     Select,
     DateField,
     Checkbox,
     Switch,
-  } as never;
+  };
 }
 
 /** The std registry: `createRegistry(std, stdComponents(options))`. An app that includes `std` in its own catalog builds its registry from `stdComponents` and its own components instead. */

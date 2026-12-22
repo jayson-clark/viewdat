@@ -13,18 +13,9 @@ import {
   type RefObject,
 } from "react";
 import type { ThemeValues } from "@viewdat/catalog";
-import {
-  a11yProps,
-  createRegistry,
-  staticBehavior,
-  useAppear,
-  useBreakpoints,
-  useEnv,
-  useHydratedInput,
-  type RegistryImpls,
-  type ViewdatRegistry,
-} from "@viewdat/react-dom";
+import { a11yProps, createRegistry, staticBehavior, useAppear, useBreakpoints, useEnv, useHydratedInput, type ViewdatRegistry } from "@viewdat/react-dom";
 import type { Std } from "./catalog.js";
+import type { PartProps, StdComponents } from "./components.js";
 import { stdRuntime } from "./runtime.js";
 import {
   ParentContext,
@@ -62,6 +53,8 @@ import { useLinkDispatch } from "./link.js";
 import { HEADING_STYLES, blockAlign, hasMark, headingLevel, listStart, runLook } from "./rich.js";
 import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
+
+export type { StdComponentProps, StdComponents } from "./components.js";
 
 type Props = Record<string, any>;
 
@@ -220,15 +213,7 @@ function PressTarget({ props, press, href, labelledBy }: { props: Props; press: 
 
 // ── Layout ──
 
-interface PressEvents {
-  press?: (() => void) | undefined;
-  appear?: (() => void) | undefined;
-}
-interface PressLinks {
-  press?: string;
-}
-
-function Stack({ props, children, events, links }: { props: Props; children: ReactNode; events: PressEvents; links?: PressLinks }) {
+function Stack({ props, children, events = {}, links }: PartProps<"Stack">) {
   // The container's own colors are in its scheme too.
   const merged = useSchemeTheme(props.colorScheme);
   const around = useLook();
@@ -272,7 +257,7 @@ function Stack({ props, children, events, links }: { props: Props; children: Rea
   );
 }
 
-function Scroll({ props, children }: { props: Props; children: ReactNode }) {
+function Scroll({ props, children }: PartProps<"Scroll">) {
   const theme = useLook();
   const parent = useContext(ParentContext);
   const dir = props.horizontal ? "row" : "column";
@@ -304,7 +289,7 @@ function Scroll({ props, children }: { props: Props; children: ReactNode }) {
   );
 }
 
-function Spacer({ props }: { props: Props }) {
+function Spacer({ props }: PartProps<"Spacer">) {
   const theme = useLook();
   const box = useBox(props, null, (l) => {
     const size = spacing(theme, at(props.size, l));
@@ -318,7 +303,7 @@ function Spacer({ props }: { props: Props }) {
   );
 }
 
-function Divider({ props }: { props: Props }) {
+function Divider({ props }: PartProps<"Divider">) {
   const theme = useLook();
   const line = surfaceOf(theme, "border");
   const style: CSSProperties = {
@@ -334,7 +319,7 @@ function Divider({ props }: { props: Props }) {
 
 // ── Content ──
 
-function Text({ props }: { props: Props }) {
+function Text({ props }: PartProps<"Text">) {
   const theme = useLook();
   const parent = useContext(ParentContext);
   const box = useBox(props, parent, (l) => {
@@ -502,7 +487,7 @@ function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: Th
 
 const BLOCK: CSSProperties = { margin: 0 };
 
-function RichText({ props }: { props: Props }) {
+function RichText({ props }: PartProps<"RichText">) {
   const theme = useLook();
   const parent = useContext(ParentContext);
   // Paragraph-level typography, with the node's own font props, on the container: the blocks inherit it (headings
@@ -619,7 +604,7 @@ function Backdrop({ props, theme }: { props: Props; theme: ThemeValues }) {
 
 const IMAGE: Style = { position: "absolute", inset: 0, width: "100%", height: "100%" };
 
-function Image({ props, events }: { props: Props; events: { appear?: (() => void) | undefined } }) {
+function Image({ props, events = {} }: PartProps<"Image">) {
   const theme = useLook();
   const parent = useContext(ParentContext);
   const m = props.media as Media;
@@ -676,13 +661,7 @@ const VIDEO_CSS =
   ".viewdat-std-video-still{display:none}" +
   "@media (prefers-reduced-motion:reduce){.viewdat-std-video-auto>video{visibility:hidden}.viewdat-std-video-auto>.viewdat-std-video-still{display:block}}";
 
-function Video({
-  props,
-  events,
-}: {
-  props: Props;
-  events: { play?: (() => void) | undefined; end?: (() => void) | undefined; appear?: (() => void) | undefined };
-}) {
+function Video({ props, events = {} }: PartProps<"Video">) {
   const theme = useLook();
   const parent = useContext(ParentContext);
   const v = props.video as VideoValue;
@@ -780,7 +759,7 @@ const embedBox = (props: Props, parent: FlexParent | null, theme: ThemeValues, l
 };
 
 /** Another view, loaded in its own request, in a column box like a Stack's. */
-function Region({ props }: { props: Props }) {
+function Region({ props }: PartProps<"Region">) {
   const theme = useLook();
   const parent = useContext(ParentContext);
   const self = useFlexParent("column", {});
@@ -797,7 +776,7 @@ function Region({ props }: { props: Props }) {
   );
 }
 
-function Embed({ props, events, embeds }: { props: Props; events: { appear?: (() => void) | undefined }; embeds: StdOptions["embeds"] }) {
+function Embed({ props, events = {}, embeds }: PartProps<"Embed"> & { embeds: StdOptions["embeds"] }) {
   const theme = useLook();
   const parent = useContext(ParentContext);
   const ref = useRef<HTMLIFrameElement>(null);
@@ -826,7 +805,7 @@ function Embed({ props, events, embeds }: { props: Props; events: { appear?: (()
   );
 }
 
-function Icon({ props, icons }: { props: Props; icons: NonNullable<StdOptions["icons"]> }) {
+function Icon({ props, icons }: PartProps<"Icon"> & { icons: NonNullable<StdOptions["icons"]> }) {
   const theme = useLook();
   const size = props.size ?? 20;
   // A tone that changes with the breakpoint is the element's CSS color, which the glyph follows as `currentColor`.
@@ -856,7 +835,7 @@ const Spinner = ({ size, color }: { size: number; color: string }) => (
   </svg>
 );
 
-function Button({ props, events, links, icons }: { props: Props; events: PressEvents; links?: PressLinks; icons: NonNullable<StdOptions["icons"]> }) {
+function Button({ props, events = {}, links, icons }: PartProps<"Button"> & { icons: NonNullable<StdOptions["icons"]> }) {
   const theme = useLook();
   const parent = useContext(ParentContext);
   const ref = useRef<HTMLElement>(null);
@@ -979,7 +958,7 @@ function Field({ props, id, children }: { props: Props; id: string; children: Re
   );
 }
 
-function Select({ props, bind, events }: { props: Props; bind: { value?: ((v: string) => void) | undefined }; events: { change?: (() => void) | undefined } }) {
+function Select({ props, bind = {}, events = {} }: PartProps<"Select">) {
   const theme = useLook();
   const id = useId();
   const options: { value: string; label: string; disabled?: boolean }[] = props.options ?? [];
@@ -1017,15 +996,7 @@ function Select({ props, bind, events }: { props: Props; bind: { value?: ((v: st
   );
 }
 
-function DateField({
-  props,
-  bind,
-  events,
-}: {
-  props: Props;
-  bind: { value?: ((v: string) => void) | undefined };
-  events: { change?: (() => void) | undefined };
-}) {
+function DateField({ props, bind = {}, events = {} }: PartProps<"DateField">) {
   const theme = useLook();
   const id = useId();
   const value = parseDate(props.value) ? (props.value as string) : "";
@@ -1054,15 +1025,7 @@ function DateField({
 
 const INPUT_TYPES = { text: "text", email: "email", number: "text", phone: "tel", url: "url", search: "search" } as const;
 
-function TextField({
-  props,
-  bind,
-  events,
-}: {
-  props: Props;
-  bind: { value?: ((v: string) => void) | undefined };
-  events: { change?: (() => void) | undefined; submit?: (() => void) | undefined };
-}) {
+function TextField({ props, bind = {}, events = {} }: PartProps<"TextField">) {
   const theme = useLook();
   const id = useId();
   useHydratedInput(id, props.value ?? "", bind.value, (el) => (el as HTMLInputElement).value);
@@ -1100,15 +1063,7 @@ function TextField({
   );
 }
 
-function Checkbox({
-  props,
-  bind,
-  events,
-}: {
-  props: Props;
-  bind: { checked?: ((v: boolean) => void) | undefined };
-  events: { change?: (() => void) | undefined };
-}) {
+function Checkbox({ props, bind = {}, events = {} }: PartProps<"Checkbox">) {
   const theme = useLook();
   const id = useId();
   useHydratedInput(id, !!props.checked, bind.checked, (el) => (el as HTMLInputElement).checked);
@@ -1144,15 +1099,7 @@ function Checkbox({
   );
 }
 
-function Switch({
-  props,
-  bind,
-  events,
-}: {
-  props: Props;
-  bind: { checked?: ((v: boolean) => void) | undefined };
-  events: { change?: (() => void) | undefined };
-}) {
+function Switch({ props, bind = {}, events = {} }: PartProps<"Switch">) {
   const theme = useLook();
   const id = useId();
   const on = !!props.checked;
@@ -1215,7 +1162,7 @@ function Switch({
  * The implementations of the std components for the web (`@viewdat/react-dom`). Layout reads the `space`, `radius`, `surface`, `tone`,
  * `textStyle`, and `breakpoint` values of the nearest view's theme (the default `stdTheme` fills what an app theme lacks).
  */
-export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
+export function stdComponents(options: StdOptions = {}): StdComponents {
   const icons = options.icons ?? {};
   // Pressable parts and inline links render navigate and openUrl as <a href>, which work before hydration.
   const press = { links: ["press"] };
@@ -1229,17 +1176,17 @@ export function stdComponents(options: StdOptions = {}): RegistryImpls<Std> {
     Image,
     Video,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
-    Icon: (p: any) => <Icon {...p} icons={icons} />,
+    Icon: (p) => <Icon {...p} icons={icons} />,
     // biome-ignore lint/correctness/noComponentHookFactories: built once per registry, not per render.
-    Embed: (p: any) => <Embed {...p} embeds={options.embeds} />,
+    Embed: (p) => <Embed {...p} embeds={options.embeds} />,
     Region: staticBehavior(Region, { needsScript: true }), // its view loads in the browser
-    Button: staticBehavior((p: any) => <Button {...p} icons={icons} />, press),
+    Button: staticBehavior((p: PartProps<"Button">) => <Button {...p} icons={icons} />, press),
     TextField,
     Select,
     DateField,
     Checkbox,
     Switch,
-  } as never;
+  };
 }
 
 /** The std registry: `createRegistry(std, stdComponents(options))`. An app that includes `std` in its own catalog builds its registry from `stdComponents` and its own components instead. */

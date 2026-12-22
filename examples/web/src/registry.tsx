@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { catalog } from "@example/catalog/client";
 import { shopTheme } from "@example/catalog/theme";
 import type { ThemeValues } from "@viewdat/catalog";
@@ -33,13 +33,11 @@ const shadow = (t: ThemeValues, name = "flat"): CSSProperties["boxShadow"] => {
   return depth ? `0 ${depth / 2}px ${depth * 2}px rgb(0 0 0 / 0.16)` : undefined;
 };
 
-/** The std components, which the app's own compose and wrap. */
-// The pages std's Embed may show: the /std view's map. Any other Embed renders nothing.
+/**
+ * The std components, which the app's own compose and wrap. `embeds` are the pages std's Embed may show: the /std
+ * view's map. Any other Embed renders nothing.
+ */
 const std = stdComponents({ embeds: ["https://www.openstreetmap.org/export/embed.html"] });
-type Part = ComponentType<{ props: object; events?: object; children?: ReactNode }>;
-const { Stack: StdStack, Image: StdImage, Text: StdText } = std as unknown as Record<"Stack" | "Image" | "Text", Part>;
-
-const stack = (p: ViewdatComponentProps<typeof catalog, "Stack">) => <StdStack {...p} />;
 
 /**
  * Stack, Text, Button, TextField, Checkbox, Divider, and Image come from std; the registry adds the app's own
@@ -48,7 +46,7 @@ const stack = (p: ViewdatComponentProps<typeof catalog, "Stack">) => <StdStack {
 export const registry = createRegistry(catalog, {
   ...std,
   // std's Stack, wrapped for the feed: a page records its height so the placeholder that replaces it can reserve it.
-  Stack: (p) => (p.node.id?.startsWith("page-") ? <PageStack {...p} /> : stack(p)),
+  Stack: (p) => (p.node.id?.startsWith("page-") ? <PageStack {...p} /> : <std.Stack {...p} />),
   Screen: ({ props, children }) => <ScreenView title={props.title}>{children}</ScreenView>,
   // A pressable card holds block content (stacks, images), which a <button> may not contain:
   // a div with the button role and keyboard activation instead.
@@ -187,17 +185,17 @@ export const registry = createRegistry(catalog, {
     const content = (
       <>
         <div>
-          <StdImage props={{ media: props.image, aspect: 1.6, radius: "md" }} events={{}} />
+          <std.Image props={{ media: props.image, aspect: 1.6, radius: "md" }} />
         </div>
-        <StdStack props={{ direction: "row", justify: "between", align: "center", gap: "sm" }} events={{}}>
-          <StdText props={{ text: props.name, textStyle: "label", lines: 1 }} />
+        <std.Stack props={{ direction: "row", justify: "between", align: "center", gap: "sm" }}>
+          <std.Text props={{ text: props.name, textStyle: "label", lines: 1 }} />
           {props.badge ? (
             <span className="badge" style={{ background: toneOf(t, "primary").subtle, color: toneOf(t, "primary").color }}>
               {props.badge}
             </span>
           ) : null}
-        </StdStack>
-        <StdText props={{ text: props.price, textStyle: "body", tone: "primary" }} />
+        </std.Stack>
+        <std.Text props={{ text: props.price, textStyle: "body", tone: "primary" }} />
       </>
     );
     const { press } = events;
@@ -241,7 +239,7 @@ function PageStack(p: ViewdatComponentProps<typeof catalog, "Stack">) {
   }, [record]);
   return (
     <div ref={ref}>
-      <StdStack {...p} />
+      <std.Stack {...p} />
     </div>
   );
 }

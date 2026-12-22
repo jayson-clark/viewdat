@@ -1,4 +1,4 @@
-import { useRef, type ComponentRef, type ComponentType, type ReactNode } from "react";
+import { useRef, type ComponentRef, type ReactNode } from "react";
 import { Pressable, Text, View, StyleSheet } from "react-native";
 import { Stack as RouterStack } from "expo-router";
 import { a11yProps, createRegistry, useAppear, useDeferred, usePlaceholderHeight, useTheme, type ViewdatComponentProps } from "@viewdat/react-native";
@@ -9,15 +9,13 @@ import { radius, space, textStyle, useViewPalette, type Tone } from "./theme";
 
 // The pages std's Embed may show: the /std view's map. Any other Embed renders nothing.
 const std = stdComponents({ embeds: ["https://www.openstreetmap.org/export/embed.html"] });
-type Part = ComponentType<{ props: object; events?: object; children?: ReactNode }>;
-const { Stack: StdStack, Image: StdImage, Text: StdText } = std as unknown as Record<"Stack" | "Image" | "Text", Part>;
 
 /** A windowed feed page: records its height, so the placeholder that later replaces it (same id) reserves the same space. */
 function PageStack(p: ViewdatComponentProps<typeof catalog, "Stack">) {
   const { record } = usePlaceholderHeight(p.node);
   return (
     <View onLayout={(e) => record(e.nativeEvent.layout.height)}>
-      <StdStack {...p} />
+      <std.Stack {...p} />
     </View>
   );
 }
@@ -42,7 +40,7 @@ export const registry = createRegistry(catalog, {
   },
 
   // std's Stack, wrapped for the feed pages.
-  Stack: (p) => (p.node.id?.startsWith("page-") ? <PageStack {...p} /> : <StdStack {...p} />),
+  Stack: (p) => (p.node.id?.startsWith("page-") ? <PageStack {...p} /> : <std.Stack {...p} />),
 
   Card: ({ props, children, events, node }) => {
     const theme = useTheme();
@@ -179,16 +177,16 @@ export const registry = createRegistry(catalog, {
     ];
     const content = (
       <>
-        <StdImage props={{ media: props.image, aspect: 1.6, radius: "md" }} events={{}} />
-        <StdStack props={{ direction: "row", justify: "between", align: "center", gap: "sm" }} events={{}}>
-          <StdText props={{ text: props.name, textStyle: "label", lines: 1 }} />
+        <std.Image props={{ media: props.image, aspect: 1.6, radius: "md" }} />
+        <std.Stack props={{ direction: "row", justify: "between", align: "center", gap: "sm" }}>
+          <std.Text props={{ text: props.name, textStyle: "label", lines: 1 }} />
           {props.badge !== undefined && (
             <View style={[styles.badge, { backgroundColor: palette.tone.primary }]}>
               <Text style={[styles.badgeText, { color: palette.onTone }]}>{props.badge}</Text>
             </View>
           )}
-        </StdStack>
-        <StdText props={{ text: props.price, textStyle: "body", tone: "primary" }} />
+        </std.Stack>
+        <std.Text props={{ text: props.price, textStyle: "body", tone: "primary" }} />
       </>
     );
     if (!events.press)
