@@ -1,15 +1,8 @@
 import type { Env, EnvKey } from "@viewdat/client";
 import { useCallback, useContext, useSyncExternalStore } from "react";
 import { checkFontUrls } from "@viewdat/client/internal";
-import {
-  darkThemeOf,
-  hasDarkValues,
-  mergeServerTheme,
-  serverOverridableOf,
-  type ThemeFont,
-  type ThemeResource,
-  type ThemeValues,
-} from "@viewdat/catalog/runtime";
+import { hasDarkValues, mergeServerTheme, serverOverridableOf } from "@viewdat/catalog/internal";
+import { darkThemeOf, type ThemeFont, type ThemeResource, type ThemeValues } from "@viewdat/catalog/runtime";
 import { ThemeContext, useViewdatContext } from "./context.js";
 import type { BreakpointTable } from "./env.js";
 import type { Runtime } from "./runtime.js";

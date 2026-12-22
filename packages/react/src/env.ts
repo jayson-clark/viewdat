@@ -1,5 +1,5 @@
 import type { BoolOrRef, Json, Value } from "@viewdat/protocol";
-import { breakpointWidthErrors } from "@viewdat/catalog/runtime";
+import { breakpointWidthErrors } from "@viewdat/catalog/internal";
 import { resolve, truthy } from "@viewdat/client/internal";
 
 /** The configured breakpoints by ascending minimum width, with the catalog's order. */

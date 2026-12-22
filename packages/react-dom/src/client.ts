@@ -1,5 +1,5 @@
 import { createClient as createCoreClient, type ClientOptions, type ViewdatClient } from "@viewdat/client";
-import { isCatalog } from "@viewdat/catalog/runtime";
+import { isCatalog } from "@viewdat/catalog/internal";
 import { devBuild } from "@viewdat/client/internal";
 
 /** Options for the web `createClient`: the client options (`platform` defaults to `"web"`). */

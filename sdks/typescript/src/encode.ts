@@ -15,7 +15,8 @@ import type {
   Value,
 } from "@viewdat/protocol";
 import { BUILTIN_ACTIONS, PROTOCOL_VERSION, isEnvRef, isLiteral, isStateRef, isThemeId } from "@viewdat/protocol";
-import { infoOf, isBreakpointMap, type Catalog, type CatalogInfo, type ComponentDef, type ActionDef } from "@viewdat/catalog";
+import { infoOf } from "@viewdat/catalog/internal";
+import { isBreakpointMap, type Catalog, type CatalogInfo, type ComponentDef, type ActionDef } from "@viewdat/catalog";
 import type { z } from "zod";
 import { ViewdatError, consoleLogger, type Logger } from "./errors.js";
 import { routedPath, type Sealer, Unsealable } from "./seal.js";

@@ -6,24 +6,18 @@ import AjvModule from "ajv/dist/2020.js";
 const Ajv2020 = AjvModule as unknown as new (o: object) => any;
 import {
   action,
-  catalogInfo,
   catalogFromJson,
-  catalogJsonErrors,
   checkCatalogCompat,
   clientCatalog,
   component,
-  currentBreakpoint,
   defineCatalog,
   defineTheme,
   exportCatalog,
-  infoOf,
-  mergeServerTheme,
-  serverOverridableOf,
   token,
   darkThemeOf,
-  hasDarkValues,
   partVersion,
 } from "@viewdat/catalog";
+import { catalogJsonErrors, currentBreakpoint, hasDarkValues, infoOf, mergeServerTheme, serverOverridableOf } from "@viewdat/catalog/internal";
 
 const root = join(import.meta.dirname, "../../..");
 const catalogSchema = JSON.parse(readFileSync(join(root, "spec/schema/catalog.schema.json"), "utf8"));
@@ -114,7 +108,7 @@ describe("defineCatalog + export", () => {
   });
 
   it("builds lookup tables", () => {
-    const info = catalogInfo(json);
+    const info = infoOf(json);
     expect(info.hasSlot("List", "header")).toBe(true);
     expect(info.hasSlot("List", "footer")).toBe(false);
     expect(info.hasSlot("Text", "children")).toBe(false);
@@ -225,9 +219,9 @@ describe("markers", () => {
   });
 });
 
-describe("@viewdat/catalog/runtime", () => {
+describe("@viewdat/catalog/runtime and /internal", () => {
   it("builds CatalogInfo from a TypeScript catalog or catalog.json without zod", async () => {
-    const info = await import("@viewdat/catalog/runtime");
+    const info = await import("@viewdat/catalog/internal");
     expect(info.infoOf(shop).bindable("TextField")).toEqual(["value"]);
     const json = exportCatalog(shop);
     expect(info.infoOf(json).propSince("Text", "lines")).toBe(7);
@@ -238,10 +232,20 @@ describe("@viewdat/catalog/runtime", () => {
   });
 
   it("imports nothing that pulls in zod", () => {
-    const src = (f: string) => readFileSync(join(root, "packages/catalog/src", f), "utf8");
-    for (const f of ["runtime.ts", "marks.ts"]) {
-      for (const m of src(f).matchAll(/^import (?!type)[^;]*from "([^"]+)"/gm)) expect([f, m[1]]).toEqual([f, "./marks.js"]);
-    }
+    const seen = new Set<string>();
+    const visit = (file: string) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const src = readFileSync(join(root, "packages/catalog/src", file), "utf8");
+      for (const [, from] of src.matchAll(/^(?:import|export) (?!type)[^;]*? from "([^"]+)"/gm)) {
+        if (from!.startsWith("./")) visit(from!.slice(2).replace(/\.js$/, ".ts"));
+        else expect([file, from]).toEqual([file, "@viewdat/protocol"]);
+      }
+    };
+    visit("runtime.ts");
+    visit("internal.ts");
+    expect(seen).toContain("info.ts");
+    expect(seen).not.toContain("define.ts");
   });
 });
 

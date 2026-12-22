@@ -25,7 +25,7 @@ export {
   utf8Length,
 } from "./transport.js";
 export { collectRefKeys, deepEqual, resolve, truthy, type StateReader } from "./values.js";
-export { currentBreakpoint } from "@viewdat/catalog/runtime";
+export { currentBreakpoint } from "@viewdat/catalog/internal";
 export { EnvStore } from "./environment.js";
 export { checkFontUrls } from "./themes.js";
 export { devBuild } from "./env.js";

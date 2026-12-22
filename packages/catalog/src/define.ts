@@ -3,7 +3,7 @@ import { BREAKPOINTS_MARK, CATALOG_JSON, TOKEN_MARK, readMark, setMark, type Tok
 import { breakpointsOf, defOf, tokenMarkOf } from "./schema-info.js";
 import { checkCatalog } from "./compat.js";
 import { exportCatalog } from "./json.js";
-import { isCatalog, partVersion, type PartTable } from "./runtime.js";
+import { isCatalog, partVersion, type PartTable } from "./info.js";
 
 /**
  * A catalog's `minProtocol` is the *minimum* protocol version it requires (catalog-format §1). Catalogs

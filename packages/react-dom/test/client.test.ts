@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { catalogJsonOf } from "@viewdat/catalog/runtime";
+import { catalogJsonOf } from "@viewdat/catalog/internal";
 import { catalog } from "../../react/test/fixtures.js";
 
 const ZOD = /TypeScript catalog, which brings zod/;

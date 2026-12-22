@@ -1,14 +1,6 @@
 import type { Document, Json, Op, SideEffectOp } from "@viewdat/protocol";
-import {
-  breakpointWidthErrors,
-  infoOf,
-  isCatalog,
-  partVersion,
-  type CatalogInfo,
-  type CatalogJson,
-  type ClientCatalogJson,
-  type PartTable,
-} from "@viewdat/catalog/runtime";
+import { breakpointWidthErrors, infoOf, isCatalog } from "@viewdat/catalog/internal";
+import { partVersion, type CatalogInfo, type CatalogJson, type ClientCatalogJson, type PartTable } from "@viewdat/catalog/runtime";
 import type { Catalog } from "@viewdat/catalog";
 import { realScheduler, type BatchSource, type Scheduler } from "./dispatcher.js";
 import { View, type ViewHost } from "./view.js";

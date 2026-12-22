@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import type { Catalog } from "@viewdat/catalog";
-import { infoOf } from "@viewdat/catalog/runtime";
+import { infoOf } from "@viewdat/catalog/internal";
 import type { AppActionHandlers, AppActions, RegistryImpls, StaticBehavior, ViewdatRegistry, TypeEntry } from "./types.js";
 
 /**

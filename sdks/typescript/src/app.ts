@@ -1,6 +1,7 @@
 import type { Json } from "@viewdat/protocol";
 import { Remote, takesChannel, type ForwardTarget, type RemoteOptions } from "./remote.js";
-import { infoOf, isClientCatalog, type Catalog } from "@viewdat/catalog";
+import { infoOf, isClientCatalog } from "@viewdat/catalog/internal";
+import type { Catalog } from "@viewdat/catalog";
 import type { z } from "zod";
 import type { ChannelBackend } from "./memory-backend.js";
 import type { ClientInfo } from "./client.js";

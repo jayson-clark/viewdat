@@ -1,6 +1,7 @@
 import { renderToString } from "react-dom/server";
 import type { Env } from "@viewdat/client";
-import { currentBreakpoint, type ThemeValues } from "@viewdat/catalog/runtime";
+import { currentBreakpoint } from "@viewdat/catalog/internal";
+import type { ThemeValues } from "@viewdat/catalog/runtime";
 import type { Document } from "@viewdat/protocol";
 import { ViewdatView, type AppActions, type ViewdatRegistry } from "@viewdat/react";
 import { ViewdatProvider } from "./provider.js";

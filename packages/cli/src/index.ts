@@ -3,7 +3,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { extname, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 // The zod-free entry: a module catalog brings its own zod, and catalog.json needs none.
-import { catalogJsonErrors, clientCatalog, catalogJsonOf, checkCatalog, checkCatalogCompat, isCatalog, type CatalogJson } from "@viewdat/catalog/runtime";
+import { catalogJsonErrors, catalogJsonOf, isCatalog } from "@viewdat/catalog/internal";
+import { clientCatalog, checkCatalog, checkCatalogCompat, type CatalogJson } from "@viewdat/catalog/runtime";
 import { runDevtools } from "./devtools.js";
 import { generators } from "./gen/index.js";
 import { takeSnapshots } from "./snapshot.js";
