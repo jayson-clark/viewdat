@@ -347,9 +347,9 @@ export class ViewStore {
   getSubscriptions(): readonly string[] {
     return this.subscriptions;
   }
-  /** Whether the document itself listed `channel`; if not, a `subscribe` op added it. */
-  listsChannel(channel: string): boolean {
-    return this.listed.has(channel);
+  /** The channels the document itself listed, in its order; `subscribe` ops added any others. */
+  getListedChannels(): ReadonlySet<string> {
+    return this.listed;
   }
   getOptions(): DocumentOptions | undefined {
     return this.options;

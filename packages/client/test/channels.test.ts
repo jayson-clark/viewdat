@@ -619,6 +619,43 @@ describe("channel hardening", () => {
     expect(e.streams.at(-1)!.path).toBe("/_viewdat/stream?channels=a,b,x0,x1,x2");
   });
 
+  it("lets views, and the first parts of names that ops added, take turns", async () => {
+    const e = env({ "/a": page("/a", ["acme/1", "acme/2", "acme/3"]), "/b": page("/b", ["b1", "acme/2", "b2"]) });
+    await e.client.channels!.ready;
+    const a = await e.open("/a");
+    const b = await e.open("/b");
+    const add = (channel: string) => ({ op: "subscribe" as const, channel });
+    await a.applyBatch(["acme/x", "acme/y", "acme/z"].map(add), "event");
+    await b.applyBatch(["order/1", "order/2"].map(add), "event");
+    await e.clock.advance(0);
+    const asked = e.streams.at(-1)!.path.split("=")[1]!.split(",").map(decodeURIComponent);
+    expect(asked).toEqual(["acme/1", "b1", "acme/2", "acme/3", "b2", "acme/x", "order/1", "acme/y", "order/2", "acme/z"]);
+  });
+
+  it("first asks without Last-Event-ID when a request is too long, and refreshes what missed a batch", async () => {
+    const e = env({ "/a": page("/a", ["a", "b"]) });
+    e.rnd.value = 0;
+    await e.client.channels!.ready;
+    await e.open("/a");
+    e.hello(e.streams[0]!);
+    e.send(e.streams[0]!, { channel: "a", seq: 4, ops: [] });
+    await flush();
+    e.hooks.open = (n) => (n === 1 ? { status: 431 } : undefined);
+    e.streams[0]!.end();
+    await flush();
+    await e.clock.advance(1000);
+    await e.clock.advance(1000);
+    expect(e.streams.map((s) => s.path.split("=")[1])).toEqual(["a,b", "a,b", "a,b"]);
+    expect(e.streams.map((s) => s.headers["Last-Event-ID"])).toEqual([undefined, "a:4", undefined]);
+    // One batch was missed meanwhile: its `seq` alone would look like the next message.
+    const loads = e.loads.length;
+    e.hello(e.streams[2]!);
+    e.send(e.streams[2]!, { channel: "a", seq: 5, ops: [], age: 0 });
+    await flush();
+    await e.clock.advance(10_000);
+    expect(e.loads.length).toBe(loads + 1);
+  });
+
   it("asks for half as many channels when they are too long for a request, never the same ones forever", async () => {
     const e = env({ "/a": page("/a", ["a", "b", "c", "d", "e"]) });
     e.hooks.open = (n) => (n < 2 ? { status: n ? 414 : 431 } : undefined);
