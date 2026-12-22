@@ -13,14 +13,16 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import type { BoolOrRef, EnvKey, Json, Node as RNode, Value } from "@viewdat/protocol";
-import type { Env } from "@viewdat/client";
-import { collectRefKeys, isPlainRef, resolve, truthy, type PreviousTree, type ViewStore, type StateReader } from "@viewdat/client/internal";
+import type { EnvKey, Json, Node as RNode } from "@viewdat/protocol";
+import { collectRefKeys, isPlainRef } from "@viewdat/client/internal";
 import { EditorContext, useViewdatContext, useViewContext, type EditorSeam, type ViewContextValue } from "./context.js";
 import { hiddenIn } from "./env.js";
 import { GuardContext, NodeGuard, ViewGuard, reportingErrors } from "./guard.js";
 import { actionHref } from "./href.js";
+import { carryPrevious, instanceKey } from "./instance-keys.js";
+import { NO_ENV, NO_ENV_KEYS, resolveNode, type ResolveCache } from "./resolved.js";
 import type { Runtime } from "./runtime.js";
+import { useShellSnapshot } from "./shell.js";
 import type { NodeInfo } from "./types.js";
 
 /**
@@ -41,181 +43,6 @@ import type { NodeInfo } from "./types.js";
 const EMPTY_LIST: ReactNode[] = [];
 const EMPTY_OBJ: Readonly<Record<string, never>> = Object.freeze({});
 const noop = () => {};
-
-// ── Shell comparison ──
-
-/**
- * An id'd child renders itself (by id), so only its id matters here. An
- * id-less child renders from the object its parent passes, so it must render
- * the same: compared recursively (its id'd descendants again by id only).
- */
-function sameChild(a: RNode, b: RNode): boolean {
-  if (a === b) return true;
-  if (a.id !== undefined || b.id !== undefined) return a.id === b.id;
-  return sameShell(a, b);
-}
-
-function sameList(a: RNode[] | undefined, b: RNode[] | undefined): boolean {
-  if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (!sameChild(a[i]!, b[i]!)) return false;
-  return true;
-}
-
-/** True when `b` renders exactly like `a` at this level (children by key). */
-function sameShell(a: RNode, b: RNode): boolean {
-  if (a.type !== b.type || a.props !== b.props || a.on !== b.on || a.visible !== b.visible) return false;
-  if (a.fallback !== b.fallback && !(a.fallback && b.fallback && sameChild(a.fallback, b.fallback))) return false;
-  if (!sameList(a.children, b.children)) return false;
-  if (a.slots === b.slots) return true;
-  const as = a.slots ?? EMPTY_OBJ;
-  const bs = b.slots ?? EMPTY_OBJ;
-  let n = 0;
-  for (const k in as) {
-    n++;
-    if (!sameList(as[k], bs[k])) return false;
-  }
-  for (const _ in bs) n--;
-  return n === 0;
-}
-
-/**
- * A getSnapshot that returns the previous node while the shell is unchanged (within one store). A `replace` is a
- * change even when the new node looks the same: its component remounts.
- */
-function useShellSnapshot(store: ViewStore, read: () => RNode | undefined): () => RNode | undefined {
-  const last = useRef<{ store: ViewStore; node: RNode | undefined; instance: object | undefined }>({ store, node: undefined, instance: undefined });
-  return () => {
-    const n = read();
-    const l = last.current.store === store ? last.current.node : undefined;
-    if (n === l) return l;
-    const instance = n && store.instanceOfNode(n);
-    if (n && l && instance === last.current.instance && sameShell(l, n)) return l;
-    last.current = { store, node: n, instance };
-    return n;
-  };
-}
-
-// ── State references ──
-
-interface Resolved {
-  props: Record<string, Json>;
-  visible: boolean;
-}
-
-interface ResolveCache {
-  props: Record<string, Value> | undefined;
-  visible: BoolOrRef | undefined;
-  values: (Json | undefined)[];
-  envValues: readonly unknown[];
-  out: Resolved;
-}
-
-const NO_ENV_KEYS: readonly EnvKey[] = Object.freeze([]);
-const NO_ENV: Env = Object.freeze({});
-
-const NO_PROPS: Record<string, Json> = Object.freeze({}) as Record<string, Json>;
-
-/** A prop that resolves to null is absent (protocol §3): components never receive null props. */
-function withoutNulls(props: Record<string, Json>): Record<string, Json> {
-  for (const k in props) {
-    if (props[k] === null) {
-      const out: Record<string, Json> = {};
-      for (const k2 in props) if (props[k2] !== null) out[k2] = props[k2]!;
-      return out;
-    }
-  }
-  return props;
-}
-
-function resolveNode(
-  cache: { current: ResolveCache | null },
-  props: Record<string, Value> | undefined,
-  visible: BoolOrRef | undefined,
-  keys: readonly string[],
-  read: StateReader,
-  envKeys: readonly EnvKey[],
-  readEnv: () => Env,
-  breakpoints: readonly string[],
-): Resolved {
-  const prev = cache.current;
-  const env = envKeys.length === 0 ? NO_ENV : readEnv();
-  if (prev && prev.props === props && prev.visible === visible) {
-    let same = true;
-    for (let i = 0; i < keys.length; i++) {
-      if (read(keys[i]!) !== prev.values[i]) {
-        same = false;
-        break;
-      }
-    }
-    for (let i = 0; same && i < envKeys.length; i++) if (env[envKeys[i]!] !== prev.envValues[i]) same = false;
-    if (same) return prev.out;
-  }
-  const values = keys.map(read);
-  const out: Resolved = {
-    props: props ? withoutNulls(resolve(props, read, env, breakpoints) as Record<string, Json>) : NO_PROPS,
-    // `visible` hides on any falsy value, so an unset key hides (§4.1 truthiness).
-    visible: visible === undefined || visible === true ? true : visible === false ? false : truthy(resolve(visible, read, env, breakpoints)),
-  };
-  cache.current = { props, visible, values, envValues: envKeys.length === 0 ? NO_ENV_KEYS : envKeys.map((k) => env[k]), out };
-  return out;
-}
-
-// ── Instance keys: a `replace` remounts the component ──
-
-const instanceKeys = new WeakMap<object, number>();
-let nextInstanceKey = 1;
-function instanceKey(store: ViewStore, node: RNode): number | undefined {
-  const inst = store.instanceOfNode(node);
-  if (!inst) return undefined;
-  let k = instanceKeys.get(inst);
-  if (k === undefined) instanceKeys.set(inst, (k = nextInstanceKey++));
-  return k;
-}
-
-/**
- * Gives the nodes of a newer tree of the same view the instance keys of the older tree's nodes where the two agree,
- * so the components the old tree rendered are kept, with their scroll positions and other local state, instead of
- * remounting. A node is paired with the old node of the same id, or, for a node without one, with the old id-less
- * sibling at the same position under a paired parent; in both cases only when the types match. Nothing else is
- * compared: what changed is rendered as a change.
- */
-function pairTrees(prev: PreviousTree, b: RNode, newInstance: (n: RNode) => object | undefined): void {
-  const a = prev.root;
-  const byId = new Map<string, RNode>();
-  const collect = (n: RNode) => {
-    if (n.id !== undefined) byId.set(n.id, n);
-    n.children?.forEach(collect);
-    for (const k in n.slots) n.slots[k]!.forEach(collect);
-    if (n.fallback) collect(n.fallback);
-  };
-  collect(a);
-  const pair = (old: RNode | undefined, next: RNode) => {
-    const matched = old !== undefined && old.type === next.type ? old : undefined;
-    if (matched) {
-      const x = prev.instanceOf(matched);
-      const y = newInstance(next);
-      const k = x && instanceKeys.get(x);
-      if (k !== undefined && y) instanceKeys.set(y, k);
-    }
-    list(matched?.children, next.children);
-    for (const k in next.slots) list(matched?.slots?.[k], next.slots[k]);
-    if (next.fallback) pair(matched?.fallback, next.fallback);
-  };
-  const list = (old: RNode[] | undefined, next: RNode[] | undefined) => {
-    if (!next) return;
-    const anonymous = old?.filter((n) => n.id === undefined) ?? [];
-    let position = 0;
-    for (const n of next) pair(n.id !== undefined ? byId.get(n.id) : anonymous[position++], n);
-  };
-  pair(a.id === b.id ? a : undefined, b);
-}
-
-/** Pairs the tree a store replaced (a refresh, a revalidated copy, hydration's) with its new one, before that renders. */
-function carryPrevious(store: ViewStore, root: RNode | undefined): void {
-  const prev = store.takePrevious();
-  if (prev && root) pairTrees(prev, root, (n) => store.instanceOfNode(n));
-}
 
 // ── Events ──
 
