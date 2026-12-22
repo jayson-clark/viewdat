@@ -29,8 +29,10 @@ import contextlib
 import functools
 import hashlib
 import hmac
+import http.client
 import inspect
 import re
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -112,8 +114,14 @@ def default_transport(timeout: float = DEFAULT_TIMEOUT) -> Transport:
     async def send(
         method: str, url: str, headers: Mapping[str, str], body: bytes | None
     ) -> RemoteResponse:
-        call = functools.partial(_urlopen, method, url, dict(headers), body, timeout)
-        return await asyncio.get_running_loop().run_in_executor(_pool(urlsplit(url).netloc), call)
+        call = _Call(timeout)
+        run = functools.partial(call.run, method, url, dict(headers), body)
+        try:
+            async with asyncio.timeout(timeout):
+                loop = asyncio.get_running_loop()
+                return await loop.run_in_executor(_pool(urlsplit(url).netloc), run)
+        finally:
+            call.stop()
 
     return send
 
@@ -143,32 +151,88 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None  # the 3xx is answered as itself (an HTTPError)
 
 
-_OPENER = urllib.request.build_opener(_NoRedirects)
+class _Call:
+    """One request of the default transport, on one of its threads.
+
+    urllib's timeout is per read, so a server that sends a byte at a time, headers included, could
+    hold the thread (and the process's exit) long after the SDK gave up: ``stop`` cuts the
+    connection, which ends whatever read the thread is in."""
+
+    def __init__(self, timeout: float) -> None:
+        self.timeout = timeout
+        self.connection: http.client.HTTPConnection | None = None
+        self.sock: socket.socket | None = None
+        self.stopped = False
+
+    def stop(self) -> None:
+        self.stopped = True
+        sock = self.sock or (self.connection and self.connection.sock)
+        if sock:
+            with contextlib.suppress(OSError):  # closed: the answer was read
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)  # under TLS too, without a goodbye
+
+    def run(
+        self, method: str, url: str, headers: dict[str, str], body: bytes | None
+    ) -> RemoteResponse:
+        req = _Request(url, data=body, headers=headers, method=method)
+        req.call = self
+        try:
+            with _OPENER.open(req, timeout=self.timeout) as r:
+                return RemoteResponse(r.status, _lower(r.headers.items()), _read(r))
+        except urllib.error.HTTPError as e:  # a non-2xx answer is still an answer
+            with e:
+                return RemoteResponse(e.code, _lower(e.headers.items()), _read(e))
 
 
-def _urlopen(
-    method: str, url: str, headers: dict[str, str], body: bytes | None, timeout: float
-) -> RemoteResponse:
-    req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    # urllib's timeout is per read: without a limit on the whole, a server that sends a byte at a
-    # time would hold this thread (and the process's exit) long after the SDK gave up on it.
-    end = time.monotonic() + timeout
-    try:
-        with _OPENER.open(req, timeout=timeout) as r:
-            return RemoteResponse(r.status, _lower(r.headers.items()), _read(r, end))
-    except urllib.error.HTTPError as e:  # a non-2xx answer is still an answer
-        with e:
-            return RemoteResponse(e.code, _lower(e.headers.items()), _read(e, end))
+class _Request(urllib.request.Request):
+    call: _Call
 
 
-def _read(r: HTTPResponse | urllib.error.HTTPError, end: float) -> bytes:
+class _Connection(http.client.HTTPConnection):
+    """A connection its ``_Call`` can cut at any point: connected, in a handshake, or answering."""
+
+    call: _Call
+
+    def connect(self) -> None:
+        self.call.connection = self
+        super().connect()
+        self.call.sock = self.sock  # urllib lets go of it once it has the headers
+        if self.call.stopped:
+            raise TimeoutError("the request was given up")
+
+
+class _TLSConnection(_Connection, http.client.HTTPSConnection):
+    pass
+
+
+def _connection(cls: type[_Connection], call: _Call) -> Any:
+    def make(host: str, **kwargs: Any) -> _Connection:
+        c = cls(host, **kwargs)
+        c.call = call
+        return c
+
+    return make
+
+
+class _HTTP(urllib.request.HTTPHandler):
+    def http_open(self, req: Any) -> HTTPResponse:
+        return self.do_open(_connection(_Connection, req.call), req)
+
+
+class _HTTPS(urllib.request.HTTPSHandler):
+    def https_open(self, req: Any) -> HTTPResponse:
+        return self.do_open(_connection(_TLSConnection, req.call), req)
+
+
+_OPENER = urllib.request.build_opener(_NoRedirects, _HTTP, _HTTPS)
+
+
+def _read(r: HTTPResponse | urllib.error.HTTPError) -> bytes:
     data = bytearray()
     while chunk := r.read1(65536):
         data += chunk
         if len(data) > MAX_ANSWER_BYTES:
             raise ValueError(f"the answer is larger than {MAX_ANSWER_BYTES} bytes")
-        if time.monotonic() > end:
-            raise TimeoutError("the answer took too long")
     if r.length:
         raise ValueError("the answer was cut off")
     return bytes(data)

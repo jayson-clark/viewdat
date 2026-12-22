@@ -18,6 +18,7 @@ from viewdat.remote import (
     ForwardTarget,
     RemoteKey,
     RemoteResponse,
+    _pool,
     default_transport,
     sign_batch,
     verify_signature,
@@ -552,6 +553,15 @@ async def test_the_default_transport_answers_every_status() -> None:
         def do_POST(self) -> None:
             n = int(self.headers["content-length"])
             data = self.rfile.read(n)
+            if self.path == "/silent":
+                time.sleep(3)
+                return
+            if self.path == "/drip-headers":
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+                for _ in range(60):
+                    self.wfile.write(b"a")
+                    time.sleep(0.05)
+                return
             if self.path == "/drip":
                 self.send_response(200)
                 self.end_headers()
@@ -586,10 +596,19 @@ async def test_the_default_transport_answers_every_status() -> None:
         assert (no.status, no.headers["x-got"], no.body) == (409, "b", b"{}")
         with pytest.raises(ValueError, match="cut off"):
             await send("POST", f"{base}/short", {}, b"{}")
-        started = time.monotonic()
-        with pytest.raises(TimeoutError):
-            await default_transport(0.3)("POST", f"{base}/drip", {}, b"{}")
-        assert time.monotonic() - started < 2
+        # Giving up (the timeout, or the caller's) also frees the thread, whatever the server drips.
+        for path in ("/drip", "/drip-headers", "/silent"):
+            started = time.monotonic()
+            with pytest.raises(TimeoutError):
+                await default_transport(0.2)("POST", f"{base}{path}", {}, b"{}")
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.2):
+                    await default_transport(30)("POST", f"{base}{path}", {}, b"{}")
+            assert time.monotonic() - started < 2
+        together = threading.Barrier(16)  # passed only if all 16 threads are free
+        pool = _pool(f"127.0.0.1:{server_.server_address[1]}")
+        for f in [pool.submit(together.wait, 1) for _ in range(16)]:
+            f.result()
     finally:
         server_.shutdown()
         server_.server_close()
