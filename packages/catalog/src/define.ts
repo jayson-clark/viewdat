@@ -2,7 +2,7 @@ import { z } from "zod";
 import { BREAKPOINTS_MARK, CATALOG_JSON, TOKEN_MARK, readMark, setMark, type TokenMark } from "./marks.js";
 import { breakpointsOf, defOf, tokenMarkOf } from "./schema-info.js";
 import { checkCatalog } from "./compat.js";
-import { INTEGER_KEY, applyIncludes, origins, sameOrder } from "./include.js";
+import { INTEGER_KEY, applyIncludes, origins, type Draft } from "./include.js";
 import { exportCatalog } from "./json.js";
 
 /**
@@ -83,7 +83,7 @@ function walkSchema(schema: unknown, visit: (s: z.ZodType) => void, seen = new S
 }
 
 /** Binds every token schema used by `schemas` to the catalog's values (adding to values bound by other catalogs). */
-function bindTokens(schemas: Iterable<[string, z.ZodType]>, tokens: Record<string, Record<string, Since>>, errors: string[]): void {
+function bindTokens(schemas: Iterable<[string, z.ZodType]>, tokens: Draft["tokens"], errors: string[]): void {
   for (const [where, schema] of schemas) {
     walkSchema(schema, (s) => {
       const mark = tokenMarkOf(s);
@@ -305,7 +305,7 @@ export function defineCatalog<
   const I extends readonly Include[] = readonly [],
 >(input: CatalogInput<C, A, T, I>): Catalog<C & IncludedOf<I[number], "components">, A & IncludedOf<I[number], "actions">, MergedTokens<T, I[number]>> {
   const errors: string[] = [];
-  const tokens: Record<string, Record<string, Since>> = {};
+  const tokens: Draft["tokens"] = {};
   for (const [group, spec] of Object.entries(input.tokens ?? {})) {
     tokens[group] = Array.isArray(spec) ? Object.fromEntries(spec.map((v) => [v, 1])) : { ...(spec as Record<string, Since>) };
   }
@@ -328,27 +328,16 @@ export function defineCatalog<
       checkRepresentable(`${name}.${param}`, schema, errors);
     }
   }
-  let minProtocol = input.minProtocol ?? BASE_PROTOCOL;
-  const parts: Record<string, Record<number, number>> = {};
-  const origin = new Map<string, string>();
-  if (input.include) minProtocol = applyIncludes(input.include, input.name, input.version, minProtocol, tokens, components, actions, parts, origin, errors);
-  for (const inc of input.include ?? []) sameOrder(inc.catalog, tokens, errors);
-  const catalog = finish(input.name, input.version, minProtocol, tokens, components, actions, parts, errors);
-  origins.set(catalog, origin);
+  const { name, version, minProtocol = BASE_PROTOCOL } = input;
+  const draft: Draft = { name, version, minProtocol, tokens, components, actions, parts: {}, origin: new Map(), errors };
+  if (input.include) applyIncludes(draft, input.include);
+  const catalog = finish(draft);
+  origins.set(catalog, draft.origin);
   return catalog;
 }
 
 /** The tail of defineCatalog: binds tokens, validates, brands, and freezes. */
-function finish(
-  name: string,
-  version: number,
-  minProtocol: string,
-  tokens: Record<string, Record<string, Since>>,
-  components: Record<string, ComponentDef>,
-  actions: Record<string, ActionDef>,
-  parts: Record<string, Record<number, number>>,
-  errors: string[],
-): never {
+function finish({ name, version, minProtocol, tokens, components, actions, parts, errors }: Draft): never {
   if (typeof name !== "string" || !CATALOG_NAME.test(name)) errors.push(`catalog name "${name}" must be lowercase (a-z, 0-9, -)`);
   if (!Number.isInteger(version) || version < 1) errors.push("version must be a positive integer");
   for (const [group, values] of Object.entries(tokens)) {
@@ -383,7 +372,7 @@ function finish(
   return Object.freeze(catalog) as never;
 }
 
-function withA11y(props: z.ZodObject, tokens: Record<string, Record<string, Since>>): z.ZodObject {
+function withA11y(props: z.ZodObject, tokens: Draft["tokens"]): z.ZodObject {
   return props.extend({
     a11yLabel: z.string().optional(),
     a11yHint: z.string().optional(),
