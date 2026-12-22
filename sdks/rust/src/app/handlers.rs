@@ -49,10 +49,11 @@ pub(crate) type RenderFn = Box<
         + Sync,
 >;
 
-/// What a view handler may return: a `Document` ([`Document::empty`] for nothing to show, `204`),
-/// `Option<Document>` (`None` answers 404), or a `Result` of either.
+/// What a view handler may return: a `Document`, an `Option<Document>` (`None` is nothing to show, like
+/// [`Document::empty`]: `204`), or a `Result` of either. A view that isn't there is an error:
+/// [`Error::not_found`](crate::Error::not_found).
 pub trait IntoView: Send {
-    /// The document, `None` for a 404, or an error.
+    /// The document, `None` for nothing to show, or an error.
     fn into_view(self) -> Result<Option<Document>>;
 }
 impl IntoView for Document {

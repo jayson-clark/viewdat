@@ -138,7 +138,7 @@ fn make_app(mode: Mode) -> (AppHandle, Arc<AtomicUsize>) {
                 Route::new(|ctx: Ctx| async move {
                     let slug = ctx.param("slug").unwrap().to_owned();
                     if slug == "missing" {
-                        return None;
+                        return Err(Error::not_found("no such page"));
                     }
                     let inner: viewdat::Node = if ctx.client().supports(Carousel::TYPE) {
                         Carousel::new().id("c").into()
@@ -147,7 +147,7 @@ fn make_app(mode: Mode) -> (AppHandle, Arc<AtomicUsize>) {
                             .id("c")
                             .into()
                     };
-                    Some(Document::new(Stack::new().id("page").child(inner)))
+                    Ok(Document::new(Stack::new().id("page").child(inner)))
                 })
                 .varies([Dimension::Locale, Dimension::Catalog])
                 .cache("public, max-age=300")
@@ -722,6 +722,30 @@ async fn sends_a_handlers_error_with_its_status_and_encoded_ops() {
         json_of(&res),
         json!({ "error": { "code": "cart.not_found", "message": "cart.not_found" }, "ops": [{ "op": "run", "action": { "do": "refresh" } }] })
     );
+}
+
+#[tokio::test]
+async fn a_view_that_returns_none_is_empty_and_one_that_isnt_there_is_an_error() {
+    let app = App::new(shop_catalog())
+        .logger(Lines::default())
+        .view("/none", |_ctx: Ctx| async { None::<Document> })
+        .view("/empty", |_ctx: Ctx| async { Document::empty() })
+        .view("/gone", |_ctx: Ctx| async {
+            Err::<Option<Document>, _>(Error::not_found("no such page"))
+        })
+        .base_path("/ui")
+        .build();
+    let (none, empty) = (
+        get(&app, "/none", &[]).await,
+        get(&app, "/empty", &[]).await,
+    );
+    assert_eq!(
+        (none.status(), none.body().len()),
+        (http::StatusCode::NO_CONTENT, 0)
+    );
+    assert_eq!(none.headers(), empty.headers());
+    let gone = get(&app, "/gone", &[]).await;
+    assert_eq!(status_code(&gone), (404, "not_found".into()));
 }
 
 #[tokio::test]

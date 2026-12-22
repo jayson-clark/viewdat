@@ -160,9 +160,7 @@ impl AppHandle {
                 None => base.clone(),
             }
         };
-        let Some(mut doc) = rendered else {
-            return Err(Error::not_found(format!("no view at {}", ctx.path())));
-        };
+        let mut doc = rendered.unwrap_or_else(Document::empty);
         if doc.path.is_none() {
             doc.path = Some(ctx.path().to_owned());
         }
