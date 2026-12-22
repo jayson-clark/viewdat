@@ -17,6 +17,7 @@ import dataclasses
 import datetime
 import enum
 import json
+import re
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -36,14 +37,23 @@ def _reject_constant(name: str) -> Any:
 _decoder = json.JSONDecoder(parse_constant=_reject_constant)
 
 
+#: An escape of half a surrogate pair (``\\ud83d``), or a bare one in a ``str``.
+_SURROGATE = re.compile(r"\\u[dD][89a-fA-F]|[\ud800-\udfff]")
+
+
 def loads(data: bytes | bytearray | memoryview | str) -> Any:
-    """Parse a JSON text: UTF-8 only (no other encoding is sniffed), no ``NaN`` or ``Infinity``."""
+    """Parse a JSON text: UTF-8 only (no other encoding is sniffed), no ``NaN`` or ``Infinity``,
+    and no lone surrogate (``"\\ud83d"``, a string cut inside an emoji), which ``dumps`` couldn't
+    write again."""
     try:
         text = data if isinstance(data, str) else bytes(data).decode("utf-8")
-        return _decoder.decode(text)
+        value = _decoder.decode(text)
+        if _SURROGATE.search(text):
+            json.dumps(value, ensure_ascii=False).encode("utf-8")
+        return value
     except JSONDecodeError:
         raise
-    # Bad UTF-8, NaN or Infinity, or nesting too deep for the parser.
+    # Bad UTF-8, NaN or Infinity, a lone surrogate, or nesting too deep for the parser.
     except (ValueError, RecursionError) as e:
         raise JSONDecodeError(str(e), "", 0) from None
 

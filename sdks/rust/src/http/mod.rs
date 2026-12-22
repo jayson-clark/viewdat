@@ -109,7 +109,7 @@ impl AppHandle {
         let ctx = self.ctx_of(parts, rel, params, client, section_id);
         let user = match (user, &self.inner.auth) {
             (Some(u), _) => Some(u),
-            (None, Some(auth)) => Some(auth(ctx.clone()).await?),
+            (None, Some(auth)) => auth(ctx.clone()).await?,
             (None, None) => None,
         };
         if let Some(u) = user {

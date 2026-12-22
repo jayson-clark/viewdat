@@ -506,11 +506,12 @@ let app = App::new(catalog).remote(acme).section(
 What your server does with it ([sections §8](../../spec/sections.md#8-remote-sections)):
 
 - **Its catalog is a part of yours.** Include the platform's catalog package in your catalog ([composing catalogs](catalogs.md#composing-catalogs)), so your app can draw its components. Your server tells the platform the version of that part the visitor's app has, and shows nothing to an app version without it.
-- **Its names go under the namespace.** The platform's node ids, state keys, events, and channels become `acme/...`, so they can't collide with yours. Target them that way from your own code (`ops.update("acme/list", ...)`). The platform's own ops are rewritten for you. Since ids are namespaced per platform, not per placement, showing the same platform view twice in one page gives duplicate ids: register the platform a second time, under another namespace, for the second one.
+- **Its names go under the namespace.** The platform's node ids, state keys, events, and channels become `acme/...`, so they can't collide with yours. Target them that way from your own code (`ops.update("acme/list", ...)`). The platform's own ops are rewritten for you. Since ids are namespaced per platform, not per placement, the same platform view can't be shown twice in one page: the second one shows its fallback (or, when a view or handler puts what `ctx.section()` returned in its own nodes, goes without the ids that were there already). Register the platform a second time, under another namespace, for it. To replace a remote section later by an id of your own, give that id to a node of yours around it.
 - **Its events go back to it.** Events named `acme/...` are forwarded to the platform, after your `auth` runs, with the visitor's idempotency key. Sealed args pass through unopened, because the seal is the platform's. The answer comes back rewritten, errors included.
 - **Its state and channels join yours.** The view's initial state and channels are merged into your document, or added as `setState` and `subscribe` ops when the section is rendered by an event.
 - **Caching is no more shareable than the platform's.** A platform answer that is `private` makes your response vary on the user, `no-store` makes it `no-store`, and your `max-age` is capped at the platform's. A view with a `version` function must include the platform's content in it.
 - **Its `meta`, `theme`, and `root` ops are dropped,** because the view is yours. Give the platform view's root an `id` and target that instead.
+- **Its output has limits,** so that it can't make the app refuse your page: 7,500 nodes, 768 KB of JSON, and 50 channels for all the platform views of one response together, and 32 levels of nodes for each. A view past them shows its fallback. The room is shared, so a page that shows views of several platforms depends on none of them being huge.
 - **Its links are yours too.** A `navigate` goes to a path of your app, so a platform composed this way links to paths you serve, or uses `openUrl`.
 
 **Who the visitor is.** Viewdat doesn't define how the platform learns who the visitor is. The `headers` hook adds whatever the platform's `auth` reads, typically a token your server mints for the visitor with the platform as its audience and a short expiry. The platform then authorizes forwarded requests like any other, and its `varies` tells your server what it may cache.
@@ -761,7 +762,7 @@ Leave out the next action after the last page. [Long feeds](interactivity.md#lon
 2. `user.id`, else `user.sub`;
 3. the user itself, when it is a string or an integer.
 
-A user with none of these gets `500 internal` on the first request that needs an identity, and the log names the `identity` option. Without an `auth` hook, requests are anonymous. The exact rules are in [protocol §14](../../spec/protocol.md#14-user-identity).
+A user with none of these gets `500 internal` on the first request that needs an identity, and the log names the `identity` option. A request is anonymous without an `auth` hook, or when the hook returns no user: `null` (TypeScript), or `None` (Python, and Rust, where the hook then returns an `Option`). Return that for visitors who aren't signed in. One shared id such as `"guest"` makes them all one user, who see each other's per-user output. The exact rules are in [protocol §14](../../spec/protocol.md#14-user-identity).
 
 In Rust, the user type implements `ViewdatUser`. `viewdat::impl_viewdat_user!(User, id)` writes that for you.
 

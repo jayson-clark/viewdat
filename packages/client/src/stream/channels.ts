@@ -69,6 +69,14 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** The first of each list, then the second of each, and so on. */
+function turns<T>(lists: readonly (readonly T[])[]): T[] {
+  const out: T[] = [];
+  const longest = lists.reduce((n, l) => Math.max(n, l.length), 0);
+  for (let i = 0; i < longest; i++) for (const l of lists) if (i < l.length) out.push(l[i]!);
+  return out;
+}
+
 export class ChannelManager {
   private readonly views = new Map<View, { channels: Set<string>; off: () => void }>();
   /** Mounted views per channel. */
@@ -210,6 +218,33 @@ export class ChannelManager {
     return [...this.wanted].filter((ch) => !this.denied.has(ch));
   }
 
+  /**
+   * The requested channels, most important first: the server takes a limited number, in order. The ones the views'
+   * documents list (views take turns) alternate with those that `subscribe` ops added (the first parts of their names
+   * take turns, as `acme` in `acme/menu`), so no view or platform can use up the places. Names a URL can't hold are
+   * dropped (§2.2.1).
+   */
+  private ordered(): string[] {
+    const left = new Set<string>();
+    for (const ch of this.requested()) {
+      try {
+        if (enc(ch)) left.add(ch);
+      } catch {
+        this.deny(ch, "invalid_name");
+      }
+    }
+    const listed = [...this.views.keys()].map((v) => [...(v.getSnapshot().store?.getListedChannels() ?? [])]);
+    const out = turns(listed).filter((ch) => left.delete(ch));
+    const added = new Map<string, string[]>();
+    for (const ch of left) {
+      const group = ch.split(/[/:]/, 1)[0]!;
+      const names = added.get(group);
+      if (names) names.push(ch);
+      else added.set(group, [ch]);
+    }
+    return turns([out, turns([...added.values()])]);
+  }
+
   /** Opens a connection with the full wanted set; lingering channels are dropped here (§2.2.1). */
   private connect(): void {
     if (this.conn || this.halted) return;
@@ -218,7 +253,7 @@ export class ChannelManager {
       this.drop(ch);
     }
     this.lingering.clear();
-    const list = this.requested();
+    const list = this.ordered();
     if (!list.length) {
       this.publish();
       return;
@@ -265,6 +300,13 @@ export class ChannelManager {
         this.diag("channel_stream_unsupported", "the server has no /_viewdat/stream (404); channels are off");
         this.publish();
         return;
+      }
+      // The URL or `Last-Event-ID` is too long for the server or a proxy: as it is, it always will be. Without the header
+      // no channel is lost: each one's age says which views missed a batch.
+      if (status === 414 || status === 431) {
+        const asked = [...c.held];
+        if (headers["Last-Event-ID"]) for (const ch of asked) this.forget(ch);
+        else for (const ch of asked.slice(asked.length >> 1)) this.deny(ch, "too_many_channels");
       }
       const retryAfter = status === 429 || status === 503 ? parseRetryAfter(res.headers.get("Retry-After")) : undefined;
       return this.lost(c, `stream connect failed with ${status}`, retryAfter);
@@ -434,14 +476,18 @@ export class ChannelManager {
   }
 
   private reject(c: Conn, ch: string, code: string): void {
+    c.held.delete(ch);
+    this.deny(ch, code);
+    this.publish();
+  }
+
+  private deny(ch: string, code: string): void {
     // A late error for a channel the app no longer wants only drops it from the connection;
     // remembering it as denied would block a later, unrelated subscribe to the same channel.
     this.client.obs?.channel({ channel: ch, error: { code } });
     if (this.wanted.has(ch)) this.denied.add(ch);
-    c.held.delete(ch);
     this.forget(ch);
     this.diag(code === "forbidden" ? "channel_forbidden" : "channel_error", `channel ${ch} was rejected (${code}) and dropped`, { channel: ch, code });
-    this.publish();
   }
 
   // ── public ──

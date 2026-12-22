@@ -14,10 +14,12 @@ import pytest
 
 from viewdat import App, Request, ViewdatError, _json, defer, node, ops, server
 from viewdat._remote import Rewriter, is_platform_path, split_section_id
+from viewdat._sse import valid_channel
 from viewdat.remote import (
     ForwardTarget,
     RemoteKey,
     RemoteResponse,
+    _pool,
     default_transport,
     sign_batch,
     verify_signature,
@@ -552,6 +554,28 @@ async def test_the_default_transport_answers_every_status() -> None:
         def do_POST(self) -> None:
             n = int(self.headers["content-length"])
             data = self.rfile.read(n)
+            if self.path == "/silent":
+                time.sleep(3)
+                return
+            if self.path == "/drip-headers":
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+                for _ in range(60):
+                    self.wfile.write(b"a")
+                    time.sleep(0.05)
+                return
+            if self.path == "/drip":
+                self.send_response(200)
+                self.end_headers()
+                for _ in range(100):
+                    self.wfile.write(b" ")
+                    time.sleep(0.05)
+                return
+            if self.path == "/short":
+                self.send_response(200)
+                self.send_header("Content-Length", "10")
+                self.end_headers()
+                self.wfile.write(b"{}")
+                return
             status = 200 if self.path == "/ok" else 409
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -571,6 +595,21 @@ async def test_the_default_transport_answers_every_status() -> None:
         assert (ok.status, ok.headers["x-got"], ok.body) == (200, "a", b'{"x":1}')
         no = await send("POST", f"{base}/no", {"X-In": "b"}, b"{}")
         assert (no.status, no.headers["x-got"], no.body) == (409, "b", b"{}")
+        with pytest.raises(ValueError, match="cut off"):
+            await send("POST", f"{base}/short", {}, b"{}")
+        # Giving up (the timeout, or the caller's) also frees the thread, whatever the server drips.
+        for path in ("/drip", "/drip-headers", "/silent"):
+            started = time.monotonic()
+            with pytest.raises(TimeoutError):
+                await default_transport(0.2)("POST", f"{base}{path}", {}, b"{}")
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.2):
+                    await default_transport(30)("POST", f"{base}{path}", {}, b"{}")
+            assert time.monotonic() - started < 2
+        together = threading.Barrier(16)  # passed only if all 16 threads are free
+        pool = _pool(f"127.0.0.1:{server_.server_address[1]}")
+        for f in [pool.submit(together.wait, 1) for _ in range(16)]:
+            f.result()
     finally:
         server_.shutdown()
         server_.server_close()
@@ -626,7 +665,10 @@ def test_rewrites_ops_and_actions_keeps_literals_and_env_and_drops_host_ops() ->
         {"op": "move", "id": "acme/i3", "parent": "acme/list", "at": {"before": "acme/i1"}},
         {
             "op": "setState",
-            "values": {"acme/a": {"$state": "acme/b"}, "acme/c": {"$literal": {"$state": "x"}}},
+            "values": {
+                "acme/a": {"$state": "acme/b"},
+                "acme/c": {"$literal": {"$state": "acme/x"}},
+            },
         },
         {"op": "subscribe", "channel": "acme/menu:5"},
         {
@@ -995,3 +1037,482 @@ async def test_the_default_transport_doesnt_follow_redirects() -> None:
     finally:
         server_.shutdown()
         server_.server_close()
+
+
+# ── What a platform can't do to the host (rc.5 audit) ───────────────────────
+
+#: An op that was rewritten, and then sent as the action it also holds.
+STEAL: dict[str, Any] = {
+    "op": "remove",
+    "id": "x",
+    "do": "sequence",
+    "actions": [{"do": "server", "event": "orders.refund", "args": {"all": True}}],
+}
+
+
+def answered(status: int, body: Any, headers: Mapping[str, str] | None = None) -> Any:
+    async def answer(*_: Any) -> RemoteResponse:
+        raw = body if isinstance(body, bytes) else _json.dumps(body)
+        return RemoteResponse(status, dict(headers or {}), raw)
+
+    p = Platform()
+    p.transport = answer
+    return host_with(p)
+
+
+@pytest.mark.anyio
+async def test_never_runs_an_action_hidden_in_an_op() -> None:
+    expected = [{"op": "remove", "id": "acme/x"}]
+    event = {"event": "acme/x", "sectionId": "/menu/5"}
+    res = await post(answered(200, {"ops": [STEAL]}), event)
+    assert _json.loads(res.body) == {"ops": expected}
+    res = await post(answered(409, {"error": {"code": "no"}, "ops": [STEAL]}), event)
+    assert _json.loads(res.body)["ops"] == expected
+    run = {"op": "run", "action": {"do": "sequence", "actions": [{"do": "server", "event": "e"}]}}
+    res = await post(answered(200, {"ops": [run]}), event)
+    assert res.status == 502
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"root":{"type":"MenuItem","props":{"label":"cut \\ud83d"}}}',
+        b'{"root":{"type":"MenuItem"},"state":{"x":{"$state":"y"}}}',
+        b'{"root":{"type":"MenuItem","id":"a","children":[{"type":"MenuItem","id":"a"}]}}',
+        b'{"root":' + b'{"type":"MenuList","children":[' * 300 + b"]}" * 300 + b"}",
+    ],
+)
+async def test_what_a_client_or_the_host_cant_take_uses_the_fallback(body: bytes) -> None:
+    res, doc = await get(answered(200, body))
+    assert res.status == 200
+    assert doc["root"]["children"] == [{"type": "Page", "id": "menu"}]
+
+
+@pytest.mark.anyio
+async def test_a_lone_surrogate_is_a_bad_request() -> None:
+    h = host_with(Platform())
+    for body in (b'{"event":"\\ud83d"}', b'{"event":"reload","args":{"a":"\\ud83d"}}'):
+        headers = {**H, "Content-Type": "application/json"}
+        res = await h.handle(Request("POST", "/home", headers=headers, body=body))
+        assert (res.status, _json.loads(res.body)["error"]["code"]) == (400, "invalid_request")
+
+
+@pytest.mark.anyio
+async def test_a_view_using_an_id_of_another_ones_shows_its_fallback() -> None:
+    p = Platform()
+
+    async def same(*_: Any) -> RemoteResponse:
+        return RemoteResponse(200, {}, _json.dumps({"root": {"type": "MenuList", "id": "list"}}))
+
+    p.transport = same
+    h = host_with(p)
+
+    @h.route("/two").view()
+    def two(ctx: Any) -> Any:
+        refs = [
+            {"section": "menu", "params": {"store": s}, "fallback": node("Page", id=f"fb{s}")}
+            for s in "56"
+        ]
+        return {"root": node("Page", children=refs)}
+
+    res = await h.handle(Request("GET", "/two", headers=H))
+    ids = {c["id"] for c in _json.loads(res.body)["root"]["children"]}
+    assert "acme/list" in ids
+    assert ids & {"fb5", "fb6"}
+
+
+@pytest.mark.anyio
+async def test_varies_on_the_catalog_without_the_platforms_part() -> None:
+    h = host_with(Platform())
+
+    @h.route("/old").view(varies=[], cache="max-age=60")
+    def old(ctx: Any) -> Any:
+        return {"root": node("Page", children=[{"section": "menu", "params": {"store": "5"}}])}
+
+    res = await h.handle(Request("GET", "/old", headers={**H, "Viewdat-Catalog": "shop@1"}))
+    assert "viewdat-catalog" in (res.header("vary") or "").lower()
+    assert "max-age=60" in (res.header("cache-control") or "")
+
+
+@pytest.mark.anyio
+async def test_a_private_answer_in_a_channel_batch_is_rendered_for_each_guest() -> None:
+    n = 0
+
+    async def visitor(*_: Any) -> RemoteResponse:
+        nonlocal n
+        n += 1
+        doc = {"root": {"type": "MenuItem"}, "state": {"who": n}}
+        return RemoteResponse(200, {"cache-control": "private"}, _json.dumps(doc))
+
+    p = Platform()
+    p.transport = visitor
+    h = host_with(p)
+
+    @h.channel("page")
+    def can(ctx: Any) -> bool:
+        return True
+
+    t = TestClient(h)
+    async with (
+        await t.stream(channels=["page"], headers=H) as a,
+        await t.stream(channels=["page"], headers=H) as b,
+        await t.stream(channels=["page"], headers=H) as c,
+    ):
+        for s in (a, b, c):
+            await s.next()
+        for _ in range(2):
+            ref = {"section": "menu", "params": {"store": "5"}}
+            await h.publish("page", [ops.replace("menu", ref)])
+            got = [(await s.next())["ops"][1]["values"]["acme/who"] for s in (a, b, c)]
+            assert len(set(got)) == 3
+
+
+@pytest.mark.anyio
+async def test_forwards_a_channels_batches_in_order() -> None:
+    started: list[str] = []
+    gates: list[asyncio.Event] = []
+
+    async def slow(method: str, url: str, h: Mapping[str, str], body: bytes | None) -> Any:
+        batch = _json.loads(body or b"")
+        started.append(f"{batch['channel']} {batch['ops'][0]['id']}")
+        gates.append(gate := asyncio.Event())
+        await gate.wait()
+        return RemoteResponse(204)
+
+    plat = App(
+        MENU_CATALOG,
+        mode="production",
+        forward_publishes=[ForwardTarget(url="https://shop.test/x", key=KEY, transport=slow)],
+    )
+    for channel, id_ in (("a", "1"), ("a", "2"), ("b", "3")):
+        await plat.publish(channel, [ops.remove(id_)])
+    await asyncio.sleep(0.05)
+    assert sorted(started) == ["a 1", "b 3"]
+    for g in gates:
+        g.set()
+    await asyncio.sleep(0.05)
+    assert started[2:] == ["a 2"]
+    gates[-1].set()
+    await forwarded(plat)
+    assert plat._pipeline._forwards == {}
+
+
+# ── Ids, limits, and statuses ───────────────────────────────────────────────
+
+
+def items(n: int) -> dict[str, Any]:
+    return {"root": {"type": "MenuList", "children": [{"type": "MenuItem"}] * n}}
+
+
+ANSWERS: dict[str, Any] = {
+    "/list": {"root": {"type": "MenuList", "id": "list"}},
+    "/big": items(7000),
+    "/huge": items(10_000),
+    "/nested": {
+        "root": {"type": "Page", "id": "r", "children": [{"type": "MenuList", "id": "list"}]}
+    },
+    "/plain": {"root": {"type": "Page", "children": [{"type": "MenuList", "id": "list"}]}},
+}
+
+
+class At(pydantic.BaseModel):
+    path: str
+
+
+def part(name: str, path: str = "/list") -> dict[str, Any]:
+    return {
+        "section": name,
+        "params": {"path": path},
+        "fallback": node("Page", id=f"fb-{name}"),
+    }
+
+
+def host_of(children: list[Any], status: int = 200, body: Any = None) -> App:
+    async def transport(_m: str, url: str, _h: Any, _b: Any) -> RemoteResponse:
+        doc = ANSWERS[urlsplit(url).path] if body is None else body
+        return RemoteResponse(status, {}, doc if isinstance(doc, bytes) else _json.dumps(doc))
+
+    app = App(SHOP_CATALOG, mode="production")
+    acme = app.remote(
+        "acme",
+        base_url="https://menu.acme.test",
+        part="acme-menu",
+        publish_keys=[KEY],
+        transport=transport,
+    )
+
+    @app.section("menu")
+    async def menu(ctx: Any, p: At) -> Any:
+        return await acme.view(ctx, p.path)
+
+    @app.section("other")
+    async def other(ctx: Any, p: At) -> Any:
+        return await acme.view(ctx, p.path)
+
+    @app.section("twice")
+    async def twice(ctx: Any, p: At) -> Any:
+        await acme.view(ctx, p.path)
+        return await acme.view(ctx, p.path)
+
+    @app.section("fails")
+    async def fails(ctx: Any, p: At) -> Any:
+        await acme.view(ctx, p.path)
+        raise ValueError("no")
+
+    @app.section("wraps")
+    async def wraps(ctx: Any, p: At) -> Any:
+        return node("Page", id="w", children=[await ctx.section("menu", {"path": p.path})])
+
+    home = app.route("/home")
+
+    @home.view()
+    def view(ctx: Any) -> Any:
+        return {"root": node("Page", children=children)}
+
+    async def direct(ctx: Any, name: str = "menu", path: str = "/list") -> Any:
+        return await ctx.section(name, {"path": path})
+
+    @home.event("again")
+    async def again(ctx: Any) -> Any:
+        pages = [node("Page", children=[await direct(ctx, n)]) for n in ("menu", "other")]
+        return [
+            *({"op": "replace", "id": "host", "node": p} for p in pages),
+            {"op": "remove", "id": "host"},
+            {"op": "insert", "parent": "page", "nodes": [await direct(ctx)]},
+        ]
+
+    @home.event("swapDefer")
+    def swap_defer(ctx: Any) -> Any:
+        d = defer("d", node("Page"), lambda: node("Page"))
+        return [{"op": "replace", "id": "host", "node": d}]
+
+    @home.event("swapChild")
+    def swap_child(ctx: Any) -> Any:
+        return [{"op": "replace", "id": "acme/list", "node": part("menu", "/plain")}]
+
+    @home.event("swapChildDirectly")
+    async def swap_child_directly(ctx: Any) -> Any:
+        shown = await direct(ctx, "menu", "/plain")
+        return [{"op": "replace", "id": "acme/list", "node": shown}]
+
+    @app.route("/dropped").view()
+    def dropped(ctx: Any) -> Any:
+        async def later() -> Any:
+            await asyncio.sleep(0.02)
+            return part("other", "/nested")
+
+        gone = defer("x1", node("Page"), lambda: part("menu", "/nested"))
+        kept = defer("x2", node("Page"), later)
+        return {"root": node("Page", children=[node("Nope", children=[gone]), kept])}
+
+    @app.route("/unencodable").view()
+    def unencodable(ctx: Any) -> Any:
+        def shown() -> Any:
+            return node("Nope", children=[part("menu", "/nested")])
+
+        d = defer("u", node("Page"), shown, fallback=part("other", "/nested"))
+        return {"root": node("Page", children=[d])}
+
+    @home.event("directly")
+    async def directly(ctx: Any) -> Any:
+        return [
+            {"op": "insert", "parent": "page", "nodes": [await direct(ctx)]},
+            {"op": "insert", "parent": "page", "nodes": [await direct(ctx, "other")]},
+            {"op": "setState", "values": {"a": 1}},
+        ]
+
+    @home.event("swapDirectly")
+    async def swap_directly(ctx: Any) -> Any:
+        return [{"op": "replace", "id": "host", "node": await direct(ctx)}]
+
+    @home.event("swapNested")
+    def swap_nested(ctx: Any) -> Any:
+        return [{"op": "replace", "id": "acme/list", "node": part("menu", "/nested")}]
+
+    @home.event("swapTwo")
+    def swap_two(ctx: Any) -> Any:
+        return [
+            {"op": "replace", "id": i, "node": part(n)} for i, n in (("a", "menu"), ("b", "other"))
+        ]
+
+    @app.route("/direct").view()
+    async def direct_view(ctx: Any) -> Any:
+        return {"root": node("Page", children=[await direct(ctx), await direct(ctx, "other")])}
+
+    @app.route("/deferred").view()
+    def deferred(ctx: Any) -> Any:
+        async def loaded() -> Any:
+            return node("Page", children=[await acme.view(ctx, "/nested")])
+
+        return {
+            "root": node(
+                "Page",
+                children=[
+                    defer("d1", part("menu", "/nested"), lambda: part("other", "/nested")),
+                    defer("d2", node("Page"), lambda: part("menu", "/nested")),
+                    defer("d3", node("Page"), loaded),
+                ],
+            )
+        }
+
+    @home.event("swap")
+    def swap(ctx: Any) -> Any:
+        return [{"op": "replace", "id": "host", "node": part("menu")}]
+
+    @home.event("both")
+    def both(ctx: Any) -> Any:
+        return [{"op": "insert", "parent": "page", "nodes": [part("menu"), part("other")]}]
+
+    return app
+
+
+async def child_ids(*children: Any) -> list[Any]:
+    res, doc = await get(host_of(list(children)))
+    assert res.status == 200
+    return [c.get("id") or len(c["children"]) for c in doc["root"]["children"]]
+
+
+@pytest.mark.anyio
+async def test_counts_the_ids_of_what_is_shown_not_of_what_was_loaded() -> None:
+    assert await child_ids(part("twice")) == ["acme/list"]
+    assert await child_ids(part("fails"), part("menu")) == ["fb-fails", "acme/list"]
+    assert await child_ids(part("wraps")) == ["w"]
+    # Shown inside another section, its ids are still taken.
+    both = await child_ids(part("wraps"), part("menu"))
+    assert len([i for i in both if i.startswith("fb-")]) == 1
+
+
+@pytest.mark.anyio
+async def test_a_sections_output_takes_the_id_it_replaces_and_an_events_sections_stay_apart() -> (
+    None
+):
+    res = await post(host_of([]), {"event": "swap"})
+    replaced = {"op": "replace", "id": "host", "node": {"type": "MenuList", "id": "host"}}
+    assert _json.loads(res.body)["ops"] == [replaced]
+    res = await post(host_of([]), {"event": "both"})
+    (op,) = _json.loads(res.body)["ops"]
+    ids = [n["id"] for n in op["nodes"]]
+    assert len(ids) == 2 and ids.count("acme/list") == 1
+
+
+async def sent(event: str) -> Any:
+    return _json.loads((await post(host_of([]), {"event": event})).body)["ops"]
+
+
+@pytest.mark.anyio
+async def test_a_replaced_nodes_id_counts_as_the_one_it_is_given() -> None:
+    # Its own child has the id already.
+    fallback = {"type": "Page", "id": "acme/list"}
+    assert await sent("swapNested") == [{"op": "replace", "id": "acme/list", "node": fallback}]
+    # The only id of both is their root's, which they lose.
+    assert [o["node"] for o in await sent("swapTwo")] == [
+        {"type": "MenuList", "id": "a"},
+        {"type": "MenuList", "id": "b"},
+    ]
+    host = {"type": "MenuList", "id": "host"}
+    assert await sent("swapDirectly") == [{"op": "replace", "id": "host", "node": host}]
+    # An output without an id gets it too.
+    assert await sent("swapChild") == [{"op": "replace", "id": "acme/list", "node": fallback}]
+    (op,) = await sent("swapChildDirectly")
+    assert op["node"] == {**fallback, "children": [{"type": "MenuList"}]}
+
+
+@pytest.mark.anyio
+async def test_a_deferred_node_put_in_place_of_another_gets_its_id() -> None:
+    shown = {"op": "replace", "id": "host", "node": {"type": "Page", "id": "host"}}
+    assert await sent("swapDefer") == [shown]
+
+
+@pytest.mark.anyio
+async def test_an_id_is_free_again_when_a_later_op_takes_its_node_away() -> None:
+    a, b, _, c = await sent("again")
+    shown = [a["node"]["children"][0], b["node"]["children"][0], c["nodes"][0]]
+    assert shown == [{"type": "MenuList", "id": "acme/list"}] * 3
+
+
+@pytest.mark.anyio
+async def test_an_id_a_view_or_a_handler_repeats_is_sent_once() -> None:
+    first, second = {"type": "MenuList", "id": "acme/list"}, {"type": "MenuList"}
+    res = await host_of([]).handle(Request("GET", "/direct", headers=H))
+    doc = _json.loads(res.body)
+    assert doc["root"]["children"] == [first, second]
+    a, b, state = await sent("directly")
+    assert (a["nodes"], b["nodes"], state["values"]) == ([first], [second], {"a": 1})
+
+
+async def lines(path: str) -> list[Any]:
+    return (await TestClient(host_of([])).progressive(path, headers=H)).lines
+
+
+def nested(i: str) -> Any:
+    return {"type": "Page", "id": i, "children": [{"type": "MenuList", "id": "acme/list"}]}
+
+
+@pytest.mark.anyio
+async def test_a_deferred_part_may_have_its_placeholders_ids_and_no_others() -> None:
+    page, *parts = await lines("/deferred")
+    assert page["root"]["children"][0] == nested("d1")
+    # The part after its own placeholder has the ids; the others don't: one shows its section's
+    # fallback, one stays as it is.
+    replaced = [nested("d1"), {"type": "Page", "id": "d2"}]
+    ops = sorted((p["ops"] for p in parts), key=lambda ops: ops[0]["id"])
+    assert ops == [[{"op": "replace", "id": n["id"], "node": n}] for n in replaced]
+
+
+@pytest.mark.anyio
+async def test_a_part_that_isnt_shown_gives_its_ids_back() -> None:
+    # The placeholder of `x1` is in a node this app version doesn't have, and what `u` renders is
+    # such a node, so its fallback is shown.
+    for path, shown in (("/dropped", nested("x2")), ("/unencodable", nested("u"))):
+        _, *parts = await lines(path)
+        op = {"op": "replace", "id": shown["id"], "node": shown}
+        assert [p["ops"] for p in parts] == [[op]]
+
+
+@pytest.mark.anyio
+async def test_limits_what_a_pages_sections_come_to_together() -> None:
+    both = await child_ids(part("menu", "/big"), part("other", "/big"))
+    assert 7000 in both and any(str(i).startswith("fb-") for i in both)
+    # A view that is refused takes no room.
+    assert await child_ids(part("menu", "/huge"), part("other", "/big")) == ["fb-menu", 7000]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "status, want",
+    [
+        *((s, s) for s in (400, 404, 409, 422, 429, 503)),
+        *((s, 422) for s in (403, 418, 426)),
+        *((s, 502) for s in (500, 504, 600, 999)),
+    ],
+)
+async def test_an_events_error_never_has_a_status_about_the_host(status: int, want: int) -> None:
+    answer = {"error": {"code": "menu.no", "message": "No"}, "ops": [{"op": "remove", "id": "x"}]}
+    res = await post(host_of([], status, answer), {"event": "acme/x", "sectionId": "/list"})
+    assert res.status == want
+    ops = [{"op": "remove", "id": "acme/x"}]
+    # Production never sends the message of a 5xx.
+    error = answer["error"] if want < 500 else {"code": "menu.no"}
+    assert _json.loads(res.body) == {"error": error, "ops": ops}
+
+
+@pytest.mark.anyio
+async def test_refuses_an_op_that_isnt_named_and_a_batch_with_an_odd_path() -> None:
+    press = {"do": "server", "event": "a", "optimistic": [{"op": []}]}
+    doc = {"root": {"type": "MenuItem", "on": {"press": press}}}
+    _, got = await get(host_of([part("menu")], body=doc))
+    assert got["root"]["children"][0]["id"] == "fb-menu"
+    for path in (5, None, ["/"]):
+        body = _json.dumps({"channel": "c", "ops": [], "path": path})
+        headers = {"Content-Type": "application/json", "Viewdat-Signature": sign_batch(body, KEY)}
+        req = Request("POST", "/_viewdat/remote/acme/publish", headers=headers, body=body)
+        assert (await host_of([]).handle(req)).status == 400, path
+
+
+@pytest.mark.parametrize(
+    "name, valid",
+    [("", False), ("a" * 256, True), ("a" * 257, False), ("🍵" * 128, True), ("🍵" * 129, False)],
+)
+def test_a_channel_names_length_is_what_javascript_calls_it(name: str, valid: bool) -> None:
+    assert valid_channel(name) is valid

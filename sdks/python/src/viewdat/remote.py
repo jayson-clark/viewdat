@@ -29,8 +29,10 @@ import contextlib
 import functools
 import hashlib
 import hmac
+import http.client
 import inspect
 import re
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -46,8 +48,11 @@ from ._errors import ViewdatError
 from ._http import CONTENT_TYPE, dumps
 from ._probe import unguarded
 from ._remote import (
+    MAX_OPS,
     RemoteSink,
     Rewriter,
+    Size,
+    check_channels,
     failed,
     invalid,
     is_platform_path,
@@ -109,8 +114,14 @@ def default_transport(timeout: float = DEFAULT_TIMEOUT) -> Transport:
     async def send(
         method: str, url: str, headers: Mapping[str, str], body: bytes | None
     ) -> RemoteResponse:
-        call = functools.partial(_urlopen, method, url, dict(headers), body, timeout)
-        return await asyncio.get_running_loop().run_in_executor(_pool(urlsplit(url).netloc), call)
+        call = _Call(timeout)
+        run = functools.partial(call.run, method, url, dict(headers), body)
+        try:
+            async with asyncio.timeout(timeout):
+                loop = asyncio.get_running_loop()
+                return await loop.run_in_executor(_pool(urlsplit(url).netloc), run)
+        finally:
+            call.stop()
 
     return send
 
@@ -140,26 +151,91 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None  # the 3xx is answered as itself (an HTTPError)
 
 
-_OPENER = urllib.request.build_opener(_NoRedirects)
+class _Call:
+    """One request of the default transport, on one of its threads.
+
+    urllib's timeout is per read, so a server that sends a byte at a time, headers included, could
+    hold the thread (and the process's exit) long after the SDK gave up: ``stop`` cuts the
+    connection, which ends whatever read the thread is in."""
+
+    def __init__(self, timeout: float) -> None:
+        self.timeout = timeout
+        self.connection: http.client.HTTPConnection | None = None
+        self.sock: socket.socket | None = None
+        self.stopped = False
+
+    def stop(self) -> None:
+        self.stopped = True
+        sock = self.sock or (self.connection and self.connection.sock)
+        if sock:
+            with contextlib.suppress(OSError):  # closed: the answer was read
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)  # under TLS too, without a goodbye
+
+    def run(
+        self, method: str, url: str, headers: dict[str, str], body: bytes | None
+    ) -> RemoteResponse:
+        req = _Request(url, data=body, headers=headers, method=method)
+        req.call = self
+        try:
+            with _OPENER.open(req, timeout=self.timeout) as r:
+                return RemoteResponse(r.status, _lower(r.headers.items()), _read(r))
+        except urllib.error.HTTPError as e:  # a non-2xx answer is still an answer
+            with e:
+                return RemoteResponse(e.code, _lower(e.headers.items()), _read(e))
 
 
-def _urlopen(
-    method: str, url: str, headers: dict[str, str], body: bytes | None, timeout: float
-) -> RemoteResponse:
-    req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    try:
-        with _OPENER.open(req, timeout=timeout) as r:
-            return RemoteResponse(r.status, _lower(r.headers.items()), _read(r))
-    except urllib.error.HTTPError as e:  # a non-2xx answer is still an answer
-        with e:
-            return RemoteResponse(e.code, _lower(e.headers.items()), _read(e))
+class _Request(urllib.request.Request):
+    call: _Call
+
+
+class _Connection(http.client.HTTPConnection):
+    """A connection its ``_Call`` can cut at any point: connected, in a handshake, or answering."""
+
+    call: _Call
+
+    def connect(self) -> None:
+        self.call.connection = self
+        super().connect()
+        self.call.sock = self.sock  # urllib lets go of it once it has the headers
+        if self.call.stopped:
+            raise TimeoutError("the request was given up")
+
+
+class _TLSConnection(_Connection, http.client.HTTPSConnection):
+    pass
+
+
+def _connection(cls: type[_Connection], call: _Call) -> Any:
+    def make(host: str, **kwargs: Any) -> _Connection:
+        c = cls(host, **kwargs)
+        c.call = call
+        return c
+
+    return make
+
+
+class _HTTP(urllib.request.HTTPHandler):
+    def http_open(self, req: Any) -> HTTPResponse:
+        return self.do_open(_connection(_Connection, req.call), req)
+
+
+class _HTTPS(urllib.request.HTTPSHandler):
+    def https_open(self, req: Any) -> HTTPResponse:
+        return self.do_open(_connection(_TLSConnection, req.call), req)
+
+
+_OPENER = urllib.request.build_opener(_NoRedirects, _HTTP, _HTTPS)
 
 
 def _read(r: HTTPResponse | urllib.error.HTTPError) -> bytes:
-    data = r.read(MAX_ANSWER_BYTES + 1)
-    if len(data) > MAX_ANSWER_BYTES:
-        raise ValueError(f"the answer is larger than {MAX_ANSWER_BYTES} bytes")
-    return data
+    data = bytearray()
+    while chunk := r.read1(65536):
+        data += chunk
+        if len(data) > MAX_ANSWER_BYTES:
+            raise ValueError(f"the answer is larger than {MAX_ANSWER_BYTES} bytes")
+    if r.length:
+        raise ValueError("the answer was cut off")
+    return bytes(data)
 
 
 def _lower(items: Iterable[tuple[str, str]]) -> dict[str, str]:
@@ -252,13 +328,15 @@ class Remote:
         if not is_platform_path(path):
             raise ValueError(f'remote "{self.ns}": "{path}" isn\'t a platform path (sections §8)')
         headers = await self._request_headers(ctx)
+        sink: RemoteSink | None = ctx._remote_sink
         if headers is None:
+            if sink is not None:
+                sink.vary("catalog")  # another version of the app may have the part
             return None
         res = await self._send("GET", path, {**headers, "Accept": CONTENT_TYPE}, None)
         if res.status != 200 and res.status != 204:
             raise failed(f"GET {path} answered {res.status}")
         # Only an answer that is shown counts: a failure's fallback is the host's own.
-        sink: RemoteSink | None = ctx._remote_sink
         if res.status == 204:
             if sink is not None:
                 note_caching(sink, res.headers, headers)
@@ -271,16 +349,22 @@ class Remote:
         at = doc["path"] if isinstance(doc.get("path"), str) else path
         if not is_platform_path(at):
             raise failed(f'GET {path} answered a document whose path "{at}" isn\'t a platform path')
-        rewritten = Rewriter(self.ns, at).document(doc)
+        size = Size()
+        rewritten = Rewriter(self.ns, at).document(doc, size)
         if doc["root"] is not None and rewritten["root"] is None:
             raise failed(f"GET {path} answered a document whose root isn't a node")
         if sink is not None:
+            # Checked before anything is kept: a view that is too much leaves the page's other
+            # sections their room.
+            size += sink.size
+            channels = sink.channels | dict.fromkeys(rewritten["channels"])
+            size.check()
+            check_channels(channels)
+            sink.size = size
+            sink.channels = channels
             note_caching(sink, res.headers, headers)
             for k, v in rewritten["state"].items():
                 sink.state.setdefault(k, v)
-            for ch in rewritten["channels"]:
-                if ch not in sink.channels:
-                    sink.channels.append(ch)
         return rewritten["root"]
 
     async def _request_headers(self, ctx: Context) -> dict[str, str] | None:
@@ -319,9 +403,9 @@ class Remote:
         self, ctx: Context, req: Mapping[str, Any], idempotency_key: str | None
     ) -> list[Op]:
         """Forwards an event of this remote (``ns/event``) to the platform and answers with its
-        ops, rewritten (sections §8.3). Errors are raised as the platform answered them, except
-        a ``401``: the platform refused the host's credentials, which is the host's failure
-        (``502 remote_failed``), not the visitor's session."""
+        ops, rewritten (sections §8.3). Errors are raised as the platform answered them, with a
+        status that says nothing about the host itself (``_error_status``). A ``401`` refuses the
+        host's credentials, which is the host's failure (``502 remote_failed``)."""
         ctx = unguarded(ctx)
         path, sid = split_section_id(req.get("sectionId"))
         headers = await self._request_headers(ctx)
@@ -349,7 +433,7 @@ class Remote:
         res = await self._send("POST", path, h, dumps(body))
         if res.status == 401:
             raise failed(f"POST {path}: the platform refused the host's credentials (401)")
-        if 300 <= res.status < 400:
+        if res.status < 200 or 300 <= res.status < 400:
             raise failed(f"POST {path} answered a redirect ({res.status}), which isn't followed")
         answer = _answer_json(res, f"POST {path} ({res.status})")
         rw = Rewriter(self.ns, path)
@@ -357,14 +441,18 @@ class Remote:
         if 200 <= res.status < 300:
             if not isinstance(lst, list):
                 raise failed(f"POST {path} answered without ops")
-            return rw.ops(lst)
+            return rw.batch(lst)
         # The platform's error is answered as it is: malformed ops of it are left out.
         ops: list[Op] | None = None
         if isinstance(lst, list):
             ops = []
-            for o in lst:
+            for o in lst[:MAX_OPS]:
                 with contextlib.suppress(ViewdatError):
                     ops += rw.ops([o])
+            try:
+                rw.fits(ops)
+            except ViewdatError:
+                ops = []
         error = answer.get("error") if isinstance(answer, dict) else None
         error = error if isinstance(error, dict) else {}
         code = error.get("code")
@@ -372,7 +460,7 @@ class Remote:
         raise ViewdatError(
             code if isinstance(code, str) else f"http_{res.status}",
             message if isinstance(message, str) else f"the platform answered {res.status}",
-            status=res.status,
+            status=_error_status(res.status),
             ops=ops,
         )
 
@@ -398,16 +486,25 @@ class Remote:
         channel = f"{self.ns}/{batch['channel']}"
         if not valid_channel(channel):
             raise invalid(f'the channel "{channel}" is longer than 256 characters')
-        path = batch["path"] if isinstance(batch.get("path"), str) else "/"
+        path = batch.get("path", "/")
         if not is_platform_path(path):
             raise invalid(f'"{path}" isn\'t a platform path (sections §8.3)')
         try:
-            return channel, Rewriter(self.ns, path).ops(batch["ops"])
+            return channel, Rewriter(self.ns, path).batch(batch["ops"])
         except ViewdatError as e:
             raise invalid(f"the batch's ops: {e.message}") from None
 
     def __repr__(self) -> str:
         return f"<Remote {self.ns} {self.base_url}>"
+
+
+def _error_status(status: int) -> int:
+    """The status an event's error is answered with. Those about the event itself are the
+    platform's; any other ``4xx`` is ``422``, since a client takes some of them to be about the
+    host (``403`` its session, ``426`` the app's version); the rest is ``502``."""
+    if status in (400, 404, 409, 422, 429, 503):
+        return status
+    return 422 if 400 <= status < 500 else 502
 
 
 def _answer_json(res: RemoteResponse, what: str) -> Any:

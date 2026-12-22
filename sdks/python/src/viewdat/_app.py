@@ -637,10 +637,10 @@ class App:
         seq = await self.backend.publish(channel, dumps(lst).decode())
         targets = [t for t in self._forward_publishes if t.takes(channel)]
         if targets:
-            # Not awaited (sections §8.4); ``forward_batch`` never raises.
-            task = asyncio.ensure_future(self._pipeline.forward_batch(channel, lst, targets))
-            self._forwarding.add(task)
-            task.add_done_callback(self._forwarding.discard)
+            # Not awaited (sections §8.4); the tasks never raise.
+            for task in self._pipeline.forward_batch(channel, lst, targets):
+                self._forwarding.add(task)
+                task.add_done_callback(self._forwarding.discard)
         return seq
 
     def stream_metrics(self) -> StreamMetrics:

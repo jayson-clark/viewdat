@@ -59,7 +59,7 @@ import { focalPosition, pickSource, placeholderColor, placeholderImage } from ".
 import { NestedView, ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
-import { HEADING_STYLES, blockAlign, hasMark, listStart, runLook } from "./rich.js";
+import { HEADING_STYLES, blockAlign, hasMark, headingLevel, listStart, runLook } from "./rich.js";
 import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
 
@@ -73,6 +73,12 @@ type Props = Record<string, any>;
 const UNITLESS = new Set(["aspectRatio", "flexGrow", "flexShrink", "fontWeight", "lineHeight", "opacity", "order", "zIndex"]);
 /** Characters that could end the declaration. Production doesn't validate props, and some come from stored content. */
 const UNSAFE = /[;{}<\\]|\/\*/;
+/** An inline style without values that could end their declaration: React writes them into server output as they are. */
+function inline(style: Style): CSSProperties {
+  const out: Style = {};
+  for (const [k, v] of Object.entries(style)) if (!UNSAFE.test(String(v))) out[k] = v;
+  return out as CSSProperties;
+}
 const declaration = (key: string, value: string | number) => {
   if (UNSAFE.test(String(value))) return "";
   return `${key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}:${typeof value === "number" && value !== 0 && !UNITLESS.has(key) ? `${value}px` : value}`;
@@ -121,7 +127,7 @@ function useBox(p: Props, parent: FlexParent | null, styleAt: (level: Level) => 
   return useMemo(() => {
     const levels = table ? levelsOf(p, parent, table.order) : [];
     // A style for other elements than the node's own (`select`) is always a stylesheet.
-    if ((!levels.length || !table) && select === undefined) return { style: styleAt(BASE) as CSSProperties, sheet: null };
+    if ((!levels.length || !table) && select === undefined) return { style: inline(styleAt(BASE)), sheet: null };
     const css = stylesheet(styleAt, table ? levels : [], table?.order ?? [], table?.byName ?? {});
     const name = `viewdat-std-${hash(css + (select ?? ""))}`;
     return {
@@ -340,9 +346,9 @@ function Text({ props }: { props: Props }) {
       ...sizeStyle(props, parent, theme, l),
     };
   });
-  const Tag = props.heading ? (`h${props.heading}` as "h1") : "p";
+  const Tag = props.heading ? (`h${headingLevel(props.heading)}` as "h1") : "p";
   const style: CSSProperties = {
-    ...(props.lines && { display: "-webkit-box", WebkitLineClamp: props.lines, WebkitBoxOrient: "vertical", overflow: "hidden" }),
+    ...(props.lines && { display: "-webkit-box", WebkitLineClamp: Number(props.lines) || undefined, WebkitBoxOrient: "vertical", overflow: "hidden" }),
     // Line breaks and spaces in the text are kept, as React Native keeps them.
     whiteSpace: "pre-wrap",
     ...box.style,
@@ -441,9 +447,10 @@ function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: Th
           </p>
         );
       case "heading": {
-        const Tag = `h${block.level}` as "h1";
+        const level = headingLevel(block.level);
+        const Tag = `h${level}` as "h1";
         return (
-          <Tag key={key} style={aligned({ ...base, ...headingStyle(theme, block.level, ownFamily) }, block)}>
+          <Tag key={key} style={aligned({ ...base, ...headingStyle(theme, level, ownFamily) }, block)}>
             <Runs runs={block.content} theme={theme} />
           </Tag>
         );

@@ -1,0 +1,46 @@
+{
+  "kind": "apply",
+  "description": "run can't dispatch a server action inside a sequence either: the batch is rejected (protocol §6.9)",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/x",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "Text",
+          "id": "total",
+          "props": {
+            "text": "$10"
+          }
+        }
+      ]
+    }
+  },
+  "ops": [
+    {
+      "op": "run",
+      "action": {
+        "do": "sequence",
+        "actions": [
+          {
+            "do": "back"
+          },
+          {
+            "do": "sequence",
+            "actions": [
+              {
+                "do": "server",
+                "event": "x.y"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "expect": {
+    "error": "invalid_op"
+  }
+}

@@ -164,7 +164,7 @@ A run can also look different from the words around it, in `Text` and `RichText`
 - `textStyle` sets the words' size, weight, family, and letter spacing from a text style. The line height stays the paragraph's, on both platforms: a run much larger than its paragraph needs a paragraph `textStyle` tall enough for it. The `code` mark keeps its family over it.
 - With [raw](#raw-values) `color`, `tone` and `highlight` take hex colors (a hex highlight is the color itself, not a tint). With raw `font`, a run takes `fontFamily`, `fontSize`, `fontWeight`, and `letterSpacing`, over its `textStyle`.
 - Runs are plain values, not breakpoint maps; vary the `Text`'s own props by breakpoint instead. A client on an older std shows the words in their paragraph's look.
-- Mind contrast as with any color, and don't let color alone carry meaning: screen readers don't announce it.
+- Mind contrast as with any color: a link, or `muted` words, on a highlight can be hard to read in the dark scheme, so give such a run a `tone` that reads on it. And don't let color alone carry meaning: screen readers don't announce it.
 
 `RichText` renders its `content`, `{ blocks }`, on both platforms:
 

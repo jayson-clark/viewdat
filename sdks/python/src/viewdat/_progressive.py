@@ -27,6 +27,7 @@ from ._http import NDJSON_CONTENT_TYPE, LineCompressor, dumps, pick_encoding
 from ._remote import RemoteSink, with_sink, with_sink_ops
 from ._request import Response
 from ._types import Node
+from .nodes import find_node
 
 #: Builds an encoder for one response; the argument is the view path seals are bound to
 #: (``None``: a document uses its own).
@@ -146,6 +147,18 @@ async def render_progressive(
     tasks: dict[str, _Part] = {}
     finished = [0]
     part_env = dataclasses.replace(env, defer=DeferEnv(defer_timeout))
+    expanded = asyncio.Event()
+    tree: Any = None
+
+    def env_of(did: str) -> ExpandEnv:
+        if (ids := env.ids) is None:
+            return part_env
+
+        async def placeholder() -> list[str]:
+            await expanded.wait()
+            return ids.within(find_node(tree, did)) if tree is not None else []
+
+        return dataclasses.replace(part_env, ids=ids.over(placeholder))
 
     def cancel() -> None:
         for t in tasks.values():
@@ -157,7 +170,7 @@ async def render_progressive(
             raise ViewdatError("invalid_output", f'two defers have the id "{did}"', status=500)
         part = _Part(
             asyncio.ensure_future(
-                _render_part(d, sid, depth, part_env, encoder, source["path"], logger, sink)
+                _render_part(d, sid, depth, env_of(did), encoder, source["path"], logger, sink)
             )
         )
         tasks[did] = part
@@ -181,7 +194,10 @@ async def render_progressive(
 
     penv = dataclasses.replace(env, defer=DeferEnv(defer_timeout, collect))
     try:
-        document = encoder(None).document(with_sink(await expand_document(source, penv), sink))
+        doc = await expand_document(source, penv)
+        tree = doc["root"]
+        expanded.set()
+        document = encoder(None).document(with_sink(doc, sink))
     except BaseException:
         cancel()
         raise
@@ -245,6 +261,8 @@ async def _render_part(
                 f"defer \"{did}\": the rendered node isn't available at the client's catalog",
                 status=500,
             )
+        if env.ids is not None:
+            env.ids.replaced()
         return dumps({"ops": ops}) + b"\n"
 
     try:
@@ -254,17 +272,23 @@ async def _render_part(
         error: Exception = r
     except Exception as e:  # noqa: BLE001 - becomes the fallback or a deferred id
         error = e
+    if env.ids is not None:
+        env.ids.dropped()
     msg = error.message if isinstance(error, ViewdatError) else str(error)
     cause = error.__cause__ or error
     if d.get("fallback") is not None:
         logger.error(f"{msg}; using its fallback", exc_info=cause)
         try:
+            if env.ids is not None:
+                await env.ids.ready()
             fb = expand_defer_fallback(d, depth, sid, inline_env(env))
             if inspect.isawaitable(fb):
                 fb = await fb
             if fb:
                 return line(fb)
         except Exception as e:  # noqa: BLE001
+            if env.ids is not None:
+                env.ids.dropped()
             logger.error(
                 f'defer "{did}": its fallback failed too; the id stays deferred', exc_info=e
             )

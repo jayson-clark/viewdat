@@ -1,6 +1,6 @@
 {
   "kind": "remote",
-  "description": "every op: targets, nodes, values, and channels in the namespace; meta, theme, and root ops dropped, and so are nodes that aren't nodes (with the replace that held one)",
+  "description": "every op: targets, nodes, values, and channels in the namespace; only an op's own fields kept; meta, theme, and root ops dropped, and so are nodes that aren't nodes (with the replace that held one)",
   "namespace": "acme",
   "path": "/menu/5",
   "ops": [
@@ -130,6 +130,17 @@
           "$state": "msg"
         }
       }
+    },
+    {
+      "op": "remove",
+      "id": "i5",
+      "do": "sequence",
+      "actions": [
+        {
+          "do": "server",
+          "event": "orders.refund"
+        }
+      ]
     }
   ],
   "expect": [
@@ -211,7 +222,7 @@
         },
         "acme/raw": {
           "$literal": {
-            "$state": "count"
+            "$state": "acme/count"
           }
         }
       }
@@ -232,6 +243,10 @@
           "$state": "acme/msg"
         }
       }
+    },
+    {
+      "op": "remove",
+      "id": "acme/i5"
     }
   ]
 }

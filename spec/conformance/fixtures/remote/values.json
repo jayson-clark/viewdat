@@ -1,0 +1,211 @@
+{
+  "kind": "remote",
+  "description": "what a prop, a state value, or a literal holds is rewritten too: actions (a link in rich text) as actions, and every $state, since a client resolves an action in a prop when it renders and again when it is dispatched; a server action's args are data",
+  "namespace": "acme",
+  "path": "/menu/5",
+  "document": {
+    "root": {
+      "type": "Text",
+      "id": "t",
+      "props": {
+        "text": [
+          {
+            "text": "Add",
+            "link": {
+              "do": "server",
+              "event": "menu.add",
+              "args": {
+                "v": {
+                  "$literal": {
+                    "$state": "card"
+                  }
+                },
+                "w": {
+                  "do": "server",
+                  "event": "mine",
+                  "at": {
+                    "$state": "n"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "text": "Open",
+            "link": {
+              "$literal": {
+                "do": "sequence",
+                "actions": [
+                  {
+                    "do": "setState",
+                    "values": {
+                      "open": true
+                    }
+                  },
+                  {
+                    "do": "server",
+                    "event": "menu.open",
+                    "seal": true
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "text": "Site",
+            "link": {
+              "do": "openUrl",
+              "url": "https://acme.test"
+            }
+          }
+        ],
+        "tone": {
+          "$state": "tone",
+          "eq": {
+            "$state": "kept"
+          }
+        },
+        "do": "a prop",
+        "step": {
+          "do": 5
+        },
+        "raw": {
+          "$literal": {
+            "$ref": "kept",
+            "a": [
+              {
+                "$state": "b"
+              }
+            ]
+          }
+        },
+        "eq": {
+          "eq": {
+            "$state": "c"
+          }
+        }
+      },
+      "defer": "dropped",
+      "section": "dropped"
+    },
+    "state": {
+      "link": {
+        "$literal": {
+          "do": "server",
+          "event": "menu.go",
+          "args": {
+            "v": {
+              "$state": "note"
+            }
+          }
+        }
+      },
+      "plain": {
+        "do": "back"
+      }
+    }
+  },
+  "expect": {
+    "root": {
+      "type": "Text",
+      "id": "acme/t",
+      "props": {
+        "text": [
+          {
+            "text": "Add",
+            "link": {
+              "do": "server",
+              "event": "acme/menu.add",
+              "args": {
+                "v": {
+                  "$literal": {
+                    "$state": "acme/card"
+                  }
+                },
+                "w": {
+                  "do": "server",
+                  "event": "mine",
+                  "at": {
+                    "$state": "acme/n"
+                  }
+                }
+              },
+              "sectionId": "/menu/5"
+            }
+          },
+          {
+            "text": "Open",
+            "link": {
+              "$literal": {
+                "do": "sequence",
+                "actions": [
+                  {
+                    "do": "setState",
+                    "values": {
+                      "acme/open": true
+                    }
+                  },
+                  {
+                    "do": "server",
+                    "event": "acme/menu.open",
+                    "sectionId": "/menu/5"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "text": "Site",
+            "link": {
+              "do": "openUrl",
+              "url": "https://acme.test"
+            }
+          }
+        ],
+        "tone": {
+          "$state": "acme/tone",
+          "eq": {
+            "$state": "kept"
+          }
+        },
+        "do": "a prop",
+        "step": {
+          "do": 5
+        },
+        "raw": {
+          "$literal": {
+            "$ref": "kept",
+            "a": [
+              {
+                "$state": "acme/b"
+              }
+            ]
+          }
+        },
+        "eq": {
+          "eq": {
+            "$state": "acme/c"
+          }
+        }
+      }
+    },
+    "state": {
+      "acme/link": {
+        "$literal": {
+          "do": "server",
+          "event": "acme/menu.go",
+          "args": {
+            "v": {
+              "$state": "acme/note"
+            }
+          },
+          "sectionId": "/menu/5"
+        }
+      },
+      "acme/plain": {
+        "do": "back"
+      }
+    },
+    "channels": []
+  }
+}

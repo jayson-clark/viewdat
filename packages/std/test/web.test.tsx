@@ -1200,6 +1200,32 @@ describe("links", () => {
 });
 
 describe("server rendering", () => {
+  it("writes no CSS a prop's value carries, and only heading elements that exist", () => {
+    const evil = "red;position:fixed;inset:0;background:url(https://evil.test/t)";
+    const photo = { src: "a.jpg", width: 4, height: 3, alt: "" };
+    const text = (props: object) => ({ type: "Text", props: { text: "x", ...props } });
+    const rich = (blocks: unknown[], props = {}) => ({ type: "RichText", props: { ...props, content: { blocks } } });
+    const nodes = [
+      text({ align: `center;${evil}`, width: { fixed: `1px;${evil}` }, minWidth: evil, lines: `1;${evil}` }),
+      rich([], { align: evil }),
+      { type: "Image", props: { media: { ...photo, placeholder: { color: evil } }, aspect: `1;${evil}`, fit: evil } },
+      { type: "Image", props: { media: { ...photo, placeholder: { color: "url(https://evil.test/t)" } } } },
+      { type: "Stack", props: { backgroundImage: { ...photo, placeholder: { color: evil } }, overlay: evil }, children: [] },
+      rich([
+        { type: "heading", level: "1 onclick=x", content: [{ text: "a" }] },
+        { type: "heading", level: 7, content: [{ text: "b" }] },
+      ]),
+      text({ heading: 9 }),
+    ];
+    const root = { type: "Stack", id: "root", props: {}, children: nodes } as never;
+    const html = renderDocumentToString(doc(root), { registry, theme: stdTheme, breakpoints: stdBreakpoints, as: "region" });
+    expect(html).not.toMatch(/evil|fixed|onclick/);
+    expect(html.match(/<h\d/g)).toEqual(["<h1", "<h6", "<h6"]);
+    // A run whose tone or highlight is null has none.
+    const plain = renderDocumentToString(doc(text({ text: [{ text: "x", tone: null, highlight: null }] }) as never), { registry, theme: stdTheme });
+    expect(plain).not.toContain("<mark");
+  });
+
   const page = (): Document =>
     doc({
       type: "Stack",

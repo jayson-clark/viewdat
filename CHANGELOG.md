@@ -6,6 +6,12 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Security
 
+- **Remote sections: a platform could act as the host's own page.** It could have a visitor's client send the host's events, by adding a `do` to an op (TypeScript, Python) or by putting an action in a prop, such as a link in rich text (all SDKs), and could read the host's client state, by mixing `$state` with `$literal` or `$env`, or by using a literal that is resolved twice. Every `$state` and action a platform sends is now rewritten wherever it is, only an op's and a node's own members are kept, and other shapes are refused (sections §8.2). Sealed handlers were never reachable. Update if you use `app.remote`; every earlier version is affected.
+- **Remote sections: a platform could break the host's page.** A document or batch the client refuses (too many nodes, bytes, or ops, nested too deep, a reference under a `$literal` key of `state`) took the whole page with it, a long `path` or a long list of channels cost the host gigabytes or seconds of CPU, channels with odd names stopped the page's own live updates, and a `403` or `426` answer to an event signed the visitor out or asked for an app update. Such output now shows the section's `fallback`, within limits all three SDKs share (sections §8.2), and an event's error has a status that is about the event only (§8.3).
+- **Rust: visitors who aren't signed in.** `auth` could only return a user, so apps gave all guests one id, and a channel batch with a remote section rendered for one guest was sent to all of them. `auth` may now return `Option<User>`: return `None` for them.
+- **Remote sections (Rust):** a `Vary` or `Cache-Control` line with a character outside ASCII was ignored, so a private answer could be shared.
+- **After a change of user**, a view on screen kept what the previous user had typed: the next user saw it, it was saved as theirs, and their next event sent it. Every view, hidden ones too, now starts over when `identity` changes, and answers to the previous user's requests are dropped. **Set `identity`** even without `persistence`, and return `""` (not a made-up id) while nobody is signed in, so what a visitor typed before signing in is kept.
+- **std on the web:** server-rendered pages wrote some prop values into inline styles unchecked, so a value from stored content (an image's placeholder color, `align`, sizes, `lines`) could add CSS of its own. Such values are dropped, as they already were in stylesheets, and a placeholder color must be a color.
 - **Remote sections (TypeScript):** a platform could answer with a `__proto__` member or a list-like object that skipped rewriting, naming an event of the host's own and having the host seal it with its key. Malformed platform output is now refused in all three SDKs (sections §8.2), and a platform's `seal` is dropped. Upgrade if you use `app.remote` with a platform you don't control.
 - **Offline copies stay with their user:** a view on screen while the signed-in user changed could be saved under the other user's `identity`, and one still mounted after `clearPersisted()` was saved again. A document is now saved only for the user it was requested for, and after `clearPersisted()` only once it has loaded again. Prefetched documents are kept per `identity` too.
 - **URL allowlists on React Native:** `allowUrls` and std's `embeds` trusted React Native's own `URL`, which reads the host of `https://evil.com/@www.example.com` as `www.example.com` and leaves `..` in paths. Entries are now compared by a parser that reads a URL the way browsers do, and an allowlist function isn't asked about an `https:`/`http:` URL that `URL` misreads. Apps that install a full `URL` polyfill, and Expo apps, weren't affected.
@@ -17,6 +23,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **Streams the server ended** (age limit, shutdown) are cut off after 10 seconds if the client doesn't read the rest, so such a client can't hold a socket outside the connection limits (TypeScript, Python).
 - **`viewdat gen --lang rust`** keeps names and values with line breaks inside their comments, and checking a theme's font URLs takes linear time.
 - **Remote sections (TypeScript):** at most 16 MiB of a platform's answer is read, as in Python and Rust.
+- **Too many channels:** a platform of a remote section could stop a host page's own live updates, by adding more channels than one connection takes, or a name that made the client throw. The channels that documents list and the ones added later, views, and platforms now take turns for the places, a name a URL can't hold is dropped, and when the list is too long for a request (`414`, `431`) the client asks for fewer instead of retrying for good.
 
 ### Added
 
@@ -26,6 +33,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 ### Changed
 
 - **std `RichText`:** headings and code blocks take the `tone` of the `RichText` (they were always neutral), and on native the `code` mark sets only the family and background, as on the web.
+- **`std@1` gained fields without a new version:** the run and `RichText` fields under "Added" are in `std@1` itself, which is still a release candidate. `viewdat compat` against a catalog exported with rc.4 reports them as `type_narrowed`: export it again as the new baseline.
 - **std on the web:** `\n` in `Text` and `RichText` starts a new line, as on React Native. Repeated spaces are kept too.
 - **A smaller catalog for client bundles:** `viewdat export --client` (`clientCatalog()` in `@viewdat/catalog`) writes only what a client reads, without the prop schemas: 0.5 KB gzipped instead of 4.9 for the example, and a hydration script with std is 40 KB instead of 45. `catalogFromJson` takes either file; servers and the other commands refuse the client one. std's own client catalog is this form too.
 - **Brotli** runs at quality 3 instead of 4 in all three SDKs: about a quarter less time per compressed response, for 0 to 3% more bytes. Rust also uses a window that fits the body.
@@ -34,8 +42,22 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **Render worker (Rust, Python):** the timeout covers sending the page to the process. A stuck process that didn't read a large page blocked every later render (Rust) or that render (Python) for good. In Rust, a cancelled render no longer breaks the ones after it, and `close` kills a process that doesn't exit within 5 seconds, as in Python.
 - **Render worker (Rust):** a page rendered just after its worker process exited could fail with a broken pipe, or wait out the whole timeout. It now starts a new process.
+- **Remote sections:** links in a platform's rich text send their events to the platform. They went to the host.
+- **Remote sections:** more output that made the client refuse the whole page now shows the section's `fallback`: references in `state`, an id used twice (also by two views of the platform in one page or event answer), a `null` handler, trees nested too deep, and in Python a string cut inside an emoji, which could also fail an event with an uncaught error.
+- **Remote sections:** a platform's channel batches reach a host in the order they were published. A `private` or `no-store` answer in a channel batch is rendered for each guest, not once for all of them. A page that shows nothing because the visitor's app lacks the platform's part varies on `Viewdat-Catalog`. TypeScript answers a redirected event with `502 remote_failed`, and Rust reads every `Cache-Control` line of an answer and no longer panics on one that isn't an object.
+- **`replace` with a section:** when the section's output has an id of its own, it gets the replaced node's. The client refused the whole batch before.
+- **Hidden views:** a refresh asked for while a hidden view was still loading was lost. It now runs when the view is shown.
+- **`viewdat gen`:** the catalog in generated Python and Rust builders has the `parts` a remote section needs. Without them, sections of another server showed nothing: generate your builders again. Python builders work with a param named like an import (`action`), and two actions with the same Python name are an error instead of one replacing the other.
+- **Progressive documents (TypeScript on Node):** a large last part was cut off after 10 seconds on a slow connection. A client that keeps reading gets all of it.
+- **std:** a heading level that isn't 1 to 6 no longer fails the page or makes an element like `<h7>`, and `null` as a run's `tone` or `highlight` is none.
+- **Remote sections (Python):** when the default transport gives up on a request, it closes the connection. A platform that sent its headers or body a little at a time could hold its threads, and delay the server's exit.
+- **`run` ops** with a `server` action inside a `sequence` are refused, as ones with it directly are (protocol §6.9).
 - **Remote sections:** malformed platform output (or `seal: true` on a host without seal keys) shows the section's `fallback` instead of failing the host's page, and an answer that isn't shown no longer changes the host's caching.
+- **A component that throws** (on a prop of the wrong type, say) took the whole app down, in the browser and in server rendering, also when a state change caused it. Its node now shows its `fallback`, or nothing, with a `render_error` diagnostic, and is tried again when its props change.
+- **Remote sections put in a node of your own** (what `ctx.section()` or `view()` returned), and in deferred parts: an id a platform's view repeats is left out of the second node instead of making the client refuse the page, and a deferred part can have the ids its placeholder showed, however fast it is, and in Rust a `publish` with an id twice is sent (sections §8.2).
+- **Python:** `publish` counts the length of a channel name as the other SDKs do, so a name with emoji can't be accepted by one server and refused by another.
 
 ## [0.1.0-rc.4] - 2026-12-17
 

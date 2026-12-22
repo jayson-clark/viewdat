@@ -207,7 +207,7 @@
       "acme/label": "Tea",
       "acme/picked": {
         "$literal": {
-          "$state": "x"
+          "$state": "acme/x"
         }
       }
     },

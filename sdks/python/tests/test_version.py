@@ -197,6 +197,9 @@ def test_refuses_unexpanded_section_references_and_server_actions_in_run() -> No
         e.node({"section": "x"})
     with pytest.raises(ViewdatError, match="run can't dispatch a server action"):
         e.ops([{"op": "run", "action": {"do": "server", "event": "x"}}])
+    nested = {"do": "sequence", "actions": [{"do": "back"}, {"do": "server", "event": "x"}]}
+    with pytest.raises(ViewdatError, match="run can't dispatch a server action"):
+        e.ops([{"op": "run", "action": nested}])
 
 
 def test_answers_426_when_the_document_root_itself_is_too_new() -> None:

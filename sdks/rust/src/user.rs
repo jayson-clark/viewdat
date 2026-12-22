@@ -12,8 +12,9 @@ use std::borrow::Cow;
 /// The identity is [`App::identity`](crate::App::identity) when the app sets
 /// it, else [`ViewdatUser::id`]. A user with neither (`id` returns `None` and
 /// no `identity` option) fails the request with `500 internal` and a logged
-/// configuration error, in every mode. Without an auth hook every request is
-/// anonymous: identity `""`.
+/// configuration error, in every mode. A request is anonymous (identity `""`)
+/// without an auth hook, or when the hook returns `Option<U>` ([`IntoUser`]) and that is `None`.
+/// Don't give visitors who aren't signed in one shared id (`"guest"`): they would count as one user.
 ///
 /// Return a borrowed id from a field (`Some(Cow::Borrowed(&self.id))`) to keep
 /// the request path allocation-free. `String`, `&'static str`, and the integer
@@ -113,6 +114,26 @@ impl ViewdatUser for serde_json::Value {
                 .or_else(|| m.get("sub").and_then(key)),
             other => key(other),
         }
+    }
+}
+
+/// What the auth hook may return: a user, or an `Option` of one, `None` for a visitor who isn't signed in.
+pub trait IntoUser: Send {
+    /// The user's type, which `ctx.user::<User>()` reads.
+    type User: ViewdatUser;
+    /// The user, or `None` for an anonymous request.
+    fn into_user(self) -> Option<Self::User>;
+}
+impl<U: ViewdatUser> IntoUser for U {
+    type User = U;
+    fn into_user(self) -> Option<U> {
+        Some(self)
+    }
+}
+impl<U: ViewdatUser> IntoUser for Option<U> {
+    type User = U;
+    fn into_user(self) -> Option<U> {
+        self
     }
 }
 

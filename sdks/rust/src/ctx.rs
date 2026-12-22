@@ -180,7 +180,7 @@ impl Ctx {
             .and_then(|u| u.as_any().downcast_ref::<T>())
     }
     /// The user's stable id: [`App::identity`](crate::App::identity), else
-    /// [`ViewdatUser::id`]; `""` for an anonymous request (no auth hook). Fails with
+    /// [`ViewdatUser::id`]; `""` for an anonymous request (no auth hook, or one that returned `None`). Fails with
     /// `500 internal` (a configuration error) when the user has no identity, so an
     /// app whose users have none works until something asks for it.
     ///

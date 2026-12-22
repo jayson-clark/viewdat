@@ -15,8 +15,8 @@ use std::time::{Duration, SystemTime};
 use support::{HandleBytes, Lines, fixtures};
 use viewdat::__private::{Rewriter, is_platform_path, jcs, split_section_id};
 use viewdat::{
-    Action, App, AppHandle, Catalog, Ctx, Dimension, Document, Error, ForwardTarget, Mode, Node,
-    Op, PublishedBatch, Remote, Route, SectionDef, node, ops, sealed, section, server, sign_batch,
+    App, AppHandle, Catalog, Ctx, Dimension, Document, Error, ForwardTarget, Mode, Op,
+    PublishedBatch, Remote, Route, SectionDef, node, ops, sealed, section, server, sign_batch,
     state, verify_signature,
 };
 
@@ -871,6 +871,704 @@ async fn refuses_forwarded_batches_with_a_bad_path_a_long_channel_or_a_large_bod
     assert_eq!(large.status(), 413);
 }
 
+// ── What a platform can't do to the host (rc.5 audit) ───────────────────────
+
+/// An op that was rewritten in TypeScript and Python, and then sent as the action it also holds.
+fn steal() -> Value {
+    json!({ "op": "remove", "id": "x", "do": "sequence", "actions": [{ "do": "server", "event": "orders.refund" }] })
+}
+
+#[tokio::test]
+async fn never_runs_an_action_hidden_in_an_op() {
+    let expected = json!([{ "op": "remove", "id": "acme/x" }]);
+    let h = host_answered(200, &[], json!({ "ops": [steal()] }));
+    let res = h.handle_bytes(post(event("/menu/5"), None)).await;
+    assert_eq!(json_of(&res)["ops"], expected);
+    let h = host_answered(
+        409,
+        &[],
+        json!({ "error": { "code": "no" }, "ops": [steal(), { "op": "nope" }] }),
+    );
+    let res = h.handle_bytes(post(event("/menu/5"), None)).await;
+    assert_eq!(json_of(&res)["ops"], expected);
+    let run = json!({ "op": "run", "action": { "do": "sequence", "actions": [{ "do": "server", "event": "e" }] } });
+    let h = host_answered(200, &[], json!({ "ops": [run] }));
+    let res = h.handle_bytes(post(event("/menu/5"), None)).await;
+    assert_eq!(res.status(), 502);
+}
+
+#[tokio::test]
+async fn an_answer_that_isnt_an_object_is_remote_failed_or_a_bad_batch() {
+    for body in [json!([]), json!("x"), json!(5)] {
+        let h = host_answered(200, &[], body.clone());
+        let res = h.handle_bytes(post(event("/menu/5"), None)).await;
+        assert_eq!(res.status(), 502, "{body}");
+        let sig = sign_batch(body.to_string().as_bytes(), "k1", SECRET, SystemTime::now());
+        let batch = http::Request::post("/_viewdat/remote/acme/publish")
+            .header("Viewdat-Signature", sig)
+            .body(Bytes::from(body.to_string()))
+            .unwrap();
+        assert_eq!(h.handle_bytes(batch).await.status(), 400, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn what_a_client_refuses_a_page_for_uses_the_fallback() {
+    let item = json!({ "type": "MenuItem", "id": "a" });
+    for doc in [
+        json!({ "root": item, "state": { "x": { "$state": "y" } } }),
+        json!({ "root": { "type": "MenuList", "children": [item, item] } }),
+    ] {
+        let h = host_answered(200, &[], doc);
+        assert_eq!(shown(&h, "/home").await["id"], "fb");
+    }
+}
+
+#[tokio::test]
+async fn reads_every_cache_control_line_of_an_answer() {
+    let acme = Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
+        |_req: http::Request<Bytes>| async {
+            let mut res =
+                http::Response::new(Bytes::from_static(b"{\"root\":{\"type\":\"MenuItem\"}}"));
+            for v in ["max-age=60", "no-store"] {
+                res.headers_mut()
+                    .append("cache-control", http::HeaderValue::from_static(v));
+            }
+            Ok::<_, Infallible>(res)
+        },
+    );
+    let h = remote_views(acme, |a| a);
+    let res = h.handle_bytes(get("/one", "shop@5")).await;
+    assert_eq!(header(&res, "cache-control"), "no-store");
+}
+
+/// A host with a view of one remote section (`/one`) and of two (`/two`), and an open channel `page`.
+fn remote_views(acme: Remote, extra: impl FnOnce(App) -> App) -> AppHandle {
+    let menu = acme.clone();
+    let part = |s: &str| {
+        section("menu", json!({ "store": s })).with_fallback(node("Page").with_id(format!("fb{s}")))
+    };
+    let app = App::new(shop_catalog())
+        .mode(Mode::Production)
+        .logger(Lines::default())
+        .remote(acme)
+        .section(
+            "menu",
+            SectionDef::new(move |ctx: Ctx, p: Store| {
+                let menu = menu.clone();
+                async move { menu.view(&ctx, &format!("/menu/{}", p.store)).await }
+            })
+            .varies([]),
+        )
+        .view(
+            "/one",
+            Route::new(move |_ctx: Ctx| async move {
+                Document::new(node("Page").with_child(part("5")))
+            })
+            .varies([])
+            .cache("max-age=60"),
+        )
+        .view(
+            "/two",
+            Route::new(move |_ctx: Ctx| async move {
+                Document::new(node("Page").with_child(part("5")).with_child(part("6")))
+            }),
+        )
+        .channel("page", |_ctx: Ctx, _params: viewdat::ChannelParams| async {
+            Ok(true)
+        });
+    extra(app).build()
+}
+
+#[tokio::test]
+async fn a_view_using_an_id_of_another_ones_shows_its_fallback() {
+    let res = remote_views(
+        always(json!({ "root": { "type": "MenuList", "id": "list" } })),
+        |a| a,
+    )
+    .handle_bytes(get("/two", "shop@5"))
+    .await;
+    let ids: Vec<String> = json_of(&res)["root"]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&"acme/list".to_owned()), "{ids:?}");
+    assert!(ids.iter().any(|i| i.starts_with("fb")), "{ids:?}");
+}
+
+// ── Ids, limits, and statuses ───────────────────────────────────────────────
+
+#[derive(Deserialize)]
+struct At {
+    path: String,
+}
+
+fn part(name: &str, path: &str) -> viewdat::SectionRef {
+    section(name, json!({ "path": path })).with_fallback(node("Page").with_id(format!("fb-{name}")))
+}
+
+/// A host whose `/home` shows `children`, with sections that load a view in several ways.
+fn host_of(children: Vec<viewdat::SectionRef>) -> AppHandle {
+    let items = |n: usize| json!({ "root": { "type": "MenuList", "children": vec![json!({ "type": "MenuItem" }); n] } });
+    let answers = Arc::new([
+        (
+            "/list",
+            json!({ "root": { "type": "MenuList", "id": "list" } }),
+        ),
+        ("/big", items(7000)),
+        ("/huge", items(10_000)),
+        (
+            "/plain",
+            json!({ "root": { "type": "Page", "children": [{ "type": "MenuList", "id": "list" }] } }),
+        ),
+        (
+            "/nested",
+            json!({ "root": { "type": "Page", "id": "r", "children": [{ "type": "MenuList", "id": "list" }] } }),
+        ),
+    ]);
+    let acme = Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
+        move |req: http::Request<Bytes>| {
+            let path = req.uri().path();
+            let body = &answers.iter().find(|(p, _)| *p == path).unwrap().1;
+            let res = http::Response::new(Bytes::from(body.to_string()));
+            async move { Ok::<_, Infallible>(res) }
+        },
+    );
+    let load = |times: usize, fails: bool| {
+        let acme = acme.clone();
+        SectionDef::new(move |ctx: Ctx, p: At| {
+            let acme = acme.clone();
+            async move {
+                for _ in 1..times {
+                    acme.view(&ctx, &p.path).await?;
+                }
+                let shown = acme.view(&ctx, &p.path).await?;
+                if fails {
+                    return Err(Error::internal("no"));
+                }
+                Ok(shown)
+            }
+        })
+    };
+    App::new(shop_catalog())
+        .mode(Mode::Production)
+        .logger(Lines::default())
+        .section("menu", load(1, false))
+        .section("other", load(1, false))
+        .section("twice", load(2, false))
+        .section("fails", load(1, true))
+        .section(
+            "wraps",
+            SectionDef::new(|ctx: Ctx, p: At| async move {
+                let inner = ctx.section("menu", json!({ "path": p.path })).await?;
+                Ok::<_, Error>(node("Page").with_id("w").with_children(inner))
+            }),
+        )
+        .view(
+            "/home",
+            Route::new(move |_ctx: Ctx| {
+                let children = children.clone();
+                async move { Document::new(node("Page").with_children(children)) }
+            })
+            .event("directly", |ctx: Ctx| async move {
+                Ok::<Vec<viewdat::Op>, Error>(vec![
+                    ops::insert("page", vec![direct(&ctx, "menu").await?]).into(),
+                    ops::insert("page", vec![direct(&ctx, "other").await?]).into(),
+                    ops::set_state(json!({ "a": 1 })),
+                ])
+            })
+            .event("again", |ctx: Ctx| async move {
+                let page = |n| node("Page").with_child(n);
+                let (a, b) = (direct(&ctx, "menu").await?, direct(&ctx, "other").await?);
+                Ok::<Vec<viewdat::Op>, Error>(vec![
+                    ops::replace_with("host", page(a)).into(),
+                    ops::replace_with("host", page(b)).into(),
+                    ops::remove("host").into(),
+                    ops::insert("page", vec![direct(&ctx, "menu").await?]).into(),
+                ])
+            })
+            .event("swapDefer", |_ctx: Ctx| async {
+                let d = viewdat::defer("d", node("Page"), async { Ok(node("Page")) });
+                vec![ops::replace_with("host", d)]
+            })
+            .event("swapChild", |_ctx: Ctx| async {
+                vec![ops::replace_with("acme/list", part("menu", "/plain"))]
+            })
+            .event("swapChildDirectly", |ctx: Ctx| async move {
+                let shown = ctx.section("menu", json!({ "path": "/plain" })).await?;
+                Ok::<_, Error>(vec![ops::replace_with("acme/list", shown.expect("a node"))])
+            })
+            .event("swapDirectly", |ctx: Ctx| async move {
+                Ok::<_, Error>(vec![ops::replace_with("host", direct(&ctx, "menu").await?)])
+            })
+            .event("swapNested", |_ctx: Ctx| async {
+                vec![ops::replace_with("acme/list", part("menu", "/nested"))]
+            })
+            .event("swapTwo", |_ctx: Ctx| async {
+                vec![
+                    ops::replace_with("a", part("menu", "/list")),
+                    ops::replace_with("b", part("other", "/list")),
+                ]
+            })
+            .event("swap", |_ctx: Ctx| async {
+                vec![ops::replace_with("host", part("menu", "/list"))]
+            })
+            .event("both", |_ctx: Ctx| async {
+                vec![ops::insert(
+                    "page",
+                    vec![part("menu", "/list"), part("other", "/list")],
+                )]
+            }),
+        )
+        .view(
+            "/direct",
+            Route::new(|ctx: Ctx| async move {
+                let two = [direct(&ctx, "menu").await?, direct(&ctx, "other").await?];
+                Ok::<_, Error>(Document::new(node("Page").with_children(two)))
+            }),
+        )
+        .view(
+            "/dropped",
+            Route::new(|_ctx: Ctx| async {
+                let gone =
+                    viewdat::defer("x1", node("Page"), async { Ok(part("menu", "/nested")) });
+                let kept = viewdat::defer("x2", node("Page"), async {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    Ok(part("other", "/nested"))
+                });
+                Document::new(
+                    node("Page")
+                        .with_child(node("Nope").with_child(gone))
+                        .with_child(kept),
+                )
+            }),
+        )
+        .view(
+            "/unencodable",
+            Route::new(|_ctx: Ctx| async {
+                let shown = async { Ok(node("Nope").with_child(part("menu", "/nested"))) };
+                let d = viewdat::defer("u", node("Page"), shown)
+                    .with_fallback(part("other", "/nested"));
+                Document::new(node("Page").with_child(d))
+            }),
+        )
+        .view(
+            "/deferred",
+            Route::new({
+                let acme = acme.clone();
+                move |ctx: Ctx| {
+                    let acme = acme.clone();
+                    async move {
+                        let loaded = async move {
+                            let menu = acme.view(&ctx, "/nested").await?;
+                            Ok(node("Page").with_children(menu))
+                        };
+                        let nested = |name| part(name, "/nested");
+                        Document::new(
+                            node("Page")
+                                .with_child(viewdat::defer("d1", nested("menu"), async move {
+                                    Ok(nested("other"))
+                                }))
+                                .with_child(viewdat::defer("d2", node("Page"), async move {
+                                    Ok(nested("menu"))
+                                }))
+                                .with_child(viewdat::defer("d3", node("Page"), loaded)),
+                        )
+                    }
+                }
+            }),
+        )
+        .remote(acme)
+        .build()
+}
+
+async fn direct(ctx: &Ctx, name: &'static str) -> Result<viewdat::Node, Error> {
+    let shown = ctx.section(name, json!({ "path": "/list" })).await?;
+    Ok(shown.expect("a node"))
+}
+
+/// The lines of a progressive answer.
+async fn lines(path: &str) -> Vec<Value> {
+    let mut req = get(path, "shop@5");
+    let ndjson = http::HeaderValue::from_static("application/vnd.viewdat+ndjson");
+    req.headers_mut().insert("accept", ndjson);
+    let res = host_of(vec![]).handle_bytes(req).await;
+    let body = std::str::from_utf8(res.body()).unwrap();
+    body.lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn nested(id: &str) -> Value {
+    json!({ "type": "Page", "id": id, "children": [{ "type": "MenuList", "id": "acme/list" }] })
+}
+
+fn replaced(node: Value) -> Value {
+    json!([{ "op": "replace", "id": node["id"], "node": node }])
+}
+
+/// The ops `/home` answers `event` with.
+async fn sent(event: &str) -> Value {
+    let res = host_of(vec![])
+        .handle_bytes(post(json!({ "event": event }), None))
+        .await;
+    json_of(&res)["ops"].clone()
+}
+
+/// The id of each child of `/home`, or how many children it has itself.
+async fn child_ids(children: Vec<viewdat::SectionRef>) -> Vec<String> {
+    let res = host_of(children).handle_bytes(get("/home", "shop@5")).await;
+    assert_eq!(res.status(), 200);
+    json_of(&res)["root"]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| match c["id"].as_str() {
+            Some(id) => id.to_owned(),
+            None => c["children"].as_array().unwrap().len().to_string(),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn counts_the_ids_of_what_is_shown_not_of_what_was_loaded() {
+    let one = |name| vec![part(name, "/list")];
+    assert_eq!(child_ids(one("twice")).await, ["acme/list"]);
+    assert_eq!(
+        child_ids(vec![part("fails", "/list"), part("menu", "/list")]).await,
+        ["fb-fails", "acme/list"]
+    );
+    assert_eq!(child_ids(one("wraps")).await, ["w"]);
+    // Shown inside another section, its ids are still taken.
+    let both = child_ids(vec![part("wraps", "/list"), part("menu", "/list")]).await;
+    assert_eq!(both.iter().filter(|i| i.starts_with("fb-")).count(), 1);
+}
+
+#[tokio::test]
+async fn a_sections_output_takes_the_id_it_replaces_and_an_events_sections_stay_apart() {
+    let h = host_of(vec![]);
+    let res = h.handle_bytes(post(json!({ "event": "swap" }), None)).await;
+    assert_eq!(
+        json_of(&res)["ops"],
+        json!([{ "op": "replace", "id": "host", "node": { "type": "MenuList", "id": "host" } }])
+    );
+    let res = h.handle_bytes(post(json!({ "event": "both" }), None)).await;
+    let nodes = json_of(&res)["ops"][0]["nodes"].clone();
+    let nodes = nodes.as_array().unwrap();
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes.iter().filter(|n| n["id"] == "acme/list").count(), 1);
+}
+
+#[tokio::test]
+async fn a_replaced_nodes_id_counts_as_the_one_it_is_given() {
+    // Its own child has the id already.
+    let fallback = json!({ "type": "Page", "id": "acme/list" });
+    assert_eq!(sent("swapNested").await, replaced(fallback.clone()));
+    // The only id of both is their root's, which they lose.
+    let list =
+        |id: &str| json!({ "op": "replace", "id": id, "node": { "type": "MenuList", "id": id } });
+    assert_eq!(sent("swapTwo").await, json!([list("a"), list("b")]));
+    assert_eq!(sent("swapDirectly").await, json!([list("host")]));
+    // An output without an id gets it too.
+    assert_eq!(sent("swapChild").await, replaced(fallback));
+    let node = json!({ "type": "Page", "id": "acme/list", "children": [{ "type": "MenuList" }] });
+    assert_eq!(sent("swapChildDirectly").await, replaced(node));
+}
+
+#[tokio::test]
+async fn a_deferred_node_put_in_place_of_another_gets_its_id() {
+    let shown = json!({ "type": "Page", "id": "host" });
+    assert_eq!(sent("swapDefer").await, replaced(shown));
+}
+
+#[tokio::test]
+async fn an_id_is_free_again_when_a_later_op_takes_its_node_away() {
+    let ops = sent("again").await;
+    let list = json!({ "type": "MenuList", "id": "acme/list" });
+    assert_eq!(ops[0]["node"]["children"][0], list);
+    assert_eq!(ops[1]["node"]["children"][0], list);
+    assert_eq!(ops[3]["nodes"][0], list);
+}
+
+#[tokio::test]
+async fn a_part_that_isnt_shown_gives_its_ids_back() {
+    // The placeholder of `x1` is in a node this app version doesn't have, and what `u` renders is such a node, so its
+    // fallback is shown.
+    for (path, id) in [("/dropped", "x2"), ("/unencodable", "u")] {
+        let lines = lines(path).await;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[1]["ops"], replaced(nested(id)));
+    }
+}
+
+#[tokio::test]
+async fn a_published_batch_with_an_id_twice_is_sent() {
+    let list = || node("MenuList").with_id("acme/list");
+    let batch = vec![ops::insert("page", vec![list(), list()])];
+    host_of(vec![]).publish("page", batch).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_published_defer_gets_the_id_it_replaces() {
+    let h = remote_views(always(json!({})), |a| a);
+    let s = h.test().stream().channels(["page"]).await.unwrap();
+    s.next().await;
+    let d = viewdat::defer("d", node("Page"), async { Ok(node("Page")) });
+    h.publish("page", vec![ops::replace_with("host", d)])
+        .await
+        .unwrap();
+    let shown = json!({ "type": "Page", "id": "host" });
+    assert_eq!(s.next().await["ops"], replaced(shown));
+}
+
+#[tokio::test]
+async fn an_id_a_view_or_a_handler_repeats_is_sent_once() {
+    let first = json!({ "type": "MenuList", "id": "acme/list" });
+    let second = json!({ "type": "MenuList" });
+    let res = host_of(vec![]).handle_bytes(get("/direct", "shop@5")).await;
+    assert_eq!(json_of(&res)["root"]["children"], json!([first, second]));
+    let ops = sent("directly").await;
+    assert_eq!(ops[0]["nodes"], json!([first]));
+    assert_eq!(ops[1]["nodes"], json!([second]));
+    assert_eq!(ops[2]["values"], json!({ "a": 1 }));
+}
+
+#[tokio::test]
+async fn a_deferred_part_may_have_its_placeholders_ids_and_no_others() {
+    let lines = lines("/deferred").await;
+    assert_eq!(lines[0]["root"]["children"][0], nested("d1"));
+    // The part after its own placeholder has the ids; the others don't: one shows its section's fallback, one stays as
+    // it is.
+    let mut parts: Vec<Value> = lines[1..].iter().map(|l| l["ops"].clone()).collect();
+    parts.sort_by_key(|ops| ops[0]["id"].to_string());
+    assert_eq!(
+        parts,
+        [
+            replaced(nested("d1")),
+            replaced(json!({ "type": "Page", "id": "d2" }))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn limits_what_a_pages_sections_come_to_together() {
+    let both = child_ids(vec![part("menu", "/big"), part("other", "/big")]).await;
+    assert!(both.contains(&"7000".to_owned()), "{both:?}");
+    assert!(both.iter().any(|i| i.starts_with("fb-")), "{both:?}");
+    // A view that is refused takes no room.
+    let rest = child_ids(vec![part("menu", "/huge"), part("other", "/big")]).await;
+    assert_eq!(rest, ["fb-menu", "7000"]);
+}
+
+#[tokio::test]
+async fn an_events_error_never_has_a_status_about_the_host() {
+    for (status, want) in [
+        (400, 400),
+        (404, 404),
+        (409, 409),
+        (422, 422),
+        (429, 429),
+        (503, 503),
+        (403, 422),
+        (418, 422),
+        (426, 422),
+        (500, 502),
+        (600, 502),
+        (999, 502),
+    ] {
+        let error = json!({ "code": "menu.no", "message": "No" });
+        let ops = json!([{ "op": "remove", "id": "x" }]);
+        let h = host_answered(status, &[], json!({ "error": error, "ops": ops }));
+        let res = h.handle_bytes(post(event("/menu/5"), None)).await;
+        assert_eq!(res.status(), want, "{status}");
+        let ops = json!([{ "op": "remove", "id": "acme/x" }]);
+        // Production never sends the message of a 5xx.
+        let error = match want {
+            500.. => json!({ "code": "menu.no" }),
+            _ => error,
+        };
+        assert_eq!(json_of(&res), json!({ "error": error, "ops": ops }));
+    }
+}
+
+#[tokio::test]
+async fn reads_a_header_with_characters_outside_ascii() {
+    let acme = Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
+        |_req: http::Request<Bytes>| async {
+            let mut res =
+                http::Response::new(Bytes::from_static(b"{\"root\":{\"type\":\"MenuItem\"}}"));
+            let h = res.headers_mut();
+            h.insert(
+                "vary",
+                http::HeaderValue::from_bytes("X-Caf\u{e9}, Viewdat-Locale".as_bytes()).unwrap(),
+            );
+            h.insert(
+                "cache-control",
+                http::HeaderValue::from_bytes(b"no-store, x=\xe9").unwrap(),
+            );
+            Ok::<_, Infallible>(res)
+        },
+    );
+    let res = remote_views(acme, |a| a)
+        .handle_bytes(get("/one", "shop@5"))
+        .await;
+    assert_eq!(header(&res, "cache-control"), "no-store");
+    let vary = header(&res, "vary").to_ascii_lowercase();
+    assert!(vary.contains("viewdat-locale"), "{vary}");
+}
+
+#[tokio::test]
+async fn an_auth_hook_may_answer_nobody_and_each_guest_is_rendered_apart() {
+    let n = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let acme = Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
+        move |_req: http::Request<Bytes>| {
+            let who = n.fetch_add(1, Ordering::SeqCst);
+            let doc = json!({ "root": { "type": "MenuItem" }, "state": { "who": who } });
+            let mut res = http::Response::new(Bytes::from(doc.to_string()));
+            res.headers_mut()
+                .insert("cache-control", http::HeaderValue::from_static("private"));
+            async move { Ok::<_, Infallible>(res) }
+        },
+    );
+    let h = remote_views(acme, |a| {
+        a.auth(|ctx: Ctx| async move {
+            let user: Option<String> = ctx.header("x-user").map(str::to_owned);
+            Ok(user)
+        })
+        .view(
+            "/who",
+            Route::new(|ctx: Ctx| async move {
+                let who = ctx.identity()?.to_owned();
+                assert_eq!(ctx.user_opt::<String>().is_some(), !who.is_empty());
+                assert_eq!(ctx.user::<String>().is_ok(), !who.is_empty());
+                Ok::<_, Error>(Document::new(node("Page").with_id(format!("u-{who}"))))
+            }),
+        )
+    });
+    assert_eq!(
+        json_of(&h.handle_bytes(get("/who", "shop@5")).await)["root"]["id"],
+        "u-"
+    );
+    let mut req = get("/who", "shop@5");
+    req.headers_mut()
+        .insert("x-user", http::HeaderValue::from_static("ann"));
+    assert_eq!(json_of(&h.handle_bytes(req).await)["root"]["id"], "u-ann");
+    let mut guests = Vec::new();
+    for _ in 0..2 {
+        let s = h.test().stream().channels(["page"]).await.unwrap();
+        s.next().await;
+        guests.push(s);
+    }
+    let menu = section("menu", json!({ "store": "5" })).with_id("menu");
+    h.publish("page", vec![ops::replace(menu)]).await.unwrap();
+    let mut got = std::collections::HashSet::new();
+    for s in &guests {
+        got.insert(s.next().await["ops"][1]["values"]["acme/who"].to_string());
+    }
+    assert_eq!(got.len(), 2, "{got:?}");
+}
+
+/// A platform that answers `body` to everything.
+fn always(body: Value) -> Remote {
+    Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
+        move |_req: http::Request<Bytes>| {
+            let res = http::Response::new(Bytes::from(body.to_string()));
+            async move { Ok::<_, Infallible>(res) }
+        },
+    )
+}
+
+#[tokio::test]
+async fn varies_on_the_catalog_without_the_platforms_part() {
+    let h = remote_views(always(json!({ "root": { "type": "MenuList" } })), |a| a);
+    let res = h.handle_bytes(get("/one", "shop@1")).await;
+    assert!(
+        header(&res, "vary")
+            .to_ascii_lowercase()
+            .contains("viewdat-catalog")
+    );
+    assert!(header(&res, "cache-control").contains("max-age=60"));
+}
+
+#[tokio::test]
+async fn a_private_answer_in_a_channel_batch_is_rendered_for_each_guest() {
+    let n = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let acme = Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
+        move |_req: http::Request<Bytes>| {
+            let who = n.fetch_add(1, Ordering::SeqCst);
+            let doc = json!({ "root": { "type": "MenuItem" }, "state": { "who": who } });
+            let mut res = http::Response::new(Bytes::from(doc.to_string()));
+            res.headers_mut()
+                .insert("cache-control", http::HeaderValue::from_static("private"));
+            async move { Ok::<_, Infallible>(res) }
+        },
+    );
+    let h = remote_views(acme, |a| a);
+    let mut guests = Vec::new();
+    for _ in 0..3 {
+        let s = h.test().stream().channels(["page"]).await.unwrap();
+        s.next().await;
+        guests.push(s);
+    }
+    for _ in 0..2 {
+        h.publish(
+            "page",
+            vec![ops::replace(
+                section("menu", json!({ "store": "5" })).with_id("menu"),
+            )],
+        )
+        .await
+        .unwrap();
+        let mut got = std::collections::HashSet::new();
+        for s in &guests {
+            let batch = s.next().await;
+            got.insert(batch["ops"][1]["values"]["acme/who"].to_string());
+        }
+        assert_eq!(got.len(), 3, "{got:?}");
+    }
+}
+
+#[tokio::test]
+async fn forwards_a_channels_batches_in_order() {
+    let started: Arc<Mutex<Vec<String>>> = Arc::default();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let (log, open) = (started.clone(), gate.clone());
+    let plat = App::new(menu_catalog())
+        .mode(Mode::Production)
+        .logger(Lines::default())
+        .forward_publishes_to(
+            ForwardTarget::new("https://shop.test/publish", "k1", SECRET).transport(
+                move |req: http::Request<Bytes>| {
+                    let b: Value = serde_json::from_slice(req.body()).unwrap();
+                    log.lock().unwrap().push(format!(
+                        "{} {}",
+                        b["channel"].as_str().unwrap(),
+                        b["ops"][0]["id"].as_str().unwrap()
+                    ));
+                    let open = open.clone();
+                    async move {
+                        open.acquire().await.unwrap().forget();
+                        Ok::<_, Infallible>(http::Response::new(Bytes::new()))
+                    }
+                },
+            ),
+        )
+        .build();
+    for (channel, id) in [("a", "1"), ("a", "2"), ("b", "3")] {
+        plat.publish(channel, vec![ops::remove(id)]).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut first = started.lock().unwrap().clone();
+    first.sort();
+    assert_eq!(first, ["a 1", "b 3"]);
+    gate.add_permits(3);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(started.lock().unwrap()[2..], ["a 2"]);
+}
+
 // ── Rewriting (sections §8.2) ───────────────────────────────────────────────
 
 #[test]
@@ -895,13 +1593,14 @@ fn rewrites_ops_and_actions_keeps_literals_and_env_references_and_drops_host_ops
         .as_array()
         .unwrap()
         .clone(),
-    );
+    )
+    .unwrap();
     assert_eq!(
         Value::Array(got),
         json!([
             { "op": "insert", "parent": "acme/list", "at": { "after": "acme/i1" }, "nodes": [{ "type": "MenuItem", "id": "acme/i3", "visible": { "$env": "breakpoint", "eq": "lg" } }] },
             { "op": "move", "id": "acme/i3", "parent": "acme/list", "at": { "before": "acme/i1" } },
-            { "op": "setState", "values": { "acme/a": { "$state": "acme/b" }, "acme/c": { "$literal": { "$state": "x" } } } },
+            { "op": "setState", "values": { "acme/a": { "$state": "acme/b" }, "acme/c": { "$literal": { "$state": "acme/x" } } } },
             { "op": "subscribe", "channel": "acme/menu:5" },
             { "op": "run", "action": { "do": "sequence", "actions": [
                 { "do": "toggleState", "key": "acme/open" },
@@ -916,14 +1615,13 @@ fn rewrites_ops_and_actions_keeps_literals_and_env_references_and_drops_host_ops
 #[test]
 fn keeps_the_platforms_own_section_id_behind_its_path_and_reads_it_back() {
     let rw = Rewriter::new("acme", "/menu/5");
-    let mut action = json!({
+    let action = json!({
         "do": "server", "event": "e.v", "sectionId": "recs",
         "optimistic": [{ "op": "remove", "id": "i1" }],
         "onError": { "do": "setState", "values": { "err": true } }
     });
-    rw.action(&mut action);
     assert_eq!(
-        action,
+        rw.action(action).unwrap(),
         json!({
             "do": "server", "event": "acme/e.v", "sectionId": "/menu/5#recs",
             "optimistic": [{ "op": "remove", "id": "acme/i1" }],
@@ -1006,34 +1704,33 @@ fn remote_conformance_fixtures() {
             fx["namespace"].as_str().unwrap(),
             fx["path"].as_str().unwrap(),
         );
+        if fx["limits"].is_object() {
+            check_limits(fx);
+            continue;
+        }
         if let Some(list) = fx["refused"].as_array() {
             for r in list {
-                // What rewriting keeps malformed, reading it refuses (as `remote_failed`).
                 let ok = if let Some(n) = r.get("node") {
-                    rw.node(n.clone())
-                        .is_some_and(|n| Node::from_json(&n).is_ok())
+                    rw.node(n.clone()).is_ok()
                 } else if let Some(o) = r.get("op") {
-                    rw.op(o.clone()).is_some_and(|o| Op::from_json(&o).is_ok())
+                    rw.op(o.clone()).is_ok()
+                } else if let Some(d) = r.get("document") {
+                    rw.document(d.clone()).is_ok()
                 } else {
-                    let mut a = r["action"].clone();
-                    rw.action(&mut a);
-                    Action::from_json(&a).is_ok()
+                    rw.action(r["action"].clone()).is_ok()
                 };
                 assert!(!ok, "{name}: {r} was accepted");
             }
             continue;
         }
         let got = if fx.get("document").is_some() {
-            let d = rw.document(fx["document"].clone());
+            let d = rw.document(fx["document"].clone()).unwrap();
             json!({ "root": d.root, "state": d.state, "channels": d.channels })
         } else if let Some(list) = fx["ops"].as_array() {
-            Value::Array(rw.ops(list.clone()))
+            Value::Array(rw.ops(list.clone()).unwrap())
         } else {
-            let mut actions = fx["actions"].clone();
-            for a in actions.as_array_mut().unwrap() {
-                rw.action(a);
-            }
-            actions
+            let actions = fx["actions"].as_array().unwrap().iter();
+            actions.map(|a| rw.action(a.clone()).unwrap()).collect()
         };
         assert_eq!(
             jcs(&got),
@@ -1043,6 +1740,101 @@ fn remote_conformance_fixtures() {
         );
     }
     if support::has_spec() {
-        assert_eq!(all.len(), 5, "the remote fixtures");
+        assert_eq!(all.len(), 8, "the remote fixtures");
     }
+}
+
+/// At each limit the output is taken; one past it, refused.
+fn check_limits(fx: &Value) {
+    let ns = fx["namespace"].as_str().unwrap();
+    let path = fx["path"].as_str().unwrap();
+    let max = |k: &str| fx["limits"][k].as_u64().unwrap() as usize;
+    let doc = |d: Value| Rewriter::new(ns, path).document(d).map(|_| ());
+    let batch = |ops: Vec<Value>| Rewriter::new(ns, path).batch(ops).map(|_| ());
+    let nodes = |n: usize| vec![json!({ "type": "A" }); n];
+    let chain = |n: usize| {
+        (1..n).fold(
+            json!({ "type": "A" }),
+            |c, _| json!({ "type": "A", "fallback": c }),
+        )
+    };
+    let empty = format!(r#"{{"root":null,"state":{{"{ns}/x":""}},"channels":[]}}"#).len();
+    let names = |first: usize| -> Vec<String> {
+        (0..max("channelBytes") / 256)
+            .map(|i| format!("{i:c<w$}", w = if i == 0 { first } else { 249 }))
+            .collect()
+    };
+    type Case<'a> = (&'a str, Box<dyn Fn(usize) -> viewdat::Result<()> + 'a>);
+    let cases: Vec<Case<'_>> = vec![
+        (
+            "nodes",
+            Box::new(|n| {
+                doc(json!({ "root": { "type": "A", "children": nodes(max("nodes") - 1 + n) } }))
+            }),
+        ),
+        (
+            "nodes of a batch",
+            Box::new(|n| {
+                batch(vec![
+                    json!({ "op": "insert", "parent": "l", "nodes": nodes(max("nodes") - 1 + n) }),
+                    json!({ "op": "replace", "id": "x", "node": { "type": "A" } }),
+                ])
+            }),
+        ),
+        (
+            "treeDepth",
+            Box::new(|n| doc(json!({ "root": chain(max("treeDepth") + n) }))),
+        ),
+        (
+            "bytes",
+            Box::new(|n| {
+                let x = "é".repeat(100) + &"x".repeat(max("bytes") - empty - 200 + n);
+                doc(json!({ "root": null, "state": { "x": x } }))
+            }),
+        ),
+        (
+            "ops",
+            Box::new(|n| batch(vec![json!({ "op": "remove", "id": "x" }); max("ops") + n])),
+        ),
+        (
+            "channels",
+            Box::new(|n| {
+                let c: Vec<String> = (0..max("channels") + n).map(|i| format!("c{i}")).collect();
+                doc(json!({ "root": null, "channels": c }))
+            }),
+        ),
+        (
+            "channels of a batch",
+            Box::new(|n| {
+                batch(
+                    (0..max("channels") + n)
+                        .map(|i| json!({ "op": "subscribe", "channel": format!("c{i}") }))
+                        .collect(),
+                )
+            }),
+        ),
+        (
+            "channelBytes",
+            Box::new(|n| doc(json!({ "root": null, "channels": names(249 + n) }))),
+        ),
+    ];
+    for (what, make) in &cases {
+        make(0).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(make(1).expect_err(what).code(), "remote_failed", "{what}");
+    }
+    // One channel named twice counts once.
+    let d = json!({ "root": null, "channels": vec!["c"; max("channels") + 1] });
+    let d = Rewriter::new(ns, path).document(d).unwrap();
+    assert_eq!(d.channels, [format!("{ns}/c")]);
+    let size = max("pathBytes");
+    let long = |n: usize| format!("/{}{}", "é".repeat(10), "a".repeat(size - 21 + n));
+    assert!(is_platform_path(&long(0)));
+    assert!(!is_platform_path(&long(1)));
+    // The path goes into every action, so a small document can't become a huge one.
+    let press = json!({ "type": "A", "on": { "press": { "do": "server", "event": "a" } } });
+    let many = vec![press; 1 + max("bytes") / size];
+    let e = Rewriter::new(ns, format!("/{}", "a".repeat(size - 1)))
+        .document(json!({ "root": { "type": "A", "children": many } }))
+        .unwrap_err();
+    assert!(e.message().contains("bytes"), "{e}");
 }

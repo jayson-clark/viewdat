@@ -24,7 +24,8 @@ impl crate::AppHandle {
                     "publish: the channel must be a string of 1 to 256 characters",
                 ));
             }
-            let ops = resolve_published_defers(&app, ops?).await?;
+            let mut ops = resolve_published_defers(&app, ops?).await?;
+            crate::ids::own_published(&app.inner, &mut ops);
             if app.inner.mode == Mode::Development {
                 warn_inline(&app, &channel, &ops);
             }
@@ -87,14 +88,23 @@ async fn resolve_published_defers(app: &crate::AppHandle, ops: Vec<Op>) -> crate
                 node,
                 animate,
                 if_exists,
-            } => published_tree(app.clone(), node)
-                .await?
-                .map(|node| Op::Replace {
-                    id,
-                    node,
-                    animate,
-                    if_exists,
-                }),
+            } => {
+                let deferred = matches!(node, Node::Defer(_));
+                published_tree(app.clone(), node).await?.map(|mut node| {
+                    // A defer's own id gives way to the one of the node it replaces.
+                    match &mut node {
+                        Node::Element(e) if deferred => e.id = Some(id.clone()),
+                        Node::Section(r) if deferred => r.id = Some(id.clone()),
+                        _ => {}
+                    }
+                    Op::Replace {
+                        id,
+                        node,
+                        animate,
+                        if_exists,
+                    }
+                })
+            }
             Op::Root {
                 node: Some(node),
                 animate,

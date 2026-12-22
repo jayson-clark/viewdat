@@ -1,0 +1,99 @@
+import { Component, createContext, createElement, type ComponentType, type ReactNode } from "react";
+import type { Json, Node as RNode } from "@viewdat/protocol";
+
+/**
+ * How a view keeps a component that throws (on a prop of the wrong type, say) from taking the page with it. Until one
+ * does, only `ViewGuard` is there, one per view, so nodes cost nothing. Once it has caught an error, it renders the view
+ * again with a guard around each node, and only the node at fault is replaced by its fallback, as one of an unknown type
+ * is.
+ */
+export const GuardContext = createContext(false);
+
+/** Errors the framework around the app throws to itself (Next's `notFound()` and `redirect()`) carry a `digest`. */
+export const isForeign = (e: unknown): boolean => typeof (e as { digest?: unknown } | null)?.digest === "string";
+
+interface WatchedProps {
+  impl: (props: object) => ReactNode;
+  props: object;
+  onError: (error: unknown) => void;
+}
+
+/** Server rendering: tells `onError` what a component throws, which React's `renderToString` tells nobody inside a `Suspense`. */
+function Watched({ impl, props, onError }: WatchedProps): ReactNode {
+  try {
+    return impl(props);
+  } catch (e) {
+    onError(e);
+    throw e;
+  }
+}
+
+/** The element of `impl`, watched when it is a function React would call the same way. */
+export function watched(impl: ComponentType<any>, props: object, onError: (error: unknown) => void): ReactNode {
+  const plain = typeof impl === "function" && !(impl.prototype as { isReactComponent?: unknown } | undefined)?.isReactComponent;
+  return plain ? createElement(Watched, { impl: impl as WatchedProps["impl"], props, onError }) : createElement(impl, props);
+}
+
+interface Caught {
+  error: unknown;
+}
+
+export class ViewGuard extends Component<{ children?: ReactNode }, { caught: Caught | null }> {
+  override state: { caught: Caught | null } = { caught: null };
+  /** The error the view was rendered again for, with its nodes guarded. */
+  private handled: Caught | null = null;
+
+  static getDerivedStateFromError(error: unknown) {
+    return { caught: { error } };
+  }
+
+  override componentDidCatch(): void {
+    this.handled = this.state.caught;
+  }
+
+  override render(): ReactNode {
+    const { caught } = this.state;
+    if (!caught) return this.props.children;
+    // One that gets here although every node is guarded isn't a component's: it is for the app's own boundary.
+    if (isForeign(caught.error) || (this.handled && caught !== this.handled)) throw caught.error;
+    return createElement(GuardContext, { value: true }, this.props.children);
+  }
+}
+
+interface NodeGuardProps {
+  /** The component is tried again when either of these is another object. */
+  node: RNode;
+  resolved: Record<string, Json>;
+  fallback: ReactNode;
+  onError: (error: unknown) => void;
+  children?: ReactNode;
+}
+
+interface NodeGuardState {
+  caught: Caught | null;
+  node: RNode;
+  resolved: Record<string, Json>;
+}
+
+export class NodeGuard extends Component<NodeGuardProps, NodeGuardState> {
+  override state: NodeGuardState = { caught: null, node: this.props.node, resolved: this.props.resolved };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { caught: { error } };
+  }
+
+  static getDerivedStateFromProps({ node, resolved }: NodeGuardProps, s: NodeGuardState): NodeGuardState | null {
+    return node === s.node && resolved === s.resolved ? null : { caught: null, node, resolved };
+  }
+
+  override componentDidCatch(error: unknown): void {
+    this.props.onError(error);
+  }
+
+  override render(): ReactNode {
+    const { caught } = this.state;
+    if (!caught) return this.props.children;
+    if (isForeign(caught.error)) throw caught.error;
+    return this.props.fallback;
+  }
+}

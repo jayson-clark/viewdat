@@ -34,6 +34,18 @@ BUILTIN_ACTIONS = frozenset(
 #: The ops a server action's ``optimistic`` may hold: those the client can take back (§7.3.2).
 OPTIMISTIC_OPS = frozenset(("replace", "update", "insert", "remove", "move", "root", "setState"))
 
+
+def sends_event(a: Any) -> bool:
+    """Whether running ``a`` sends an event: a ``server`` action, or a sequence with one in it.
+    A ``run`` op can't (protocol §6.9)."""
+    if not isinstance(a, Mapping):
+        return False
+    if a.get("do") == "server":
+        return True
+    steps = a.get("actions") if a.get("do") == "sequence" else None
+    return isinstance(steps, (list, tuple)) and any(sends_event(s) for s in steps)
+
+
 #: A theme id (protocol §2).
 _THEME_ID = re.compile(r"[A-Za-z0-9._@-]{1,128}")
 #: The facts an ``$env`` reference may read, and the values ``eq`` may compare with (§4.4).
@@ -642,7 +654,7 @@ class Encoder:
             return {"op": "meta", "values": o["values"]}
         if kind == "run":
             act_src = o.get("action") or {}
-            if act_src.get("do") == "server":
+            if sends_event(act_src):
                 raise self._fail(
                     "invalid_output", "run can't dispatch a server action (protocol §6.9)"
                 )

@@ -353,6 +353,16 @@ pub fn action(name: impl Into<String>) -> AppAction {
 }
 
 impl Action {
+    /// Whether running it sends an event: a `server` action, or a sequence with one in it. A `run` op can't
+    /// (protocol §6.9).
+    pub(crate) fn sends_event(&self) -> bool {
+        match &self.kind {
+            ActionKind::Server(_) => true,
+            ActionKind::Sequence { actions } => actions.iter().any(Action::sends_event),
+            _ => false,
+        }
+    }
+
     /// The action's `do`.
     pub fn name(&self) -> &str {
         match &self.kind {

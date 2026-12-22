@@ -600,7 +600,7 @@ def test_publish_warns_about_inline_strings_awaits_defers_and_validates() -> Non
         async def later() -> Any:
             return section("orderStatus", {"status": "x"})
 
-        await app.publish("order/2", [ops.replace("d", defer("d", Text(text="..."), later))])
+        await app.publish("order/2", [ops.replace("d", defer("own", Text(text="..."), later))])
         stored = await app.backend.replay("order/2", 0)
         assert stored is not None
         assert _json.loads(stored[0].ops) == [

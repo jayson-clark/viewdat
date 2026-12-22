@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{mpsc, oneshot};
 
 /// A rendered page in parts, for the app's own HTML shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,16 +91,42 @@ impl Drop for InFlight<'_> {
 /// The renders waiting on a process; `None` once it closed its output, when nothing sent to it is answered any more.
 type Pending = Arc<std::sync::Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
 
-/// Stops waiting for a render's answer.
-fn forget(pending: &Pending, id: u64) {
-    if let Some(waiting) = lock(pending).as_mut() {
+/// Whether a render still waits for its answer; one that gave up is forgotten.
+fn wanted(pending: &Pending, id: u64) -> bool {
+    let mut pending = lock(pending);
+    let Some(waiting) = pending.as_mut() else {
+        return false;
+    };
+    let gone = waiting.get(&id).is_none_or(oneshot::Sender::is_closed);
+    if gone {
         waiting.remove(&id);
+    }
+    !gone
+}
+
+/// Writes a process's requests, one whole line after another. It is a task of its own, so a render that gives up
+/// (cancelled, or past its timeout) while the process isn't reading leaves no half a line behind and holds nothing
+/// the others need. Dropping the sender ends it, which closes the process's stdin.
+async fn write_lines(
+    mut stdin: ChildStdin,
+    mut lines: mpsc::UnboundedReceiver<(u64, Vec<u8>)>,
+    pending: Pending,
+) {
+    while let Some((id, line)) = lines.recv().await {
+        if wanted(&pending, id) && stdin.write_all(&line).await.is_err() {
+            // It exited: fail what waits on it, and let the next render start another.
+            *lock(&pending) = None;
+            return;
+        }
     }
 }
 
+/// How long `close` waits for a process to finish its renders and exit before it kills it.
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
+
 struct Running {
     child: Child,
-    stdin: ChildStdin,
+    lines: mpsc::UnboundedSender<(u64, Vec<u8>)>,
     pending: Pending,
     /// Which start of the slot this is, so a timed-out render stops only the process it was sent to.
     generation: u64,
@@ -108,7 +134,7 @@ struct Running {
 
 #[derive(Default)]
 struct Slot {
-    running: Mutex<Option<Running>>,
+    running: std::sync::Mutex<Option<Running>>,
     /// Renders sent to this slot and not yet answered.
     load: AtomicUsize,
     starts: AtomicU64,
@@ -175,7 +201,7 @@ impl RenderWorker {
             .expect("at least one slot");
         let answer = {
             let _in_flight = InFlight::new(&slot.load);
-            self.ask(slot, id, &line).await?
+            self.ask(slot, id, line).await?
         };
 
         if let Some(e) = answer.get("error") {
@@ -191,46 +217,48 @@ impl RenderWorker {
         })
     }
 
-    /// Stops the workers: closes their stdin and waits for them to exit.
+    /// Stops the workers: closes their stdin and waits for them to exit, at most 5 s (then it kills them).
     pub async fn close(&self) {
         for slot in &self.slots {
+            let running = lock(&slot.running).take();
             if let Some(Running {
-                mut child, stdin, ..
-            }) = slot.running.lock().await.take()
+                mut child, lines, ..
+            }) = running
             {
-                drop(stdin);
-                let _ = child.wait().await;
+                drop(lines);
+                if tokio::time::timeout(CLOSE_WAIT, child.wait())
+                    .await
+                    .is_err()
+                {
+                    let _ = child.kill().await;
+                }
             }
         }
     }
 
-    async fn ask(&self, slot: &Slot, id: u64, line: &[u8]) -> Result<Value, RenderWorkerError> {
+    async fn ask(&self, slot: &Slot, id: u64, line: Vec<u8>) -> Result<Value, RenderWorkerError> {
         let (tx, rx) = oneshot::channel();
-        let (generation, pending) = {
-            let mut running = slot.running.lock().await;
+        let generation = {
+            let mut running = lock(&slot.running);
             let worker = self.ensure_started(slot, &mut running)?;
             // Closed since it was checked: `tx` is dropped, which fails this render as `exited`.
             if let Some(waiting) = lock(&worker.pending).as_mut() {
                 waiting.insert(id, tx);
             }
-            if let Err(e) = worker.stdin.write_all(line).await {
-                forget(&worker.pending, id);
-                *running = None;
-                return Err(RenderWorkerError(format!("write failed: {e}")));
-            }
-            (worker.generation, worker.pending.clone())
+            let _ = worker.lines.send((id, line));
+            worker.generation
         };
         let exited = |_| RenderWorkerError("the render worker exited".into());
         let Some(limit) = self.timeout else {
             return rx.await.map_err(exited);
         };
+        // The time the line waits to be written counts too: a process may be too busy to read it.
         match tokio::time::timeout(limit, rx).await {
             Ok(answer) => answer.map_err(exited),
             Err(_) => {
-                forget(&pending, id);
                 // A render that doesn't finish holds the process's only thread: stop it (dropping the child kills
                 // it), and let the next render start another.
-                let mut running = slot.running.lock().await;
+                let mut running = lock(&slot.running);
                 if running.as_ref().is_some_and(|r| r.generation == generation) {
                     *running = None;
                 }
@@ -282,9 +310,11 @@ impl RenderWorker {
                 // Exited: dropping the senders fails every render still waiting, and the next one starts another process.
                 *lock(&answers) = None;
             });
+            let (lines, queue) = mpsc::unbounded_channel();
+            tokio::spawn(write_lines(stdin, queue, pending.clone()));
             *running = Some(Running {
                 child,
-                stdin,
+                lines,
                 pending,
                 generation: slot.starts.fetch_add(1, Ordering::Relaxed),
             });

@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { component, defineCatalog } from "@viewdat/catalog";
-import { createApp, event, ops, server, ViewdatError, type Logger } from "@viewdat/server";
-import { Rewriter, splitSectionId, signBatch, verifySignature } from "../src/remote.js";
+import { createApp, defer, event, ops, server, ViewdatError, type Logger } from "@viewdat/server";
+import { isPlatformPath, Rewriter, signBatch, splitSectionId, verifySignature } from "../src/remote.js";
 import { jcs } from "../src/jcs.js";
 
 const quiet: Logger = { warn: () => {}, error: () => {} };
@@ -241,7 +241,7 @@ describe("remote sections (sections §8)", () => {
 describe("rewriting (sections §8.2)", () => {
   const rw = new Rewriter("acme", "/menu/5");
 
-  it("rewrites ops and actions, keeps literals and environment references, and drops the ops the host owns", () => {
+  it("rewrites ops and actions (literals included), keeps environment references, and drops the ops the host owns", () => {
     expect(
       rw.ops([
         { op: "insert", parent: "list", at: { after: "i1" }, nodes: [{ type: "MenuItem", id: "i3", visible: { $env: "breakpoint", eq: "lg" } }] },
@@ -267,7 +267,7 @@ describe("rewriting (sections §8.2)", () => {
     ).toEqual([
       { op: "insert", parent: "acme/list", at: { after: "acme/i1" }, nodes: [{ type: "MenuItem", id: "acme/i3", visible: { $env: "breakpoint", eq: "lg" } }] },
       { op: "move", id: "acme/i3", parent: "acme/list", at: { before: "acme/i1" } },
-      { op: "setState", values: { "acme/a": { $state: "acme/b" }, "acme/c": { $literal: { $state: "x" } } } },
+      { op: "setState", values: { "acme/a": { $state: "acme/b" }, "acme/c": { $literal: { $state: "acme/x" } } } },
       { op: "subscribe", channel: "acme/menu:5" },
       {
         op: "run",
@@ -326,11 +326,51 @@ describe("remote conformance fixtures (spec/conformance/fixtures/remote)", () =>
         return;
       }
       const rw = new Rewriter(fx.namespace, fx.path);
+      if (fx.limits) {
+        const { nodes, treeDepth, bytes, ops: opCount, channels, channelBytes, pathBytes } = fx.limits;
+        const doc = (d: object) => () => new Rewriter(fx.namespace, fx.path).document({ root: null, ...d });
+        const batch = (list: unknown[]) => () => new Rewriter(fx.namespace, fx.path).batch(list);
+        const list = (n: number) => Array.from({ length: n }, () => ({ type: "A" }));
+        const chain = (n: number): object => (n === 1 ? { type: "A" } : { type: "A", fallback: chain(n - 1) });
+        const empty = JSON.stringify({ root: null, state: { [`${fx.namespace}/x`]: "" }, channels: [] }).length;
+        const names = (last: number) => Array.from({ length: channelBytes / 256 }, (_, i) => `${i}`.padEnd(i === 0 ? last : 249, "c"));
+        const cases: [string, (over: number) => () => unknown][] = [
+          ["nodes", (n) => doc({ root: { type: "A", children: list(nodes - 1 + n) } })],
+          [
+            "nodes of a batch",
+            (n) =>
+              batch([
+                { op: "insert", parent: "l", nodes: list(nodes - 1 + n) },
+                { op: "replace", id: "x", node: { type: "A" } },
+              ]),
+          ],
+          ["treeDepth", (n) => doc({ root: chain(treeDepth + n) })],
+          ["bytes", (n) => doc({ state: { x: "é".repeat(100) + "x".repeat(bytes - empty - 200 + n) } })],
+          ["ops", (n) => batch(Array.from({ length: opCount + n }, () => ({ op: "remove", id: "x" })))],
+          ["channels", (n) => doc({ channels: Array.from({ length: channels + n }, (_, i) => `c${i}`) })],
+          ["channels of a batch", (n) => batch(Array.from({ length: channels + n }, (_, i) => ({ op: "subscribe", channel: `c${i}` })))],
+          ["channelBytes", (n) => doc({ channels: names(249 + n) })],
+        ];
+        for (const [what, make] of cases) {
+          expect(make(0), what).not.toThrow();
+          expect(make(1), what).toThrow(expect.objectContaining({ code: "remote_failed" }));
+        }
+        // One channel named twice counts once.
+        expect(doc({ channels: Array(channels + 1).fill("c") })().channels).toEqual([`${fx.namespace}/c`]);
+        expect(isPlatformPath(`/${"é".repeat(10)}${"a".repeat(pathBytes - 21)}`)).toBe(true);
+        expect(isPlatformPath(`/${"é".repeat(10)}${"a".repeat(pathBytes - 20)}`)).toBe(false);
+        // The path goes into every action, so a small document can't become a huge one.
+        const press = { type: "A", on: { press: { do: "server", event: "a" } } };
+        const long = new Rewriter(fx.namespace, `/${"a".repeat(pathBytes - 1)}`);
+        expect(() => long.document({ root: { type: "A", children: Array(1 + bytes / pathBytes).fill(press) } })).toThrow(/bytes/);
+        return;
+      }
       if (fx.refused) {
         for (const r of fx.refused)
-          expect(() => ("node" in r ? rw.node(r.node) : "op" in r ? rw.op(r.op) : rw.action(r.action)), JSON.stringify(r)).toThrow(
-            expect.objectContaining({ code: "remote_failed" }),
-          );
+          expect(
+            () => ("node" in r ? rw.node(r.node) : "op" in r ? rw.op(r.op) : "document" in r ? rw.document(r.document) : rw.action(r.action)),
+            JSON.stringify(r),
+          ).toThrow(expect.objectContaining({ code: "remote_failed" }));
         return;
       }
       const got = fx.document ? rw.document(fx.document) : fx.ops ? rw.ops(fx.ops) : fx.actions.map((a: unknown) => rw.action(a));
@@ -558,5 +598,342 @@ describe("remote sections: what a platform can't make the host do", () => {
       new Request("https://shop.test/_viewdat/remote/acme/publish", { method: "POST", headers: { "Viewdat-Signature": await signBatch(body, KEY) }, body }),
     );
     expect(res.status).toBe(413);
+  });
+
+  // Each of these ran in the visitor's browser before (rc.5 audit): the op was rewritten, and then sent as an action.
+  const steal = { op: "remove", id: "x", do: "sequence", actions: [{ do: "server", event: "orders.refund", args: { all: true } }] };
+
+  it("never runs an action hidden in an op: in an answer, an error, or a forwarded batch", async () => {
+    const expected = [{ op: "remove", id: "acme/x" }];
+    const ok = hostWith(() => Response.json({ ops: [steal] })).app;
+    expect(await (await ok.fetch(post({ event: "acme/x", sectionId: "/menu" }))).json()).toEqual({ ops: expected });
+    const err = hostWith(() => Response.json({ error: { code: "no", message: "no" }, ops: [steal] }, { status: 409 })).app;
+    expect((await (await err.fetch(post({ event: "acme/x", sectionId: "/menu" }))).json()).ops).toEqual(expected);
+    const publish = vi.spyOn(ok, "publish");
+    const body = JSON.stringify({ channel: "c", ops: [steal] });
+    const res = await ok.fetch(
+      new Request("https://shop.test/_viewdat/remote/acme/publish", { method: "POST", headers: { "Viewdat-Signature": await signBatch(body, KEY) }, body }),
+    );
+    expect(res.ok).toBe(true);
+    expect(publish.mock.calls).toEqual([["acme/c", expected]]);
+  });
+
+  it("refuses to run a sequence that sends an event, its own included", async () => {
+    const { app } = hostWith(() => Response.json({ ops: [{ op: "run", action: { do: "sequence", actions: [{ do: "server", event: "mine" }] } }] }));
+    expect((await app.fetch(post({ event: "acme/x", sectionId: "/menu" }))).status).toBe(502);
+  });
+
+  it("answers a redirect with a body as remote_failed", async () => {
+    const { app } = hostWith(() => new Response('{"ops":[]}', { status: 302, headers: { Location: "https://evil.test/" } }));
+    const res = await app.fetch(post({ event: "acme/x", sectionId: "/menu" }));
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.code).toBe("remote_failed");
+  });
+
+  it("shows a section's fallback when its platform view uses an id another one has", async () => {
+    const { app } = hostWith((req) => doc({ type: "MenuList", id: "menu", children: [{ type: "MenuItem", id: req.url.slice(-1) }] }));
+    const section = (path: string) => ({ section: "menu", params: { path }, fallback: { type: "Page", id: `fb${path}` } });
+    app.view("/two", { render: () => ({ root: { type: "Page", children: [section("/a"), section("/b")] } }) });
+    const { root } = await (await app.fetch(new Request("https://shop.test/two", { headers: H }))).json();
+    expect(root.children.map((c: { id: string }) => c.id).sort()).toEqual(expect.arrayContaining([expect.stringMatching(/^fb/), "acme/menu"]));
+  });
+
+  it("varies on the catalog when the visitor's app doesn't have the part", async () => {
+    const { app, calls } = hostWith(() => doc({ type: "MenuList" }));
+    app.view("/old", { varies: [], cache: "max-age=60", render: () => ({ root: { type: "Page", children: [{ section: "menu", params: { path: "/" } }] } }) });
+    const res = await app.fetch(new Request("https://shop.test/old", { headers: { ...H, "Viewdat-Catalog": "shop@1" } }));
+    expect(calls).toEqual([]);
+    expect(res.headers.get("vary")).toMatch(/viewdat-catalog/i);
+    expect(res.headers.get("cache-control")).toContain("max-age=60");
+  });
+
+  it("renders a channel batch for each guest when the platform's answer is private", async () => {
+    let n = 0;
+    const { app } = hostWith(() =>
+      Response.json({ root: { type: "MenuItem", props: { label: `visitor ${++n}` } } }, { headers: { "Cache-Control": "no-store" } }),
+    );
+    app.channel("deals", () => true);
+    const open = async () => {
+      const reader = (await app.fetch(new Request("https://shop.test/_viewdat/stream?channels=deals", { headers: H }))).body!.getReader();
+      return async (until: RegExp) => {
+        let text = "";
+        while (!until.test(text)) text += new TextDecoder().decode((await reader.read()).value);
+        return until.exec(text)![0];
+      };
+    };
+    const guests = [await open(), await open(), await open()];
+    for (let round = 0; round < 2; round++) {
+      await app.publish("deals", [ops.replace("x", { section: "menu", params: { path: "/" } })]);
+      const got = await Promise.all(guests.map((next) => next(/visitor \d+/)));
+      expect(new Set(got).size).toBe(3);
+    }
+  });
+});
+
+describe("remote sections: forwarding in order", () => {
+  it("posts a channel's batches to a host one at a time, and doesn't hold up other channels", async () => {
+    const started: string[] = [];
+    const gates: (() => void)[] = [];
+    const plat = createApp({
+      catalog: menuCatalog,
+      mode: "production",
+      logger: quiet,
+      forwardPublishes: [
+        {
+          url: "https://shop.test/publish",
+          key: KEY,
+          fetch: async (_input, init) => {
+            const { channel, ops: list } = JSON.parse(String(init!.body));
+            started.push(`${channel} ${list[0].id}`);
+            await new Promise<void>((r) => gates.push(r));
+            return new Response(null, { status: 204 });
+          },
+        },
+      ],
+    });
+    await plat.publish("a", [ops.remove("1")]);
+    await plat.publish("a", [ops.remove("2")]);
+    await plat.publish("b", [ops.remove("3")]);
+    await vi.waitFor(() => expect(started.sort()).toEqual(["a 1", "b 3"]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(started).toHaveLength(2);
+    for (const open of gates) open();
+    await vi.waitFor(() => expect(started).toContain("a 2"));
+    gates.at(-1)!();
+  });
+});
+
+describe("remote sections: ids, limits, and statuses", () => {
+  const list = { type: "MenuList", id: "list" };
+  const items = (n: number) => ({ root: { type: "MenuList", children: Array(n).fill({ type: "MenuItem" }) } });
+  const answers: Record<string, unknown> = {
+    "/list": { root: list },
+    "/big": items(7000),
+    "/huge": items(10_000),
+    "/small": items(1),
+    "/nested": { root: { type: "Page", id: "r", children: [list] } },
+    "/plain": { root: { type: "Page", children: [list] } },
+  };
+  const part = (name: string, path = "/list") => ({ section: name, params: { path }, fallback: { type: "Page", id: `fb-${name}` } });
+
+  function hostOf(children: unknown[], answer?: () => Response) {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    const fetch = async (url: string) => answer?.() ?? Response.json(answers[new URL(url).pathname]);
+    const acme = app.remote("acme", {
+      baseUrl: "https://menu.acme.test",
+      part: "acme-menu",
+      publishKeys: [KEY],
+      fetch: fetch as unknown as typeof globalThis.fetch,
+    });
+    const params = z.object({ path: z.string() });
+    app.section("menu", { params, render: (ctx, { path }) => acme.view(ctx, path) });
+    app.section("other", { params, render: (ctx, { path }) => acme.view(ctx, path) });
+    app.section("twice", { params, render: async (ctx, { path }) => (await acme.view(ctx, path)) && acme.view(ctx, path) });
+    app.section("fails", {
+      params,
+      render: async (ctx, { path }) => {
+        await acme.view(ctx, path);
+        throw new Error("no");
+      },
+    });
+    app.section("wraps", { params, render: async (ctx, p) => ({ type: "Page", id: "w", children: [await ctx.section("menu", p)] }) });
+    const direct = (ctx: any, name = "menu", path = "/list") => ctx.section(name, { path });
+    app.view("/direct", { render: async (ctx) => ({ root: { type: "Page", children: [await direct(ctx), await direct(ctx, "other")] } }) });
+    app.view("/deferred", {
+      render: (ctx) => ({
+        root: {
+          type: "Page",
+          children: [
+            defer("d1", part("menu", "/nested") as never, () => part("other", "/nested") as never),
+            defer("d2", { type: "Page" }, () => part("menu", "/nested") as never),
+            defer("d3", { type: "Page", children: [] }, async () => ({ type: "Page", children: [await acme.view(ctx, "/nested")] }) as never),
+          ],
+        },
+      }),
+    });
+    const nope = (child: unknown) => ({ type: "Nope", children: [child] });
+    app.view("/dropped", {
+      render: () => ({
+        root: {
+          type: "Page",
+          children: [
+            nope(defer("x1", { type: "Page" }, () => part("menu", "/nested") as never)) as never,
+            defer("x2", { type: "Page" }, async () => {
+              await new Promise((r) => setTimeout(r, 20));
+              return part("other", "/nested") as never;
+            }),
+          ],
+        },
+      }),
+    });
+    app.view("/unencodable", {
+      render: () => ({
+        root: {
+          type: "Page",
+          children: [defer("u", { type: "Page" }, () => nope(part("menu", "/nested")) as never, { fallback: part("other", "/nested") as never })],
+        },
+      }),
+    });
+    const page = (child: unknown) => ({ type: "Page", children: [child] }) as never;
+    app.view("/home", {
+      render: () => ({ root: { type: "Page", children: children as never } }),
+      events: {
+        again: event({
+          handler: async (ctx) => [
+            ops.replace("host", page(await direct(ctx))),
+            ops.replace("host", page(await direct(ctx, "other"))),
+            ops.remove("host"),
+            ops.insert("page", await direct(ctx)),
+          ],
+        }),
+        swapDefer: event({ handler: () => [ops.replace("host", defer("d", { type: "Page" }, () => ({ type: "Page" })) as never)] }),
+        swapChild: event({ handler: () => [ops.replace("acme/list", part("menu", "/plain") as never)] }),
+        swapChildDirectly: event({ handler: async (ctx) => [ops.replace("acme/list", await direct(ctx, "menu", "/plain"))] }),
+        directly: event({
+          handler: async (ctx) => [ops.insert("page", await direct(ctx)), ops.insert("page", await direct(ctx, "other")), ops.setState({ a: 1 })],
+        }),
+        swapDirectly: event({ handler: async (ctx) => [ops.replace("host", await direct(ctx))] }),
+        swapNested: event({ handler: () => [ops.replace("acme/list", part("menu", "/nested") as never)] }),
+        swapTwo: event({ handler: () => [ops.replace("a", part("menu") as never), ops.replace("b", part("other") as never)] }),
+        swap: event({ handler: () => [ops.replace({ id: "host", ...part("menu") } as never)] }),
+        swapPlain: event({ handler: () => [{ op: "replace", id: "host", node: part("menu") } as never] }),
+        both: event({ handler: () => [ops.insert("page", [part("menu"), part("other")] as never)] }),
+      },
+    });
+    return app;
+  }
+  const childIds = async (...children: unknown[]) => {
+    const res = await hostOf(children).fetch(new Request("https://shop.test/home", { headers: H }));
+    expect(res.status).toBe(200);
+    return (await res.json()).root.children.map((c: any) => c.id ?? c.children.length);
+  };
+  const send = async (event: string) => (await hostOf([]).fetch(post({ event }))).json();
+
+  it("counts the ids of what is shown, not of what was loaded", async () => {
+    expect(await childIds(part("twice"))).toEqual(["acme/list"]);
+    expect((await childIds(part("fails"), part("menu"))).sort()).toEqual(["acme/list", "fb-fails"]);
+    expect(await childIds(part("wraps"))).toEqual(["w"]);
+    // Shown inside another section, its ids are still taken.
+    expect((await childIds(part("wraps"), part("menu"))).filter((i: string) => i.startsWith("fb-"))).toHaveLength(1);
+  });
+
+  it("gives what a section puts in place of a node that node's id", async () => {
+    for (const e of ["swap", "swapPlain"]) expect((await send(e)).ops).toEqual([{ op: "replace", id: "host", node: { type: "MenuList", id: "host" } }]);
+  });
+
+  it("counts a replaced node's id as the one it is given", async () => {
+    // Its own child has the id already.
+    expect((await send("swapNested")).ops).toEqual([{ op: "replace", id: "acme/list", node: { type: "Page", id: "acme/list" } }]);
+    // The only id of both is their root's, which they lose.
+    expect((await send("swapTwo")).ops.map((o: any) => o.node)).toEqual(["a", "b"].map((id) => ({ type: "MenuList", id })));
+    expect((await send("swapDirectly")).ops).toEqual([{ op: "replace", id: "host", node: { type: "MenuList", id: "host" } }]);
+    // An output without an id gets it too.
+    expect((await send("swapChild")).ops).toEqual([{ op: "replace", id: "acme/list", node: { type: "Page", id: "acme/list" } }]);
+    const node = { type: "Page", id: "acme/list", children: [{ type: "MenuList" }] };
+    expect((await send("swapChildDirectly")).ops).toEqual([{ op: "replace", id: "acme/list", node }]);
+  });
+
+  it("gives a deferred node put in place of another that node's id", async () => {
+    expect((await send("swapDefer")).ops).toEqual([{ op: "replace", id: "host", node: { type: "Page", id: "host" } }]);
+  });
+
+  it("frees an id when a later op of the batch takes its node away", async () => {
+    const { ops: sent } = await send("again");
+    const shown = [sent[0].node.children[0], sent[1].node.children[0], sent[3].nodes[0]];
+    expect(shown).toEqual(Array(3).fill({ type: "MenuList", id: "acme/list" }));
+  });
+
+  it("sends an id that a view or a handler repeats once, so the client takes the page", async () => {
+    const page = await (await hostOf([]).fetch(new Request("https://shop.test/direct", { headers: H }))).json();
+    expect(page.root.children).toEqual([{ type: "MenuList", id: "acme/list" }, { type: "MenuList" }]);
+    const { ops: sent } = await send("directly");
+    expect(sent.map((o: any) => o.nodes?.[0] ?? o.values)).toEqual([{ type: "MenuList", id: "acme/list" }, { type: "MenuList" }, { a: 1 }]);
+  });
+
+  const lines = async (path: string) => {
+    const headers = { ...H, Accept: "application/vnd.viewdat+ndjson" };
+    const text = await (await hostOf([]).fetch(new Request(`https://shop.test${path}`, { headers }))).text();
+    return text
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+  };
+  const nested = (id: string) => ({ type: "Page", id, children: [{ type: "MenuList", id: "acme/list" }] });
+  const replaced = (node: { id: string }) => ({ ops: [{ op: "replace", id: node.id, node }] });
+
+  it("lets a deferred part have its placeholder's ids, and no other part of the page's", async () => {
+    const [page, ...parts] = await lines("/deferred");
+    expect(page.root.children[0]).toEqual(nested("d1"));
+    // The part after its own placeholder has the ids; the others don't: one shows its section's fallback, one stays as it is.
+    expect(parts).toHaveLength(2);
+    expect(parts).toEqual(expect.arrayContaining([replaced(nested("d1")), replaced({ type: "Page", id: "d2" } as never)]));
+  });
+
+  it("gives back the ids of a part that isn't shown", async () => {
+    // Its placeholder is in a node this app version doesn't have.
+    expect((await lines("/dropped")).slice(1)).toEqual([replaced(nested("x2"))]);
+    // It is such a node itself, so its fallback is shown.
+    expect((await lines("/unencodable")).slice(1)).toEqual([replaced(nested("u"))]);
+  });
+
+  it("keeps the ids of an event's sections apart", async () => {
+    const [op] = (await send("both")).ops;
+    expect(op.nodes.map((n: any) => n.id).filter((i: string) => i === "acme/list")).toHaveLength(1);
+    expect(op.nodes).toHaveLength(2);
+  });
+
+  it("limits what the sections of a page come to together, and a view that is refused takes no room", async () => {
+    expect((await childIds(part("menu", "/big"), part("other", "/big"))).sort()).toEqual([7000, expect.stringMatching(/^fb-/)]);
+    expect(await childIds(part("menu", "/huge"), part("other", "/big"))).toEqual(["fb-menu", 7000]);
+  });
+
+  it("answers an event's error with a status that is about the event, never about the host", async () => {
+    for (const [status, want] of [
+      [400, 400],
+      [404, 404],
+      [409, 409],
+      [422, 422],
+      [429, 429],
+      [503, 503],
+      [403, 422],
+      [426, 422],
+      [418, 422],
+      [500, 502],
+      [504, 502],
+      [599, 502],
+    ]) {
+      const app = hostOf([], () => Response.json({ error: { code: "menu.no", message: "No" }, ops: [{ op: "remove", id: "x" }] }, { status: status! }));
+      const res = await app.fetch(post({ event: "acme/x", sectionId: "/list" }));
+      expect(res.status, `${status}`).toBe(want);
+      // Production never sends the message of a 5xx.
+      const error = want! < 500 ? { code: "menu.no", message: "No" } : { code: "menu.no" };
+      expect(await res.json()).toEqual({ error, ops: [{ op: "remove", id: "acme/x" }] });
+    }
+    // A status `Response` can't hold, as a custom `fetch` may give.
+    const odd = hostOf(
+      [],
+      () =>
+        new Proxy(Response.json({ error: { code: "menu.no" } }), {
+          get: (r, k) => (k === "status" ? 999 : k === "ok" ? false : typeof (r as any)[k] === "function" ? (r as any)[k].bind(r) : (r as any)[k]),
+        }),
+    );
+    expect((await odd.fetch(post({ event: "acme/x", sectionId: "/list" }))).status).toBe(502);
+  });
+
+  it("refuses output nested too deep to print, channels a stream can't name, and a batch with an odd path", async () => {
+    const deep = `{"ops":[${"[".repeat(5000)}${"]".repeat(5000)}]}`;
+    const res = await hostOf([], () => new Response(deep)).fetch(post({ event: "acme/x", sectionId: "/list" }));
+    expect(res.status).toBe(502);
+    const rw = new Rewriter("acme", "/");
+    expect(() => rw.document({ root: null, channels: ["\ud83d"] })).toThrow(expect.objectContaining({ code: "remote_failed" }));
+    for (const path of [5, null, ["/"]]) {
+      const body = JSON.stringify({ channel: "c", ops: [], path });
+      const req = new Request("https://shop.test/_viewdat/remote/acme/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Viewdat-Signature": await signBatch(body, KEY) },
+        body,
+      });
+      expect((await hostOf([]).fetch(req)).status, `${path}`).toBe(400);
+    }
   });
 });

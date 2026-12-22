@@ -57,6 +57,63 @@ describe("renderDocumentToStream", () => {
   });
 });
 
+const redirect = Object.assign(new Error("NEXT_REDIRECT"), { digest: "NEXT_REDIRECT;replace;/login;307;" });
+const Redirects = (): never => {
+  throw redirect;
+};
+
+describe("a component that throws on the server", () => {
+  const text = (value: unknown, extra: object = {}) => ({ type: "Text", props: { text: value as string }, ...extra });
+  const broken = (): Document =>
+    doc({
+      type: "Stack",
+      id: "root",
+      children: [text("one"), text({ a: 1 }, { fallback: text("instead") }), text({ a: 1 }), text("two")],
+    } as NonNullable<Document["root"]>);
+
+  it("shows its fallback, or nothing, in the string and in the stream", async () => {
+    const onDiagnostic = vi.fn();
+    const want = /one.*instead.*two/s;
+    expect(renderDocumentToString(broken(), { registry, onDiagnostic })).toMatch(want);
+    expect(onDiagnostic.mock.calls.map(([d]) => d.code)).toEqual(["render_error"]);
+    const stream = await renderDocumentToStream(broken(), { registry, onDiagnostic, onError: () => {}, waitForAll: true });
+    expect(await new Response(stream).text()).toMatch(want);
+  });
+
+  it("leaves an error for the framework to it (Next's redirect())", async () => {
+    const onDiagnostic = vi.fn();
+    // Every component throws it.
+    const all = createRegistry(catalog, new Proxy({}, { get: () => Redirects }) as never);
+    const options = { registry: all, onDiagnostic };
+    expect(() => renderDocumentToString(page(), options)).toThrow(redirect);
+    await expect(renderDocumentToStream(page(), { ...options, onError: () => {} })).rejects.toBe(redirect);
+    // Also when another node throws first.
+    const mixed = createRegistry(catalog, new Proxy({}, { get: (_, type) => (type === "Button" ? Redirects : registry.get(type as never)!.impl) }) as never);
+    const both = doc({ type: "Stack", id: "root", children: [text({ a: 1 }), { type: "Button", props: { label: "x" } }] } as NonNullable<Document["root"]>);
+    expect(() => renderDocumentToString(both, { registry: mixed, onDiagnostic })).toThrow(redirect);
+    await expect(renderDocumentToStream(both, { registry: mixed, onDiagnostic, onError: () => {} })).rejects.toBe(redirect);
+    expect(onDiagnostic).not.toHaveBeenCalled();
+  });
+
+  it("hydrates to the same page", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    document.body.innerHTML = `<div id="app">${renderDocumentToString(broken(), { registry, onDiagnostic: () => {} })}</div>`;
+    const app = document.getElementById("app")!;
+    await act(async () => {
+      root = hydrateRoot(
+        app,
+        <ViewdatProvider registry={registry} onDiagnostic={() => {}}>
+          <RouteFrame path="/">
+            <ViewdatView document={broken()} />
+          </RouteFrame>
+        </ViewdatProvider>,
+        { onRecoverableError: () => {} },
+      );
+    });
+    expect(app.textContent).toBe("oneinsteadtwo");
+  });
+});
+
 const Boom = (): never => {
   throw new Error("shell failed");
 };

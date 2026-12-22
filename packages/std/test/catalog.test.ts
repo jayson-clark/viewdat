@@ -540,6 +540,8 @@ describe("media", () => {
     expect(placeholderColor({ ...m, placeholder: { blurhash: "LKO2?U%2Tw=w]~RBVZRi};RPxuwH" } })).toBe("rgb(209, 178, 163)");
     expect(placeholderColor({ ...m, placeholder: { blurhash: "L" } })).toBeUndefined();
     expect(placeholderColor(m)).toBeUndefined();
+    for (const color of ["tomato", "rgb(1 2 3 / 50%)", "#FFF8"]) expect(placeholderColor({ ...m, placeholder: { color } })).toBe(color);
+    for (const color of ["red;inset:0", "url(https://x.test/t)", "var(--x)", ""]) expect(placeholderColor({ ...m, placeholder: { color } })).toBeUndefined();
   });
 });
 

@@ -661,6 +661,163 @@ describe("offline persistence", () => {
       expect(view.getSnapshot().store!.toDocument().root).toMatchObject({ children: [{ props: { text: "of u2" } }] });
     });
 
+    /** A client whose documents and event answers say which user they are for; `hold` makes requests wait for `release`. */
+    async function signedIn(extra: Partial<ClientOptions> = {}) {
+      const st = { user: "alice", hold: false, gates: [] as (() => void)[] };
+      const form = (user: string) => ({
+        ...doc("/profile", `of ${user}`, { options: { offline: true }, state: { note: "" } }),
+        root: {
+          type: "Stack",
+          id: "root",
+          children: [
+            { type: "Text", id: "t", props: { text: `of ${user}` } },
+            { type: "TextField", id: "n", props: { value: { $state: "note" } } },
+          ],
+        },
+      });
+      const persistence = memoryPersistence();
+      const fields = { TextField: { since: 1, props: { type: "object" }, bindable: ["value"] } };
+      const e = env(
+        async (c) => {
+          const user = st.user;
+          if (st.hold) await new Promise<void>((r) => st.gates.push(r));
+          return c.method === "POST" ? json({ ops: [{ op: "update", id: "t", props: { text: `answer for ${user}` } }] }) : json(form(user));
+        },
+        {
+          identity: () => st.user,
+          persistence,
+          catalog: { ...catalogJson, components: { ...catalogJson.components, ...fields } } as never,
+          ...extra,
+        },
+      );
+      await e.client.persister;
+      const view = e.client.openView("/profile", host());
+      const text = () => (view.getSnapshot().store ? textOf(view) : null);
+      const release = async () => {
+        st.hold = false;
+        for (const g of st.gates.splice(0)) g();
+        await flush();
+      };
+      const switchTo = async (user: string) => {
+        st.user = user;
+        await e.client.clearPersisted();
+        e.client.refreshAll("login");
+      };
+      return { ...e, st, view, text, release, switchTo, persistence };
+    }
+
+    it("what one user typed isn't shown to, saved for, or sent by the next", async () => {
+      const { client, view, text, advance, switchTo, persistence, calls } = await signedIn();
+      await view.load();
+      view.getSnapshot().store!.writeState("note", "alice's draft");
+      client.refreshAll("online"); // the same user: input is kept
+      await flush();
+      expect(view.getSnapshot().store!.getState("note")).toBe("alice's draft");
+      const lineage = view.getSnapshot().store!.lineage;
+      const change = switchTo("bob");
+      await flush();
+      await change;
+      await flush();
+      expect(text()).toBe("of bob");
+      expect(view.getSnapshot().store!.getState("note")).toBe("");
+      // A new lineage: a renderer mounts everything anew, so no component keeps what it held.
+      expect(view.getSnapshot().store!.lineage).not.toBe(lineage);
+      await advance(500);
+      const saved = await Promise.all([...(await persistence.keys())].map((k) => persistence.get(k)));
+      expect(saved.join()).not.toContain("alice");
+      void view.dispatch({ do: "server", event: "profile.save", send: ["note"] });
+      await flush();
+      expect(calls.at(-1)!.body.state).toEqual({ note: "" });
+    });
+
+    it("what a visitor typed before signing in is kept", async () => {
+      const { view, text, st, switchTo } = await signedIn();
+      st.user = "";
+      await view.load();
+      view.getSnapshot().store!.writeState("note", "my order");
+      await switchTo("alice");
+      await flush();
+      expect(text()).toBe("of alice");
+      expect(view.getSnapshot().store!.getState("note")).toBe("my order");
+    });
+
+    it("the old user's document is gone at once, hidden views too", async () => {
+      const { view, text, st, switchTo, release } = await signedIn();
+      await view.load();
+      view.setVisible(false);
+      st.hold = true;
+      await switchTo("bob");
+      expect(view.getSnapshot()).toMatchObject({ status: "loading", store: null });
+      await release();
+      expect(text()).toBe("of bob");
+    });
+
+    it.each(["load", "refresh"] as const)("a %s in flight for the old user doesn't show its document", async (kind) => {
+      const { view, text, st, switchTo, release } = await signedIn();
+      if (kind === "refresh") await view.load();
+      st.hold = true;
+      if (kind === "load") void view.load();
+      else view.refresh({ kind: "explicit" });
+      await flush();
+      view.setVisible(false);
+      await switchTo("bob");
+      await release();
+      expect(text()).toBe("of bob");
+    });
+
+    it("an event the old user sent doesn't change the new user's view", async () => {
+      const { view, text, st, switchTo, release } = await signedIn();
+      await view.load();
+      st.hold = true;
+      void view.dispatch({ do: "server", event: "x.y" });
+      await flush();
+      st.hold = false;
+      await switchTo("bob");
+      await flush();
+      await release();
+      expect(text()).toBe("of bob");
+    });
+
+    it("a refresh that comes back after the user changed isn't kept", async () => {
+      const { view, text, st, release } = await signedIn();
+      await view.load();
+      st.hold = true;
+      view.refresh({ kind: "explicit" });
+      await flush();
+      st.user = "bob"; // the app hasn't called refreshAll yet
+      await release();
+      expect(text()).toBe("of bob");
+    });
+
+    it("a change that comes while a hidden view loads refreshes it when it is shown", async () => {
+      const { client, view, st, release, calls } = await signedIn();
+      st.hold = true;
+      void view.load();
+      await flush();
+      view.setVisible(false);
+      client.refreshAll("locale");
+      await release();
+      expect(view.getSnapshot()).toMatchObject({ status: "ready", stale: true });
+      view.setVisible(true);
+      await flush();
+      expect(view.getSnapshot()).toMatchObject({ status: "ready", stale: false });
+      expect(calls).toHaveLength(2);
+    });
+
+    it("a document prefetched for one locale isn't replaced by another's", async () => {
+      let locale = "en";
+      const { client } = env((c) => json(doc("/v", `in ${c.headers["Viewdat-Locale"]}`)), { locale: () => locale });
+      await client.prefetch("/v");
+      const view = client.openView("/v", host());
+      await view.load();
+      await flush();
+      locale = "fr";
+      await view.retry();
+      expect(textOf(view)).toBe("in fr");
+      locale = "en";
+      expect(client.peek("/v")!.document!.root).toMatchObject({ children: [{ props: { text: "in en" } }] });
+    });
+
     it("a document prefetched for one user isn't opened for another", async () => {
       const { client, state } = await mounted();
       await client.prefetch("/o");

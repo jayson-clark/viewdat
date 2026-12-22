@@ -272,13 +272,18 @@ fn refuses_unexpanded_section_references_and_server_actions_in_run() {
             .message()
             .contains("unexpanded section reference \"x\"")
     );
-    let run = viewdat::Op::from(server("x"));
-    assert!(
-        e.ops(&[run])
-            .unwrap_err()
-            .message()
-            .contains("run can't dispatch a server action")
-    );
+    for action in [
+        viewdat::Action::from(server("x")),
+        sequence(vec![viewdat::Action::from(server("x"))]),
+    ] {
+        let run = viewdat::Op::from(action);
+        assert!(
+            e.ops(&[run])
+                .unwrap_err()
+                .message()
+                .contains("run can't dispatch a server action")
+        );
+    }
 }
 
 #[test]

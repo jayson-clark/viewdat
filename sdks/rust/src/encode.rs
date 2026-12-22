@@ -1254,7 +1254,7 @@ impl<'a> Encoder<'a> {
                 write_object(w, values);
             }
             Op::Run { action } => {
-                if matches!(action.kind, ActionKind::Server(_)) {
+                if action.sends_event() {
                     return Err(self.fail(
                         "invalid_output",
                         "run can't dispatch a server action (protocol §6.9)".into(),

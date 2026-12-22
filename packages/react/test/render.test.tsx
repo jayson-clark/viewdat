@@ -430,6 +430,62 @@ describe("hardening", () => {
     expect(diags.map((d) => d.code)).toContain("unknown_type");
   });
 
+  describe("a component that throws", () => {
+    const bad = { a: 1 }; // not something React can show
+    const text = (id: string, value: unknown, fallback?: string) => ({
+      type: "Text",
+      id,
+      props: { text: value as string },
+      ...(fallback ? { fallback: { type: "Text", id: `${id}-fb`, props: { text: fallback } } } : {}),
+    });
+    const show = (children: Document["root"][], state: Document["state"] = {}) => {
+      vi.spyOn(console, "error").mockImplementation(() => {}); // React logs what a boundary catches
+      const diags: Diagnostic[] = [];
+      const r = mount(doc({ type: "Stack", id: "root", children: children as never }, state), { onDiagnostic: (d) => diags.push(d) });
+      return { ...r, thrown: () => diags.filter((d) => d.code === "render_error").map((d) => d.message.split(":")[0]) };
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it("is replaced by its fallback, or nothing, and the rest of the page stays", () => {
+      const { container, thrown } = show([text("a", "one"), text("b", bad, "instead"), text("c", bad), text("d", "two")]);
+      expect(container.textContent).toBe("oneinsteadtwo");
+      expect(thrown()).toEqual(["Text#b", "Text#c"]);
+    });
+
+    it("shows nothing when its fallback throws too", () => {
+      const { container } = show([{ ...text("a", bad), fallback: text("b", bad) }, text("c", "ok")]);
+      expect(container.textContent).toBe("ok");
+    });
+
+    it("throws later, from a state change, and is tried again when its props change", () => {
+      const { container, store, thrown } = show([text("a", { $state: "x" }, "instead"), text("b", { $state: "y" })], { x: "fine", y: "1" });
+      expect(container.textContent).toBe("fine1");
+      act(() => void store.apply([{ op: "setState", values: { x: bad } }]));
+      expect(container.textContent).toBe("instead1");
+      // Another node's change doesn't try it again.
+      act(() => void store.apply([{ op: "setState", values: { y: "2" } }]));
+      expect(container.textContent).toBe("instead2");
+      expect(thrown()).toEqual(["Text#a"]);
+      act(() => void store.apply([{ op: "setState", values: { x: "back" } }]));
+      expect(container.textContent).toBe("back2");
+      act(() => void store.apply([{ op: "update", id: "a", props: { text: bad as never } }]));
+      expect(container.textContent).toBe("instead2");
+      act(() => void store.apply([{ op: "replace", id: "a", node: { type: "Text", id: "a", props: { text: "new" } } }]));
+      expect(container.textContent).toBe("new2");
+    });
+
+    it("reaches the app's own boundary when it is the framework's (Next's notFound)", () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const reg = createRegistry(catalog, {
+        ...Object.fromEntries(["Stack", "Button", "TextField", "List"].map((t) => [t, registry.get(t)!.impl])),
+        Text: () => {
+          throw Object.assign(new Error("NEXT_NOT_FOUND"), { digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+        },
+      } as never);
+      expect(() => mount(doc(text("a", "x")), { registry: reg })).toThrow("NEXT_NOT_FOUND");
+    });
+  });
+
   it("an inline sectionRefs object doesn't re-render every node", () => {
     const source = {
       viewdat: "1.0",

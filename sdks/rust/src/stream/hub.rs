@@ -1079,6 +1079,7 @@ impl Hub {
             collect: None,
             label: Some(label.clone()),
             no_sealing: true,
+            ids: Default::default(),
         })));
         // This render's remote sections add their state and channels after its ops (sections §8.1).
         let ctx = ctx.with_fresh_sink();
@@ -1134,6 +1135,11 @@ impl Hub {
             return msg;
         }
         self.learn(&plan, wide, varies);
+        if varies & GUEST_BIT != 0 && dims & dimension_bit(Dimension::User) == 0 {
+            // A key without the user is shared, and `guest` isn't: it points at the user's key, whose render finds the
+            // guest's.
+            return widen_value(wide & !GUEST_BIT);
+        }
         let key = cache_key(&plan, &conn, wide);
         if wide & dimension_bit(Dimension::User) == 0 {
             if let Err(e) = self
@@ -1189,7 +1195,7 @@ impl Hub {
                 .sections
                 .get(name)
                 .map_or(ALL_BITS, |d| varies_bits(d.varies.as_deref()));
-            let extra = varies & !declared;
+            let extra = varies & !declared & ALL_BITS;
             if extra == 0 || !lock(&self.warned_widening).insert(name.clone()) {
                 continue;
             }
@@ -1223,7 +1229,8 @@ impl Hub {
                 "stream {}: the client stopped reading ({backlog} bytes unread); dropping them and closing",
                 conn.id
             ));
-            // The queued bytes are dropped and the body ends at once, freeing the socket.
+            // The queued bytes are dropped and the body ends at once. What the socket already holds stays the HTTP
+            // server's (or a proxy's) to give up on: hyper has no write timeout.
             lock(&conn.out).drop_queued();
             self.close(conn);
         }
@@ -1345,6 +1352,9 @@ pub(super) fn cache_key(plan: &Plan, conn: &Conn, dims: u8) -> String {
         };
         k.push_str(&format!("\"{name}\":{}", json_str(&value)));
     }
+    if dims & GUEST_BIT != 0 {
+        k.push_str(&format!(",\"guest\":\"{}\"", conn.guest()));
+    }
     k.push_str("}]");
     k
 }
@@ -1355,6 +1365,7 @@ pub(super) fn widen_value(bits: u8) -> String {
         .iter()
         .filter(|(v, _)| bits & dimension_bit(*v) != 0)
         .map(|(_, n)| *n)
+        .chain((bits & GUEST_BIT != 0).then_some("guest"))
         .collect();
     format!("W{}", names.join(","))
 }
@@ -1363,8 +1374,12 @@ pub(super) fn widen_value(bits: u8) -> String {
 pub(super) fn dims_of<'a>(names: impl IntoIterator<Item = &'a str>) -> u8 {
     names
         .into_iter()
-        .filter_map(|n| ALPHA.iter().find(|(_, a)| *a == n))
-        .fold(0, |b, (v, _)| b | dimension_bit(*v))
+        .map(|n| match ALPHA.iter().find(|(_, a)| *a == n) {
+            Some((v, _)) => dimension_bit(*v),
+            None if n == "guest" => GUEST_BIT,
+            None => 0,
+        })
+        .fold(0, |b, bit| b | bit)
 }
 
 pub(super) fn parse_ops(json: &str) -> Result<Vec<Op>, String> {

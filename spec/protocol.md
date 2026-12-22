@@ -353,7 +353,7 @@ Shallow-merges into `document.meta`. `null` deletes the key.
 { "op": "run", "action": { "do": "navigate", "to": "/orders/881", "replace": true } }
 ```
 
-Dispatches an action (§7) on the client. This is how a server navigates, refreshes the view, or triggers app actions (toasts, haptics, analytics) after an event. `run` MUST NOT be used with `do: "server"`. A server can't make the client call it back. A client receiving one treats the batch as invalid (`invalid_op`).
+Dispatches an action (§7) on the client. This is how a server navigates, refreshes the view, or triggers app actions (toasts, haptics, analytics) after an event. `run` MUST NOT be used with `do: "server"`, or with a `sequence` that has one in it, at any depth. A server can't make the client call it back. A client receiving one treats the batch as invalid (`invalid_op`).
 
 ### 6.10 Refresh
 
@@ -369,6 +369,8 @@ Dispatches an action (§7) on the client. This is how a server navigates, refres
 
 - **Explicit refresh** (the `refresh` action): the keys listed in `keep`. With no `keep`, nothing carries over.
 - **Recovery refresh** (started by the client itself, for example after an invalid batch, a channel `seq` gap, a `409`, or `refreshOnFocus`): every **bound key**, meaning a key that a bindable prop (§5.1) binds to in both the old tree and the new document. Those keys hold what the user typed, so a recovery the user didn't ask for never discards their input. Keys written only by the server (counts, labels, flags) are never carried over, so they can't go stale.
+
+- **After the signed-in user changed**, nothing carries over, whatever the kind: a client that knows who is signed in MUST NOT show, save, or send what the previous user's view held. It discards the view (its tree, state, and events still in flight) and loads it again, hidden views included. A visitor who signs in isn't a change of user: what they typed is kept.
 
 A carried-over key that is absent from the new document's `state` is still carried over. State is the only thing a refresh guarantees to carry. A client SHOULD keep what it rendered for a node the new tree still has, so scroll positions and component-local UI state survive: a node with the same `id` and `type`, or an id-less node with the same `type` at the same position among the id-less children of a kept node (the root is kept when its `type` is unchanged). It doesn't compare more than that; a changed node is rendered as changed.
 
@@ -640,6 +642,7 @@ Clients report problems to developers through **diagnostics**: a `code`, a messa
 | `view_error` | A view failed to load or its document was invalid; the view shows its error UI. |
 | `unknown_type` | A node's `type` is not in the client's registry (§3.1). |
 | `invalid_props` | A node's props failed the component's schema and were rendered best-effort or dropped. |
+| `render_error` | A component threw while rendering (for example on a prop of the wrong type); its node shows its `fallback`, or nothing, as one of an unknown type does (§3.1). |
 | `no_event_handler` | A `server` action ran in an embedded document with no `onEvent` handler to receive it. |
 | `no_navigation` | A `navigate`, `back`, or `openUrl` action ran in a host with no navigation. |
 | `refresh_unsupported` | A `refresh` ran in an embedded document, which has no server to reload from. |
@@ -655,7 +658,7 @@ Clients report problems to developers through **diagnostics**: a `code`, a messa
 | `channel_stream_unsupported` | The server has no stream endpoint (`404`), or the client has no streaming transport; channels are off ([streaming §4](streaming.md#4-optional-streaming)). |
 | `stream_buffer_limit` | A platform that buffers whole responses (React Native XHR) reached its cap and ended a streamed response: a progressive load ends there, and the channel stream reconnects. |
 | `channel_forbidden` | A channel was rejected as `forbidden` and dropped ([streaming §2.2](streaming.md#22-connection)). |
-| `channel_error` | A channel was rejected with another code (for example `too_many_channels`, [streaming §2.8](streaming.md#28-limits)) and dropped. |
+| `channel_error` | A channel was rejected with another code (for example `too_many_channels`, [streaming §2.8](streaming.md#28-limits)), or the client can't request it ([streaming §2.2.1](streaming.md#221-changing-the-channel-set)), and dropped. |
 | `theme_failed` | A theme resource couldn't be fetched or isn't a valid theme (§15.3). The view renders with the built-in theme. |
 | `theme_override_ignored` | A server theme set values the app doesn't allow it to override; they were ignored (§15.3). Reported once per theme id. |
 | `font_unsupported` | A theme names fonts, and the platform has no way to load them (§15.3). |
@@ -689,7 +692,7 @@ Several rules depend on *which user* a request is for: the owner of a stream con
 3. Otherwise the user itself, when it is a string or an integer.
 4. Otherwise the request fails with `500 internal`, and the server logs a configuration error that names the `identity` option. This happens in every mode: an identity that changes between requests (a memory address, a serialized token with a timestamp) would break ownership checks and could share one user's cached output with another.
 
-A request without authentication (an app with no `auth` hook) is **anonymous**, with identity `""`. Anonymous requests match only each other.
+A request without authentication (an app with no `auth` hook, or one that returned no user) is **anonymous**, with identity `""`. A visitor who isn't signed in MUST be anonymous, not a user with a made-up shared id: everyone with one identity counts as one user. Anonymous requests match only each other.
 
 - Identity is resolved **lazily**, only where something uses it: stream admission, the `user` variant of a channel expansion, and a version-function ETag that includes the user. An app whose `auth` returns a user without an identity therefore works until one of those needs it, and that request then fails with rule 4.
 - An identity is a non-empty string. `""` is reserved for anonymous requests, so an `identity()` or `id` that yields `""` is a configuration error (rule 4).
