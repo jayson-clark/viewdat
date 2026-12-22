@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { renderToReadableStream, renderToString } from "react-dom/server";
 import { ViewdatView, type AppActions, type DiagnosticHandler, type NavigationAdapter, type ViewdatProviderProps, type ViewdatRegistry } from "@viewdat/react";
-import { CoreProvider } from "@viewdat/react/internal";
+import { CoreProvider, isForeign } from "@viewdat/react/internal";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import type { Document } from "@viewdat/protocol";
 import { webPlatform } from "./platform.js";
@@ -86,12 +86,14 @@ function report(doc: Document, o: RenderDocumentOptions, error: unknown): void {
 
 /**
  * Renders a Viewdat document to HTML with no client and no network. Hydrate it with `<ViewdatView initialDocument>`.
- * When a component throws, its node shows its `fallback`, or nothing (a `render_error` diagnostic).
+ * When a component throws, its node shows its `fallback`, or nothing (a `render_error` diagnostic). An error with a
+ * `digest` (Next's `redirect()` and `notFound()`) is for the framework, and thrown.
  */
 export function renderDocumentToString(document: Document, options: RenderDocumentOptions): string {
   try {
     return renderToString(tree(document, options));
   } catch (e) {
+    if (isForeign(e)) throw e;
     const html = renderToString(tree(document, options, true));
     report(document, options, e);
     return html;
@@ -110,7 +112,7 @@ export async function renderDocumentToStream(document: Document, options: Render
       ...(nonce && { nonce }),
     });
   const stream = await render(tree(document, options)).catch(async (e: unknown) => {
-    if (signal?.aborted) throw e;
+    if (signal?.aborted || isForeign(e)) throw e;
     const again = await render(tree(document, options, true));
     report(document, options, e);
     return again;

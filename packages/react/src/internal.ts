@@ -35,3 +35,4 @@ export function useStableAdapter<S, A>(source: S, build: (current: () => S) => A
   const [adapter] = useState(() => build(() => latest.current));
   return adapter;
 }
+export { isForeign } from "./guard.js";

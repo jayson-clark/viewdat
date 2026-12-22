@@ -10,7 +10,7 @@ import type { Json, Node as RNode } from "@viewdat/protocol";
 export const GuardContext = createContext(false);
 
 /** Errors the framework around the app throws to itself (Next's `notFound()` and `redirect()`) carry a `digest`. */
-const isForeign = (e: unknown): boolean => typeof (e as { digest?: unknown } | null)?.digest === "string";
+export const isForeign = (e: unknown): boolean => typeof (e as { digest?: unknown } | null)?.digest === "string";
 
 interface Caught {
   error: unknown;

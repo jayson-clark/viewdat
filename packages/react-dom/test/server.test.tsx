@@ -57,6 +57,11 @@ describe("renderDocumentToStream", () => {
   });
 });
 
+const redirect = Object.assign(new Error("NEXT_REDIRECT"), { digest: "NEXT_REDIRECT;replace;/login;307;" });
+const Redirects = (): never => {
+  throw redirect;
+};
+
 describe("a component that throws on the server", () => {
   const text = (value: unknown, extra: object = {}) => ({ type: "Text", props: { text: value as string }, ...extra });
   const broken = (): Document =>
@@ -73,6 +78,16 @@ describe("a component that throws on the server", () => {
     expect(onDiagnostic.mock.calls.map(([d]) => d.code)).toEqual(["render_error"]);
     const stream = await renderDocumentToStream(broken(), { registry, onDiagnostic, onError: () => {}, waitForAll: true });
     expect(await new Response(stream).text()).toMatch(want);
+  });
+
+  it("leaves an error for the framework to it (Next's redirect())", async () => {
+    const onDiagnostic = vi.fn();
+    // Every component throws it.
+    const all = createRegistry(catalog, new Proxy({}, { get: () => Redirects }) as never);
+    const options = { registry: all, onDiagnostic };
+    expect(() => renderDocumentToString(page(), options)).toThrow(redirect);
+    await expect(renderDocumentToStream(page(), { ...options, onError: () => {} })).rejects.toBe(redirect);
+    expect(onDiagnostic).not.toHaveBeenCalled();
   });
 
   it("hydrates to the same page", async () => {
