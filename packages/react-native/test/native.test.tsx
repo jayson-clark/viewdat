@@ -578,8 +578,7 @@ describe("Expo Router adapter", () => {
     let release!: () => void;
     const slow = () =>
       new Promise<LoadResult>(
-        (r) =>
-          (release = () => r({ kind: "document", document: doc({ type: "Text", id: "promo", props: { text: "Promo" } }, undefined, "/promo"), url: "/promo" })),
+        (r) => (release = () => r({ kind: "document", document: doc({ type: "Text", id: "promo", props: { text: "Promo" } }, undefined, "/promo") })),
       );
     const { client, navigation } = nativeSetup({ presentationRoutes: false }, { "/promo": slow });
     expect(navigation.Presenter).toBe(NativeModalPresenter);

@@ -173,7 +173,7 @@ export async function runRefresh(f: any): Promise<RunResult> {
     validate: "never",
     onDiagnostic: () => {},
     transport: {
-      loadDocument: async () => ({ kind: "document", document: structuredClone(f.after), url: f.after.path }),
+      loadDocument: async () => ({ kind: "document", document: structuredClone(f.after) }),
       sendEvent: async () => ({ ok: true, ops: [] }),
     },
   });

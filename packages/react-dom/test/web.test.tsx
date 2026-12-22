@@ -184,8 +184,7 @@ describe("React Router adapter", () => {
     let fail = true;
     const slowDetails = () =>
       new Promise<LoadResult>((r) => {
-        release = () =>
-          r(fail ? { kind: "error", status: 500, error: { code: "internal", message: "boom" } } : { kind: "document", document: details(), url: "/details" });
+        release = () => r(fail ? { kind: "error", status: 500, error: { code: "internal", message: "boom" } } : { kind: "document", document: details() });
       });
     setup({
       docs: { "/details": slowDetails },

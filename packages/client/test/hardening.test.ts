@@ -76,7 +76,7 @@ function transport(answer: (n: number, signal?: AbortSignal) => Answer, event?: 
   };
   return { t, loads };
 }
-const ok = (d: Document = doc()): LoadResult => ({ kind: "document", document: structuredClone(d), url: "/cart" });
+const ok = (d: Document = doc()): LoadResult => ({ kind: "document", document: structuredClone(d) });
 
 const host = (): ViewHost & { opened: string[]; navigated: string[] } => {
   const opened: string[] = [];

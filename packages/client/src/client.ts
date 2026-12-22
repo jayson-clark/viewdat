@@ -263,7 +263,7 @@ export interface ViewdatClient {
    * (the connection context changed: locale, time zone, signed-in user). When `identity` says the user changed,
    * every view, hidden ones too, loads from scratch instead.
    */
-  refreshAll(cause: string): void;
+  refreshAll(cause?: string): void;
   /**
    * Loads `path` into the document cache (an LRU: 32 documents by default; key: path, locale, catalog
    * version), so opening it renders at once and then revalidates with `If-None-Match`. Never rejects:
@@ -467,7 +467,7 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       client.obs?.view(s, "open");
       return s;
     },
-    refreshAll(cause) {
+    refreshAll(cause = "refreshAll") {
       cache?.clear();
       inflight.clear(); // a prefetch started now must not join a request from before the change
       generation++;

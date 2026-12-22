@@ -16,7 +16,6 @@ export interface StreamingResponse {
     /** A response header, or `null` when absent (case-insensitive, like `Headers.get`). */
     get(name: string): string | null;
   };
-  url: string;
   /** Decoded text, chunked as it arrives. Ends with the response; throws if the connection breaks or the signal aborts. */
   body: AsyncIterable<string>;
 }
@@ -41,7 +40,7 @@ export type StreamFetch = (url: string, init: StreamRequest) => Promise<Streamin
 export function fetchTextStream(fetchFn: typeof fetch = fetch.bind(globalThis)): StreamFetch {
   return async (url, init) => {
     const res = await fetchFn(url, { method: init.method, headers: init.headers, body: init.body, signal: init.signal });
-    return { status: res.status, headers: res.headers, url: res.url, body: responseText(res) };
+    return { status: res.status, headers: res.headers, body: responseText(res) };
   };
 }
 
@@ -208,14 +207,13 @@ export type LoadResult =
       kind: "document";
       document: Document;
       etag?: string;
-      url: string;
       /** Progressive responses: the lines after the first (streaming §1). */
       rest?: AsyncIterable<StreamLine>;
     }
   | { kind: "not_modified" }
   /** `204`: the view is empty (protocol §2.1). */
   | { kind: "empty"; etag?: string }
-  | { kind: "error"; status: number; error?: { code: string; message?: string }; ops?: Op[]; retryAfterMs?: number }
+  | { kind: "error"; status: number; error?: { code: string; message?: string }; retryAfterMs?: number }
   | { kind: "network"; message: string }
   | { kind: "invalid"; message: string; code?: "limit_exceeded" };
 
@@ -355,7 +353,7 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
     }
     if (!res.ok) return this.errorResult(res.status, body, res.headers.get("Retry-After"));
     if (!body.ok) return invalid(body);
-    return { kind: "document", document: body.value as Document, etag: res.headers.get("ETag") ?? undefined, url: res.url };
+    return { kind: "document", document: body.value as Document, etag: res.headers.get("ETag") ?? undefined };
   }
 
   /**
@@ -401,7 +399,7 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
         controller.abort();
         return invalid(first.value);
       }
-      return { kind: "document", document: first.value.value as Document, etag, url: res.url, rest: lines };
+      return { kind: "document", document: first.value.value as Document, etag, rest: lines };
     }
     let body: JsonBody;
     try {
@@ -414,7 +412,7 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
     }
     if (!ok) return this.errorResult(res.status, body, res.headers.get("Retry-After"));
     if (!body.ok) return invalid(body);
-    return { kind: "document", document: body.value as Document, etag: res.headers.get("ETag") ?? undefined, url: res.url };
+    return { kind: "document", document: body.value as Document, etag: res.headers.get("ETag") ?? undefined };
   }
 
   /** Fetches a theme resource (HTTP §10): public, so it carries no `Viewdat-*` or app headers. */
@@ -448,7 +446,6 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
       kind: "error",
       status,
       error: isObj(env.error) ? (env.error as { code: string; message?: string }) : undefined,
-      ops: Array.isArray(env.ops) ? (env.ops as Op[]) : undefined,
       retryAfterMs: parseRetryAfter(retryAfter),
     };
   }
