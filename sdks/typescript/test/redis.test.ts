@@ -8,7 +8,8 @@ import { createApp, type Logger } from "@viewdat/server";
 import { jcs } from "../src/jcs.js";
 import type { ChannelBackend } from "../src/channel-backend.js";
 import { testClient } from "@viewdat/server/testing";
-import { AGE_SCRIPT, PUBLISH_SCRIPT, READ_SCRIPT, RedisBackend } from "@viewdat/server/redis";
+import { RedisBackend } from "@viewdat/server/redis";
+import { AGE_SCRIPT, PUBLISH_SCRIPT, READ_SCRIPT } from "../src/redis-scripts.js";
 import { runStream } from "./streaming-fixtures.js";
 import { shop } from "./shop.js";
 
