@@ -11,9 +11,9 @@ import { CONTENT_TYPE } from "../http.js";
 import { validChannel } from "../routes.js";
 import type { SourceNode, SourceOp } from "../types.js";
 import { unguarded } from "../varies.js";
-import { MAX_OPS, Rewriter, checkChannels, checkSize, failed, isObj, noSize } from "./rewrite.js";
+import { Rewriter, failed, isObj } from "./rewrite.js";
 import { verifySignature, type RemoteKey } from "./signature.js";
-import { REMOTE_SINK, noteCaching, type RemoteSink } from "./sink.js";
+import { REMOTE_SINK, addDocument, noteCaching, type RemoteSink } from "./sink.js";
 
 /** A remote's namespace: `acme` puts the platform's ids, state keys, events, and channels under `acme/`. */
 export const REMOTE_NAMESPACE = /^[a-z][a-z0-9-]*$/;
@@ -86,19 +86,11 @@ export class Remote<C = any> {
     // Events post to the path the platform says the view is at, which must be a platform path too.
     const at = typeof doc.path === "string" ? doc.path : path;
     if (!isPlatformPath(at)) throw failed(`GET ${path} answered a document whose path "${at}" isn't a platform path`);
-    const size = noSize();
-    const rewritten = new Rewriter(this.ns, at).document(doc, size);
+    const rewritten = new Rewriter(this.ns, at).document(doc);
     if (doc.root !== null && rewritten.root === null) throw failed(`GET ${path} answered a document whose root isn't a node`);
     if (sink) {
-      // Checked before anything is kept: a view that is too much leaves the page's other sections their room.
-      const total = { nodes: sink.size.nodes + size.nodes, bytes: sink.size.bytes + size.bytes };
-      const channels = new Set([...sink.channels, ...rewritten.channels]);
-      checkSize(total);
-      checkChannels(channels);
-      sink.size = total;
-      sink.channels = channels;
+      addDocument(sink, rewritten);
       noteCaching(sink, res.headers, headers);
-      for (const k in rewritten.state) if (!(k in sink.state)) sink.state[k] = rewritten.state[k]!;
     }
     return rewritten.root;
   }
@@ -178,26 +170,12 @@ export class Remote<C = any> {
       if (!list) throw failed(`POST ${where.path} answered without ops`);
       return rw.batch(list);
     }
-    // The platform's error is answered as it is: malformed ops of it are left out.
-    let ops = list?.slice(0, MAX_OPS).flatMap((o) => {
-      try {
-        return rw.ops([o]);
-      } catch {
-        return [];
-      }
-    });
-    if (ops) {
-      try {
-        ops = rw.fits(ops);
-      } catch {
-        ops = [];
-      }
-    }
+    // The platform's error is answered as it is, with those of its ops that can be shown.
     const error = isObj(answer) && isObj(answer.error) ? answer.error : {};
     throw new ViewdatError(typeof error.code === "string" ? error.code : `http_${res.status}`, {
       status: errorStatus(res.status),
       message: typeof error.message === "string" ? error.message : `the platform answered ${res.status}`,
-      ...(ops ? { ops } : {}),
+      ...(list ? { ops: rw.salvage(list) } : {}),
     });
   }
 
@@ -288,8 +266,8 @@ const utf8 = new TextEncoder();
 
 /**
  * Whether `path` is a platform path (sections §8.3): it has at most 2,048 bytes, starts with a single `/`, holds
- * no `#`, `\\`, or control character, and no segment of it is `.` or `..`, percent-encoded or not, so the host's requests never leave the
- * platform's base URL.
+ * no `#`, backslash, or control character, and no segment of it is `.` or `..`, percent-encoded or not, so the host's
+ * requests never leave the platform's base URL.
  */
 export function isPlatformPath(path: string): boolean {
   if (path.length > MAX_PATH || utf8.encode(path).length > MAX_PATH) return false;

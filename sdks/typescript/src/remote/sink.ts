@@ -2,7 +2,7 @@
 import type { Json } from "@viewdat/protocol";
 import type { SourceOp } from "../types.js";
 import { HEADER_DIMENSION, type Dimension } from "../varies.js";
-import { noSize, type Size } from "./rewrite.js";
+import { checkChannels, checkSize, noSize, type RewrittenDocument, type Size } from "./rewrite.js";
 
 /** Collected on the request context while sections render; merged into the response once they have. */
 export interface RemoteSink {
@@ -34,6 +34,17 @@ export const sinkUsed = (s: RemoteSink | undefined): s is RemoteSink => s !== un
 
 /** Whether a platform answer in the sink was for one visitor only. */
 export const sinkPersonal = (s: RemoteSink): boolean => s.noStore || s.varies.has("user");
+
+/** Adds a platform view's state and channels. One that is too much for the page is refused, and takes no room of the page's other sections. */
+export function addDocument(sink: RemoteSink, doc: RewrittenDocument): void {
+  const size = { nodes: sink.size.nodes + doc.size.nodes, bytes: sink.size.bytes + doc.size.bytes };
+  const channels = new Set([...sink.channels, ...doc.channels]);
+  checkSize(size);
+  checkChannels(channels);
+  sink.size = size;
+  sink.channels = channels;
+  for (const k in doc.state) if (!(k in sink.state)) sink.state[k] = doc.state[k]!;
+}
 
 /** Takes the state and channels a sink holds, so each goes into the response once. */
 function takeSink(s: RemoteSink): { state: Record<string, Json>; channels: string[] } {
@@ -87,7 +98,7 @@ export function noteCaching(sink: RemoteSink, headers: Headers, sent: Record<str
   sink.maxAge = sink.maxAge === undefined ? age : Math.min(sink.maxAge, age);
   for (const h of (headers.get("vary") ?? "").split(",")) {
     const name = h.trim().toLowerCase();
-    const d = HEADER_DIMENSION[name];
+    const d = HEADER_DIMENSION.get(name);
     if (d) sink.varies.add(d);
     // Nothing the host could name covers it: no cache may share the response.
     else if (name === "*") sink.noStore = true;

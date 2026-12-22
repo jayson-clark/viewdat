@@ -383,7 +383,12 @@ describe("remote conformance fixtures (spec/conformance/fixtures/remote)", () =>
           ).toThrow(expect.objectContaining({ code: "remote_failed" }));
         return;
       }
-      const got = fx.document ? rw.document(fx.document) : fx.ops ? rw.ops(fx.ops) : fx.actions.map((a: unknown) => rw.action(a));
+      if (fx.document) {
+        const { size: _, ...got } = rw.document(fx.document);
+        expect(jcs(got)).toBe(jcs(fx.expect));
+        return;
+      }
+      const got = fx.ops ? rw.ops(fx.ops) : fx.actions.map((a: unknown) => rw.action(a));
       expect(jcs(got)).toBe(jcs(fx.expect));
     });
   }

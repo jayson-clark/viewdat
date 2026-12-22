@@ -64,7 +64,7 @@ export async function renderProgressive(
         tasks.set(d.defer, t);
         const partEnv: ExpandEnv = { ...env, defer: { timeout: host.deferTimeout, signal: t.ac.signal } };
         const { ids } = env;
-        if (ids) partEnv.ids = ids.over(root.then((r) => ids.in(findById<SourceNode>(r, d.defer))));
+        if (ids) partEnv.ids = ids.forPart(root.then((r) => ids.remoteIdsIn(findById<SourceNode>(r, d.defer))));
         void renderPart(host, d, sid, depth, partEnv, client, validate, t.ac.signal, sealPath, sink).then((line) => {
           t.line = line;
           t.order = finished++;

@@ -9,9 +9,9 @@ import { failed } from "./rewrite.js";
  */
 export class RemoteIds {
   /** For a deferred part: the ids of the placeholder it replaces, which it may use too. */
-  private readonly free = new Set<string>();
+  private readonly placeholderIds = new Set<string>();
   /** The ids this document, answer, or part has taken. */
-  private readonly mine = new Set<string>();
+  private readonly taken = new Set<string>();
 
   constructor(
     private readonly remotes: { has(ns: string): boolean },
@@ -21,7 +21,7 @@ export class RemoteIds {
   ) {}
 
   /** For the part of a progressive response that replaces a placeholder with the ids `placeholder`: it may use those too. */
-  over(placeholder: Promise<readonly string[]>): RemoteIds {
+  forPart(placeholder: Promise<readonly string[]>): RemoteIds {
     return new RemoteIds(this.remotes, this.logger, this.shown, placeholder);
   }
 
@@ -30,31 +30,31 @@ export class RemoteIds {
     const ids = await this.placeholder;
     if (!this.placeholder) return;
     this.placeholder = undefined;
-    for (const id of ids!) this.free.add(id);
+    for (const id of ids!) this.placeholderIds.add(id);
   }
 
   /** The part is sent: what only its placeholder showed is gone. */
   replaced(): void {
-    for (const id of this.free) if (!this.mine.has(id)) this.shown.delete(id);
-    this.free.clear();
+    for (const id of this.placeholderIds) if (!this.taken.has(id)) this.shown.delete(id);
+    this.placeholderIds.clear();
   }
 
   /** What the part rendered isn't shown after all: its placeholder still is, or its fallback comes next. */
   dropped(): void {
-    this.release(this.mine);
+    this.release(this.taken);
   }
 
-  private taken = (id: string): boolean => this.shown.has(id) && (this.mine.has(id) || !this.free.has(id));
+  private isTaken = (id: string): boolean => this.shown.has(id) && (this.taken.has(id) || !this.placeholderIds.has(id));
 
   private take(id: string): void {
     this.shown.add(id);
-    this.mine.add(id);
+    this.taken.add(id);
   }
 
   private release(ids: Iterable<string>): void {
     for (const id of ids) {
-      this.mine.delete(id);
-      if (!this.free.has(id)) this.shown.delete(id);
+      this.taken.delete(id);
+      if (!this.placeholderIds.has(id)) this.shown.delete(id);
     }
   }
 
@@ -64,12 +64,12 @@ export class RemoteIds {
   }
 
   /** The remote ids in `out`. What a section reference or a defer in it shows isn't there yet. */
-  in(out: Source | undefined, ids: string[] = []): string[] {
+  remoteIdsIn(out: Source | undefined, ids: string[] = []): string[] {
     if (!isNode(out)) return ids;
     if (this.isRemote(out.id)) ids.push(out.id);
-    for (const c of out.children ?? []) this.in(c, ids);
-    for (const s in out.slots) for (const c of out.slots[s]!) this.in(c, ids);
-    return this.in(out.fallback, ids);
+    for (const c of out.children ?? []) this.remoteIdsIn(c, ids);
+    for (const s in out.slots) for (const c of out.slots[s]!) this.remoteIdsIn(c, ids);
+    return this.remoteIdsIn(out.fallback, ids);
   }
 
   /**
@@ -78,8 +78,8 @@ export class RemoteIds {
    */
   claim(out: Source): () => void {
     const ids = new Set<string>();
-    for (const id of this.in(out)) {
-      if (this.taken(id) || ids.has(id)) throw failed(`another remote section of this response already has the id "${id}"`);
+    for (const id of this.remoteIdsIn(out)) {
+      if (this.isTaken(id) || ids.has(id)) throw failed(`another remote section of this response already has the id "${id}"`);
       ids.add(id);
     }
     for (const id of ids) this.take(id);
@@ -96,7 +96,7 @@ export class RemoteIds {
     let n: SourceNode = out;
     if (as !== undefined && n.id !== as && this.isRemote(n.id ?? as)) n = { ...n, id: as };
     if (this.isRemote(n.id)) {
-      if (this.taken(n.id)) {
+      if (this.isTaken(n.id)) {
         this.logger.error(`two nodes of one response have the remote id "${n.id}": the second is sent without it`);
         n = { ...n };
         delete n.id;

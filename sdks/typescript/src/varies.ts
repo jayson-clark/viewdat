@@ -16,15 +16,12 @@ export const VARY_HEADER: Record<Exclude<Dimension, "user">, string> = {
   catalog: "Viewdat-Catalog",
 };
 
-/** `Vary` headers of a platform answer, as the dimensions they vary on. */
-export const HEADER_DIMENSION: Record<string, Dimension> = {
-  "viewdat-locale": "locale",
-  "viewdat-timezone": "timezone",
-  "viewdat-platform": "platform",
-  "viewdat-catalog": "catalog",
-  authorization: "user",
-  cookie: "user",
-};
+/** The dimension behind each request header (lower-case), for reading the `Vary` of a platform's answer. */
+export const HEADER_DIMENSION: ReadonlyMap<string, Dimension> = new Map<string, Dimension>([
+  ...Object.entries(VARY_HEADER).map(([d, h]): [string, Dimension] => [h.toLowerCase(), d as Dimension]),
+  ["authorization", "user"],
+  ["cookie", "user"],
+]);
 
 // ── The development check ───────────────────────────────────────────────────
 

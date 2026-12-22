@@ -19,7 +19,7 @@ const MAX_DEPTH = 120;
 const MAX_NODES = 7500;
 const MAX_BYTES = 768 * 1024;
 const MAX_TREE_DEPTH = 32;
-export const MAX_OPS = 1000;
+const MAX_OPS = 1000;
 /** Channels, and their length percent-encoded: a page has one stream, whose URL names the host's too. */
 const MAX_CHANNELS = 50;
 const MAX_CHANNEL_BYTES = 4096;
@@ -31,7 +31,16 @@ export interface Size {
 }
 export const noSize = (): Size => ({ nodes: 0, bytes: 0 });
 
-/** Rewrites platform output into namespace `ns`, for actions that post to platform path `p`. */
+/** What the host keeps of a platform's document. */
+export interface RewrittenDocument {
+  /** Null for an empty view, or a root that isn't a node. */
+  root: SourceNode | null;
+  state: Record<string, Json>;
+  channels: string[];
+  size: Size;
+}
+
+/** Rewrites platform output into namespace `ns`, for actions that post to platform path `path`. */
 export class Rewriter {
   /** What the path has added so far, so that a small answer can't be made into a huge one. */
   private added = 0;
@@ -278,8 +287,24 @@ export class Rewriter {
     return this.fits(this.ops(list));
   }
 
+  /** The ops of an error answer: malformed ones are left out, and all of them when together they are too much. */
+  salvage(list: readonly unknown[]): SourceOp[] {
+    const ops = list.slice(0, MAX_OPS).flatMap((o) => {
+      try {
+        return this.ops([o]);
+      } catch {
+        return [];
+      }
+    });
+    try {
+      return this.fits(ops);
+    } catch {
+      return [];
+    }
+  }
+
   /** `ops` themselves (rewritten ones), refused past the limits. */
-  fits(ops: SourceOp[]): SourceOp[] {
+  private fits(ops: SourceOp[]): SourceOp[] {
     const size = noSize();
     const channels = new Set<string>();
     for (const o of ops) {
@@ -294,22 +319,21 @@ export class Rewriter {
   }
 
   /**
-   * A document's parts the host keeps: its root (null for an empty view, or a root that isn't a node), state, and
-   * channels; what they come to is put in `size`. What a client would refuse the whole page for is refused here: a
-   * duplicate id, a reference in `state`, or too much of anything.
+   * A document's root, state, and channels. What a client would refuse the whole page for is refused here: a duplicate
+   * id, a reference in `state`, or too much of anything.
    */
-  document(doc: Obj, size = noSize()): { root: SourceNode | null; state: Record<string, Json>; channels: string[] } {
+  document(doc: Obj): RewrittenDocument {
     checkDepth(doc, "a document");
     const state = isObj(doc.state) ? (this.values(doc.state) as Record<string, Json>) : {};
     // Also as the client will read it: putting a key in the namespace can make a literal an ordinary object.
     for (const values of [doc.state, state]) if (isObj(values)) for (const k in values) checkPlain(values[k]);
     const channels = doc.channels === undefined ? [] : this.channels(doc.channels);
     const root = this.node(doc.root);
+    const size = noSize();
     if (root) measure(root, size, new Set());
-    const out = { root, state, channels };
-    size.bytes = bytesOf(out);
+    size.bytes = bytesOf({ root, state, channels });
     checkSize(size);
-    return out;
+    return { root, state, channels, size };
   }
 
   private channels(list: unknown): string[] {
