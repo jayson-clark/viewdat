@@ -6,6 +6,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Security
 
+- **Remote sections: publish keys are checked at startup.** With an empty secret, such as an environment variable that isn't set, a Python or Rust host took channel batches from anybody. In all three SDKs a publish key now follows the rule for seal keys, on the host and on the platform: at least 32 bytes, or the app doesn't start.
 - **Remote sections: a platform could act as the host's own page.** It could have a visitor's client send the host's events, by adding a `do` to an op (TypeScript, Python) or by putting an action in a prop, such as a link in rich text (all SDKs), and could read the host's client state, by mixing `$state` with `$literal` or `$env`, or by using a literal that is resolved twice. Every `$state` and action a platform sends is now rewritten wherever it is, only an op's and a node's own members are kept, and other shapes are refused (sections §8.2). Sealed handlers were never reachable. Update if you use `app.remote`; every earlier version is affected.
 - **Remote sections: a platform could break the host's page.** A document or batch the client refuses (too many nodes, bytes, or ops, nested too deep, a reference under a `$literal` key of `state`) took the whole page with it, a long `path` or a long list of channels cost the host gigabytes or seconds of CPU, channels with odd names stopped the page's own live updates, and a `403` or `426` answer to an event signed the visitor out or asked for an app update. Such output now shows the section's `fallback`, within limits all three SDKs share (sections §8.2), and an event's error has a status that is about the event only (§8.3).
 - **Rust: visitors who aren't signed in.** `auth` could only return a user, so apps gave all guests one id, and a channel batch with a remote section rendered for one guest was sent to all of them. `auth` may now return `Option<User>`: return `None` for them.
@@ -28,11 +29,15 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- **`ForwardTarget.timeout`** in `@viewdat/server`, in ms (10,000 by default), as in Python and Rust.
 - **std text runs** take their own `tone`, `highlight` (the tone's tint behind the words) and `textStyle`, and with `raw`, hex colors and font props. A link takes its run's tone.
 - **std `RichText`:** `align` and the raw font props of `Text`, a `divider` block (clients without it show nothing there), `start` on ordered lists, and `align` on paragraphs, headings and quotes.
 
 ### Changed
 
+- **`@viewdat/server/redis`** no longer exports its Lua scripts (`PUBLISH_SCRIPT`, `READ_SCRIPT`, `AGE_SCRIPT`).
+- **ETags (TypeScript):** those of views with a `version` function change once after the upgrade.
+- **`405` answers (TypeScript)** of the stream and remote publish endpoints have a message.
 - **Custom transports** (`transport`, `streamFetch`) no longer return a `url`, and a failed load no longer has `ops`: nothing read them.
 - **`client.refreshAll()`** works without a cause. The cause only names the refresh in devtools and diagnostics.
 - **`@viewdat/catalog`:** helpers that only the other Viewdat packages use (`infoOf`, `isCatalog`, `catalogJsonOf`, `mergeServerTheme`, `currentBreakpoint`, `catalogJsonErrors` and a few more) moved to `@viewdat/catalog/internal`, which has no stability promise. `catalogInfo`, `isCatalogJson` and `toJsonSchema` are no longer exported.
@@ -49,6 +54,11 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **Sections in channel batches (TypeScript):** one that returns a thenable other than a `Promise` has the 10-second limit too.
+- **Remote sections (TypeScript):** a platform's `Vary` on a name such as `constructor` no longer adds a made-up dimension to the host's response.
+- **`$src` (TypeScript):** in development and previews, a stale one in the fallback of a section's fallback is dropped.
+- **`viewdat gen --lang rust`** can't give two setters of an app action the same name.
+- **`viewdat export`:** a token prop with `.catch(value)` has its `default` in catalog.json, as other props do.
 - **Render worker (Rust, Python):** the timeout covers sending the page to the process. A stuck process that didn't read a large page blocked every later render (Rust) or that render (Python) for good. In Rust, a cancelled render no longer breaks the ones after it, and `close` kills a process that doesn't exit within 5 seconds, as in Python.
 - **Render worker (Rust):** a page rendered just after its worker process exited could fail with a broken pipe, or wait out the whole timeout. It now starts a new process.
 - **Remote sections:** links in a platform's rich text send their events to the platform. They went to the host.

@@ -5,6 +5,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Json } from "@viewdat/protocol";
+import { checkKeys } from "./keys.js";
 import { isObject } from "./util.js";
 
 /** A key for sealed args (protocol §7.3.1): its id, sent in the seal, and its HMAC secret. */
@@ -15,7 +16,6 @@ export interface SealKey {
   secret: string;
 }
 
-const KID = /^[A-Za-z0-9_-]{1,32}$/;
 const SEALED = /^([A-Za-z0-9_-]{1,32})\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/;
 
 /**
@@ -60,14 +60,8 @@ export class Sealer {
   /** Throws on a malformed `kid`, a duplicate `kid`, a secret under 32 bytes (UTF-8), or an empty list. */
   constructor(keys: readonly SealKey[]) {
     if (!Array.isArray(keys) || keys.length === 0) throw new Error("sealKeys must be a non-empty array of { kid, secret }");
-    for (const k of keys) {
-      if (!isObject(k) || typeof k.kid !== "string" || !KID.test(k.kid))
-        throw new Error(`seal key id ${JSON.stringify((k as { kid?: unknown })?.kid)} must be 1 to 32 characters from A-Za-z0-9_-`);
-      if (typeof k.secret !== "string" || Buffer.byteLength(k.secret) < 32)
-        throw new Error(`seal key "${k.kid}": the secret must be at least 32 bytes (for example the base64 of 32 random bytes)`);
-      if (this.keys.has(k.kid)) throw new Error(`seal key id "${k.kid}" is listed twice`);
-      this.keys.set(k.kid, k.secret);
-    }
+    checkKeys("seal key", keys);
+    for (const k of keys) this.keys.set(k.kid, k.secret);
     this.first = keys[0]!;
   }
 

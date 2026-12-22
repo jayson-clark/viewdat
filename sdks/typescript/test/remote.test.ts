@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createApp, event, ops, server, ViewdatError } from "@viewdat/server";
-import { signBatch, verifySignature } from "../src/remote/signature.js";
+import { signBatch, verifySignature, type RemoteKey } from "../src/remote/signature.js";
 import { quiet, sleep } from "./helpers.js";
 import { KEY, SECRET, get, hostWith, menuCatalog, post, publishRequest, shop } from "./remote-host.js";
 
@@ -194,7 +194,7 @@ describe("remote sections (sections §8)", () => {
     const h = host(platform());
     const body = JSON.stringify({ channel: "menu:5", ops: [] });
     const send = (signature: string) => h.fetch(publishRequest(body, signature));
-    expect((await send(await signBatch(body, { kid: "k1", secret: "wrong" }))).status).toBe(401);
+    expect((await send(await signBatch(body, { kid: "k1", secret: "another-secret-0123456789abcdef0123456789" }))).status).toBe(401);
     expect((await send(await signBatch(body, KEY, Date.now() - 10 * 60_000))).status).toBe(401);
     expect((await send(await signBatch(body, KEY))).status).toBe(204);
   });
@@ -538,7 +538,21 @@ describe("batch signatures", () => {
 
   it("neither signs nor verifies with an empty secret", async () => {
     const empty = { kid: "k1", secret: "" };
-    await expect(signBatch("{}", empty)).rejects.toThrow(/no secret/);
-    await expect(verifySignature(await signBatch("{}", KEY), "{}", [empty])).rejects.toThrow(/no secret/);
+    await expect(signBatch("{}", empty)).rejects.toThrow(/32 bytes/);
+    await expect(verifySignature(await signBatch("{}", KEY), "{}", [empty])).rejects.toThrow(/32 bytes/);
+  });
+
+  it("checks the keys of a remote and of a forward target at startup, as seal keys are", () => {
+    const remote = (...publishKeys: RemoteKey[]) =>
+      createApp({ catalog: shop }).remote("acme", { baseUrl: "https://menu.acme.test", part: "acme-menu", publishKeys });
+    const target = (key: RemoteKey) => createApp({ catalog: shop, forwardPublishes: [{ url: "https://shop.test/publish", key }] });
+    for (const app of [remote, target]) {
+      expect(() => app({ kid: "k1", secret: "é".repeat(16) })).not.toThrow();
+      expect(() => app({ kid: "k1", secret: "" })).toThrow('publish key "k1": the secret must be at least 32 bytes');
+      expect(() => app({ kid: "k1", secret: "é".repeat(15) })).toThrow(/32 bytes/);
+      expect(() => app({ kid: "k1,v1", secret: SECRET })).toThrow(/1 to 32/);
+    }
+    expect(() => remote(KEY, KEY)).toThrow('publish key id "k1" is listed twice');
+    expect(() => remote()).not.toThrow();
   });
 });

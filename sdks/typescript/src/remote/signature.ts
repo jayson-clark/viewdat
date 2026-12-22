@@ -1,9 +1,12 @@
 /** Signatures of forwarded channel batches (sections §8.4). */
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { checkKeys } from "../keys.js";
 
 /** A key for publish signatures (sections §8.4): `kid` names it in `Viewdat-Signature`. */
 export interface RemoteKey {
+  /** 1 to 32 characters from `A-Za-z0-9_-`. */
   kid: string;
+  /** At least 32 bytes (UTF-8) of high-entropy text (for example the base64 of 32 random bytes). */
   secret: string;
 }
 
@@ -11,8 +14,8 @@ export interface RemoteKey {
 const WINDOW_S = 300;
 
 function mac(key: RemoteKey, t: number, body: string): Buffer {
-  // An empty secret (an environment variable that isn't set, say) is one that anybody can sign with.
-  if (!key.secret) throw new Error(`the publish key "${key.kid}" has no secret`);
+  // Anybody could sign with an empty secret (an environment variable that isn't set, say).
+  checkKeys("publish key", [key]);
   return createHmac("sha256", key.secret).update(`${t}.${body}`).digest();
 }
 

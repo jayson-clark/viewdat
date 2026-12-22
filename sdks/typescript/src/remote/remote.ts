@@ -8,6 +8,7 @@ import { partVersion } from "@viewdat/catalog/runtime";
 import { readStream } from "../body.js";
 import type { ClientInfo } from "../client.js";
 import { ViewdatError } from "../errors.js";
+import { checkKeys } from "../keys.js";
 import { validChannel } from "../routes.js";
 import type { SourceNode, SourceOp } from "../types.js";
 import { isObject } from "../util.js";
@@ -54,6 +55,7 @@ export class Remote<C = any> {
   ) {
     if (!REMOTE_NAMESPACE.test(ns)) throw new Error(`remote "${ns}": a namespace is a lowercase name (a-z, 0-9, -)`);
     if (!/^https?:\/\//.test(options.baseUrl)) throw new Error(`remote "${ns}": baseUrl must be an http(s) URL`);
+    checkKeys("publish key", options.publishKeys ?? []);
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
   }
 
