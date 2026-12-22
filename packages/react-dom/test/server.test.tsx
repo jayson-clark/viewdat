@@ -64,7 +64,7 @@ describe("a component that throws on the server", () => {
       type: "Stack",
       id: "root",
       children: [text("one"), text({ a: 1 }, { fallback: text("instead") }), text({ a: 1 }), text("two")],
-    } as Document["root"]);
+    } as NonNullable<Document["root"]>);
 
   it("shows its fallback, or nothing, in the string and in the stream", async () => {
     const onDiagnostic = vi.fn();

@@ -46,6 +46,7 @@ pub(crate) struct Env {
     /// holds a sealed action fails (`render_failed`, protocol §7.3.1).
     pub(crate) no_sealing: bool,
     /// Inside `ctx.section()`: remote ids are claimed with the output that shows its node (sections §8.2).
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub(crate) unclaimed: bool,
 }
 
