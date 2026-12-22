@@ -443,11 +443,11 @@ export class ChannelManager {
       // The channel's first message: its `age` says whether the views' documents may have missed a batch (§2.2.1).
       const at = Date.now() - (typeof msg.age === "number" && msg.age >= 0 ? msg.age : UNKNOWN_AGE_MS);
       this.published.set(ch, at);
-      for (const s of this.subscribers(ch)) s.missedPublish(ch, at);
+      for (const view of this.subscribers(ch)) view.missedPublish(ch, at);
     } else this.published.set(ch, Date.now());
     if (base !== undefined && seq > base + 1) {
       // A gap: the fresh document is the new baseline, so this batch isn't applied.
-      for (const s of this.subscribers(ch)) s.recover(`channel_gap ${ch}`, this.recoveryWindow);
+      for (const view of this.subscribers(ch)) view.recover(`channel_gap ${ch}`, this.recoveryWindow);
       return;
     }
     const ops = msg.ops;
@@ -458,7 +458,7 @@ export class ChannelManager {
     }
     this.client.obs?.channel({ channel: ch, seq, ops: ops as Op[] });
     if (!ops.length) return;
-    for (const s of this.subscribers(ch)) void s.applyBatch(ops as Op[], "channel", this.recoveryWindow);
+    for (const view of this.subscribers(ch)) void view.applyBatch(ops as Op[], "channel", this.recoveryWindow);
   }
 
   private forget(ch: string): void {
@@ -468,7 +468,7 @@ export class ChannelManager {
 
   private subscribers(ch: string): View[] {
     const out: View[] = [];
-    for (const [s, e] of this.views) if (e.channels.has(ch)) out.push(s);
+    for (const [view, e] of this.views) if (e.channels.has(ch)) out.push(view);
     return out;
   }
 

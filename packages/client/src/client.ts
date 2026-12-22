@@ -458,20 +458,20 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
       };
     },
     openView(path, host) {
-      const s = new View(client, path, host, () => {
-        views.delete(s);
-        channels?.detach(s);
+      const view = new View(client, path, host, () => {
+        views.delete(view);
+        channels?.detach(view);
       });
-      views.add(s);
-      channels?.attach(s);
-      client.obs?.view(s, "open");
-      return s;
+      views.add(view);
+      channels?.attach(view);
+      client.obs?.view(view, "open");
+      return view;
     },
     refreshAll(cause = "refreshAll") {
       cache?.clear();
       inflight.clear(); // a prefetch started now must not join a request from before the change
       generation++;
-      for (const s of views) s.refresh({ kind: "recovery", cause });
+      for (const view of views) view.refresh({ kind: "recovery", cause });
       channels?.reconnect();
     },
     prefetch(path) {
@@ -612,13 +612,13 @@ class LazyChannels implements Channels {
     this.ready = import("./stream/channels.js").then(
       (m) => {
         this.impl = new m.ChannelManager(client, {
-          setStatus: (s) => {
-            this.status = s;
-            client.obs?.channelStatus(s);
+          setStatus: (status) => {
+            this.status = status;
+            client.obs?.channelStatus(status);
             for (const fn of [...this.listeners]) fn();
           },
         });
-        for (const s of this.early) this.impl.attach(s);
+        for (const view of this.early) this.impl.attach(view);
         this.early.clear();
       },
       (e: unknown) => client.diagnostic({ code: "channel_stream_unsupported", message: `channel code failed to load: ${(e as Error)?.message ?? e}` }),
@@ -630,13 +630,13 @@ class LazyChannels implements Channels {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   };
-  attach(s: View): void {
-    if (this.impl) this.impl.attach(s);
-    else this.early.add(s);
+  attach(view: View): void {
+    if (this.impl) this.impl.attach(view);
+    else this.early.add(view);
   }
-  detach(s: View): void {
-    if (this.impl) this.impl.detach(s);
-    else this.early.delete(s);
+  detach(view: View): void {
+    if (this.impl) this.impl.detach(view);
+    else this.early.delete(view);
   }
   reconnect(): void {
     this.impl?.reconnect();

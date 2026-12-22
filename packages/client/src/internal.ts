@@ -3,7 +3,7 @@
 // but carries no stability promise. Apps import from "@viewdat/client".
 
 export { createRuntime, runtimeOf, type ClientRuntime, type RuntimeOptions } from "./client.js";
-export { View } from "./view.js";
+export { LOADING, View } from "./view.js";
 export { isExternalUrl, isLinkUrl, isViewPath, urlAllowed, urlMatches } from "./url.js";
 export {
   DEFAULT_LIMITS,

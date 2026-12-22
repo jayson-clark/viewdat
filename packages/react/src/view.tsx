@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isThemeId, type Action, type Document, type EventRequest, type Json, type Op } from "@viewdat/protocol";
 import type { ChannelStatus, Diagnostic, EventResult, Origin, View, ViewError, ViewSnapshot } from "@viewdat/client";
-import { Dispatcher, ViewStore, devBuild, type ClientRuntime, type DispatchHost, type StoreOptions } from "@viewdat/client/internal";
+import { Dispatcher, LOADING, ViewStore, devBuild, type ClientRuntime, type DispatchHost, type StoreOptions } from "@viewdat/client/internal";
 import type { Env } from "@viewdat/client";
 import {
   PresentedContext,
@@ -142,18 +142,6 @@ function RegionFrame({ Region, children }: { Region: NonNullable<ViewdatPlatform
   );
 }
 
-const NO_IDS: readonly string[] = Object.freeze([]);
-const LOADING: ViewSnapshot = Object.freeze({
-  status: "loading",
-  store: null,
-  error: null,
-  refreshing: false,
-  stale: false,
-  refreshError: null,
-  deferred: NO_IDS,
-  incomplete: false,
-  theme: null,
-});
 const noopSubscribe = () => () => {};
 const alwaysVisible = () => true;
 const NO_ENV: Env = Object.freeze({});
@@ -402,7 +390,7 @@ const READY: ViewStatus = Object.freeze({
   refreshing: false,
   stale: false,
   refreshError: null,
-  deferred: NO_IDS,
+  deferred: LOADING.deferred,
   incomplete: false,
 });
 
@@ -468,7 +456,7 @@ export function useDeferred(node: { id?: string | undefined } | string | undefin
   return useMemo(() => (code === 0 && !view ? NOT_DEFERRED : { deferred: code !== 0, failed: code === 2, retry: view ? view.retry : noop }), [code, view]);
 }
 
-const CHANNELS_OFF: ChannelStatus = Object.freeze({ state: "off", channels: NO_IDS });
+const CHANNELS_OFF: ChannelStatus = Object.freeze({ state: "off", channels: Object.freeze([]) });
 
 /** The client's live-channel connection status (streaming §2), for connection banners and devtools. */
 export function useChannelStatus(): ChannelStatus {

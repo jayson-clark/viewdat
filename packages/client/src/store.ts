@@ -565,7 +565,7 @@ export class ViewStore {
 
   /**
    * Replaces the whole document (refresh). `carried` state keys overwrite the
-   * new document's state (§6.10; see `carriedKeys`).
+   * new document's state (§6.10; the view decides which).
    */
   reload(doc: Document, carried?: Record<string, Json>): void {
     const theme = this.theme;

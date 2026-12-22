@@ -3,7 +3,7 @@ import { PROTOCOL_VERSION, isThemeId, type Action, type Document, type Json, typ
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import type { ClientRuntime } from "./client.js";
 import { Dispatcher, type AppActionContext, type BatchSource, type NavigateRequest, type Origin, type Outcome, type RefreshRequest } from "./dispatcher.js";
-import { carriedKeys, type RefreshTrigger } from "./refresh.js";
+import { boundInBoth } from "./refresh.js";
 import { ViewStore, type Diagnostic, type DocumentError } from "./store.js";
 import type { Snapshot } from "./snapshot.js";
 import type { StreamLine } from "./transport.js";
@@ -60,6 +60,21 @@ export interface ViewSnapshot {
   readonly incomplete: boolean;
 }
 
+const NO_IDS: readonly string[] = Object.freeze([]);
+
+/** A view with nothing to show yet. */
+export const LOADING: ViewSnapshot = Object.freeze({
+  status: "loading",
+  store: null,
+  error: null,
+  refreshing: false,
+  refreshError: null,
+  stale: false,
+  theme: null,
+  deferred: NO_IDS,
+  incomplete: false,
+});
+
 /** A server theme (protocol §15): its id and the resource fetched for it. */
 export interface ViewTheme {
   id: string;
@@ -68,8 +83,6 @@ export interface ViewTheme {
 
 /** How long a view whose document names an uncached theme waits for it (protocol §15.3). */
 const THEME_WAIT_MS = 2000;
-
-const EMPTY_IDS: readonly string[] = Object.freeze([]);
 
 /** The `ViewError` kind of an HTTP error status. */
 const KIND_OF_STATUS: Readonly<Record<number, ViewError["kind"]>> = {
@@ -88,15 +101,18 @@ const MAX_OVERLOAD_RETRIES = 3;
  * merged so none loses what it carries over: explicit `keep` lists are united, and a recovery
  * merged with an explicit refresh keeps both the bound keys and the listed ones.
  */
-type PendingRefresh = { keep: readonly string[] | null; recovery: string | null };
+type PendingRefresh = { keep: readonly string[] | null; recovery: boolean };
+
+/** A refresh the client starts by itself. */
+const RECOVERY: PendingRefresh = { keep: null, recovery: true };
 
 function pendingOf(req: RefreshRequest): PendingRefresh {
-  return req.kind === "explicit" ? { keep: req.keep ?? [], recovery: null } : { keep: null, recovery: req.cause };
+  return req.kind === "explicit" ? { keep: req.keep ?? [], recovery: false } : RECOVERY;
 }
 
 function mergeRefresh(a: PendingRefresh, b: PendingRefresh): PendingRefresh {
   const keep = a.keep && b.keep ? [...new Set([...a.keep, ...b.keep])] : (a.keep ?? b.keep);
-  return { keep, recovery: b.recovery ?? a.recovery };
+  return { keep, recovery: a.recovery || b.recovery };
 }
 
 type Fetched =
@@ -114,17 +130,7 @@ let nextViewId = 1;
 export class View {
   /** Identifies the view in observer events. */
   readonly id = nextViewId++;
-  private snapshot: ViewSnapshot = {
-    status: "loading",
-    store: null,
-    error: null,
-    refreshing: false,
-    refreshError: null,
-    stale: false,
-    theme: null,
-    deferred: EMPTY_IDS,
-    incomplete: false,
-  };
+  private snapshot = LOADING;
   private themeOff: (() => void) | null = null;
   /** Keeps `status` at `empty` or `ready` as `root` ops empty and fill the view (protocol §2.1). */
   private statusOff: (() => void) | null = null;
@@ -139,10 +145,10 @@ export class View {
   /** When the last document request was sent. */
   private sentAt = 0;
   /** The client's scope when the shown document was requested, and when the last request was sent: whose document it is. */
-  private owner = "";
+  private shownScope = "";
   private sentScope = "";
   /** Batches applied while a refresh is in flight: its document may be older than they are. */
-  private during: (readonly Op[])[] | null = null;
+  private appliedDuringRefresh: (readonly Op[])[] | null = null;
   /** Recoveries in a row, each within `RECOVERY_STREAK_MS` of the one before. */
   private recoveries = 0;
   private recoveredAt = 0;
@@ -156,7 +162,7 @@ export class View {
   private failedRefresh: PendingRefresh | null = null;
   private disposed = false;
   /** A recovery came for the hidden view while a request was in flight, whose document may predate the cause. */
-  private missed = false;
+  private missedRecovery = false;
   private subscriptionsListener: (() => void) | null = null;
   /** The progressive stream being read (streaming §1). */
   private stream: AbortController | null = null;
@@ -197,8 +203,8 @@ export class View {
   }
 
   private set(patch: Partial<ViewSnapshot>) {
-    if (this.missed && patch.stale === false) {
-      this.missed = false;
+    if (this.missedRecovery && patch.stale === false) {
+      this.missedRecovery = false;
       patch = { ...patch, stale: true };
     }
     this.snapshot = { ...this.snapshot, ...patch };
@@ -225,7 +231,7 @@ export class View {
     this.queued = null;
     this.failedRefresh = null;
     this.cancelScheduled();
-    this.missed = false;
+    this.missedRecovery = false;
     this.sentScope = this.client.scope();
     // Held until there is something to install, so a newer load (another user's, say) always ends this one.
     const ctl = new AbortController();
@@ -265,10 +271,10 @@ export class View {
       const gate = this.themeGate(r.document.theme, signal);
       if (gate) await gate;
       if (signal.aborted) return;
-      if (this.strangers(this.sentScope)) return this.load(); // the user changed while it was on its way
+      if (this.userChanged(this.sentScope)) return this.load(); // the user changed while it was on its way
       this.op = null;
       this.requestedAt = this.sentAt;
-      this.owner = this.sentScope;
+      this.shownScope = this.sentScope;
       this.install(r.document, r.etag, r.rest !== undefined);
       if (r.rest) void this.consumeStream(r.rest, ctl);
       return;
@@ -281,11 +287,11 @@ export class View {
     if (r.kind !== "error") return;
     if (!copy) return this.fail(r.error);
     // A copy saved unchanged keeps its ETag, so the next load can be answered `304`.
-    this.owner = scope;
+    this.shownScope = scope;
     this.install(copy.document ?? emptyDocument(this.path), copy.etag);
     if (this.snapshot.store) {
       this.set({ stale: true });
-      if (p) this.offOnline = p.online(() => void this.performRefresh({ keep: null, recovery: "online" }));
+      if (p) this.offOnline = p.online(() => void this.performRefresh(RECOVERY));
     }
   }
 
@@ -294,9 +300,9 @@ export class View {
     this.op = null;
     // Revalidated at once, so nothing published before now can be missed.
     this.requestedAt = Date.now();
-    this.owner = scope;
+    this.shownScope = scope;
     this.install(document ?? emptyDocument(this.path), etag);
-    if (this.snapshot.store) void this.performRefresh({ keep: null, recovery: "revalidate" });
+    if (this.snapshot.store) void this.performRefresh(RECOVERY);
   }
 
   /**
@@ -333,14 +339,14 @@ export class View {
   retry = (): Promise<void> => {
     if (this.disposed) return Promise.resolve();
     if (!this.snapshot.store) return this.load();
-    return this.performRefresh(this.failedRefresh ?? { keep: null, recovery: "retry" });
+    return this.performRefresh(this.failedRefresh ?? RECOVERY);
   };
 
   /** Installs a document directly (embedded, prefetched, or SSR-provided) instead of fetching it. */
   setDocument(doc: Document, etag?: string): void {
     // Rendered with the page: at the earliest when the page was requested.
     this.requestedAt = globalThis.performance?.timeOrigin ?? 0;
-    this.owner = this.client.scope();
+    this.shownScope = this.client.scope();
     this.install(doc, etag);
   }
 
@@ -366,7 +372,7 @@ export class View {
     this.mount(store, doc, etag, progressive);
   }
 
-  /** Releases everything a store owned (a refresh made the view empty, or a new store replaces it). */
+  /** Releases everything the store owned: a new one replaces it, the user changed, or the view closes. */
   private dropStore() {
     this.statusOff?.();
     this.statusOff = null;
@@ -383,13 +389,12 @@ export class View {
   }
 
   private mount(store: ViewStore, doc: Document, etag: string | undefined, progressive: boolean) {
-    if (this.snapshot.store && this.snapshot.store !== store) {
+    if (this.snapshot.store) {
       store.inherit(this.snapshot.store); // what both trees have stays mounted
       this.dropStore();
     }
     this.etag = etag;
     this.loadedVersion = store.getVersion();
-    this.dispatcher?.dispose();
     this.dispatcher = new Dispatcher(store, {
       // read per call: `client.transport` is swapped while observed
       transport: { sendEvent: (path, req, o) => this.client.transport.sendEvent(path, req, o) },
@@ -397,16 +402,13 @@ export class View {
       host: this.dispatchHost(),
       allowsUrl: (u) => this.client.allowsUrl(u),
       onApply: (ops, source, result) => {
-        if (result.ok && (source === "channel" || source === "event")) this.during?.push(ops);
+        if (result.ok && (source === "channel" || source === "event")) this.appliedDuringRefresh?.push(ops);
         this.client.obs?.ops(this, ops, source, result);
       },
     });
     this.offOnline?.();
     this.offOnline = null;
-    // `refreshing: false`: a prefetched document installed by `load()` may have aborted a refresh in flight.
-    this.themeOff?.();
     this.themeOff = store.subscribeTheme(() => this.syncTheme(store));
-    this.statusOff?.();
     this.statusOff = store.subscribe(() => {
       const status = statusOf(store);
       if (this.snapshot.store === store && this.snapshot.status !== status && this.snapshot.status !== "error") this.set({ status });
@@ -415,7 +417,7 @@ export class View {
       status: statusOf(store),
       store,
       error: null,
-      refreshing: false,
+      refreshing: false, // `load()` may have aborted a refresh in flight
       refreshError: null,
       stale: false,
       ...this.themePatch(store),
@@ -502,12 +504,12 @@ export class View {
     const bare = isBareEmpty(doc);
     void this.client.persister?.then((p) => {
       if (!p || this.snapshot.store !== store) return;
-      if (bare) return p.saveEmpty(this.path, this.owner, etag);
+      if (bare) return p.saveEmpty(this.path, this.shownScope, etag);
       // The served ETag goes with the copy only while the store holds exactly what was served (HTTP §3.1).
       const off = p.watch(
         store,
         this.path,
-        () => this.owner,
+        () => this.shownScope,
         () => (this.snapshot.store === store && this.pristine(store) ? this.etag : undefined),
       );
       if (!this.disposed) this.persistOff = off;
@@ -527,7 +529,7 @@ export class View {
     this.deferredOff?.();
     this.deferredOff = null;
     const ids = progressive && Array.isArray(doc.deferred) ? doc.deferred.filter((id) => typeof id === "string" && store.has(id)) : [];
-    if (!ids.length) return { deferred: EMPTY_IDS, incomplete: false };
+    if (!ids.length) return { deferred: NO_IDS, incomplete: false };
     // A deferred id whose node leaves the tree (an event removed it) is dropped.
     this.deferredOff = store.subscribe(() => {
       const left = this.snapshot.deferred.filter((id) => store.has(id));
@@ -541,7 +543,7 @@ export class View {
       this.deferredOff?.();
       this.deferredOff = null;
     }
-    this.set({ deferred: ids.length ? Object.freeze([...ids]) : EMPTY_IDS });
+    this.set({ deferred: ids.length ? Object.freeze([...ids]) : NO_IDS });
   }
 
   /** Applies lines 2+ of a progressive response as they arrive. */
@@ -731,8 +733,8 @@ export class View {
       // Observers only: a recovery is routine (every gap, every conflict), not a warning.
       this.client.obs?.diagnostic({ code: "recovery_refresh", message: `recovery refresh (${req.cause})` }, this.currentPath);
       // A hidden view waits until it is shown, unless it has (or is loading) the content of a user who left.
-      if (!this.visible && !this.strangers()) {
-        this.missed = this.op !== null;
+      if (!this.visible && !this.userChanged()) {
+        this.missedRecovery = this.op !== null;
         this.set({ stale: true });
         return;
       }
@@ -796,7 +798,7 @@ export class View {
    * Whether the view shows, or is loading, the document of a user who isn't the one now. An empty identity is nobody:
    * what a visitor typed before signing in stays theirs.
    */
-  private strangers(scope = this.snapshot.store ? this.owner : this.sentScope): boolean {
+  private userChanged(scope = this.snapshot.store ? this.shownScope : this.sentScope): boolean {
     const user = userOf(scope);
     return !!user && user !== userOf(this.client.scope());
   }
@@ -807,17 +809,7 @@ export class View {
    */
   private startOver(): Promise<void> {
     this.dropStore();
-    this.set({
-      status: "loading",
-      store: null,
-      error: null,
-      refreshing: false,
-      stale: false,
-      refreshError: null,
-      theme: null,
-      deferred: EMPTY_IDS,
-      incomplete: false,
-    });
+    this.set(LOADING);
     this.subscriptionsListener?.();
     return this.load();
   }
@@ -825,7 +817,7 @@ export class View {
   private async performRefresh(req: PendingRefresh): Promise<void> {
     const store = this.snapshot.store;
     if (!store) return this.load();
-    if (this.strangers()) return this.startOver();
+    if (this.userChanged()) return this.startOver();
     if (this.snapshot.refreshing) {
       this.queued = this.queued ? mergeRefresh(this.queued, req) : req;
       return;
@@ -835,26 +827,26 @@ export class View {
     this.cancelStream();
     const ctl = new AbortController();
     this.op = ctl;
-    this.missed = false;
+    this.missedRecovery = false;
     this.set({ refreshing: true });
     // Conditional reload only for an untouched, complete view (HTTP §3.1).
     const pristine = !wasStreaming && this.pristine(store);
-    const during: (readonly Op[])[] = [];
-    this.during = during;
+    const applied: (readonly Op[])[] = [];
+    this.appliedDuringRefresh = applied;
     const result = await this.fetchDocument(pristine ? this.etag : undefined, ctl);
-    if (this.during === during) this.during = null;
+    if (this.appliedDuringRefresh === applied) this.appliedDuringRefresh = null;
     if (this.op === ctl) this.op = null;
     // Aborted: disposed, or a load() replaced this refresh (and reset `refreshing` itself).
     if (this.disposed || result.kind === "aborted") return;
     // The user changed while it was on its way (a retry of it may even have been sent as the new one).
-    if (this.strangers()) {
+    if (this.userChanged()) {
       if (result.kind === "document") ctl.abort();
       return this.startOver();
     }
-    const before = this.owner;
+    const before = this.shownScope;
     const moved = this.sentScope !== before;
     if (result.kind === "document") {
-      this.owner = this.sentScope; // first: the store tells the persister about the new document at once
+      this.shownScope = this.sentScope; // first: the store tells the persister about the new document at once
       this.client.schemaCheck("document", result.document, result.document?.path);
       let failure: ViewError | null = null;
       try {
@@ -863,7 +855,7 @@ export class View {
         failure = { kind: "invalid_document", message: (e as Error).message, ...codeOf(e) };
       }
       if (failure) {
-        this.owner = before;
+        this.shownScope = before;
         ctl.abort();
         this.refreshFailed(req, failure);
         if (wasStreaming) this.finishStream();
@@ -878,7 +870,7 @@ export class View {
         this.requestedAt = this.sentAt;
         this.loadedVersion = store.getVersion();
         // Nodes without ids can't be recognized in the new document, so only a newer document settles them.
-        if (!during.map((ops) => reapply(store, ops)).every(Boolean)) this.recover("inserts_without_ids", 3000);
+        if (!applied.map((ops) => reapply(store, ops)).every(Boolean)) this.recover("inserts_without_ids", 3000);
         this.failedRefresh = null;
         this.offOnline?.();
         this.offOnline = null;
@@ -900,7 +892,7 @@ export class View {
     } else if (result.kind === "not_modified") {
       this.requestedAt = this.sentAt;
       // The server answered this scope with the document shown (sent only for an unchanged store), so it is this scope's.
-      this.owner = this.sentScope;
+      this.shownScope = this.sentScope;
       if (moved) this.watchPersist(store, store.toDocument(), this.etag);
       this.failedRefresh = null;
       this.set({ stale: false, refreshError: null });
@@ -914,17 +906,14 @@ export class View {
     if (next) void this.performRefresh(next);
   }
 
-  /** State keys a refresh carries over (§6.10): `keep`, plus the bound keys for a recovery, with their current values. */
+  /** The state a refresh carries over (protocol §6.10): the keys in `keep`, and for a recovery those bound in both trees. */
   private carried(req: PendingRefresh, store: ViewStore, next: Document): Record<string, Json> {
-    const triggers: RefreshTrigger[] = [];
-    if (req.keep !== null) triggers.push({ kind: "explicit", keep: req.keep });
-    if (req.recovery !== null) triggers.push({ kind: "recovery" });
+    const keys = new Set(req.keep);
+    if (req.recovery) for (const k of boundInBoth(store.getRoot(), next.root, this.client.info.bindable)) keys.add(k);
     const out: Record<string, Json> = {};
-    for (const t of triggers) {
-      for (const k of carriedKeys(t, store.getRoot(), next.root, this.client.info.bindable)) {
-        const v = store.getState(k);
-        if (v !== undefined) setKey(out, k, v);
-      }
+    for (const k of keys) {
+      const v = store.getState(k);
+      if (v !== undefined) setKey(out, k, v);
     }
     return out;
   }
@@ -963,11 +952,11 @@ export class View {
       return;
     }
     if (this.snapshot.stale) {
-      void this.performRefresh(this.failedRefresh ?? { keep: null, recovery: "stale" });
+      void this.performRefresh(this.failedRefresh ?? RECOVERY);
       return;
     }
     if (this.wasHidden && this.snapshot.store?.getOptions()?.refreshOnFocus) {
-      void this.performRefresh({ keep: null, recovery: "refreshOnFocus" });
+      void this.performRefresh(RECOVERY);
     }
   }
 
@@ -977,17 +966,11 @@ export class View {
     this.disposed = true;
     this.op?.abort();
     this.op = null;
-    this.cancelStream();
-    this.deferredOff?.();
-    this.persistOff?.();
-    this.themeOff?.();
-    this.statusOff?.();
+    this.dropStore();
     this.offOnline?.();
     this.cancelScheduled();
     if (this.hintTimer !== null) this.client.scheduler.clearTimeout(this.hintTimer);
-    this.dispatcher?.dispose();
     this.client.obs?.view(this, "close");
-    if (this.snapshot.store) this.snapshot.store.onState = null;
     this.listeners.clear();
     this.onDispose();
   }
@@ -1020,7 +1003,7 @@ const RECOVERY_STREAK_MS = 10_000;
 const MAX_RECOVERY_BACKOFF_MS = 8000;
 
 /** Ops not applied again after a refresh: state is left as the refresh carried it, and effects ran already. */
-const ONCE: ReadonlySet<string> = new Set(["setState", "run"]);
+const NOT_REAPPLIED: ReadonlySet<string> = new Set(["setState", "run"]);
 
 /**
  * Applies a batch again on a refreshed document that may or may not include it. Each op stands alone: one the document
@@ -1030,7 +1013,7 @@ const ONCE: ReadonlySet<string> = new Set(["setState", "run"]);
 function reapply(store: ViewStore, ops: readonly Op[]): boolean {
   let complete = true;
   for (const op of ops) {
-    if (ONCE.has(op.op)) continue;
+    if (NOT_REAPPLIED.has(op.op)) continue;
     if (op.op === "insert" && op.nodes.some((n) => n.id === undefined)) complete = false;
     else store.apply([op], { tolerant: true });
   }

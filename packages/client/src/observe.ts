@@ -10,8 +10,8 @@ import type { Transport } from "./transport.js";
 /** The event builders the client calls while observed (`client.obs`). Absent while nobody observes. */
 export interface ObserveHooks {
   /** `ready` is a new store: its state observer is attached here. */
-  view(s: View, phase: "open" | "ready" | "refresh" | "close"): void;
-  ops(s: View, ops: readonly Op[], source: BatchSource, result: ApplyResult): void;
+  view(view: View, phase: "open" | "ready" | "refresh" | "close"): void;
+  ops(view: View, ops: readonly Op[], source: BatchSource, result: ApplyResult): void;
   diagnostic(d: Diagnostic, path?: string): void;
   channelStatus(status: ChannelStatus): void;
   channel(e: Omit<Extract<ClientEvent, { type: "channel" }>, "type">): void;
@@ -34,20 +34,20 @@ export function install(client: ClientRuntime, observers: ReadonlySet<(e: Client
       }
     }
   };
-  const watch = (s: View) => {
-    const store = s.getSnapshot().store;
-    if (store) store.onState = (keys) => emit({ type: "state", viewId: s.id, path: s.currentPath, keys });
+  const watch = (view: View) => {
+    const store = view.getSnapshot().store;
+    if (store) store.onState = (keys) => emit({ type: "state", viewId: view.id, path: view.currentPath, keys });
   };
   return {
-    view(s, phase) {
-      if (phase === "ready") watch(s);
-      emit({ type: "view", viewId: s.id, path: s.currentPath, phase });
+    view(view, phase) {
+      if (phase === "ready") watch(view);
+      emit({ type: "view", viewId: view.id, path: view.currentPath, phase });
     },
-    ops: (s, ops, source, result) =>
+    ops: (view, ops, source, result) =>
       emit({
         type: "ops",
-        viewId: s.id,
-        path: s.currentPath,
+        viewId: view.id,
+        path: view.currentPath,
         source,
         ops,
         ok: result.ok,
@@ -59,20 +59,20 @@ export function install(client: ClientRuntime, observers: ReadonlySet<(e: Client
     channel: (e) => emit({ type: "channel", ...e }),
     active(on) {
       client.transport = on ? wrapped : raw;
-      for (const s of views) {
-        if (on) watch(s);
+      for (const view of views) {
+        if (on) watch(view);
         else {
-          const store = s.getSnapshot().store;
+          const store = view.getSnapshot().store;
           if (store) store.onState = null;
         }
       }
     },
     inspect: () => ({
-      views: [...views].map((s) => {
-        const snap = s.getSnapshot();
+      views: [...views].map((view) => {
+        const snap = view.getSnapshot();
         return {
-          viewId: s.id,
-          path: s.currentPath,
+          viewId: view.id,
+          path: view.currentPath,
           document: snap.store?.toDocument() ?? null,
           state: snap.store?.getStateObject() ?? {},
           status: snap.status,
