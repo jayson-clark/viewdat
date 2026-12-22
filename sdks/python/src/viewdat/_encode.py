@@ -11,6 +11,7 @@ from ._errors import Logger, ViewdatError, default_logger
 from ._nodes import to_ops
 from ._seal import Sealing, Unsealable
 from ._types import Action, Mode, Node, Op, SrcMark, is_theme_id
+from ._validate import validate_shape, warn_if_no_jsonschema
 
 #: The version this server speaks: the `viewdat` of every document and the `Viewdat-Protocol` of
 #: every response, whatever the client advertised (protocol §8).
@@ -45,7 +46,6 @@ def sends_event(a: Any) -> bool:
     return isinstance(steps, (list, tuple)) and any(sends_event(s) for s in steps)
 
 
-#: A theme id (protocol §2).
 #: The facts an ``$env`` reference may read, and the values ``eq`` may compare with (§4.4).
 _ENV_DOMAINS: dict[str, frozenset[str] | type[bool] | None] = {
     "breakpoint": None,  # the catalog's breakpoint group
@@ -55,7 +55,6 @@ _ENV_DOMAINS: dict[str, frozenset[str] | type[bool] | None] = {
 }
 
 _MISSING: Any = object()
-_SKIP: Any = object()
 
 
 def _seg(s: Any) -> str:
@@ -104,8 +103,8 @@ class Encoder:
         #: Whether ``$src`` marks the SDK computed are written (development, previews).
         self._src: bool = self.dev if src is None else src
         self.logger: Logger = logger if logger is not None else default_logger
-        if self.dev and self.validate and self.info is not None and not _warned_no_jsonschema:
-            _warn_if_no_jsonschema(self.logger)
+        if self.dev and self.validate and self.info is not None:
+            warn_if_no_jsonschema(self.logger)
         self._has_transitions = bool(self.info and "transition" in self.info.tokens)
         # > 0 while encoding a subtree the client never renders (unknown type with a fallback).
         self._unchecked = 0
@@ -822,7 +821,7 @@ class Encoder:
         c = info.components.get(t)
         if c is None:
             return
-        _validate_shape(
+        validate_shape(
             info, ("components", t, "props"), c.props.required, props or {}, t, self._invalid
         )
 
@@ -833,7 +832,7 @@ class Encoder:
         if a is None:
             return
         rest = {k: v for k, v in params.items() if k != "do"}
-        _validate_shape(
+        validate_shape(
             info, ("actions", name, "params"), a.params.required, rest, name, self._invalid
         )
 
@@ -893,113 +892,6 @@ def _describe(s: Any) -> str:
         if isinstance(s.get("section"), str):
             return f"section {s['section']}"
     return repr(s)
-
-
-# ── Validation (development, tests, sampled production) ─────────────────────
-
-
-def _plain(v: Any) -> Any:
-    """The value as the client would see it after resolution, or _SKIP if it holds a state
-    reference (references are resolved, and validated, by the client)."""
-    if isinstance(v, Mapping):
-        if "$state" in v or "$env" in v:
-            return _SKIP
-        if "$literal" in v:
-            return v["$literal"]
-        out = {}
-        for k, x in v.items():
-            p = _plain(x)
-            if p is _SKIP:
-                return _SKIP
-            out[k] = p
-        return out
-    if isinstance(v, (list, tuple)):
-        lst = []
-        for x in v:
-            p = _plain(x)
-            if p is _SKIP:
-                return _SKIP
-            lst.append(p)
-        return lst
-    return v
-
-
-_jsonschema: Any = None
-
-
-_warned_no_jsonschema = False
-
-
-def _load_jsonschema() -> Any:
-    global _jsonschema
-    if _jsonschema is None:
-        try:
-            import jsonschema
-
-            _jsonschema = jsonschema
-        except ImportError:
-            _jsonschema = False
-    return _jsonschema
-
-
-def _warn_if_no_jsonschema(logger: Logger) -> None:
-    """Logs once (development mode) that full JSON Schema validation of props is off."""
-    global _warned_no_jsonschema
-    if _warned_no_jsonschema:
-        return
-    _warned_no_jsonschema = True
-    if _load_jsonschema() is False:
-        logger.warning(
-            "jsonschema is not installed: props and app-action params are not fully validated "
-            "against the catalog's JSON Schemas (only required keys and structure are checked). "
-            "Install it with `pip install 'viewdat[validate]'`."
-        )
-
-
-def _schema_validator(info: CatalogInfo, where: tuple[str, ...], key: str) -> Any:
-    """A JSON Schema validator for one property, if ``jsonschema`` is installed (the
-    ``viewdat[validate]`` extra)."""
-    if _load_jsonschema() is False:
-        return None
-    # Cached on the catalog itself: it goes away with it (an id()-keyed global cache never
-    # would, and a recycled id could hand out another catalog's validator).
-    validators = info._validators
-    ck = (where, key)
-    v = validators.get(ck)
-    if v is None:
-        node: Any = info.json
-        for p in where:
-            node = (node or {}).get(p)
-        schema = ((node or {}).get("properties") or {}).get(key)
-        if not isinstance(schema, Mapping):
-            validators[ck] = False
-            return None
-        root = {**schema, "$defs": info.json.get("$defs") or {}}
-        v = validators[ck] = _jsonschema.Draft202012Validator(root)
-    return v or None
-
-
-def _validate_shape(
-    info: CatalogInfo,
-    where: tuple[str, ...],
-    required: Sequence[str],
-    values: Mapping[str, Any],
-    subject: str,
-    report: Any,
-) -> None:
-    for key in required:
-        if values.get(key) is None:
-            report(f"{subject}.{key} is required")
-    for key, v in values.items():
-        p = _plain(v)
-        if p is _SKIP:
-            continue
-        val = _schema_validator(info, where, key)
-        if val is None:
-            continue
-        errors = [e.message for e in val.iter_errors(p)]
-        if errors:
-            report(f"{subject}.{key}: {'; '.join(errors)}")
 
 
 def canonicalize(value: Any, as_: str = "Node") -> Any:

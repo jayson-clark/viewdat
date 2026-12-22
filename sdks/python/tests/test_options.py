@@ -303,10 +303,10 @@ def test_a_blocking_sync_handler_does_not_block_a_concurrent_request_in_thread_m
 
 
 def test_missing_jsonschema_warns_once_in_development(monkeypatch: pytest.MonkeyPatch) -> None:
-    from viewdat import _encode
+    from viewdat import _validate
 
-    monkeypatch.setattr(_encode, "_jsonschema", False)
-    monkeypatch.setattr(_encode, "_warned_no_jsonschema", False)
+    monkeypatch.setattr(_validate, "_jsonschema", False)
+    monkeypatch.setattr(_validate, "_warned_no_jsonschema", False)
     lines = Lines()
     app = App(SHOP_CATALOG, mode="development", logger=lines)  # type: ignore[arg-type]
     app.route("/s").view(lambda ctx: doc())
@@ -317,10 +317,10 @@ def test_missing_jsonschema_warns_once_in_development(monkeypatch: pytest.Monkey
 
 
 def test_no_jsonschema_warning_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
-    from viewdat import _encode
+    from viewdat import _validate
 
-    monkeypatch.setattr(_encode, "_jsonschema", False)
-    monkeypatch.setattr(_encode, "_warned_no_jsonschema", False)
+    monkeypatch.setattr(_validate, "_jsonschema", False)
+    monkeypatch.setattr(_validate, "_warned_no_jsonschema", False)
     lines = Lines()
     app = App(SHOP_CATALOG, mode="production", logger=lines)  # type: ignore[arg-type]
     app.route("/s").view(lambda ctx: doc())
