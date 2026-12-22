@@ -94,8 +94,10 @@ describe("$src", () => {
     });
     const stale = { section: "old", path: "root" };
     const fallback = { type: "Stack", $src: stale, children: [{ type: "Text", props: { text: "x" }, $src: stale }] };
-    const doc = await testClient(app).expand({ path: "/", root: { type: "Stack", children: [section("boom", undefined, { fallback } as never)] } } as never);
-    expect(JSON.stringify(doc)).not.toContain('"old"');
+    app.view("/", () => ({ root: { type: "Stack", children: [section("boom", undefined, { fallback } as never)] } }));
+    const { document } = await testClient(app).view("/");
+    expect(document!.root!.children![0]!.type).toBe("Stack");
+    expect(JSON.stringify(document)).not.toContain('"old"');
   });
 });
 

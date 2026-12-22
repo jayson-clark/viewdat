@@ -5,6 +5,7 @@ import {
   isDeferRef,
   isNode,
   isSectionRef,
+  SrcMark,
   type DeferRef,
   type OpList,
   type SectionRef,
@@ -195,11 +196,11 @@ export function inlineEnv(env: ExpandEnv): ExpandEnv {
 export function placeholderOf(d: DeferRef): Source {
   const p = d.placeholder;
   if (isDeferRef(p)) throw new ViewdatError("invalid_output", { status: 500, message: `defer "${d.defer}": the placeholder can't itself be deferred` });
-  return withDeferId(p, d.defer) as Source;
+  return withId(p, d.defer);
 }
 
-function withDeferId<T extends SourceNode | SectionRef>(n: T, id: string): T {
-  return n.id === undefined ? { ...n, id } : n;
+function withId<T extends SourceNode | SectionRef>(n: T, id: string | undefined): T {
+  return id !== undefined && n.id === undefined ? { ...n, id } : n;
 }
 
 export type DeferOutcome = { node: SourceNode } | { error: ViewdatError };
@@ -221,7 +222,7 @@ export async function resolveDefer(d: DeferRef, depth: number, sid: string | und
     release = inline.ids?.claim(out);
     const node = await expandSource(out, depth, sid, inline, undefined, d.defer);
     if (!node) throw deferError(d, "rendered a section that failed and has no fallback");
-    return { node: withDeferId(named(node, d.defer, env), d.defer) };
+    return { node: withId(named(node, d.defer, env), d.defer) };
   } catch (e) {
     release?.();
     return { error: e instanceof ViewdatError ? e : deferError(d, `failed: ${(e as Error)?.message ?? String(e)}`, e) };
@@ -230,7 +231,7 @@ export async function resolveDefer(d: DeferRef, depth: number, sid: string | und
 
 /** Expands a defer's fallback for its slot (id set). Null if the fallback itself failed (production). */
 export function expandDeferFallback(d: DeferRef, depth: number, sid: string | undefined, env: ExpandEnv): Maybe<SourceNode | null> {
-  const fb = shownAsIs(withDeferId(d.fallback as SourceNode | SectionRef, d.defer), env, d.defer);
+  const fb = shownAsIs(withId(d.fallback as SourceNode | SectionRef, d.defer), env, d.defer);
   return expandSource(fb, depth, sid, inlineEnv(env), undefined, d.defer);
 }
 
@@ -324,11 +325,10 @@ function expandNode(n: SourceNode, depth: number, sid: string | undefined, env: 
   const parts: unknown[] = [children, fallback, ...(slots?.map((s) => s[1]) ?? [])];
   const assemble = (vals: unknown[]): SourceNode => {
     const [c, f, ...s] = vals as [Source[] | undefined, SourceNode | null | undefined, ...Source[][]];
-    let same = c === n.children && f === n.fallback && n.$src === undefined;
+    let same = c === n.children && f === n.fallback;
     if (slots) slots.forEach(([name], i) => (same &&= s[i] === n.slots![name]));
     if (same) return n;
     const out: SourceNode = { ...n };
-    delete out.$src; // sources never carry one: production output has none, and development writes its own (protocol §3.3)
     if (c !== undefined) out.children = c;
     if (f === null) delete out.fallback;
     else if (f !== undefined) out.fallback = f;
@@ -403,7 +403,7 @@ async function expandRef(
       env.logger.warn(`section "${ref.section}": the output's id "${node.id}" wins; the reference id "${ref.id}" was ignored`);
     node = stampNode(node, ref.id);
   }
-  if (path !== undefined) node = { ...node, $src: ref.id === undefined ? { section: ref.section, path } : { section: ref.section, ref: ref.id, path } };
+  if (path !== undefined) node = { ...node, $src: new SrcMark(ref, path) };
   return node;
 }
 
@@ -433,41 +433,6 @@ function failed(ref: SectionRef, e: unknown, env: ExpandEnv, strict: boolean): S
 function sectionError(code: string, ref: SectionRef, what: string, cause?: unknown): ViewdatError {
   const name = `section "${ref.section}"${ref.id ? ` (id "${ref.id}")` : ""}`;
   return new ViewdatError(code, { status: 500, message: `${name} ${what}`, cause });
-}
-
-const withId = (n: SourceNode, id: string | undefined): SourceNode => {
-  const f = dropSrc(n);
-  return id !== undefined && f.id === undefined ? { ...f, id } : f;
-};
-
-/** A fallback is used as written, minus any stale `$src` in it (sections §3.1); copies only the nodes that had one. */
-function dropSrc(n: SourceNode): SourceNode {
-  let out: SourceNode | undefined;
-  if (n.$src !== undefined) {
-    out = { ...n };
-    delete out.$src;
-  }
-  const kids = n.children && dropSrcList(n.children as SourceNode[]);
-  if (kids !== n.children) (out ??= { ...n }).children = kids;
-  if (n.slots) {
-    for (const k in n.slots) {
-      const list = dropSrcList(n.slots[k] as SourceNode[]);
-      if (list !== n.slots[k]) {
-        out ??= { ...n };
-        out.slots = { ...(out.slots === n.slots ? n.slots : out.slots), [k]: list };
-      }
-    }
-  }
-  return out ?? n;
-}
-
-function dropSrcList(list: SourceNode[]): SourceNode[] {
-  let out: SourceNode[] | undefined;
-  list.forEach((c, i) => {
-    const d = typeof c === "object" && c !== null && "type" in c ? dropSrc(c) : c;
-    if (d !== c) (out ??= list.slice())[i] = d;
-  });
-  return out ?? list;
 }
 
 // ── Stamping `section` on server actions (sections §5) ──────────────────────

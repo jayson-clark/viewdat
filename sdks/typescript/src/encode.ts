@@ -20,7 +20,7 @@ import { isBreakpointMap, type Catalog, type CatalogInfo, type ComponentDef, typ
 import type { z } from "zod";
 import { ViewdatError, consoleLogger, type Logger } from "./errors.js";
 import { routedPath, type Sealer, Unsealable } from "./seal.js";
-import { isDeferRef, isSectionRef, toOps, type OpList, type Source, type SourceDocument, type SourceOp, type SourceNode } from "./types.js";
+import { SrcMark, isDeferRef, isSectionRef, toOps, type OpList, type Source, type SourceDocument, type SourceOp, type SourceNode } from "./types.js";
 import { hasKeys } from "./util.js";
 
 /** The app's mode: `"development"` adds checks and warnings (output validation by default, undeclared `varies`); `"production"` is for deployed apps. */
@@ -500,7 +500,7 @@ export class Encoder {
         this.unchecked--;
       }
     }
-    if (n.$src !== undefined && this.src) out.$src = n.$src;
+    if (this.src && n.$src instanceof SrcMark) out.$src = { ...n.$src };
     return out;
   }
 
