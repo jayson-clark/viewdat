@@ -11,6 +11,7 @@ from typing import Any
 import brotli
 import pytest
 from conftest import SHOP_CATALOG, Lines
+from helpers import js, req, run
 from pydantic import BaseModel, Field
 from shop_components import Button, Carousel, Stack, Text
 
@@ -137,19 +138,7 @@ H = {"Authorization": "Bearer u1", "Viewdat-Protocol": "1.0", "Viewdat-Catalog":
 def call(
     app: App, method: str, path: str, headers: dict[str, str] | None = None, body: Any = None
 ) -> Response:
-    p, _, q = path.partition("?")
-    raw = None if body is None else (body if isinstance(body, (str, bytes)) else json.dumps(body))
-    if isinstance(raw, str):
-        raw = raw.encode()
-    req = Request(
-        method,
-        p,
-        query_string=q,
-        headers={**H, **(headers or {})},
-        body=raw,
-        host="api.example.com",
-    )
-    return asyncio.run(app.handle(req))
+    return run(app.handle(req(method, path, {**H, **(headers or {})}, body)))
 
 
 def get(app: App, path: str, headers: dict[str, str] | None = None) -> Response:
@@ -157,13 +146,7 @@ def get(app: App, path: str, headers: dict[str, str] | None = None) -> Response:
 
 
 def post(app: App, path: str, body: Any, headers: dict[str, str] | None = None) -> Response:
-    return call(
-        app, "POST", "/ui" + path, {"Content-Type": "application/json", **(headers or {})}, body
-    )
-
-
-def js(r: Response) -> Any:
-    return json.loads(r.body)
+    return call(app, "POST", "/ui" + path, headers, body)
 
 
 # ── Views ─────────────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from conftest import SHOP_CATALOG, Lines
+from helpers import call, connect, req, run, shop_app
 from pydantic import BaseModel
 from shop_components import Button, Stack, Text
 
@@ -34,25 +35,6 @@ SECRET = "viewdat-test-secret-0123456789abcdef0123456789"
 KEYS = [("k1", SECRET)]
 
 
-def run(coro: Any) -> Any:
-    return asyncio.run(coro)
-
-
-def make(**kw: Any) -> App:
-    return App(SHOP_CATALOG, logger=Lines(), **kw)  # type: ignore[arg-type]
-
-
-async def call(
-    app: App, method: str, path: str, body: Any = None, **headers: str
-) -> tuple[int, dict[str, str], Any]:
-    h = {"viewdat-protocol": "1.0", "content-type": "application/json", **headers}
-    raw = body if isinstance(body, bytes) else b"" if body is None else _json.dumps(body)
-    p, _, q = path.partition("?")
-    r = await app.handle(Request(method, p, query_string=q, headers=h, body=raw))
-    out = {k.lower(): v for k, v in r.headers}
-    return r.status, out, _json.loads(r.body) if r.body else None
-
-
 # ── Protocol 1.0 ────────────────────────────────────────────────────────────
 
 
@@ -67,7 +49,7 @@ def test_responses_say_1_0_whatever_the_client_advertised_and_sources_cant_overr
     [("1.0", True), (None, True), ("1.10", True), ("1.9", True)],
 )
 def test_clients_are_sealed_for_by_minor_as_an_integer(header: str | None, gets_seal: bool) -> None:
-    app = make(seal_keys=KEYS)
+    app = shop_app(seal_keys=KEYS)
     app.route("/").view(
         lambda ctx: Document(
             root=Button(id="b", label="x", on_press=server("a.b", args={"k": 1}, seal=True))
@@ -146,7 +128,7 @@ def test_an_absent_args_and_empty_args_seal_the_same() -> None:
 )
 def test_bad_keys_are_startup_errors(keys: list[tuple[str, str]]) -> None:
     with pytest.raises(ValueError):
-        make(seal_keys=keys)
+        shop_app(seal_keys=keys)
 
 
 def test_keys_are_a_list_of_tuples_and_the_first_seals() -> None:
@@ -163,7 +145,7 @@ def test_other_key_shapes_are_rejected() -> None:
 
 
 def test_a_sealed_handler_without_keys_is_a_startup_error() -> None:
-    app = make()
+    app = shop_app()
     with pytest.raises(ValueError, match="seal_keys"):
         app.route("/x").event("x.go", sealed=True)(lambda ctx: [])
     with pytest.raises(ValueError, match="seal_keys"):
@@ -171,7 +153,7 @@ def test_a_sealed_handler_without_keys_is_a_startup_error() -> None:
 
 
 def test_seal_without_keys_is_a_500_for_every_client() -> None:
-    app = make()
+    app = shop_app()
     app.route("/").view(
         lambda ctx: Document(root=Button(id="b", label="x", on_press=server("a.b", seal=True)))
     )
@@ -211,7 +193,7 @@ def test_routed_paths(path: str, routed: str) -> None:
 
 
 def test_a_document_path_that_doesnt_decode_fails_only_a_sealing_action() -> None:
-    app = make(seal_keys=KEYS)
+    app = shop_app(seal_keys=KEYS)
     btn = Button(id="b", label="x", on_press=server("a.b", seal=True))
     app.route("/plain").view(lambda ctx: Document(root=Text(text="x")))
     app.route("/bad").view(lambda ctx: Document(path="/caf%E9", root=btn))
@@ -233,7 +215,7 @@ class Args(BaseModel):
 
 def sealed_app(**kw: Any) -> tuple[App, list[Any]]:
     seen: list[Any] = []
-    app = make(seal_keys=KEYS, **kw)
+    app = shop_app(seal_keys=KEYS, **kw)
 
     @app.route("/cart").event("cart.remove", sealed=True)
     def remove(ctx: Any, args: Args) -> list[Any]:
@@ -323,7 +305,7 @@ def test_a_sealed_to_a_handler_that_isnt_sealed_is_invalid_seal() -> None:
 
 
 def test_sealed_section_events_and_ops_in_event_responses() -> None:
-    app = make(seal_keys=KEYS)
+    app = shop_app(seal_keys=KEYS)
     seen: list[Any] = []
 
     app.event("recs.dismiss", sealed=True)(lambda ctx, args: seen.append(args) or [])
@@ -358,7 +340,7 @@ def test_sealed_section_events_and_ops_in_event_responses() -> None:
 
 
 def test_ops_of_errors_are_sealed_with_the_request_path() -> None:
-    app = make(seal_keys=KEYS)
+    app = shop_app(seal_keys=KEYS)
     btn = Button(id="b", label="x", on_press=server("a.b", args={"k": 1}, seal=True))
 
     def boom(ctx: Any) -> Any:
@@ -398,7 +380,6 @@ def test_published_batches_cant_be_sealed() -> None:
 
 def test_a_sealed_action_in_a_published_section_fails_that_section() -> None:
     from conftest import SHOP_CATALOG as CAT
-    from test_streaming import connect
 
     async def main() -> None:
         lines = Lines()
@@ -430,11 +411,9 @@ def test_a_sealed_action_in_a_published_section_fails_that_section() -> None:
 
 
 def test_a_sealed_fallback_in_a_published_sections_output_fails_that_section() -> None:
-    from test_streaming import connect
-
     async def main() -> None:
         lines = Lines()
-        app = make(seal_keys=KEYS, mode="production")
+        app = shop_app(seal_keys=KEYS, mode="production")
         app.logger = lines
         app.channel("c")(lambda ctx: True)
         sealed = Button(label="x", on_press=server("a.b", seal=True))
@@ -505,13 +484,11 @@ def test_good_origins() -> None:
 
 
 def test_cors_headers_and_vary() -> None:
-    app = make(cors=Cors(["https://a.example"], credentials=True, headers=["X-Tenant"]))
+    app = shop_app(cors=Cors(["https://a.example"], credentials=True, headers=["X-Tenant"]))
     app.route("/").view(lambda ctx: Document(root=Text(id="t", text="x")), varies=["locale"])
 
     async def main() -> None:
-        r = await app.handle(
-            Request("GET", "/", headers={"origin": "https://a.example", "viewdat-protocol": "1.0"})
-        )
+        r = await app.handle(req("GET", "/", {"origin": "https://a.example"}))
         h = dict(r.headers)
         assert h["Access-Control-Allow-Origin"] == "https://a.example"
         assert h["Access-Control-Allow-Credentials"] == "true"
@@ -532,7 +509,7 @@ def test_cors_headers_and_vary() -> None:
         assert ph["Access-Control-Allow-Methods"] == "GET, HEAD, POST"
         assert ph["Access-Control-Max-Age"] == "600" and "Access-Control-Expose-Headers" not in ph
         # No CORS at all: not even Vary.
-        plain = make()
+        plain = shop_app()
         plain.route("/").view(lambda ctx: Document(root=Text(id="t", text="x")))
         r = await plain.handle(Request("GET", "/", headers={"origin": "https://a.example"}))
         assert not any(k.lower().startswith("access-control") for k, _ in r.headers)
@@ -549,7 +526,7 @@ class Limit(BaseModel):
 
 
 def sections_app(**kw: Any) -> App:
-    app = make(authorize_preview=lambda ctx: True, **kw)
+    app = shop_app(authorize_preview=lambda ctx: True, **kw)
     app.section("recs", params=Limit, meta={"label": "Recs"})(
         lambda ctx, p: Text(id="r", text=str(p.limit))
     )
@@ -564,8 +541,8 @@ def sections_app(**kw: Any) -> App:
 
 def test_the_endpoints_need_an_authorize() -> None:
     with pytest.raises(ValueError, match="authorize"):
-        make(authorize_preview="allow")  # type: ignore[arg-type]
-    assert make(authorize_preview=None)._authorize_preview is None  # off by default
+        shop_app(authorize_preview="allow")  # type: ignore[arg-type]
+    assert shop_app(authorize_preview=None)._authorize_preview is None  # off by default
 
 
 def test_the_manifest_has_params_for_every_section_and_is_sorted_compact_json() -> None:
@@ -729,7 +706,7 @@ def test_document_options_are_keyword_flags() -> None:
     assert "options" not in Document(root=Text(text="x")).to_dict()
     d = Document(root=Text(text="x"), refresh_on_focus=True, offline=True).to_dict()
     assert d["options"] == {"refreshOnFocus": True, "offline": True}
-    app = make()
+    app = shop_app()
     app.route("/o").view(lambda ctx: Document(root=Text(text="x"), offline=True))
     got = asyncio.run(TestClient(app).view("/o")).document
     assert got is not None and got["options"] == {"offline": True}

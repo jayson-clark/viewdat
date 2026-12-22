@@ -11,9 +11,10 @@ from typing import Any
 import pytest
 from asgi_driver import Exchange, request
 from conftest import SHOP_CATALOG, Lines
+from helpers import req
 from shop_components import Stack, Text
 
-from viewdat import App, Document, Request, _json, defer, section
+from viewdat import App, Document, _json, defer, section
 
 ND = {"Accept": "application/vnd.viewdat+ndjson, application/vnd.viewdat+json;q=0.9"}
 
@@ -143,7 +144,7 @@ async def test_closing_a_response_cancels_its_parts_and_ends_its_body(read: int)
     """Whatever was read of it: nothing, the document, or a part too."""
     p = Parts()
     app = app_of(lambda: Stack(children=[p.part(i) for i in "ab"]))
-    res = await app.handle(Request("GET", "/", headers=ND))
+    res = await app.handle(req("GET", "/", ND))
     assert res.stream is not None and res.close is not None
     body = aiter(res.stream)
     if read:
@@ -165,7 +166,7 @@ async def test_closing_a_response_cancels_its_parts_and_ends_its_body(read: int)
 async def test_stopping_the_iteration_cancels_the_parts() -> None:
     p = Parts()
     app = app_of(lambda: Stack(children=[p.part(i) for i in "ab"]))
-    res = await app.handle(Request("GET", "/", headers=ND))
+    res = await app.handle(req("GET", "/", ND))
     body: Any = res.stream
     await anext(body)
     waiting = asyncio.ensure_future(anext(body))

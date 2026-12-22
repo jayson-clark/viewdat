@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from asgi_driver import SseReader, request
 from conftest import SHOP_CATALOG, Lines
+from helpers import any_channel_app, doc, open_stream, req, run
 from pydantic import BaseModel
 from shop_components import Text
 
@@ -32,18 +33,6 @@ from viewdat.testing import TestClient
 
 if TYPE_CHECKING:
     from viewdat import Context  # only for annotations: never resolved at runtime
-
-
-def run(coro: Any) -> Any:
-    return asyncio.run(coro)
-
-
-def doc(text: str = "hi") -> Document:
-    return Document(root=Text(id="t", text=text))
-
-
-def get(path: str, **headers: str) -> Request:
-    return Request("GET", path, headers={"viewdat-protocol": "1.0", **headers})
 
 
 # ── No 5xx messages in production ───────────────────────────────────────
@@ -67,14 +56,14 @@ def test_5xx_messages_only_in_development(mode: str) -> None:
         lambda ctx: (_ for _ in ()).throw(ViewdatError("down", "x=1", status=503))
     )
     for path, status in [("/boom", 500), ("/teapot", 418), ("/503", 503)]:
-        r = run(app.handle(get(path)))
+        r = run(app.handle(req("GET", path)))
         err = _json.loads(r.body)["error"]
         assert r.status == status
         assert ("message" in err) == (mode == "development" or status < 500), (path, err)
     # The text is logged, with method and path.
     assert any("GET /boom" in ln and "hunter2" in ln for ln in lines)
     if mode == "development":
-        r = run(app.handle(get("/sec")))
+        r = run(app.handle(req("GET", "/sec")))
         assert r.status == 500 and "message" in _json.loads(r.body)["error"]
 
 
@@ -82,13 +71,7 @@ def test_event_failures_are_logged_with_the_event_name() -> None:
     lines = Lines()
     app = App(SHOP_CATALOG, mode="production", logger=lines)
     app.route("/").event("x.go")(lambda ctx: (_ for _ in ()).throw(RuntimeError("db down")))
-    req = Request(
-        "POST",
-        "/",
-        headers={"viewdat-protocol": "1.0", "content-type": "application/json"},
-        body=b'{"event":"x.go"}',
-    )
-    r = run(app.handle(req))
+    r = run(app.handle(req("POST", "/", body={"event": "x.go"})))
     assert r.status == 500 and _json.loads(r.body) == {"error": {"code": "internal"}}
     assert any('POST / (event "x.go")' in ln and "db down" in ln for ln in lines)
 
@@ -124,7 +107,7 @@ def test_unidentifiable_user_is_a_500_configuration_error_in_every_mode() -> Non
         lines = Lines()
         app = App(SHOP_CATALOG, mode=mode, logger=lines, auth=lambda r: NoId("x"))  # type: ignore[arg-type]
         app.route("/s").view(lambda ctx: doc(), version=lambda ctx: "v1")
-        r = run(app.handle(get("/s")))
+        r = run(app.handle(req("GET", "/s")))
         assert r.status == 500 and _json.loads(r.body)["error"]["code"] == "internal"
         assert any("App(identity=" in ln for ln in lines)
 
@@ -142,12 +125,12 @@ def test_identity_option_and_etags_never_use_str_of_the_user() -> None:
         return app
 
     app = app_with(lambda u: u.name)
-    a = run(app.handle(get("/s", authorization="a"))).header("etag")
-    a2 = run(app.handle(get("/s", authorization="a"))).header("etag")
-    b = run(app.handle(get("/s", authorization="b"))).header("etag")
+    a = run(app.handle(req("GET", "/s", {"authorization": "a"}))).header("etag")
+    a2 = run(app.handle(req("GET", "/s", {"authorization": "a"}))).header("etag")
+    b = run(app.handle(req("GET", "/s", {"authorization": "b"}))).header("etag")
     assert a == a2 and a != b
     bad = app_with(lambda u: u)
-    assert run(bad.handle(get("/s"))).status == 500
+    assert run(bad.handle(req("GET", "/s"))).status == 500
 
 
 # ── Type hints that don't resolve ──────────────────────────────────────
@@ -211,17 +194,8 @@ def test_sync_auth_and_dedupe_run_in_a_thread(mode: str) -> None:
         return []
 
     app.route("/").event("x.go")(go)
-    req = Request(
-        "POST",
-        "/",
-        headers={
-            "viewdat-protocol": "1.0",
-            "content-type": "application/json",
-            "viewdat-idempotency-key": "e1",
-        },
-        body=b'{"event":"x.go"}',
-    )
-    assert run(app.handle(req)).status == 200
+    post = req("POST", "/", {"viewdat-idempotency-key": "e1"}, {"event": "x.go"})
+    assert run(app.handle(post)).status == 200
     want = "thread" if mode == "thread" else "loop"
     assert seen == [f"auth:{want}", f"get:{want}", f"set:{want}"]
 
@@ -229,32 +203,9 @@ def test_sync_auth_and_dedupe_run_in_a_thread(mode: str) -> None:
 # ── Stream limits ───────────────────────────────────────────────────────
 
 
-def limits_app(**opts: Any) -> App:
-    app = App(
-        SHOP_CATALOG,
-        mode="production",
-        logger=Lines(),
-        auth=lambda r: r.headers.get("authorization") or None,
-        stream=StreamOptions(**opts),
-        sync_handlers="inline",
-    )
-    app.channel("*")(lambda ctx, params: True)
-    return app
-
-
-async def open_stream(asgi: Any, **h: str) -> Any:
-    return await request(
-        asgi,
-        "GET",
-        "/_viewdat/stream",
-        query="channels=a",
-        headers={"accept": "text/event-stream", **h},
-    )
-
-
 def test_connections_per_user_and_per_process() -> None:
     async def main() -> None:
-        app = limits_app(max_connections_per_user=2, max_connections=4)
+        app = any_channel_app(max_connections_per_user=2, max_connections=4)
         asgi = app.asgi()
         a = [await open_stream(asgi, authorization="alice") for _ in range(2)]
         assert all(e.status == 200 for e in a)
@@ -307,7 +258,7 @@ def test_authorize_calls_per_request_are_bounded() -> None:
 
 def test_connections_are_closed_after_max_connection_age() -> None:
     async def main() -> None:
-        app = limits_app(max_connection_age=0.05)
+        app = any_channel_app(max_connection_age=0.05)
         ex = await open_stream(app.asgi(), authorization="alice")
         async with asyncio.timeout(5):
             await ex.done()  # ended by the server: the client reconnects and re-authorizes
@@ -319,7 +270,7 @@ def test_connections_are_closed_after_max_connection_age() -> None:
 
 def test_shutting_down_refuses_new_streams() -> None:
     async def main() -> None:
-        app = limits_app()
+        app = any_channel_app()
         asgi = app.asgi()
         open_ = await open_stream(asgi)
         async with app.lifespan():
@@ -425,7 +376,7 @@ def test_listened_channels_keep_the_last_batches() -> None:
 def test_plans_do_not_outlive_their_batches() -> None:
     async def main() -> None:
         backend = MemoryBackend(replay_batches=1, replay_seconds=0)
-        app = limits_app(backend=backend)
+        app = any_channel_app(backend=backend)
         ex = await open_stream(app.asgi())
         r = SseReader(ex)
         await r.take(2)
@@ -528,13 +479,7 @@ def test_mid_body_disconnect_never_reaches_the_handler() -> None:
 
 def test_payload_too_large_message() -> None:
     app = App(SHOP_CATALOG, mode="production", logger=Lines(), max_body_bytes=10)
-    req = Request(
-        "POST",
-        "/",
-        headers={"viewdat-protocol": "1.0", "content-type": "application/json"},
-        body=b"x" * 20,
-    )
-    r = run(app.handle(req))
+    r = run(app.handle(req("POST", "/", body=b"x" * 20)))
     assert r.status == 413
     assert _json.loads(r.body)["error"]["message"] == "request bodies are limited to 10 bytes"
 
@@ -549,7 +494,7 @@ def test_validators_are_cached_on_the_catalog() -> None:
 
 def test_publish_threadsafe() -> None:
     async def main() -> None:
-        app = limits_app()
+        app = any_channel_app()
         with pytest.raises(RuntimeError, match="no running event loop"):
             app.publish_threadsafe("a", [])
         async with app.lifespan():
@@ -600,12 +545,12 @@ def test_identity_option_must_return_a_non_empty_string() -> None:
             identity=lambda u, b=bad: b,
         )  # type: ignore[misc]
         app.route("/s").view(lambda ctx: (ctx.identity, doc())[1])  # identity is lazy
-        assert run(app.handle(get("/s"))).status == 500, bad
+        assert run(app.handle(req("GET", "/s"))).status == 500, bad
     ok = App(
         SHOP_CATALOG, mode="production", logger=Lines(), auth=lambda r: "u", identity=lambda u: "k"
     )
     ok.route("/s").view(lambda ctx: doc())
-    assert run(ok.handle(get("/s"))).status == 200
+    assert run(ok.handle(req("GET", "/s"))).status == 200
 
 
 def test_identity_is_computed_once_per_request_for_every_kind() -> None:
@@ -625,21 +570,12 @@ def test_identity_is_computed_once_per_request_for_every_kind() -> None:
     app.route("/s").view(lambda ctx: Document(root={"section": "sec"}), version=lambda ctx: "v1")
     app.section("sec")(lambda ctx: Text(id="t", text="x"))
     app.route("/s").event("x.go")(lambda ctx: [])
-    run(app.handle(get("/s", authorization="1")))
+    run(app.handle(req("GET", "/s", {"authorization": "1"})))
     assert len(calls) == 1  # view + etag + section: once
-    post = Request(
-        "POST",
-        "/s",
-        headers={
-            "viewdat-protocol": "1.0",
-            "content-type": "application/json",
-            "authorization": "1",
-        },
-        body=b'{"event":"x.go"}',
-    )
+    post = req("POST", "/s", {"authorization": "1"}, {"event": "x.go"})
     assert run(app.handle(post)).status == 200
     assert len(calls) == 1  # lazy: the event handler never read ctx.identity
-    run(app.handle(get("/s")))  # anonymous: the option isn't asked
+    run(app.handle(req("GET", "/s")))  # anonymous: the option isn't asked
     assert len(calls) == 1
 
 
@@ -652,19 +588,10 @@ def test_unidentifiable_user_fails_every_request_kind(kind: str) -> None:
     app.route("/s").event("x.go")(lambda ctx: [ctx.identity] and [])
     app.section("sec")(lambda ctx: Text(id="t", text=ctx.identity))
     if kind == "view":
-        r = run(app.handle(get("/s")))
+        r = run(app.handle(req("GET", "/s")))
     else:
-        body = b'{"event":"x.go"}' if kind == "event" else b'{"event":"x.go","sectionId":"sec"}'
-        r = run(
-            app.handle(
-                Request(
-                    "POST",
-                    "/s",
-                    headers={"viewdat-protocol": "1.0", "content-type": "application/json"},
-                    body=body,
-                )
-            )
-        )
+        body = {"event": "x.go"} if kind == "event" else {"event": "x.go", "sectionId": "sec"}
+        r = run(app.handle(req("POST", "/s", body=body)))
     assert r.status == 500 and _json.loads(r.body) == {"error": {"code": "internal"}}
     assert any("App(identity=" in ln for ln in lines)
 
@@ -672,10 +599,10 @@ def test_unidentifiable_user_fails_every_request_kind(kind: str) -> None:
 def test_no_auth_hook_or_no_user_is_anonymous() -> None:
     plain = App(SHOP_CATALOG, mode="production", logger=Lines())
     plain.route("/s").view(lambda ctx: doc())
-    assert run(plain.handle(get("/s"))).status == 200
+    assert run(plain.handle(req("GET", "/s"))).status == 200
     anon = App(SHOP_CATALOG, mode="production", logger=Lines(), auth=lambda r: None)
     anon.route("/s").view(lambda ctx: doc(), version=lambda ctx: "v")
-    assert run(anon.handle(get("/s"))).status == 200
+    assert run(anon.handle(req("GET", "/s"))).status == 200
     assert plain.identity_of(None) == ""
 
 
@@ -683,13 +610,8 @@ def test_5xx_log_names_the_section_of_an_event() -> None:
     lines = Lines()
     app = App(SHOP_CATALOG, mode="production", logger=lines)
     app.route("/").event("x.go")(lambda ctx: (_ for _ in ()).throw(RuntimeError("db down")))
-    req = Request(
-        "POST",
-        "/",
-        headers={"viewdat-protocol": "1.0", "content-type": "application/json"},
-        body=b'{"event":"x.go","sectionId":"cart"}',
-    )
-    assert run(app.handle(req)).status == 500
+    post = req("POST", "/", body={"event": "x.go", "sectionId": "cart"})
+    assert run(app.handle(post)).status == 500
     assert any('(event "x.go" section "cart")' in ln and "db down" in ln for ln in lines)
 
 
@@ -744,7 +666,7 @@ def test_publish_threadsafe_after_the_loop_changes() -> None:
     app.route("/s").view(lambda ctx: doc())
 
     async def serve() -> int:
-        await app.handle(get("/s"))
+        await app.handle(req("GET", "/s"))
         return await asyncio.to_thread(
             lambda: app.publish_threadsafe("a", [ops.update("x", props={"n": 1})]).result(2)
         )

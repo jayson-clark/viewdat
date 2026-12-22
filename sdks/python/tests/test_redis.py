@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 from conftest import REPO
+from helpers import connect, run, stream_app
 from shop_components import Text
-from test_streaming import connect, stream_app
 
 from viewdat import _json, ops, section
 from viewdat.channels import PublishedBatch
@@ -24,10 +24,6 @@ from viewdat.redis import _AGE, _PUBLISH, _READ, RedisBackend
 
 URL = os.environ.get("REDIS_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="REDIS_URL is not set")
-
-
-def run(coro: Awaitable[Any]) -> Any:
-    return asyncio.run(coro)  # type: ignore[arg-type]
 
 
 async def wipe(prefix: str) -> None:

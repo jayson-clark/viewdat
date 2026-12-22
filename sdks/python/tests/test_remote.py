@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import pydantic
 import pytest
 from conftest import Lines
+from helpers import req
 
 from viewdat import App, Request, ViewdatError, _json, defer, node, ops, server
 from viewdat._remote.remote import is_platform_path, split_section_id
@@ -189,13 +190,21 @@ async def forwarded(app: App) -> None:
 
 
 async def get(app: App, headers: Mapping[str, str] = H) -> tuple[Any, Any]:
-    res = await app.handle(Request("GET", "/home", headers=headers))
+    res = await app.handle(req("GET", "/home", headers))
     return res, _json.loads(res.body) if res.body else None
 
 
-async def post(app: App, body: Mapping[str, Any], headers: Mapping[str, str] | None = None) -> Any:
-    h = {**H, "Content-Type": "application/json", **(headers or {})}
-    return await app.handle(Request("POST", "/home", headers=h, body=_json.dumps(body)))
+async def post(app: App, body: Any, headers: Mapping[str, str] | None = None) -> Any:
+    return await app.handle(req("POST", "/home", {**H, **(headers or {})}, body))
+
+
+async def deliver(app: App, batch: Any, signature: str | None = "") -> Any:
+    """Posts a platform's batch to the publish endpoint of ``app``: signed with ``KEY``, or with
+    another signature or none."""
+    body = _json.dumps(batch)
+    signature = sign_batch(body, KEY) if signature == "" else signature
+    headers = {} if signature is None else {"Viewdat-Signature": signature}
+    return await app.handle(req("POST", "/_viewdat/remote/acme/publish", headers, body))
 
 
 @pytest.mark.anyio
@@ -358,7 +367,7 @@ async def test_a_failing_platform_is_remote_failed_and_the_fallback_applies() ->
         ref = {"section": "menu", "params": {"store": "5"}, "fallback": node("Page", id="fb")}
         return {"root": node("Page", id="page", children=[ref])}
 
-    res = await h.handle(Request("GET", "/fb", headers=H))
+    res = await h.handle(req("GET", "/fb", H))
     doc = _json.loads(res.body)
     assert doc["root"]["children"] == [{"type": "Page", "id": "fb"}]
 
@@ -430,7 +439,7 @@ async def test_the_response_is_no_more_shareable_than_the_platforms(
         root = await acme.view(ctx, "/m")
         return root and {"root": root}
 
-    res = await app.handle(Request("GET", "/", headers=H))
+    res = await app.handle(req("GET", "/", H))
     assert (res.status, res.header("cache-control")) == (status, expected)
 
 
@@ -513,12 +522,11 @@ async def test_a_host_that_refuses_a_forwarded_batch_is_logged(lines: Any) -> No
 @pytest.mark.anyio
 async def test_refuses_a_batch_with_a_bad_or_old_signature() -> None:
     h = host(Platform())
-    body = _json.dumps({"channel": "menu:5", "ops": []})
+    batch = {"channel": "menu:5", "ops": []}
+    body = _json.dumps(batch)
 
     async def send(sig: str) -> int:
-        headers = {"Content-Type": "application/json", "Viewdat-Signature": sig}
-        req = Request("POST", "/_viewdat/remote/acme/publish", headers=headers, body=body)
-        return (await h.handle(req)).status
+        return (await deliver(h, batch, sig)).status
 
     assert await send(sign_batch(body, ("k1", "wrong" * 8))) == 401
     assert await send(sign_batch(body, KEY, now=time.time() - 600)) == 401
@@ -784,13 +792,9 @@ def test_publish_keys_are_a_list_of_tuples(keys: Any) -> None:
 async def test_a_remote_without_publish_keys_refuses_every_batch() -> None:
     app = App(SHOP_CATALOG, mode="production")
     app.remote("acme", **AT)
-    body = _json.dumps({"channel": "menu:5", "ops": []})
-    for signature in (sign_batch(body, KEY), None):
-        headers = {"Content-Type": "application/json"}
-        if signature:
-            headers["Viewdat-Signature"] = signature
-        req = Request("POST", "/_viewdat/remote/acme/publish", headers=headers, body=body)
-        assert (await app.handle(req)).status == 401
+    batch = {"channel": "menu:5", "ops": []}
+    assert (await deliver(app, batch)).status == 401
+    assert (await deliver(app, batch, None)).status == 401
 
 
 def test_forward_targets_take_channels_by_name_or_prefix() -> None:
@@ -852,7 +856,7 @@ def host_with(p: Platform, mode: Any = "production") -> App:
 @pytest.mark.parametrize("mode", ["production", "development"])
 async def test_a_root_section_with_nothing_to_show_makes_the_view_empty(mode: str) -> None:
     h = host_with(Platform(empty=True), mode)
-    res = await h.handle(Request("GET", "/whole", headers=H))
+    res = await h.handle(req("GET", "/whole", H))
     assert res.status == 204
 
 
@@ -981,11 +985,7 @@ async def test_refuses_a_batch_with_a_long_channel_a_bad_path_or_too_large() -> 
     h = host(Platform())
 
     async def send(batch: Any) -> Any:
-        body = _json.dumps(batch)
-        headers = {"Content-Type": "application/json", "Viewdat-Signature": sign_batch(body, KEY)}
-        res = await h.handle(
-            Request("POST", "/_viewdat/remote/acme/publish", headers=headers, body=body)
-        )
+        res = await deliver(h, batch)
         return res.status, _json.loads(res.body)["error"]["code"] if res.body else None
 
     assert await send({"channel": "x" * 252, "ops": []}) == (400, "invalid_request")
@@ -1204,8 +1204,7 @@ async def test_what_a_client_or_the_host_cant_take_uses_the_fallback(body: bytes
 async def test_a_lone_surrogate_is_a_bad_request() -> None:
     h = host_with(Platform())
     for body in (b'{"event":"\\ud83d"}', b'{"event":"reload","args":{"a":"\\ud83d"}}'):
-        headers = {**H, "Content-Type": "application/json"}
-        res = await h.handle(Request("POST", "/home", headers=headers, body=body))
+        res = await post(h, body)
         assert (res.status, _json.loads(res.body)["error"]["code"]) == (400, "invalid_request")
 
 
@@ -1227,7 +1226,7 @@ async def test_a_view_using_an_id_of_another_ones_shows_its_fallback() -> None:
         ]
         return {"root": node("Page", children=refs)}
 
-    res = await h.handle(Request("GET", "/two", headers=H))
+    res = await h.handle(req("GET", "/two", H))
     ids = {c["id"] for c in _json.loads(res.body)["root"]["children"]}
     assert "acme/list" in ids
     assert ids & {"fb5", "fb6"}
@@ -1241,7 +1240,7 @@ async def test_varies_on_the_catalog_without_the_platforms_part() -> None:
     def old(ctx: Any) -> Any:
         return {"root": node("Page", children=[{"section": "menu", "params": {"store": "5"}}])}
 
-    res = await h.handle(Request("GET", "/old", headers={**H, "Viewdat-Catalog": "shop@1"}))
+    res = await h.handle(req("GET", "/old", {**H, "Viewdat-Catalog": "shop@1"}))
     assert "viewdat-catalog" in (res.header("vary") or "").lower()
     assert "max-age=60" in (res.header("cache-control") or "")
 
@@ -1545,7 +1544,7 @@ async def test_an_id_is_free_again_when_a_later_op_takes_its_node_away() -> None
 @pytest.mark.anyio
 async def test_an_id_a_view_or_a_handler_repeats_is_sent_once() -> None:
     first, second = {"type": "MenuList", "id": "acme/list"}, {"type": "MenuList"}
-    res = await host_of([]).handle(Request("GET", "/direct", headers=H))
+    res = await host_of([]).handle(req("GET", "/direct", H))
     doc = _json.loads(res.body)
     assert doc["root"]["children"] == [first, second]
     a, b, state = await sent("directly")
@@ -1615,10 +1614,8 @@ async def test_refuses_an_op_that_isnt_named_and_a_batch_with_an_odd_path() -> N
     _, got = await get(host_of([part("menu")], body=doc))
     assert got["root"]["children"][0]["id"] == "fb-menu"
     for path in (5, None, ["/"]):
-        body = _json.dumps({"channel": "c", "ops": [], "path": path})
-        headers = {"Content-Type": "application/json", "Viewdat-Signature": sign_batch(body, KEY)}
-        req = Request("POST", "/_viewdat/remote/acme/publish", headers=headers, body=body)
-        assert (await host_of([]).handle(req)).status == 400, path
+        batch = {"channel": "c", "ops": [], "path": path}
+        assert (await deliver(host_of([]), batch)).status == 400, path
 
 
 @pytest.mark.parametrize(

@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from conftest import SHOP_CATALOG, Lines
+from helpers import req
 from shop_components import Text
 
 from viewdat import App, Document, ViewdatError
@@ -27,20 +28,6 @@ class MemoryStore:
         self.data[(ctx.identity, idempotency_key)] = body
 
 
-def post(idempotency_key: str) -> Request:
-    return Request(
-        "POST",
-        "/x",
-        headers={
-            "viewdat-protocol": "1.0",
-            "content-type": "application/json",
-            "viewdat-idempotency-key": idempotency_key,
-            "authorization": "u1",
-        },
-        body=b'{"event":"x.do"}',
-    )
-
-
 def test_concurrent_duplicates_run_the_handler_once() -> None:
     app = App(SHOP_CATALOG, logger=Lines(), dedupe=MemoryStore(), auth=lambda r: "u1")
     runs: list[int] = []
@@ -51,8 +38,11 @@ def test_concurrent_duplicates_run_the_handler_once() -> None:
         await asyncio.sleep(0.02)
         return []
 
+    def post() -> Request:
+        return req("POST", "/x", {"viewdat-idempotency-key": "e1"}, {"event": "x.do"})
+
     async def main() -> list[Any]:
-        return await asyncio.gather(*(app.handle(post("e1")) for _ in range(5)))
+        return await asyncio.gather(*(app.handle(post()) for _ in range(5)))
 
     out = asyncio.run(main())
     assert len(runs) == 1 and {r.status for r in out} == {200}

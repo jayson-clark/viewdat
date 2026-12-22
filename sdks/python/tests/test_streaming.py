@@ -7,19 +7,18 @@ from __future__ import annotations
 import asyncio
 import threading
 import zlib
-from collections.abc import Awaitable
 from typing import Any, assert_type
 
 import pytest
 from asgi_driver import SseReader, request
 from conftest import SHOP_CATALOG, Lines
+from helpers import connect, run, stream_app, until
 from shop_components import Stack, Text
 
 from viewdat import (
     App,
     Document,
     MemoryBackend,
-    StreamOptions,
     ViewdatError,
     _json,
     defer,
@@ -28,46 +27,6 @@ from viewdat import (
 )
 from viewdat._sse import parse_channels, parse_last_event_id
 from viewdat.testing import TestClient
-
-
-def run(coro: Awaitable[Any]) -> Any:
-    return asyncio.run(coro)  # type: ignore[arg-type]
-
-
-def stream_app(lines: Lines | None = None, **opts: Any) -> App:
-    backend = opts.pop("backend", None)
-    mode = opts.pop("mode", "production")
-    app = App(
-        SHOP_CATALOG,
-        mode=mode,
-        logger=lines if lines is not None else Lines(),
-        auth=lambda req: req.headers.get("authorization") or "u1",
-        stream=StreamOptions(backend=backend, **opts),
-        sync_handlers="inline",
-    )
-    app.channel("order/:id")(lambda ctx, id: id != "denied")
-    return app
-
-
-async def until(cond: Any, ex: Any = None, timeout: float = 5.0) -> None:
-    """Waits until ``cond()`` holds: re-checked whenever ``ex`` receives more of its body (or
-    every loop turn without one). Event-driven, so a slow machine only takes longer."""
-    async with asyncio.timeout(timeout):
-        while not cond():
-            if ex is not None:
-                await ex.changed(timeout)
-            else:
-                await asyncio.sleep(0)
-
-
-async def connect(app: App, channels: str = "", **headers: str) -> SseReader:
-    h = {"Accept": "text/event-stream", **{k.replace("_", "-"): v for k, v in headers.items()}}
-    ex = await request(
-        app.asgi(), "GET", "/_viewdat/stream", query=f"channels={channels}", headers=h
-    )
-    assert ex.status == 200, ex.body()
-    return SseReader(ex)
-
 
 # ── Parsing ─────────────────────────────────────────────────────────────────
 
@@ -702,7 +661,7 @@ def prog_app(**kw: Any) -> tuple[App, dict[str, Any]]:
     return app, state
 
 
-ND = "application/vnd.viewdat+ndjson, application/vnd.viewdat+json;q=0.9"
+ND = {"Accept": "application/vnd.viewdat+ndjson, application/vnd.viewdat+json;q=0.9"}
 
 
 @pytest.mark.parametrize("encoding", ["gzip", "br"])
@@ -711,9 +670,7 @@ def test_ndjson_compressed_and_flushed_per_line(encoding: str) -> None:
 
     async def main() -> None:
         app, _ = prog_app()
-        ex = await request(
-            app.asgi(), "GET", "/home", headers={"Accept": ND, "Accept-Encoding": encoding}
-        )
+        ex = await request(app.asgi(), "GET", "/home", headers={**ND, "Accept-Encoding": encoding})
         assert ex.headers["content-encoding"] == encoding
         assert "etag" not in ex.headers
         await ex.done()
@@ -734,7 +691,7 @@ def test_ndjson_compressed_and_flushed_per_line(encoding: str) -> None:
 def test_ndjson_cancels_renders_when_the_client_goes_away() -> None:
     async def main() -> None:
         app, state = prog_app()
-        ex = await request(app.asgi(), "GET", "/home", headers={"Accept": ND})
+        ex = await request(app.asgi(), "GET", "/home", headers=ND)
         await ex.changed(0.5)
         await asyncio.sleep(0.02)
         ex.disconnect()
@@ -755,10 +712,10 @@ def test_ndjson_etag_only_from_a_version_function() -> None:
                 root=Stack(children=[defer("d", Text(text="."), lambda: Text(text="d"))])
             )
 
-        ex = await request(app.asgi(), "GET", "/v", headers={"Accept": ND})
+        ex = await request(app.asgi(), "GET", "/v", headers=ND)
         await ex.done()
         tag = ex.headers["etag"]
-        ex = await request(app.asgi(), "GET", "/v", headers={"Accept": ND, "If-None-Match": tag})
+        ex = await request(app.asgi(), "GET", "/v", headers={**ND, "If-None-Match": tag})
         await ex.done()
         assert ex.status == 304
 

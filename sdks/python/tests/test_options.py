@@ -4,7 +4,6 @@ the missing-jsonschema warning."""
 from __future__ import annotations
 
 import asyncio
-import json
 import threading
 import time
 from dataclasses import dataclass
@@ -16,31 +15,18 @@ from uuid import UUID
 
 import pytest
 from conftest import SHOP_CATALOG, Lines
+from helpers import doc, req
 from pydantic import BaseModel
-from shop_components import Stack, Text
+from shop_components import Text
 
-from viewdat import App, Document, Request, ViewdatError, section
+from viewdat import App, Document, ViewdatError, section
 from viewdat._request import Response
 from viewdat.testing import TestClient
-
-H = {"Viewdat-Protocol": "1.0", "Viewdat-Catalog": "shop@15"}
 
 
 @dataclass
 class User:
     id: str
-
-
-def req(path: str, headers: dict[str, str] | None = None, method: str = "GET", body: Any = None):
-    raw = None if body is None else json.dumps(body).encode()
-    h = {**H, **(headers or {})}
-    if raw is not None:
-        h["Content-Type"] = "application/json"
-    return Request(method, path, headers=h, body=raw, host="x.test")
-
-
-def doc(text: str = "hi") -> Document:
-    return Document(root=Stack(children=[Text(text=text)]))
 
 
 # ── VIEWDAT_MODE ─────────────────────────────────────────────────────────────
@@ -104,7 +90,7 @@ def etag_app(varies: list[Any] | None, uid: bool = True) -> App:
 
 
 def etag(app: App, uid: str) -> str:
-    r = asyncio.run(app.handle(req("/s", {"Authorization": uid})))
+    r = asyncio.run(app.handle(req("GET", "/s", {"Authorization": uid})))
     assert r.status == 200
     return r.headers["ETag"] if "ETag" in r.headers else r.header("etag")  # type: ignore[return-value]
 
@@ -113,7 +99,9 @@ def test_version_etags_include_the_user_by_default() -> None:
     app = etag_app(None)
     assert etag(app, "a") != etag(app, "b")
     assert etag(app, "a") == etag(app, "a")
-    r = asyncio.run(app.handle(req("/s", {"Authorization": "a", "If-None-Match": etag(app, "b")})))
+    r = asyncio.run(
+        app.handle(req("GET", "/s", {"Authorization": "a", "If-None-Match": etag(app, "b")}))
+    )
     assert r.status == 200
 
 
@@ -133,16 +121,18 @@ def test_version_etags_without_a_user_mix_nothing_in() -> None:
 
 def test_vary_lists_the_locale_header_only_on_200_and_304() -> None:
     app = etag_app(["locale"])
-    r = asyncio.run(app.handle(req("/s", {"Authorization": "a"})))
+    r = asyncio.run(app.handle(req("GET", "/s", {"Authorization": "a"})))
     vary = r.header("vary") or ""
     assert "Viewdat-Locale" in vary and "Accept-Language" not in vary
     r304 = asyncio.run(
-        app.handle(req("/s", {"Authorization": "a", "If-None-Match": r.header("etag") or ""}))
+        app.handle(
+            req("GET", "/s", {"Authorization": "a", "If-None-Match": r.header("etag") or ""})
+        )
     )
     assert r304.status == 304 and "Viewdat-Locale" in (r304.header("vary") or "")
     plain = etag_app(["catalog"])
     assert "Viewdat-Locale" not in (
-        asyncio.run(plain.handle(req("/s", {"Authorization": "a"}))).header("vary") or ""
+        asyncio.run(plain.handle(req("GET", "/s", {"Authorization": "a"}))).header("vary") or ""
     )
 
 
@@ -237,10 +227,8 @@ def where_app(mode: str) -> tuple[App, dict[str, Any]]:
     return app, seen
 
 
-def run(app: App, path: str, event: str | None = None) -> Response:
-    r = req(
-        "/ui" + path, method="POST" if event else "GET", body={"event": event} if event else None
-    )
+def ask(app: App, path: str, event: str | None = None) -> Response:
+    r = req("POST" if event else "GET", "/ui" + path, body={"event": event} if event else None)
     return asyncio.run(app.handle(r))
 
 
@@ -248,9 +236,9 @@ def run(app: App, path: str, event: str | None = None) -> Response:
 def test_sync_functions_run_in_a_thread_or_inline(mode: str) -> None:
     app, seen = where_app(mode)
     app.base_path = "/ui"
-    assert run(app, "/w").status == 200
-    assert run(app, "/w", "w.do").status == 200
-    assert run(app, "/aw").status == 200
+    assert ask(app, "/w").status == 200
+    assert ask(app, "/w", "w.do").status == 200
+    assert ask(app, "/aw").status == 200
     on_loop = mode == "inline"
     for k in ("view", "etag", "section", "event"):
         assert (seen[k] == seen["main"]) is on_loop, k
@@ -283,13 +271,13 @@ def test_a_blocking_sync_handler_does_not_block_a_concurrent_request_in_thread_m
 
     async def go() -> tuple[float, float]:
         t0 = time.perf_counter()
-        slow_task = asyncio.create_task(app.handle(req("/slow")))
+        slow_task = asyncio.create_task(app.handle(req("GET", "/slow")))
         while not started.is_set():
             await asyncio.sleep(0.005)
             if slow_task.done():
                 break
         f0 = time.perf_counter()
-        fast = await app.handle(req("/fast"))
+        fast = await app.handle(req("GET", "/fast"))
         assert fast.status == 200
         fast_s = time.perf_counter() - f0
         await slow_task
