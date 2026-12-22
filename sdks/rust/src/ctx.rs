@@ -4,7 +4,7 @@ use crate::app::{AppHandle, Dimension, Inner, PathParams};
 use crate::client::{ClientInfo, ParsedClient};
 use crate::encode::Mode;
 use crate::error::{Error, Result};
-use crate::expand::dimension_bit;
+use crate::expand::{At, dimension_bit, expand_ref};
 use crate::node::{Element, Node, SectionRef, section};
 use crate::remote::SinkRef;
 use crate::user::ViewdatUser;
@@ -435,12 +435,13 @@ impl IntoFuture for SectionCall {
     type IntoFuture = Pin<Box<dyn Future<Output = Result<Option<Node>>> + Send>>;
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            let sid = self.ctx.section_id.clone();
-            Ok(
-                crate::expand::expand_ref(self.r, self.ctx.depth + 1, sid, self.ctx, true, None)
-                    .await?
-                    .map(Node::Element),
-            )
+            let at = At {
+                depth: self.ctx.depth,
+                sid: self.ctx.section_id.clone(),
+                ..At::default()
+            };
+            let shown = expand_ref(self.r, at, self.ctx, true).await?;
+            Ok(shown.into_node().map(Node::Element))
         })
     }
 }

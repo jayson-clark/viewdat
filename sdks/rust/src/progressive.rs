@@ -10,7 +10,7 @@ use crate::ctx::Ctx;
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::expand::{
-    Collect, Env, expand_defer_fallback, expand_document, inline, log_error, resolve_defer,
+    At, Collect, Env, expand_defer_fallback, expand_document, inline, log_error, resolve_defer,
     stamp_element,
 };
 use crate::node::{Defer, Element, Node};
@@ -72,7 +72,7 @@ impl Drop for Parts {
 }
 
 impl Collect for Parts {
-    fn collect(&self, d: Defer, sid: Option<Arc<str>>, depth: u32, ctx: &Ctx) -> Result<()> {
+    fn collect(&self, d: Defer, at: At, ctx: &Ctx) -> Result<()> {
         let mut tasks = lock(&self.tasks);
         if tasks.contains_key(&d.id) {
             return Err(Error::new("invalid_output")
@@ -94,18 +94,17 @@ impl Collect for Parts {
         );
         let task = tokio::spawn(async move {
             let id = d.id.clone();
-            let line = std::panic::AssertUnwindSafe(render_part(
-                &app, d, sid, depth, &ctx, validate, seal_path,
-            ))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|_| {
-                log_error(
-                    &ctx,
-                    &format!("defer \"{id}\" panicked; the id stays unresolved"),
-                );
-                None
-            });
+            let line =
+                std::panic::AssertUnwindSafe(render_part(&app, d, at, &ctx, validate, seal_path))
+                    .catch_unwind()
+                    .await
+                    .unwrap_or_else(|_| {
+                        log_error(
+                            &ctx,
+                            &format!("defer \"{id}\" panicked; the id stays unresolved"),
+                        );
+                        None
+                    });
             let sent = line.is_some();
             let _ = tx.send((id, line));
             // Only now: another part that takes the placeholder's ids has to come after this one.
@@ -125,14 +124,13 @@ impl Collect for Parts {
 async fn render_part(
     app: &AppHandle,
     d: Defer,
-    sid: Option<Arc<str>>,
-    depth: u32,
+    at: At,
     ctx: &Ctx,
     validate: bool,
     seal_path: Option<String>,
 ) -> Option<String> {
     let line = |mut node: Element| -> Result<String> {
-        if let Some(sid) = &sid {
+        if let Some(sid) = &at.sid {
             stamp_element(&mut node, sid);
         }
         let mut ops = vec![Op::Replace {
@@ -155,7 +153,7 @@ async fn render_part(
         }
         Ok(format!("{{\"ops\":{ops}}}"))
     };
-    let error = match resolve_defer(&d, depth, sid.clone(), ctx).await {
+    let error = match resolve_defer(&d, &at, ctx).await {
         Ok(node) => match line(node) {
             Ok(l) => return Some(l),
             Err(e) => e,
@@ -166,8 +164,8 @@ async fn render_part(
     let msg = error.message().to_owned();
     if d.fallback.is_some() {
         log_error(ctx, &format!("{msg}; using its fallback"));
-        let fallback = expand_defer_fallback(&d, depth, sid.clone(), ctx).await;
-        match fallback.and_then(|node| node.map(line).transpose()) {
+        let fallback = expand_defer_fallback(&d, &at, ctx).await;
+        match fallback.and_then(|shown| shown.into_node().map(line).transpose()) {
             Ok(Some(l)) => return Some(l),
             Ok(None) => {}
             Err(e) => {

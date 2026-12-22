@@ -3,6 +3,7 @@
 use crate::app::AppHandle;
 use crate::document::Document;
 use crate::error::{Error, Result};
+use crate::expand::{At, Shown, expand_document, expand_ref};
 use crate::http::respond;
 use crate::http::{Body, check_body_size, check_event_headers, method_not_allowed};
 use crate::json::jcs;
@@ -98,7 +99,7 @@ impl AppHandle {
             check_body_size(&headers, &body, self.inner.max_body)?;
             let doc = parse_document_body(&body)?;
             // `$src` in every mode, and no sealing: no event is ever posted from a preview.
-            let doc = crate::expand::expand_document(doc, &ctx, true).await?;
+            let doc = expand_document(doc, &ctx, true).await?;
             let json = self
                 .encoder(ctx.client_info(), false)
                 .preview()
@@ -119,10 +120,9 @@ impl AppHandle {
             return Err(Error::not_found(format!("no section \"{name}\"")));
         }
         let r = crate::node::section(name, params);
-        let node = crate::expand::expand_ref(r, 1, None, ctx.clone(), true, None).await;
-        let node = match node {
-            Ok(Some(n)) => n,
-            Ok(None) => {
+        let node = match expand_ref(r, At::default(), ctx.clone(), true).await {
+            Ok(Shown::Node(n)) => n,
+            Ok(Shown::Nothing | Shown::Removed) => {
                 return Err(Error::new("render_failed")
                     .with_message("the section's root failed and has no fallback"));
             }
