@@ -4,32 +4,31 @@
  */
 import type { Document, EventRequest, Json, Op } from "@viewdat/protocol";
 import { PROTOCOL_VERSION } from "@viewdat/protocol";
-import type { Catalog, CatalogInfo } from "@viewdat/catalog";
 import type { z } from "zod";
-import type { AppOptions, ChannelAuthorize, Context, EventContext, EventHandler, ViewContext, ViewDef } from "./app.js";
+import type { Context, EventContext, ViewContext } from "./app.js";
 import { acceptsGzip } from "./accept.js";
 import { readBody, readJson } from "./body.js";
 import { MemoryBackend, type ChannelBackend } from "./memory-backend.js";
 import { parseClient, type ClientInfo } from "./client.js";
 import { identityOf } from "./config.js";
 import { CorsPolicy } from "./cors.js";
-import { Encoder, type Mode, type SealContext } from "./encode.js";
+import { Encoder, type SealContext } from "./encode.js";
 import { ViewdatError, type Logger } from "./errors.js";
-import { expandDocument, expandOne, expandOps, type ExpandEnv, type SectionDef } from "./expand.js";
+import { expandDocument, expandOne, expandOps, type ExpandEnv } from "./expand.js";
 import { cacheHeaders, methodNotAllowed, respond } from "./http.js";
 import { etagOf, matchesEtag } from "./etag.js";
 import { acceptsNdjson, progressiveResponse, renderProgressive, type ProgressiveHost } from "./progressive.js";
-import { match, type Route } from "./routes.js";
+import type { Registry } from "./registry.js";
+import { match } from "./routes.js";
 import { handlePreview, handleSections, sectionsRoute, type SectionEndpointHost } from "./section-endpoints.js";
-import { handleTheme, themesRoute, type ThemeHost, type ThemeResolver } from "./themes.js";
-import { type Sealer, routedPath } from "./seal.js";
+import { handleTheme, themesRoute, type ThemeHost } from "./themes.js";
+import { routedPath } from "./seal.js";
 import { StreamHub, parseChannels, parseLastEventId, type Connection, type VariantKey } from "./stream.js";
 import type { OpList, SectionRef, SourceDocument, SourceOp } from "./types.js";
 import { isObject, issuesText } from "./util.js";
 import { ALL_DIMENSIONS, guardContext, type Dimension } from "./varies.js";
 import { Forwarder } from "./remote/forward.js";
 import { RemoteIds } from "./remote/ids.js";
-import type { Remote } from "./remote/remote.js";
 import { REMOTE_SINK, mergedCache, newSink, sinkPersonal, sinkUsed, withSink, withSinkOps, type RemoteSink } from "./remote/sink.js";
 
 /** What a view request produced. */
@@ -40,19 +39,6 @@ export type ViewRun =
   | { status: 200; etag: string; headers: Record<string, string>; document: Document; body: Uint8Array<ArrayBuffer>; parts?: undefined }
   | { status: 200; etag: string | undefined; headers: Record<string, string>; document: Document; parts: AsyncIterable<string>; cancel: () => void };
 
-export interface EventDef {
-  args?: z.ZodType;
-  state?: z.ZodType;
-  sealed?: boolean;
-  handler: EventHandler<any, any, any, any>;
-}
-
-/** A registered view: its definition and its events by name. */
-export interface ViewEntry {
-  def: ViewDef<any, any, any>;
-  events: Map<string, EventDef>;
-}
-
 const utf8 = new TextEncoder();
 const NO_HEADERS = new Headers();
 /** An encoded document that is exactly the empty document a `204` stands for (protocol §2.1): `root: null`, the request's path, nothing else. */
@@ -62,29 +48,6 @@ function isBareEmpty(d: Document, path: string): boolean {
 
 /** The `ETag` of an empty view: the hash of its empty output, which no document has (http.md §3.2). */
 const EMPTY_ETAG = etagOf("");
-
-/** An app's configuration and what is registered on it. */
-export interface Registry {
-  readonly opts: AppOptions<any, any>;
-  readonly catalog: Catalog<any, any, any>;
-  readonly info: CatalogInfo;
-  readonly mode: Mode;
-  readonly dev: boolean;
-  readonly basePath: string;
-  readonly maxBodyBytes: number;
-  readonly logger: Logger;
-  readonly deferTimeout: number;
-  readonly sealer: Sealer | undefined;
-  readonly views: Route<ViewEntry>[];
-  readonly globalEvents: Map<string, EventDef>;
-  readonly sections: Map<string, SectionDef>;
-  readonly channelRoutes: { pattern: string; re: RegExp; keys: string[]; authorize: ChannelAuthorize<any, any, any> }[];
-  themes: ThemeResolver<any> | undefined;
-  /** Platforms whose views this app shows as remote sections (sections §8), by namespace. */
-  readonly remotes: Map<string, Remote>;
-  /** Publishes a source batch (`app.publish`), for batches a platform forwards (sections §8.4). */
-  publish: (channel: string, ops: SourceOp[]) => Promise<number>;
-}
 
 /** Serves an app's requests. Shared by `app.fetch` and the test client. */
 export class Pipeline {
