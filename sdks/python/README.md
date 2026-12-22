@@ -100,7 +100,7 @@ app.serve(asgi=api)                      # or run your own ASGI server
 
 Pass `app.lifespan` yourself, because mounted apps don't get lifespan events. In your own lifespan, use `async with app.lifespan():`.
 
-uvicorn waits for open streams before it runs the lifespan shutdown. `app.serve()` handles that by closing them when the signal arrives, then giving other responses 5 s (`shutdown_timeout`). If you run uvicorn yourself, call `app.drain_streams()` from the signal handler, or set `timeout_graceful_shutdown`.
+uvicorn waits for open streams before it runs the lifespan shutdown. `app.serve()` handles that by closing them when the signal arrives, then giving other responses 10 s (`shutdown_timeout`). If you run uvicorn yourself, call `app.drain_streams()` from the signal handler, or set `timeout_graceful_shutdown`.
 
 Without ASGI, `await app.handle(Request(...))` serves one request.
 

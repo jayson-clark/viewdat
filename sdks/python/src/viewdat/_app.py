@@ -746,7 +746,7 @@ class App:
         port: int | None = None,
         asgi: Callable[..., Awaitable[None]] | None = None,
         log_level: str = "warning",
-        shutdown_timeout: int = 5,
+        shutdown_timeout: int = 10,
     ) -> None:
         """Serves the app with uvicorn (``pip install 'viewdat[serve]'``) until SIGINT or
         SIGTERM, and blocks until it has stopped.
@@ -754,9 +754,9 @@ class App:
         The host and port are the arguments, else the ``HOST`` and ``PORT`` environment
         variables, else ``127.0.0.1:8787``. On a signal, stream connections are
         closed first (clients reconnect elsewhere and replay), then the server stops, with
-        ``shutdown_timeout`` seconds as a backstop for responses still open. ``asgi`` is the
-        application to serve when this app is mounted in a bigger one (the FastAPI app whose
-        ``lifespan`` is ``app.lifespan``); by default, ``app.asgi()``."""
+        ``shutdown_timeout`` seconds (default 10) as a backstop for responses still open.
+        ``asgi`` is the application to serve when this app is mounted in a bigger one (the FastAPI
+        app whose ``lifespan`` is ``app.lifespan``); by default, ``app.asgi()``."""
         try:
             import uvicorn
         except ImportError:
