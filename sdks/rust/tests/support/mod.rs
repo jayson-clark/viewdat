@@ -7,10 +7,13 @@ pub mod remote;
 pub mod shop;
 pub mod streaming;
 
+use bytes::Bytes;
+use futures::StreamExt;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use viewdat::{Catalog, Ctx, Document, Logger, Route};
+use viewdat::http::Body;
+use viewdat::{App, AppHandle, Catalog, Ctx, Document, Error, Logger, Mode, Route, node};
 
 /// The repository root (the fixtures live in spec/conformance).
 pub fn repo() -> PathBuf {
@@ -20,11 +23,11 @@ pub fn repo() -> PathBuf {
 /// `AppHandle::handle` with the body collected (every test response here is complete or ends).
 #[allow(async_fn_in_trait)]
 pub trait HandleBytes {
-    async fn handle_bytes(&self, req: http::Request<bytes::Bytes>) -> http::Response<bytes::Bytes>;
+    async fn handle_bytes(&self, req: http::Request<Bytes>) -> http::Response<Bytes>;
 }
 
-impl HandleBytes for viewdat::AppHandle {
-    async fn handle_bytes(&self, req: http::Request<bytes::Bytes>) -> http::Response<bytes::Bytes> {
+impl HandleBytes for AppHandle {
+    async fn handle_bytes(&self, req: http::Request<Bytes>) -> http::Response<Bytes> {
         let (parts, body) = self.handle(req).await.into_parts();
         http::Response::from_parts(parts, body.collect_bytes().await)
     }
@@ -109,6 +112,43 @@ impl Logger for Lines {
     fn error(&self, m: &str) {
         self.0.lock().unwrap().push(format!("error: {m}"));
     }
+}
+
+pub fn base(mode: Mode) -> (App, Lines) {
+    let lines = Lines::default();
+    let app = App::new(shop_catalog())
+        .mode(mode)
+        .logger(lines.clone())
+        .auth(|ctx: Ctx| async move {
+            match ctx.header("authorization") {
+                Some("nobody") => Err(Error::unauthorized()),
+                Some(u) => Ok(u.to_owned()),
+                None => Ok("u1".to_owned()),
+            }
+        });
+    (app, lines)
+}
+
+pub fn text(t: &str) -> viewdat::Element {
+    node("Text").with_prop("text", t)
+}
+
+pub async fn send(app: &AppHandle, req: http::Request<Bytes>) -> http::Response<Body> {
+    app.handle(req).await
+}
+
+pub fn get(path: &str) -> http::request::Builder {
+    http::Request::get(path)
+}
+
+pub async fn collect(body: Body) -> Vec<Bytes> {
+    body.collect::<Vec<_>>().await
+}
+
+pub fn json_of(res: http::Response<Body>) -> (u16, Value) {
+    let status = res.status().as_u16();
+    let b = res.into_body().into_bytes().expect("a complete body");
+    (status, serde_json::from_slice(&b).unwrap_or(Value::Null))
 }
 
 /// Parses a fixture file. A Rust `String` can't hold a lone surrogate, so the escape of one

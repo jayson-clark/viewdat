@@ -1,18 +1,14 @@
-#![cfg(feature = "schema")]
-//! Behavior beyond the conformance fixtures: sealed args, the section manifest, and the windowing helper.
+//! Sealed args (protocol §7.3.1) beyond the conformance fixtures: keys, published batches, and progressive documents.
 
 mod support;
 
 use bytes::Bytes;
 use futures::StreamExt;
-use serde::Deserialize;
-use serde_json::{Value, json};
 use std::time::Duration;
 use support::{HandleBytes, Lines, shop_catalog};
 use viewdat::{
-    App, AppHandle, ChannelParams, Ctx, Document, Encoder, Error, JsonSchema, Op, Route,
-    SectionDef, SectionParams, StreamOptions, defer, feed_window, node, ops, sealed, section,
-    server,
+    App, AppHandle, ChannelParams, Ctx, Document, Encoder, Error, Op, Route, SectionDef,
+    StreamOptions, Value, defer, json, node, ops, sealed, section, server,
 };
 
 const SECRET: &str = "viewdat-test-secret-0123456789abcdef0123456789";
@@ -371,79 +367,6 @@ async fn a_deferred_part_cant_be_sealed_in_a_batch() {
         log.contains("defer \"late\" renders a sealed action"),
         "{log}"
     );
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[allow(dead_code)]
-struct Rec {
-    #[schemars(range(min = 1, max = 24))]
-    limit: u32,
-}
-
-#[test]
-fn the_manifest_is_compact_json_with_sorted_keys() {
-    let app = App::new(shop_catalog())
-        .section(
-            "recs",
-            SectionDef::new(|_ctx: Ctx, _p: SectionParams<Rec>| async {
-                Ok::<_, Error>(node("Text"))
-            })
-            .meta(json!({ "label": "Recommended", "category": "Commerce" })),
-        )
-        .section(
-            "plain",
-            SectionDef::new(|_ctx: Ctx| async { Ok::<_, Error>(node("Text")) }),
-        )
-        .build();
-    let text = app.sections_manifest();
-    let v: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(text, viewdat::__private::jcs(&v), "compact, keys sorted");
-    assert_eq!(
-        v["sections"]["plain"],
-        json!({ "params": { "type": "object" } })
-    );
-    assert_eq!(
-        v["sections"]["recs"]["meta"],
-        json!({ "category": "Commerce", "label": "Recommended" })
-    );
-    let p = &v["sections"]["recs"]["params"];
-    assert_eq!(
-        (p["type"].clone(), p["required"].clone()),
-        (json!("object"), json!(["limit"]))
-    );
-    assert_eq!(
-        (
-            p["properties"]["limit"]["minimum"].clone(),
-            p["properties"]["limit"]["maximum"].clone()
-        ),
-        (json!(1), json!(24))
-    );
-}
-
-#[test]
-fn feed_window_is_the_hand_written_ops_of_a_page_load() {
-    let page = |n: i64| node("Stack").with_id(format!("page-{n}"));
-    let hole = |n: i64| node("PagePlaceholder").with_id(format!("page-{n}"));
-    let more = |n: i64| server("feed.more").arg("page", n);
-    let by_hand = |n: i64| -> Vec<Op> {
-        let mut out = ops![ops::insert("feed", [page(n)])];
-        if n - 5 >= 0 {
-            out.push(ops::replace(hole(n - 5)).if_exists().into());
-        }
-        out.push(ops::update("feed").on("endReached", more(n + 1)).into());
-        out
-    };
-    for n in [1, 4, 5, 6, 40] {
-        let w: Vec<Op> = feed_window("feed", n, page(n), 5, hole)
-            .next(Some(more(n + 1)))
-            .into();
-        assert_eq!(w, by_hand(n), "page {n}");
-    }
-    // The last page removes the handler.
-    let last = feed_window("feed", 6, page(6), 5, hole)
-        .next(None::<viewdat::ServerAction>)
-        .ops();
-    assert_eq!(last[2], ops::update("feed").remove_on("endReached").into());
 }
 
 #[tokio::test]
