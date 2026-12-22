@@ -18,6 +18,89 @@ pub(super) struct Chan {
     pub(super) initial: Mutex<Option<(u64, Option<u64>, Bytes)>>,
 }
 
+impl Chan {
+    /// A channel without subscribers yet, which starts listening on the backend.
+    fn open(hub: &Arc<Hub>, name: Arc<str>) -> Arc<Chan> {
+        Arc::new_cyclic(|chan: &Weak<Chan>| {
+            let listening = tokio::spawn(listen(
+                Arc::downgrade(hub),
+                hub.backend.clone(),
+                chan.clone(),
+                name.clone(),
+            ));
+            let chan = chan.clone();
+            let ready = async move {
+                let Ok(Some(unlisten)) = listening.await else {
+                    return;
+                };
+                let Some(chan) = chan.upgrade() else {
+                    return unlisten();
+                };
+                *lock(&chan.unlisten) = Some(unlisten);
+                // Closed meanwhile: whoever closed it may have found no `unlisten` to call.
+                if chan.is_closed() {
+                    chan.stop_listening();
+                }
+            }
+            .boxed()
+            .shared();
+            Chan {
+                name,
+                subs: Mutex::default(),
+                ready,
+                unlisten: Mutex::new(None),
+                closed: AtomicBool::new(false),
+                last_write: Mutex::new(None),
+                initial: Mutex::new(None),
+            }
+        })
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    fn stop_listening(&self) {
+        let unlisten = lock(&self.unlisten).take();
+        if let Some(unlisten) = unlisten {
+            unlisten();
+        }
+    }
+}
+
+/// Has the backend deliver channel `name` here, retrying while it has subscribers: a brief outage must not leave it
+/// mute. `None` once it has none.
+async fn listen(
+    hub: Weak<Hub>,
+    backend: Arc<dyn ChannelBackend>,
+    chan: Weak<Chan>,
+    name: Arc<str>,
+) -> Option<Unlisten> {
+    let (to_hub, to_chan) = (hub.clone(), chan.clone());
+    let deliver = Arc::new(move |b: PublishedBatch| {
+        if let (Some(hub), Some(chan)) = (to_hub.upgrade(), to_chan.upgrade()) {
+            hub.deliver(&chan, b);
+        }
+    });
+    let mut delay = Duration::from_millis(50);
+    loop {
+        let e = match backend.listen(&name, deliver.clone()).await {
+            Ok(unlisten) => return Some(unlisten),
+            Err(e) => e,
+        };
+        if let Some(hub) = hub.upgrade() {
+            hub.error(&format!(
+                "channel \"{name}\": the backend failed to listen; retrying: {e}"
+            ));
+        }
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(Duration::from_secs(5));
+        if chan.upgrade().is_none_or(|c| c.is_closed()) {
+            return None;
+        }
+    }
+}
+
 /// A parsed batch and the context dimensions its expansion depends on.
 pub(super) struct Plan {
     pub(super) batch: PublishedBatch,
@@ -110,26 +193,25 @@ impl Hub {
         }
     }
 
-    pub(super) fn logger(&self) -> Option<Arc<Inner>> {
+    /// The app, unless it is gone.
+    pub(super) fn app(&self) -> Option<Arc<Inner>> {
         self.app.upgrade()
     }
 
     pub(super) fn warn(&self, m: &str) {
-        if let Some(a) = self.logger() {
+        if let Some(a) = self.app() {
             a.logger.warn(m);
         }
     }
 
     pub(super) fn error(&self, m: &str) {
-        if let Some(a) = self.logger() {
+        if let Some(a) = self.app() {
             a.logger.error(m);
         }
     }
 
     pub(super) fn dev(&self) -> bool {
-        self.app
-            .upgrade()
-            .is_some_and(|a| a.mode == Mode::Development)
+        self.app().is_some_and(|a| a.mode == Mode::Development)
     }
 
     pub(crate) fn metrics(&self) -> StreamMetrics {
@@ -191,14 +273,6 @@ impl Hub {
     /// at `max_connections_per_user` for a sealed-in user. Starts its age timer and the pinger.
     fn connect(self: &Arc<Self>, ctx: Ctx, gzip: bool) -> crate::Result<Arc<Conn>> {
         let identity = ctx.resolve_identity()?.to_owned();
-        let c = ctx.client_info();
-        let parts = [
-            json_str(c.locale.as_deref().unwrap_or("")),
-            json_str(c.timezone.as_deref().unwrap_or("")),
-            json_str(c.platform.as_deref().unwrap_or("")),
-            c.catalog_version.to_string(),
-            json_str(&identity),
-        ];
         let id = self.next_conn.fetch_add(1, Ordering::Relaxed);
         #[cfg_attr(not(feature = "compression"), allow(unused_mut))]
         let mut out = Out {
@@ -222,8 +296,7 @@ impl Hub {
             id,
             identity: identity.clone(),
             ctx,
-            parts,
-            keys: Mutex::default(),
+            variants: Mutex::default(),
             subs: Mutex::default(),
             out: Mutex::new(out),
             closed: AtomicBool::new(false),
@@ -485,7 +558,7 @@ impl Hub {
         if !valid_channel(ch) || conn.is_closed() {
             return false;
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.app() else {
             return false;
         };
         let Some((route, params)) = app
@@ -532,71 +605,7 @@ impl Hub {
             Some(c) => c.clone(),
             None => {
                 let name: Arc<str> = Arc::from(ch);
-                let chan = Arc::new_cyclic(|weak: &Weak<Chan>| {
-                    let (hub, w) = (Arc::downgrade(self), weak.clone());
-                    let (hub3, w3) = (hub.clone(), weak.clone());
-                    let backend = self.backend.clone();
-                    let n = name.clone();
-                    let listen = tokio::spawn(async move {
-                        let deliver = Arc::new(move |b: PublishedBatch| {
-                            if let (Some(hub), Some(chan)) = (hub.upgrade(), w.upgrade()) {
-                                hub.deliver(&chan, b);
-                            }
-                        });
-                        // Retried while the channel has subscribers: a brief outage must not leave it mute.
-                        let mut delay = Duration::from_millis(50);
-                        loop {
-                            let e = match backend.listen(&n, deliver.clone()).await {
-                                Ok(un) => return Some(un),
-                                Err(e) => e,
-                            };
-                            if let Some(h) = hub3.upgrade() {
-                                h.error(&format!(
-                                    "channel \"{n}\": the backend failed to listen; retrying: {e}"
-                                ));
-                            }
-                            tokio::time::sleep(delay).await;
-                            delay = (delay * 2).min(Duration::from_secs(5));
-                            if w3
-                                .upgrade()
-                                .is_none_or(|c| c.closed.load(Ordering::Acquire))
-                            {
-                                return None;
-                            }
-                        }
-                    });
-                    let w2 = weak.clone();
-                    let ready = async move {
-                        let r = listen.await;
-                        let chan = w2.upgrade();
-                        if let Ok(Some(un)) = r {
-                            match chan {
-                                Some(c) if !c.closed.load(Ordering::Acquire) => {
-                                    *lock(&c.unlisten) = Some(un);
-                                    // Closed meanwhile: whoever closed it found no unlisten to call.
-                                    if c.closed.load(Ordering::Acquire) {
-                                        let un = lock(&c.unlisten).take();
-                                        if let Some(un) = un {
-                                            un();
-                                        }
-                                    }
-                                }
-                                _ => un(),
-                            }
-                        }
-                    }
-                    .boxed()
-                    .shared();
-                    Chan {
-                        name: name.clone(),
-                        subs: Mutex::default(),
-                        ready,
-                        unlisten: Mutex::new(None),
-                        closed: AtomicBool::new(false),
-                        last_write: Mutex::new(None),
-                        initial: Mutex::new(None),
-                    }
-                });
+                let chan = Chan::open(self, name.clone());
                 chans.insert(name, chan.clone());
                 chan
             }
@@ -639,10 +648,7 @@ impl Hub {
             chans.remove(ch);
             drop(subs);
             drop(chans);
-            let un = lock(&chan.unlisten).take();
-            if let Some(un) = un {
-                un();
-            }
+            chan.stop_listening();
         }
     }
 
@@ -710,7 +716,7 @@ impl Hub {
                 drop(cs);
                 let p = plan.get_or_insert_with(|| self.plan(batch.clone()));
                 groups
-                    .entry(conn.variant_key(p.dims))
+                    .entry(conn.variant(p.dims))
                     .or_default()
                     .push(conn.clone());
             }
@@ -737,7 +743,7 @@ impl Hub {
                     let members: Vec<Arc<Conn>> = groups.into_values().flatten().collect();
                     groups = HashMap::new();
                     for m in members {
-                        groups.entry(m.variant_key(dims)).or_default().push(m);
+                        groups.entry(m.variant(dims)).or_default().push(m);
                     }
                 }
             }
@@ -853,7 +859,7 @@ impl Hub {
             }
             let mut split: HashMap<Arc<str>, Vec<Arc<Conn>>> = HashMap::new();
             for m in members {
-                split.entry(m.variant_key(wide)).or_default().push(m);
+                split.entry(m.variant(wide)).or_default().push(m);
             }
             join_all(
                 split
@@ -914,7 +920,7 @@ impl Hub {
                 Vec::new()
             }
         };
-        let app = self.app.upgrade();
+        let app = self.app();
         let mut dims = dimension_bit(Dimension::Catalog);
         let mut names = std::collections::BTreeSet::new();
         fn visit(n: &Node, names: &mut std::collections::BTreeSet<String>) {
@@ -1064,12 +1070,12 @@ impl Hub {
         let (channel, seq) = (&plan.batch.channel, plan.batch.seq);
         plan.renders.fetch_add(1, Ordering::Relaxed);
         inc(&self.counters.renders);
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.app() else {
             return format!("M{}", baseline_message(channel, seq, None));
         };
         let label: Arc<str> = Arc::from(format!(
-            "channel \"{channel}\" seq {seq} variant {{{}}}",
-            conn.variant_key(dims)
+            "channel \"{channel}\" seq {seq} variant {}",
+            conn.variant(dims)
         ));
         // Every section this render expands (nested ones and ctx.section() calls included) reports its `varies`.
         let track = Arc::new(AtomicU8::new(0));
@@ -1176,15 +1182,11 @@ impl Hub {
             .or_default() |= wide;
         // Tell the other instances too (Appendix A.6); best effort.
         let (backend, key) = (self.backend.clone(), plan.names_key.clone());
-        let names: Vec<&'static str> = ALPHA
-            .iter()
-            .filter(|(v, _)| wide & dimension_bit(*v) != 0)
-            .map(|(_, n)| *n)
-            .collect();
+        let names: Vec<&'static str> = dim_names(wide).collect();
         tokio::spawn(async move {
             let _ = backend.widen(&key, &names).await;
         });
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.app() else {
             return;
         };
         if app.mode != Mode::Development {
@@ -1200,9 +1202,8 @@ impl Hub {
                 continue;
             }
             let list = |bits: u8| {
-                DIMS.iter()
-                    .filter(|(v, _)| bits & dimension_bit(*v) != 0)
-                    .map(|(_, n)| format!("\"{n}\""))
+                dim_names(bits)
+                    .map(|n| format!("\"{n}\""))
                     .collect::<Vec<_>>()
                     .join(",")
             };
@@ -1321,52 +1322,16 @@ impl Hub {
     }
 }
 
-/// The dimensions by name, in alphabetical order (the order of keys in a JCS object, and of a `W` value).
-pub(super) const ALPHA: [(Dimension, &str); 5] = [
-    (Dimension::Catalog, "catalog"),
-    (Dimension::Locale, "locale"),
-    (Dimension::Platform, "platform"),
-    (Dimension::Timezone, "timezone"),
-    (Dimension::User, "user"),
-];
-
-/// The key of a rendered variant (Appendix A.5): the compact JCS text of `[channel, seq, variant]`, where
-/// `variant` maps each dimension of `dims` to the connection's string for it (`""` when absent).
+/// The key of a rendered variant (Appendix A.5): the compact JCS text of `[channel, seq, variant]`.
 pub(super) fn cache_key(plan: &Plan, conn: &Conn, dims: u8) -> String {
-    let c = conn.ctx.client_info();
-    let mut k = format!("[{},{},{{", json_str(&plan.batch.channel), plan.batch.seq);
-    let mut first = true;
-    for (v, name) in ALPHA {
-        if dims & dimension_bit(v) == 0 {
-            continue;
-        }
-        if !std::mem::take(&mut first) {
-            k.push(',');
-        }
-        let value = match v {
-            Dimension::Catalog => format!("{}@{}", c.catalog_name, c.catalog_version),
-            Dimension::Locale => c.locale.clone().unwrap_or_default(),
-            Dimension::Platform => c.platform.clone().unwrap_or_default(),
-            Dimension::Timezone => c.timezone.clone().unwrap_or_default(),
-            _ => conn.identity.clone(),
-        };
-        k.push_str(&format!("\"{name}\":{}", json_str(&value)));
-    }
-    if dims & GUEST_BIT != 0 {
-        k.push_str(&format!(",\"guest\":\"{}\"", conn.guest()));
-    }
-    k.push_str("}]");
-    k
+    let channel = json_str(&plan.batch.channel);
+    format!("[{channel},{},{}]", plan.batch.seq, conn.variant(dims))
 }
 
 /// `W` and the dimensions, comma-separated in alphabetical order: the cached value that points at a wider key.
 pub(super) fn widen_value(bits: u8) -> String {
-    let names: Vec<&str> = ALPHA
-        .iter()
-        .filter(|(v, _)| bits & dimension_bit(*v) != 0)
-        .map(|(_, n)| *n)
-        .chain((bits & GUEST_BIT != 0).then_some("guest"))
-        .collect();
+    let guest = (bits & GUEST_BIT != 0).then_some("guest");
+    let names: Vec<&str> = dim_names(bits).chain(guest).collect();
     format!("W{}", names.join(","))
 }
 
@@ -1374,7 +1339,7 @@ pub(super) fn widen_value(bits: u8) -> String {
 pub(super) fn dims_of<'a>(names: impl IntoIterator<Item = &'a str>) -> u8 {
     names
         .into_iter()
-        .map(|n| match ALPHA.iter().find(|(_, a)| *a == n) {
+        .map(|n| match DIMS.iter().find(|(_, a)| *a == n) {
             Some((v, _)) => dimension_bit(*v),
             None if n == "guest" => GUEST_BIT,
             None => 0,
