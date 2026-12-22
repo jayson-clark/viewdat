@@ -165,16 +165,16 @@ export function useViewTheme(
     const fonts = merged.fonts;
     if (!fonts) return;
     const loadFonts = rt.platform?.loadFonts;
-    if (!loadFonts) return reportFontsUnsupported(rt, id, (d) => rt.diagnostic(d));
-    loadFonts(fonts, (d) => (d.code === "font_unsupported" ? reportFontsUnsupported(rt, id, (x) => rt.diagnostic(x), d) : rt.diagnostic(d)));
+    if (!loadFonts) return reportFontsUnsupported(rt, id);
+    loadFonts(fonts, (d) => (d.code === "font_unsupported" ? reportFontsUnsupported(rt, id, d) : rt.diagnostic(d)));
   }, [themes, resource, local, server, merged, rt]);
   return merged;
 }
 
 /** `font_unsupported` is reported once per theme id. */
-function reportFontsUnsupported(rt: Runtime, id: string, report: (d: Diagnostic) => void, d?: Diagnostic): void {
+function reportFontsUnsupported(rt: Runtime, id: string, d?: Diagnostic): void {
   const key = `font_unsupported:${id}`;
   if (rt.reportedThemes.has(key)) return;
   rt.reportedThemes.add(key);
-  report(d ?? { code: "font_unsupported", message: `theme ${JSON.stringify(id)}: this platform can't load theme fonts`, detail: { id } });
+  rt.diagnostic(d ?? { code: "font_unsupported", message: `theme ${JSON.stringify(id)}: this platform can't load theme fonts`, detail: { id } });
 }

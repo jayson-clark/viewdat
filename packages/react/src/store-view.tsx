@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Document, EventRequest, Op } from "@viewdat/protocol";
 import type { EventResult } from "@viewdat/client";
 import { Dispatcher, ViewStore, type DispatchHost, type StoreOptions } from "@viewdat/client/internal";
-import type { ThemeResource } from "@viewdat/catalog/runtime";
 import { ThemeContext, useViewdatContext, type ViewContextValue } from "./context.js";
 import { useLatest } from "./latest.js";
 import type { Runtime } from "./runtime.js";
@@ -27,27 +26,23 @@ export function useDocumentStore(doc: Document, options: { sourceMode?: boolean 
       limits: rt.client?.options.limits,
       env: () => rt.env.get(),
       breakpoints: registry.info.breakpoints,
+      sourceMode: options.sourceMode,
       // The current path (a reload may change it), not the first document's.
       onDiagnostic: (d) => rt.diagnostic(d, created ? created.getPath() : doc.path),
     };
-    created = new ViewStore(doc, options.sourceMode ? { ...opts, sourceMode: true } : opts);
+    created = new ViewStore(doc, opts);
     return created;
   });
   return store;
 }
 
-/** Renders a store the caller holds and applies ops to (`@viewdat/react/editor`). */
-export function StoreView({
-  store,
-  onEvent,
-  theme,
-  onThemeIgnored,
-}: {
+interface StoreViewProps extends LocalThemeProps {
   store: ViewStore;
-  onEvent?: ViewEventHandler | undefined;
-  theme?: ThemeResource | undefined;
-  onThemeIgnored?: LocalThemeProps["onThemeIgnored"] | undefined;
-}): ReactNode {
+  onEvent?: ViewEventHandler;
+}
+
+/** Renders a store the caller holds and applies ops to (`@viewdat/react/editor`). */
+export function StoreView({ store, onEvent, theme, onThemeIgnored }: StoreViewProps): ReactNode {
   const { rt } = useViewdatContext();
   const merged = useViewTheme(null, theme, onThemeIgnored);
   const onEventRef = useLatest(onEvent);
@@ -86,12 +81,8 @@ export function StoreView({
 
 function createViewDispatcher(store: ViewStore, rt: Runtime, onEvent: () => ViewEventHandler | undefined): Dispatcher {
   const host: DispatchHost = {
-    navigate: (r) => rt.host.navigate(r),
-    back: () => rt.host.back(),
-    openUrl: (u) => rt.host.openUrl(u),
+    ...rt.host,
     refresh: () => rt.diagnostic({ code: "refresh_unsupported", message: "refresh: an embedded document has no server to reload from" }, store.getPath()),
-    hasAppAction: (n) => rt.host.hasAppAction(n),
-    runAppAction: (n, p, ctx) => rt.host.runAppAction(n, p, ctx),
     isOnline: () => true,
     diagnostic: (d) => rt.diagnostic(d, store.getPath()),
   };
