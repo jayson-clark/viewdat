@@ -6,7 +6,7 @@ import { ALL_DIMENSIONS, VARY_HEADER, type Dimension } from "./varies.js";
 // ── Caching (http.md §7) ────────────────────────────────────────────────────
 
 /** `Vary` and `Cache-Control` for a view. No `varies` means it varies on everything, including the user. */
-export function cacheHeaders(varies: readonly Dimension[] | undefined, cache: string | undefined): { vary: string; cacheControl: string } {
+export function cacheHeaders(varies: readonly Dimension[] | undefined, cache: string | undefined): { Vary: string; "Cache-Control": string } {
   const v = varies ?? ALL_DIMENSIONS;
   const vary = ["Accept", "Viewdat-Protocol", "Accept-Encoding"];
   for (const k of v) if (k !== "user") vary.push(VARY_HEADER[k]);
@@ -21,7 +21,7 @@ export function cacheHeaders(varies: readonly Dimension[] | undefined, cache: st
       .filter((d) => d && !/^(public|private|s-maxage=.*)$/i.test(d));
     cacheControl = ["private", ...rest].join(", ");
   } else cacheControl = cache;
-  return { vary: vary.join(", "), cacheControl };
+  return { Vary: vary.join(", "), "Cache-Control": cacheControl };
 }
 
 // ── Responses ───────────────────────────────────────────────────────────────
@@ -38,13 +38,12 @@ export async function respond(
   status: number,
   body: string | Uint8Array<ArrayBuffer>,
   headers: Record<string, string>,
-  head: boolean,
   type: string = MEDIA_TYPE,
 ): Promise<Response> {
   const h = new Headers(headers);
   h.set("Content-Type", type);
   h.set("Viewdat-Protocol", PROTOCOL_VERSION);
-  if (head) return new Response(null, { status, headers: h });
+  if (request.method.toUpperCase() === "HEAD") return new Response(null, { status, headers: h });
   if (!o.compress || body.length <= COMPRESS_THRESHOLD / 3) return new Response(body, { status, headers: h });
   const bytes = typeof body === "string" ? utf8.encode(body) : body;
   const encoding = bytes.byteLength > COMPRESS_THRESHOLD ? pickEncoding(request.headers.get("accept-encoding"), bytes.byteLength) : undefined;

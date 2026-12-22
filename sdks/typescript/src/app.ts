@@ -14,7 +14,7 @@ import { DEFAULT_DEFER_TIMEOUT, type SectionDef } from "./expand.js";
 import { internals } from "./internal.js";
 import type { ServeHandle, ServeOptions } from "./node.js";
 import { Pipeline } from "./pipeline.js";
-import { prepareBatch, type PublishHost } from "./publish.js";
+import { prepareBatch } from "./publish.js";
 import type { EventDef, Registry } from "./registry.js";
 import { add as addRoute, validChannel } from "./routes.js";
 import { sectionsManifest, type SectionsManifest } from "./section-endpoints.js";
@@ -257,7 +257,6 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
   readonly deferTimeout: number;
   private readonly registry: Registry;
   private readonly pipeline: Pipeline;
-  private readonly publishHost: PublishHost;
 
   constructor(opts: AppOptions<Cat, U>) {
     this.catalog = opts.catalog;
@@ -298,7 +297,6 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
       publish: (channel, ops) => this.publish(channel, ops),
     };
     this.pipeline = new Pipeline(this.registry);
-    this.publishHost = { dev, logger, info, deferTimeout };
     internals.set(this, this.pipeline);
   }
 
@@ -432,7 +430,7 @@ export class App<Cat extends Catalog<any, any, any>, U = undefined> {
    */
   async publish(channel: string, list: OpList): Promise<number> {
     if (!validChannel(channel)) throw new TypeError(`publish: the channel must be a string of 1 to 256 characters`);
-    const ops = await prepareBatch(this.publishHost, channel, list);
+    const ops = await prepareBatch(this.registry, channel, list);
     const seq = await this.backend.publish(channel, JSON.stringify(ops));
     // Not awaited: hosts that are slow to answer mustn't hold up publish() (sections §8.4); it never rejects.
     void this.pipeline.forwarder?.forward(channel, ops);

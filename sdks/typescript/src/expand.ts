@@ -40,23 +40,19 @@ export interface ExpandEnv {
    */
   guard?: (ctx: unknown, declared: readonly Dimension[] | undefined, what: string) => unknown;
   /**
-   * Failures without a fallback are removed and logged even in development
-   * (channel expansion never fails a message, streaming §2.2.2).
+   * A published batch, expanded for its subscribers. It must reach them (streaming §2.2.2): failures without a fallback
+   * are removed and logged even in development, and a slow section counts as failed. It has no view path to seal for, so
+   * a section whose own output holds a `seal: true` action fails too (protocol §7.3.1).
    */
-  lenient?: boolean;
+  published?: boolean;
   /**
    * Called with the `varies` of every section this expansion renders, nested
    * ones included; an unregistered or failing section reports every dimension.
    * Channel fan-out uses it to check that a variant's output may be shared.
    */
   track?: (varies: readonly Dimension[]) => void;
-  /**
-   * A published batch has no view path to seal for: a section whose own output holds a `seal: true` action
-   * fails as `render_failed` (protocol §7.3.1).
-   */
-  noSeal?: boolean;
-  /** How `defer` parts are handled. Default: awaited inline with a 30 s timeout. */
-  defer?: DeferEnv;
+  /** How `defer` parts are handled. */
+  defer: DeferEnv;
   /** Apps with remotes: the remote ids the response shows. `ctx.section` has none: its node's are taken where it is put. */
   ids?: RemoteIds;
   /** Stamp `$src` on the expansions of a source document's references (sections §3.1): development and the whole-document preview. */
@@ -71,7 +67,7 @@ export interface DeferEnv {
    * placeholder goes into the tree and the part is rendered separately. Without
    * it, defers are awaited inline (streaming §1.3).
    */
-  collect?: (d: DeferRef, sectionId: string | undefined, depth: number) => void;
+  collect?: (d: DeferRef, depth: number, sectionId: string | undefined) => void;
   /** Aborts every deferred render (the response was cancelled). */
   signal?: AbortSignal;
 }
@@ -174,9 +170,9 @@ const at = (path: string | undefined, key: string | number): string | undefined 
 // ── Deferred parts (streaming §1.3) ─────────────────────────────────────────
 
 function expandDefer(d: DeferRef, depth: number, sid: string | undefined, env: ExpandEnv): Maybe<SourceNode | null> {
-  const collect = env.defer?.collect;
+  const { collect } = env.defer;
   if (!collect) return awaitDefer(d, depth, sid, env);
-  collect(d, sid, depth);
+  collect(d, depth, sid);
   // A defer inside the placeholder has nothing to stream into: await it inline.
   return expandSource(shownAsIs(placeholderOf(d), env, d.defer), depth, sid, inlineEnv(env), undefined, d.defer);
 }
@@ -185,10 +181,9 @@ function expandDefer(d: DeferRef, depth: number, sid: string | undefined, env: E
 const shownAsIs = <T extends Source>(n: T, env: ExpandEnv, as?: string): T => (env.ids ? env.ids.own(n, as) : n);
 
 /** The env for content that can't stream: deferred renders, placeholders. */
-export function inlineEnv(env: ExpandEnv): ExpandEnv {
-  if (!env.defer?.collect) return env;
-  const defer: DeferEnv = { timeout: env.defer.timeout };
-  if (env.defer.signal) defer.signal = env.defer.signal;
+function inlineEnv(env: ExpandEnv): ExpandEnv {
+  if (!env.defer.collect) return env;
+  const { collect: _, ...defer } = env.defer;
   return { ...env, defer };
 }
 
@@ -214,11 +209,11 @@ export async function resolveDefer(d: DeferRef, depth: number, sid: string | und
   const inline = inlineEnv(env);
   let release: (() => void) | undefined;
   try {
-    let out = await renderDefer(d, inline.defer?.timeout ?? DEFAULT_DEFER_TIMEOUT, inline.defer?.signal);
+    let out = await renderDefer(d, inline.defer.timeout, inline.defer.signal);
     if (out === null || typeof out !== "object") throw deferError(d, "returned no node");
     if (isNode(out)) out = named(out, d.defer, env);
     await inline.ids?.ready();
-    if (inline.defer?.signal?.aborted) throw deferError(d, "was cancelled"); // its placeholder isn't in the document
+    if (inline.defer.signal?.aborted) throw deferError(d, "was cancelled"); // its placeholder isn't in the document
     release = inline.ids?.claim(out);
     const node = await expandSource(out, depth, sid, inline, undefined, d.defer);
     if (!node) throw deferError(d, "rendered a section that failed and has no fallback");
@@ -242,7 +237,7 @@ async function awaitDefer(d: DeferRef, depth: number, sid: string | undefined, e
     env.logger.error(`${r.error.message}; using its fallback`, r.error.cause);
     return expandDeferFallback(d, depth, sid, env);
   }
-  if (env.dev && !env.lenient) throw r.error;
+  if (env.dev && !env.published) throw r.error;
   env.logger.error(`${r.error.message}; removed`, r.error.cause);
   return null;
 }
@@ -361,7 +356,7 @@ async function expandRef(
     try {
       const ctx = env.ctx(sid, depth);
       const rendered = def.render(env.guard ? env.guard(ctx, def.varies, `section "${ref.section}"`) : ctx, params);
-      out = await (env.lenient ? inTime(rendered) : rendered);
+      out = await (env.published ? inTime(rendered) : rendered);
     } catch (e) {
       if (e instanceof ViewdatError && e.code === "undeclared_varies") throw e;
       throw sectionError("render_failed", ref, `threw: ${(e as Error)?.message ?? String(e)}`, e);
@@ -369,7 +364,7 @@ async function expandRef(
     // Nothing to show is not a failure (sections §2): no fallback, nothing in its place.
     if (out === null && !strict) return NOTHING;
     if (out === null || typeof out !== "object") throw sectionError("render_failed", ref, "returned no node");
-    if (env.noSeal && holdsSeal(out))
+    if (env.published && holdsSeal(out))
       throw sectionError("render_failed", ref, "seals an action, which a published batch can't: it has no view path to bind (protocol §7.3.1)");
     if (as === undefined) {
       // The id it inherits below counts too.
@@ -421,7 +416,7 @@ function failed(ref: SectionRef, e: unknown, env: ExpandEnv, strict: boolean): S
     env.logger.error(`${err.message} (${err.code}); using its fallback`, err.cause);
     return shownAsIs(withId(ref.fallback, ref.id), env);
   }
-  if ((env.dev && !env.lenient) || strict) throw err;
+  if ((env.dev && !env.published) || strict) throw err;
   env.logger.error(`${err.message} (${err.code}); removed`, err.cause);
   return null;
 }
