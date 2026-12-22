@@ -415,10 +415,7 @@ impl<'a> Encoder<'a> {
                 return Ok(true);
             }
         }
-        let what = match since {
-            None => format!("unknown component {}", e.type_),
-            Some(s) => format!("component {} needs {}", e.type_, self.catalog_at(s)),
-        };
+        let what = self.lacks(since, format!("component {}", e.type_));
         self.reject(what, "and has no valid fallback")?;
         Ok(false)
     }
@@ -449,7 +446,6 @@ impl<'a> Encoder<'a> {
     /// Writes `{"type":...` up to (not including) the closing brace.
     fn body(&mut self, n: &Element, skip_fallback: bool, w: &mut Writer) -> Result<()> {
         let checking = self.checking();
-        let v = self.version;
         w.raw("{\"type\":");
         w.str(&n.type_);
         if let Some(id) = &n.id {
@@ -475,13 +471,7 @@ impl<'a> Encoder<'a> {
             let mut val = Cow::Borrowed(val);
             if checking {
                 let info = self.cat().prop_info(&n.type_, k);
-                let since = info.map(|p| p.since);
-                if since.is_none_or(|s| s > v) {
-                    let what = match since {
-                        None => format!("unknown prop {}.{k}", n.type_),
-                        Some(s) => format!("prop {}.{k} needs {}", n.type_, self.catalog_at(s)),
-                    };
-                    self.reject(what, "")?;
+                if !self.has(info.map(|p| p.since), || format!("prop {}.{k}", n.type_))? {
                     continue;
                 }
                 if let Some(p) = info {
@@ -560,12 +550,7 @@ impl<'a> Encoder<'a> {
             }
             if checking {
                 let since = self.cat().slot_since(&n.type_, s);
-                if since.is_none_or(|x| x > v) {
-                    let what = match since {
-                        None => format!("unknown slot {}.{s}", n.type_),
-                        Some(x) => format!("slot {}.{s} needs {}", n.type_, self.catalog_at(x)),
-                    };
-                    self.reject(what, "")?;
+                if !self.has(since, || format!("slot {}.{s}", n.type_))? {
                     continue;
                 }
             }
@@ -604,12 +589,7 @@ impl<'a> Encoder<'a> {
         for (e, a) in &n.on {
             if checking {
                 let since = self.cat().event_since(&n.type_, e);
-                if since.is_none_or(|x| x > v) {
-                    let what = match since {
-                        None => format!("unknown event {}.{e}", n.type_),
-                        Some(x) => format!("event {}.{e} needs {}", n.type_, self.catalog_at(x)),
-                    };
-                    self.reject(what, "")?;
+                if !self.has(since, || format!("event {}.{e}", n.type_))? {
                     continue;
                 }
             }
@@ -807,15 +787,7 @@ impl<'a> Encoder<'a> {
             return Ok(false);
         }
         let since = self.cat().action_since(name);
-        if self.too_new(since) {
-            let what = match since {
-                None => format!("unknown app action {name}"),
-                Some(s) => format!("app action {name} needs {}", self.catalog_at(s)),
-            };
-            self.reject(what, "")?;
-            return Ok(false);
-        }
-        Ok(true)
+        self.has(since, || format!("app action {name}"))
     }
 
     fn write_action(&mut self, a: &Action, w: &mut Writer) -> Result<()> {
@@ -989,12 +961,7 @@ impl<'a> Encoder<'a> {
                     if checking {
                         let info = self.cat().param_info(name, k);
                         let since = info.map(|(s, _)| s);
-                        if self.too_new(since) {
-                            let what = match since {
-                                None => format!("unknown param {name}.{k}"),
-                                Some(s) => format!("param {name}.{k} needs {}", self.catalog_at(s)),
-                            };
-                            self.reject(what, "")?;
+                        if !self.has(since, || format!("param {name}.{k}"))? {
                             continue;
                         }
                         if let Some((_, Some(group))) = info
@@ -1284,10 +1251,7 @@ impl<'a> Encoder<'a> {
                 if self.has_transitions && self.checking() {
                     let since = self.cat().token_since("transition", t);
                     if self.too_new(since) {
-                        let what = match since {
-                            None => format!("unknown transition \"{t}\""),
-                            Some(s) => format!("transition \"{t}\" needs {}", self.catalog_at(s)),
-                        };
+                        let what = self.lacks(since, format!("transition \"{t}\""));
                         self.reject(what, "(using the default animation)")?;
                         ok = false;
                     }
@@ -1401,6 +1365,25 @@ impl<'a> Encoder<'a> {
 
     fn cat(&self) -> &'a Catalog {
         self.catalog.expect("checking without a catalog")
+    }
+
+    /// Whether the client has `what`, which the catalog has since version `since` (`None`: it doesn't
+    /// have it). [`reject`](Self::reject)s it if not.
+    fn has(&mut self, since: Option<u32>, what: impl FnOnce() -> String) -> Result<bool> {
+        if !self.too_new(since) {
+            return Ok(true);
+        }
+        let what = self.lacks(since, what());
+        self.reject(what, "")?;
+        Ok(false)
+    }
+
+    /// Why the client lacks `what`.
+    fn lacks(&self, since: Option<u32>, what: String) -> String {
+        match since {
+            None => format!("unknown {what}"),
+            Some(s) => format!("{what} needs {}", self.catalog_at(s)),
+        }
     }
 
     /// Something too new or unknown: an error in development, recorded for the log in production.
