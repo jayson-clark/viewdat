@@ -243,6 +243,41 @@ describe("text", () => {
     expect(h.querySelector("s")!.textContent).toBe(" (was $40)");
   });
 
+  it("a run has its own tone, highlight, and type over the Text's, and keeps the Text's line height", () => {
+    const text = [
+      { text: "Sale ", tone: "danger", textStyle: "subheading" },
+      { text: "today", highlight: "warning", marks: ["bold"] },
+      { text: " only", tone: "#123456", fontFamily: "Brand", fontSize: 13, fontWeight: "300", letterSpacing: 2 },
+      { text: " details", tone: "success", link: { do: "navigate", to: "/sale" } },
+      { text: " SALE", marks: ["code"], highlight: "primary" },
+      { text: " plain" },
+    ];
+    const { container } = render(view({ type: "Text", id: "t", props: { text: json(text), tone: "muted" } }));
+    const p = container.querySelector("p")!;
+    expect(p.style.lineHeight).toBe("24px");
+    const sale = screen.getByText("Sale");
+    expect([sale.style.color, sale.style.fontSize, sale.style.fontWeight, sale.style.lineHeight]).toEqual(["rgb(220, 38, 38)", "20px", "600", ""]);
+    const mark = container.querySelector("mark")!;
+    expect(mark.textContent).toBe("today");
+    // The warning tone's tint behind the words, which keep the Text's color.
+    expect([mark.style.background, mark.style.color]).toEqual(["rgb(254, 243, 199)", "inherit"]);
+    expect(mark.querySelector("strong")).not.toBeNull();
+    const only = screen.getByText("only");
+    expect([only.style.color, only.style.fontFamily, only.style.fontSize, only.style.fontWeight, only.style.letterSpacing]).toEqual([
+      "rgb(18, 52, 86)",
+      "Brand",
+      "13px",
+      "300",
+      "2px",
+    ]);
+    // A run's tone colors its link too.
+    expect(screen.getByRole("link", { name: "details" }).style.color).toBe("rgb(21, 128, 61)");
+    // A highlight replaces the code mark's own background.
+    const code = container.querySelectorAll("mark")[1]!.querySelector("code")!;
+    expect([code.style.background, code.style.fontFamily]).toEqual(["", "monospace"]);
+    expect(screen.getByText("plain").getAttribute("style")).toBeNull();
+  });
+
   it("a link in a Text inside a pressable Stack isn't nested in the Stack's link", () => {
     const card: RNode = {
       type: "Stack",
@@ -318,6 +353,29 @@ describe("RichText", () => {
     expect(container.querySelector("pre")!.tabIndex).toBe(0);
     const link = screen.getByRole("link", { name: "docs" });
     expect(link.getAttribute("href")).toBe("/docs");
+  });
+
+  it("a divider, an ordered list from its start, and blocks with their own alignment", () => {
+    const content = {
+      blocks: [
+        { type: "heading", level: 2, align: "center", content: [{ text: "Head" }] },
+        { type: "divider" },
+        { type: "paragraph", align: "end", content: [{ text: "Right" }] },
+        { type: "quote", align: "center", content: [{ text: "Q" }] },
+        { type: "paragraph", content: [{ text: "Plain" }] },
+        { type: "list", ordered: true, start: 4, items: [[{ type: "paragraph", content: [{ text: "four" }] }]] },
+        { type: "list", ordered: true, items: [[{ type: "paragraph", content: [{ text: "one" }] }]] },
+      ],
+    };
+    const { container } = render(view({ type: "RichText", id: "r", props: { content: json(content), align: "start" } }));
+    expect(screen.getByRole("heading").style.textAlign).toBe("center");
+    expect(screen.getByText("Right").closest("p")!.style.textAlign).toBe("end");
+    expect(container.querySelector("blockquote")!.style.textAlign).toBe("center");
+    expect(screen.getByText("Plain").closest("p")!.style.textAlign).toBe("");
+    const hr = container.querySelector("hr")!;
+    expect([hr.style.height, hr.style.background]).toEqual(["1px", "rgb(212, 212, 216)"]);
+    const [from4, plain] = container.querySelectorAll("ol");
+    expect([from4!.getAttribute("start"), plain!.getAttribute("start")]).toEqual(["4", null]);
   });
 
   it("a link dispatches the Viewdat action it carries (plain clicks only)", async () => {
@@ -923,6 +981,35 @@ describe("style props take breakpoint maps", () => {
     expect(css).toContain(`.${rich.className}{margin:0;font-size:16px;line-height:24px;font-weight:400;color:#71717a;`);
     expect(css).toContain(`@media(min-width:768px){.${rich.className}{font-size:24px;line-height:32px;font-weight:600}}`);
     expect(screen.getByText("Body").closest("p")!.getAttribute("style")).toBe("margin: 0px;");
+  });
+
+  it("Text and RichText keep line breaks and spaces, as React Native does", () => {
+    const content = { blocks: [{ type: "paragraph", content: [{ text: "one\ntwo" }] }] };
+    render(view(stackOf({ type: "Text", id: "t", props: { text: "a\nb" } }, { type: "RichText", id: "r", props: { content: json(content) } })));
+    expect(screen.getByText(/^a/).style.whiteSpace).toBe("pre-wrap");
+    expect(screen.getByText(/one/).closest("div")!.style.whiteSpace).toBe("pre-wrap");
+  });
+
+  it("a RichText's align and font props, like a Text's: headings keep their sizes, take its tone and family; code keeps its own", () => {
+    const content = {
+      blocks: [
+        { type: "heading", level: 2, content: [{ text: "Head" }] },
+        { type: "paragraph", content: [{ text: "Body" }] },
+        { type: "code", content: [{ text: "x = 1" }] },
+      ],
+    };
+    const props = json({ content, tone: "muted", align: { base: "start", md: "center" }, fontFamily: "Brand", fontSize: 18, letterSpacing: 1 });
+    const { container } = render(view({ type: "RichText", id: "r", props: props as never }));
+    const css = cssOf();
+    const rich = container.querySelector("div[class]")!;
+    expect(css).toContain(
+      `.${rich.className}{margin:0;font-size:18px;line-height:27px;font-weight:400;font-family:Brand;letter-spacing:1px;color:#71717a;text-align:start;`,
+    );
+    expect(css).toContain(`@media(min-width:768px){.${rich.className}{text-align:center}}`);
+    const head = screen.getByRole("heading", { level: 2 });
+    expect([head.style.fontSize, head.style.color, head.style.fontFamily]).toEqual(["32px", "", ""]);
+    const pre = container.querySelector("pre")!;
+    expect([pre.style.fontFamily, pre.style.color, pre.style.textAlign]).toEqual(["monospace", "", "start"]);
   });
 
   it("an Image's fit, aspect, and radius", () => {

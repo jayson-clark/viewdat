@@ -62,7 +62,7 @@ import { embedAllowed, useEmbedAllowed } from "./embed.js";
 import { datePickerModule, videoModule, webViewModule, type VideoModule } from "./optional.js";
 import { focalCrop, pickSource, placeholderColor, placeholderImage } from "./media.js";
 import { useLinkDispatch } from "./link.js";
-import { HEADING_STYLES, bolder, hasMark } from "./rich.js";
+import { HEADING_STYLES, blockAlign, bolder, hasMark, listStart, runLook } from "./rich.js";
 import { levelOf } from "@viewdat/catalog/runtime";
 import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
@@ -174,14 +174,16 @@ function useFlexParent({ direction = "column", gap, gapX, gapY, align }: Props, 
 const ALIGN = { start: "auto", center: "center", end: "right" } as const;
 
 /** A text style and tone as a style; with `own`, the node's own font props over the style, at that level. */
+/** A font family on this platform: "monospace" is a family on Android only. */
+const nativeFamily = (family: string): string => (family === "monospace" && Platform.OS === "ios" ? "Menlo" : family);
+
 function typography(theme: ThemeValues, name: string | undefined, tone?: unknown, own?: { props: Props; level: Level }): TextStyle {
   const t = own ? withFont(textStyleOf(theme, name), own.props, own.level) : textStyleOf(theme, name);
   return {
     fontSize: t.size,
     lineHeight: t.lineHeight,
     fontWeight: t.weight,
-    // "monospace" is a family on Android only.
-    ...(t.family && { fontFamily: t.family === "monospace" && Platform.OS === "ios" ? "Menlo" : t.family }),
+    ...(t.family && { fontFamily: nativeFamily(t.family) }),
     ...(t.letterSpacing !== undefined && { letterSpacing: t.letterSpacing }),
     color: toneOf(theme, tone).color,
   };
@@ -396,13 +398,21 @@ function Text({ props }: { props: Props }) {
 function Runs({ runs, theme, base }: { runs: Inline[] | undefined; theme: ThemeValues; base: TextStyle }) {
   const dispatch = useLinkDispatch();
   return runs?.map((run, i) => {
+    const look = runLook(theme, run);
     const decoration = [hasMark(run, "underline") || run.link ? "underline" : "", hasMark(run, "strike") ? "line-through" : ""].filter(Boolean).join(" ");
+    const code = hasMark(run, "code");
+    // The code mark is the code style's family over the run's own type; its size, weight, and color are the run's, as on the web.
+    const family = code ? textStyleOf(theme, "code").family : look.family;
     const style: TextStyle = {
-      ...(hasMark(run, "bold") && { fontWeight: bolder(base.fontWeight) }),
+      ...(look.color !== undefined ? { color: look.color } : run.link && { color: toneOf(theme, "primary").color }),
+      ...(look.size !== undefined && { fontSize: look.size }),
+      ...(look.weight !== undefined && { fontWeight: look.weight as TextStyle["fontWeight"] }),
+      ...(family !== undefined && { fontFamily: nativeFamily(family) }),
+      ...(look.letterSpacing !== undefined && { letterSpacing: look.letterSpacing }),
+      ...(hasMark(run, "bold") && { fontWeight: bolder(look.weight ?? base.fontWeight) }),
       ...(hasMark(run, "italic") && { fontStyle: "italic" }),
       ...(decoration && { textDecorationLine: decoration as TextStyle["textDecorationLine"] }),
-      ...(hasMark(run, "code") && { ...typography(theme, "code"), fontSize: base.fontSize ?? 14, backgroundColor: surfaceOf(theme, "sunken") }),
-      ...(run.link && { color: toneOf(theme, "primary").color }),
+      ...(look.background !== undefined ? { backgroundColor: look.background } : code && { backgroundColor: surfaceOf(theme, "sunken") }),
     };
     const link = run.link;
     return (
@@ -418,21 +428,38 @@ function Runs({ runs, theme, base }: { runs: Inline[] | undefined; theme: ThemeV
   });
 }
 
-function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; base: TextStyle }): ReactNode {
+/**
+ * A heading's style in rich text: its level's text style in the content's color, and in the content's family when the
+ * `RichText` sets one (`ownFamily`).
+ */
+function headingStyle(theme: ThemeValues, level: number, ownFamily: boolean): TextStyle {
+  const { color: _, fontFamily, ...rest } = typography(theme, HEADING_STYLES[level - 1]);
+  return ownFamily || fontFamily === undefined ? rest : { ...rest, fontFamily };
+}
+
+/** A block's style with its own alignment over its `RichText`'s. */
+function aligned(style: TextStyle, block: Block): TextStyle {
+  const align = blockAlign(block);
+  return align ? { ...style, textAlign: ALIGN[align] } : style;
+}
+
+function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: ThemeValues; base: TextStyle; ownFamily: boolean }): ReactNode {
   const gap = spacing(theme, "sm");
   return blocks.map((block, i) => {
     const key = i;
     switch (block.type) {
-      case "paragraph":
+      case "paragraph": {
+        const style = aligned(base, block);
         return (
-          <RNText key={key} style={base}>
-            <Runs runs={block.content} theme={theme} base={base} />
+          <RNText key={key} style={style}>
+            <Runs runs={block.content} theme={theme} base={style} />
           </RNText>
         );
+      }
       case "heading": {
-        const style = typography(theme, HEADING_STYLES[block.level - 1]);
+        const style = aligned({ ...base, ...headingStyle(theme, block.level, ownFamily) }, block);
         return (
-          <RNText key={key} accessibilityRole="header" style={{ ...base, ...style }}>
+          <RNText key={key} accessibilityRole="header" style={style}>
             <Runs runs={block.content} theme={theme} base={style} />
           </RNText>
         );
@@ -440,33 +467,46 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
       case "quote":
         return (
           <View key={key} style={{ paddingLeft: spacing(theme, "md"), borderLeftWidth: 3, borderLeftColor: surfaceOf(theme, "border") }}>
-            <RNText style={base}>
+            <RNText style={aligned(base, block)}>
               <Runs runs={block.content} theme={theme} base={base} />
             </RNText>
           </View>
         );
+      case "divider":
+        return (
+          <View
+            key={key}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={{ alignSelf: "stretch", flexShrink: 0, height: 1, backgroundColor: surfaceOf(theme, "border") }}
+          />
+        );
       case "code": {
-        const style = { ...base, ...typography(theme, "code") };
+        const { color: _, ...code } = typography(theme, "code");
+        const style = { ...base, ...code, textAlign: "auto" as const };
         return (
           <View key={key} style={{ padding: gap, borderRadius: radiusOf(theme, "md"), backgroundColor: surfaceOf(theme, "sunken") }}>
             <RNText style={style}>{block.content?.map((r) => r.text).join("")}</RNText>
           </View>
         );
       }
-      case "list":
+      case "list": {
+        const { textAlign: _, ...marker } = base;
+        const start = listStart(block);
         return (
           <View key={key} accessibilityRole="list" style={{ gap }}>
             {block.items.map((item, j) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: list items have no identity.
               <View key={j} style={{ flexDirection: "row", gap }}>
-                <RNText style={[base, { minWidth: spacing(theme, "md") }]}>{block.ordered ? `${j + 1}.` : "•"}</RNText>
+                <RNText style={[marker, { minWidth: spacing(theme, "md") }]}>{block.ordered ? `${start + j}.` : "•"}</RNText>
                 <View style={{ flex: 1, gap }}>
-                  <Blocks blocks={item} theme={theme} base={base} />
+                  <Blocks blocks={item} theme={theme} base={base} ownFamily={ownFamily} />
                 </View>
               </View>
             ))}
           </View>
         );
+      }
     }
   });
 }
@@ -476,10 +516,15 @@ function RichText({ props }: { props: Props }) {
   const parent = useParent(props);
   const level = useLevel(props, parent);
   useOrder(props, parent, level);
+  const align = at<keyof typeof ALIGN>(props.align, level);
+  const base = {
+    ...typography(theme, at(props.textStyle, level), at(props.tone, level), { props, level }),
+    ...(align && { textAlign: ALIGN[align] }),
+  };
   const style = { gap: spacing(theme, "sm") ?? 0, ...sizeStyle(props, parent, theme, level) };
   return (
     <View style={style as ViewStyle} {...a11yProps(props)}>
-      <Blocks blocks={props.content.blocks} theme={theme} base={typography(theme, at(props.textStyle, level), at(props.tone, level))} />
+      <Blocks blocks={props.content.blocks} theme={theme} base={base} ownFamily={props.fontFamily !== undefined} />
     </View>
   );
 }

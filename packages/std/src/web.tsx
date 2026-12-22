@@ -59,7 +59,7 @@ import { focalPosition, pickSource, placeholderColor, placeholderImage } from ".
 import { NestedView, ThemeContext, useActionHref, useSchemeTheme } from "@viewdat/react/internal";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import { useLinkDispatch } from "./link.js";
-import { HEADING_STYLES, hasMark } from "./rich.js";
+import { HEADING_STYLES, blockAlign, hasMark, listStart, runLook } from "./rich.js";
 import type { Block, Inline, Media, Video as VideoValue } from "./schema.js";
 import type { StdOptions } from "./types.js";
 
@@ -343,6 +343,8 @@ function Text({ props }: { props: Props }) {
   const Tag = props.heading ? (`h${props.heading}` as "h1") : "p";
   const style: CSSProperties = {
     ...(props.lines && { display: "-webkit-box", WebkitLineClamp: props.lines, WebkitBoxOrient: "vertical", overflow: "hidden" }),
+    // Line breaks and spaces in the text are kept, as React Native keeps them.
+    whiteSpace: "pre-wrap",
     ...box.style,
   };
   return (
@@ -359,13 +361,14 @@ function Runs({ runs, theme }: { runs: Inline[] | undefined; theme: ThemeValues 
   const dispatch = useLinkDispatch();
   const hrefOf = useActionHref();
   return runs?.map((run, i) => {
+    const look = runLook(theme, run);
     let node: ReactNode = run.text;
     if (hasMark(run, "code"))
       node = (
         <code
           style={{
             fontFamily: textStyleOf(theme, "code").family,
-            background: surfaceOf(theme, "sunken"),
+            ...(look.background === undefined && { background: surfaceOf(theme, "sunken") }),
             padding: "0 0.25em",
             borderRadius: radiusOf(theme, "sm"),
           }}
@@ -386,41 +389,73 @@ function Runs({ runs, theme }: { runs: Inline[] | undefined; theme: ThemeValues 
           {...(href
             ? linkProps(href, open)
             : { role: "link", tabIndex: 0, onClick: open, onKeyDown: (e: KeyboardEvent) => e.key === "Enter" && open() && e.preventDefault() })}
-          style={{ color: toneOf(theme, "primary").color, textDecoration: "underline" }}
+          style={{ color: look.color ?? toneOf(theme, "primary").color, textDecoration: "underline" }}
         >
           {node}
         </a>
       );
     }
-    // biome-ignore lint/suspicious/noArrayIndexKey: runs have no identity; they only change with the whole value.
-    return <span key={i}>{node}</span>;
+    const style: CSSProperties = {
+      ...(look.color !== undefined && { color: look.color }),
+      ...(look.size !== undefined && { fontSize: look.size }),
+      ...(look.weight !== undefined && { fontWeight: look.weight }),
+      ...(look.family !== undefined && { fontFamily: look.family }),
+      ...(look.letterSpacing !== undefined && { letterSpacing: look.letterSpacing }),
+    };
+    // A highlight is a `<mark>`, in the run's own colors rather than the browser's yellow and black.
+    const highlighted = look.background !== undefined;
+    const Tag = highlighted ? "mark" : "span";
+    const own = highlighted ? { color: "inherit", ...style, background: look.background } : style;
+    return (
+      // biome-ignore lint/suspicious/noArrayIndexKey: runs have no identity; they only change with the whole value.
+      <Tag key={i} {...(Object.keys(own).length > 0 && { style: own })}>
+        {node}
+      </Tag>
+    );
   });
 }
 
-function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; base: CSSProperties }) {
+/**
+ * A heading's style in rich text: its level's text style in the content's color, and in the content's family when the
+ * `RichText` sets one (`ownFamily`), which it inherits.
+ */
+function headingStyle(theme: ThemeValues, level: number, ownFamily: boolean): CSSProperties {
+  const { color: _, fontFamily, ...rest } = typography(theme, HEADING_STYLES[level - 1]);
+  return ownFamily || fontFamily === undefined ? rest : { ...rest, fontFamily };
+}
+
+/** A block's style with its own alignment over its `RichText`'s. */
+function aligned(style: CSSProperties, block: Block): CSSProperties {
+  const align = blockAlign(block);
+  return align ? { ...style, textAlign: align } : style;
+}
+
+function Blocks({ blocks, theme, base, ownFamily }: { blocks: Block[]; theme: ThemeValues; base: CSSProperties; ownFamily: boolean }) {
   return blocks.map((block, i) => {
     const key = i;
     switch (block.type) {
       case "paragraph":
         return (
-          <p key={key} style={base}>
+          <p key={key} style={aligned(base, block)}>
             <Runs runs={block.content} theme={theme} />
           </p>
         );
       case "heading": {
         const Tag = `h${block.level}` as "h1";
         return (
-          <Tag key={key} style={{ ...base, ...typography(theme, HEADING_STYLES[block.level - 1]) }}>
+          <Tag key={key} style={aligned({ ...base, ...headingStyle(theme, block.level, ownFamily) }, block)}>
             <Runs runs={block.content} theme={theme} />
           </Tag>
         );
       }
       case "quote":
         return (
-          <blockquote key={key} style={{ ...base, paddingLeft: spacing(theme, "md"), borderLeft: `3px solid ${surfaceOf(theme, "border")}` }}>
+          <blockquote key={key} style={aligned({ ...base, paddingLeft: spacing(theme, "md"), borderLeft: `3px solid ${surfaceOf(theme, "border")}` }, block)}>
             <Runs runs={block.content} theme={theme} />
           </blockquote>
         );
+      case "divider":
+        return <hr key={key} style={{ alignSelf: "stretch", flexShrink: 0, margin: 0, border: 0, height: 1, background: surfaceOf(theme, "border") }} />;
       case "code":
         return (
           <pre
@@ -429,7 +464,8 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
             tabIndex={0}
             style={{
               ...base,
-              ...typography(theme, "code"),
+              ...withoutColor(typography(theme, "code")),
+              textAlign: "start",
               padding: spacing(theme, "sm"),
               background: surfaceOf(theme, "sunken"),
               borderRadius: radiusOf(theme, "md"),
@@ -441,12 +477,13 @@ function Blocks({ blocks, theme, base }: { blocks: Block[]; theme: ThemeValues; 
         );
       case "list": {
         const Tag = block.ordered ? "ol" : "ul";
+        const start = block.ordered ? listStart(block) : 1;
         return (
-          <Tag key={key} style={{ ...base, margin: 0, paddingLeft: spacing(theme, "lg") }}>
+          <Tag key={key} {...(start !== 1 && { start })} style={{ ...base, margin: 0, paddingLeft: spacing(theme, "lg") }}>
             {block.items.map((item, j) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: list items have no identity.
               <li key={j}>
-                <Blocks blocks={item} theme={theme} base={{ ...base, margin: 0 }} />
+                <Blocks blocks={item} theme={theme} base={{ ...base, margin: 0 }} ownFamily={ownFamily} />
               </li>
             ))}
           </Tag>
@@ -461,20 +498,24 @@ const BLOCK: CSSProperties = { margin: 0 };
 function RichText({ props }: { props: Props }) {
   const theme = useLook();
   const parent = useContext(ParentContext);
-  // Paragraph-level typography, on the container: the blocks inherit it (headings and code have their own), and
-  // add their own margins through its gap.
-  const box = useBox(props, parent, (l) => ({
-    ...(typography(theme, at(props.textStyle, l), at(props.tone, l)) as Style),
-    display: "flex",
-    flexDirection: "column",
-    gap: spacing(theme, "sm") ?? 0,
-    ...sizeStyle(props, parent, theme, l),
-  }));
+  // Paragraph-level typography, with the node's own font props, on the container: the blocks inherit it (headings
+  // and code have their own sizes), and add their own margins through its gap.
+  const box = useBox(props, parent, (l) => {
+    const align = at<string>(props.align, l);
+    return {
+      ...(typography(theme, at(props.textStyle, l), at(props.tone, l), { props, level: l }) as Style),
+      ...(align && { textAlign: align }),
+      display: "flex",
+      flexDirection: "column",
+      gap: spacing(theme, "sm") ?? 0,
+      ...sizeStyle(props, parent, theme, l),
+    };
+  });
   return (
     <>
       {box.sheet}
-      <div className={box.className} style={box.style} {...a11yProps(props)}>
-        <Blocks blocks={props.content.blocks} theme={theme} base={BLOCK} />
+      <div className={box.className} style={{ whiteSpace: "pre-wrap", ...box.style }} {...a11yProps(props)}>
+        <Blocks blocks={props.content.blocks} theme={theme} base={BLOCK} ownFamily={props.fontFamily !== undefined} />
       </div>
     </>
   );

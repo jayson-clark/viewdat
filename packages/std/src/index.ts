@@ -9,6 +9,7 @@ export {
   sizeProps,
   video,
   type Block,
+  type BlockAlign,
   type Inline,
   type LinkAction,
   type Mark,
