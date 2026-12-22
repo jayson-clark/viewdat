@@ -7,8 +7,8 @@ const KID = /^[A-Za-z0-9_-]{1,32}$/;
 export function checkKeys(what: "seal key" | "publish key", keys: readonly { kid: string; secret: string }[]): void {
   const seen = new Set<string>();
   for (const k of keys) {
-    if (!isObject(k) || typeof k.kid !== "string" || !KID.test(k.kid))
-      throw new Error(`${what} id ${JSON.stringify((k as { kid?: unknown })?.kid)} must be 1 to 32 characters from A-Za-z0-9_-`);
+    // The message leaves the id out: it may be the secret, in the wrong place.
+    if (!isObject(k) || typeof k.kid !== "string" || !KID.test(k.kid)) throw new Error(`a ${what} id must be 1 to 32 characters from A-Za-z0-9_-`);
     if (typeof k.secret !== "string" || Buffer.byteLength(k.secret) < 32)
       throw new Error(`${what} "${k.kid}": the secret must be at least 32 bytes (for example the base64 of 32 random bytes)`);
     if (seen.has(k.kid)) throw new Error(`${what} id "${k.kid}" is listed twice`);
