@@ -9,7 +9,7 @@ from json import loads
 from typing import Any, Final, Literal, TypedDict
 
 from viewdat import Action, Child, Node, Ref, Source, action
-from viewdat.nodes import build_node
+from viewdat.codegen import build_node
 
 __all__ = ["A11yRole", "Badge", "Box", "Button", "CATALOG", "Carousel", "LikeButton", "List", "ListItem", "Post", "SearchField", "Space", "Stack", "Text", "TextField", "TextStyle", "Tone", "Transition", "haptics_impact", "toast_show"]
 
