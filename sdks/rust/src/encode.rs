@@ -482,12 +482,12 @@ impl<'a> Encoder<'a> {
                     if p.breakpoints
                         && let Some(m) = breakpoint_map_of(&val)
                     {
-                        match self.breakpoint_map(p.token, m, &n.type_, k)? {
+                        match self.breakpoint_map(p.token.as_deref(), m, &n.type_, k)? {
                             MapCheck::Keep => {}
                             MapCheck::Remove => continue,
                             MapCheck::Replace(m) => val = Cow::Owned(m),
                         }
-                    } else if let Some(group) = p.token
+                    } else if let Some(group) = &p.token
                         && !self.token_ok(group, &val, &n.type_, k)?
                     {
                         continue;
@@ -964,11 +964,10 @@ impl<'a> Encoder<'a> {
                 for (k, v) in params {
                     if checking {
                         let info = self.cat().param_info(name, k);
-                        let since = info.map(|(s, _)| s);
-                        if !self.has(since, || format!("param {name}.{k}"))? {
+                        if !self.has(info.map(|p| p.since), || format!("param {name}.{k}"))? {
                             continue;
                         }
-                        if let Some((_, Some(group))) = info
+                        if let Some(group) = info.and_then(|p| p.token.as_deref())
                             && !self.token_ok(group, v, name, k)?
                         {
                             continue;

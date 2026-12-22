@@ -64,7 +64,7 @@ impl Hasher for FxHasher {
 pub struct Catalog {
     name: String,
     version: u32,
-    viewdat: String,
+    min_protocol: String,
     json: Value,
     components: HashMap<String, ComponentInfo>,
     actions: HashMap<String, ActionInfo>,
@@ -72,22 +72,15 @@ pub struct Catalog {
     breakpoints: Vec<String>,
 }
 
+/// A prop of a component, or a param of an app action.
 #[derive(Debug, Clone)]
-struct PropInfo {
-    since: u32,
+pub(crate) struct PropInfo {
+    pub(crate) since: u32,
     /// The token group of the value (for a breakpoint map prop: of each value in the map).
-    token: Option<String>,
+    pub(crate) token: Option<String>,
     /// Marked `x-viewdat-breakpoints: true`: takes a plain value or a breakpoint map
     /// (catalog-format §2).
-    breakpoints: bool,
-}
-
-/// What the encoder needs about a prop or param, in one lookup.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct PropCheck<'a> {
-    pub since: u32,
-    pub token: Option<&'a str>,
-    pub breakpoints: bool,
+    pub(crate) breakpoints: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -246,7 +239,7 @@ impl Catalog {
             .get("version")
             .and_then(Value::as_u64)
             .ok_or_else(|| err("missing integer `version`"))? as u32;
-        let viewdat = json
+        let min_protocol = json
             .get("minProtocol")
             .and_then(Value::as_str)
             .unwrap_or("1.0")
@@ -345,7 +338,7 @@ impl Catalog {
         Ok(Catalog {
             name,
             version,
-            viewdat,
+            min_protocol,
             json,
             components,
             actions,
@@ -364,7 +357,7 @@ impl Catalog {
     }
     /// The protocol version the catalog targets.
     pub fn protocol(&self) -> &str {
-        &self.viewdat
+        &self.min_protocol
     }
     /// The catalog.json this was built from.
     pub fn json(&self) -> &Value {
@@ -408,7 +401,7 @@ impl Catalog {
     }
     /// `x-viewdat-since` of a prop, or the component's since.
     pub fn prop_since(&self, type_: &str, prop: &str) -> Option<u32> {
-        self.components.get(type_)?.props.get(prop).map(|p| p.since)
+        self.prop_info(type_, prop).map(|p| p.since)
     }
     /// The catalog version that added the component's event.
     pub fn event_since(&self, type_: &str, event: &str) -> Option<u32> {
@@ -429,7 +422,7 @@ impl Catalog {
     }
     /// The catalog version that added the app action's param.
     pub fn param_since(&self, action: &str, param: &str) -> Option<u32> {
-        self.actions.get(action)?.params.get(param).map(|p| p.since)
+        self.param_info(action, param).map(|p| p.since)
     }
     /// The catalog version that added the token value.
     pub fn token_since(&self, group: &str, value: &str) -> Option<u32> {
@@ -446,35 +439,19 @@ impl Catalog {
     }
     /// Token group of a top-level prop (or of its array items), if token-typed.
     pub fn prop_token_group(&self, type_: &str, prop: &str) -> Option<&str> {
-        self.components
-            .get(type_)?
-            .props
-            .get(prop)?
-            .token
-            .as_deref()
+        self.prop_info(type_, prop)?.token.as_deref()
     }
-    /// A prop's `since`, token group, and breakpoint-map mark, in one lookup (the encoder's hot path).
-    pub(crate) fn prop_info(&self, type_: &str, prop: &str) -> Option<PropCheck<'_>> {
-        let p = self.components.get(type_)?.props.get(prop)?;
-        Some(PropCheck {
-            since: p.since,
-            token: p.token.as_deref(),
-            breakpoints: p.breakpoints,
-        })
+    /// What the catalog says of a prop, in one lookup (the encoder's hot path).
+    pub(crate) fn prop_info(&self, type_: &str, prop: &str) -> Option<&PropInfo> {
+        self.components.get(type_)?.props.get(prop)
     }
-    /// An app-action param's `since` and token group, in one lookup.
-    pub(crate) fn param_info(&self, action: &str, param: &str) -> Option<(u32, Option<&str>)> {
-        let p = self.actions.get(action)?.params.get(param)?;
-        Some((p.since, p.token.as_deref()))
+    /// What the catalog says of an app action's param, in one lookup.
+    pub(crate) fn param_info(&self, action: &str, param: &str) -> Option<&PropInfo> {
+        self.actions.get(action)?.params.get(param)
     }
     /// The token group an app action param takes, if any.
     pub fn param_token_group(&self, action: &str, param: &str) -> Option<&str> {
-        self.actions
-            .get(action)?
-            .params
-            .get(param)?
-            .token
-            .as_deref()
+        self.param_info(action, param)?.token.as_deref()
     }
     /// Child types allowed in a slot, when the catalog restricts them.
     pub(crate) fn allowed_types(&self, type_: &str, slot: &str) -> Option<&HashSet<String>> {
