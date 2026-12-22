@@ -584,7 +584,8 @@ describe("offline persistence", () => {
       release();
       await loading;
       await flush();
-      expect(await saved()).toEqual({});
+      // Dropped, and loaded again for the new user, before the app even says so.
+      expect(await saved()).toEqual({ "viewdat:u2:en:/o": "of u2" });
       client.refreshAll("login");
       await flush();
       expect(await saved()).toEqual({ "viewdat:u2:en:/o": "of u2" });
@@ -763,6 +764,90 @@ describe("offline persistence", () => {
       await switchTo("bob");
       await release();
       expect(text()).toBe("of bob");
+    });
+
+    describe("while a document waits for its theme", () => {
+      /** Every document names a theme; `theme()` answers the requests for it, and `answers` the later documents. */
+      async function themed(extra: Partial<ClientOptions> = {}) {
+        const st = { user: "alice", hold: false, themes: [] as (() => void)[], docs: [] as (() => void)[] };
+        const persistence = memoryPersistence();
+        const e = env(
+          async (c) => {
+            if (c.url.includes("/_viewdat/themes/")) {
+              await new Promise<void>((r) => st.themes.push(r));
+              return new Response("{}", { status: 404 });
+            }
+            const { user } = st;
+            if (st.hold) await new Promise<void>((r) => st.docs.push(r));
+            return json(doc("/a", `of ${user}`, { theme: "shop@1", options: { offline: true } }));
+          },
+          { identity: () => st.user, persistence, ...extra },
+        );
+        await e.client.persister;
+        const view = e.client.openView("/a", host());
+        const answer = async (list: (() => void)[]) => {
+          for (const f of list.splice(0)) f();
+          await flush();
+        };
+        return { ...e, st, view, persistence, theme: () => answer(st.themes), answers: () => answer(st.docs) };
+      }
+      const savedTexts = async (p: Persistence) => (await Promise.all([...(await p.keys())].map((k) => p.get(k)))).join();
+
+      it("a user who signs in never sees it, and it isn't saved as theirs", async () => {
+        const { client, view, st, advance, persistence, theme, answers } = await themed();
+        void view.load();
+        await flush();
+        st.user = "bob";
+        st.hold = true;
+        client.refreshAll("login");
+        await flush();
+        await theme();
+        expect(view.getSnapshot()).toMatchObject({ status: "loading", store: null });
+        await advance(500);
+        expect(await savedTexts(persistence)).not.toContain("alice");
+        await answers();
+        await theme();
+        expect(textOf(view)).toBe("of bob");
+      });
+
+      it("it is dropped when the user changed and the app hasn't called refreshAll yet", async () => {
+        const { view, st, theme } = await themed();
+        void view.load();
+        await flush();
+        st.user = "bob";
+        await theme();
+        await theme();
+        expect(textOf(view)).toBe("of bob");
+      });
+
+      it("a newer load() ends it", async () => {
+        const { view, calls, theme } = await themed();
+        const first = view.load();
+        await flush();
+        const second = view.load();
+        await flush();
+        const installed = vi.fn();
+        view.subscribe(() => view.getSnapshot().store && installed(view.getSnapshot().store));
+        await theme();
+        await Promise.all([first, second]);
+        expect(new Set(installed.mock.calls.map(([store]) => store)).size).toBe(1);
+        expect(calls.filter((c) => c.url.endsWith("/a"))).toHaveLength(2);
+      });
+
+      it("a recovery that a hidden view gets meanwhile isn't lost", async () => {
+        const { view, calls, theme } = await themed();
+        const loaded = view.load();
+        await flush();
+        view.setVisible(false);
+        view.refresh({ kind: "recovery", cause: "gap" });
+        await theme();
+        await loaded;
+        expect(view.getSnapshot()).toMatchObject({ status: "ready", stale: true });
+        view.setVisible(true);
+        await flush();
+        expect(calls.filter((c) => c.url.endsWith("/a"))).toHaveLength(2);
+        expect(view.getSnapshot()).toMatchObject({ status: "ready", stale: false });
+      });
     });
 
     it("an event the old user sent doesn't change the new user's view", async () => {

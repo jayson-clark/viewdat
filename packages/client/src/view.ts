@@ -100,7 +100,7 @@ function mergeRefresh(a: PendingRefresh, b: PendingRefresh): PendingRefresh {
 }
 
 type Fetched =
-  | { kind: "document"; document: Document; etag?: string; rest?: AsyncIterable<StreamLine>; controller: AbortController }
+  | { kind: "document"; document: Document; etag?: string; rest?: AsyncIterable<StreamLine> }
   | { kind: "not_modified" }
   | { kind: "error"; error: ViewError }
   | { kind: "aborted" };
@@ -225,88 +225,78 @@ export class View {
     this.queued = null;
     this.failedRefresh = null;
     this.cancelScheduled();
-    this.op = null;
     this.missed = false;
     this.sentScope = this.client.scope();
+    // Held until there is something to install, so a newer load (another user's, say) always ends this one.
+    const ctl = new AbortController();
+    const { signal } = ctl;
+    this.op = ctl;
     // A prefetch still in flight is waited for, not repeated.
     const prefetch = this.client.prefetching(this.path);
     if (prefetch) {
-      const wait = new AbortController();
-      this.op = wait;
       await prefetch;
-      if (this.disposed || wait.signal.aborted) return;
-      this.op = null;
+      if (signal.aborted) return;
     }
     // A prefetched document installs at once, then revalidates (If-None-Match).
     const scope = this.client.scope();
     const hit = (this.cached = this.client.peek(this.path));
     if (hit) {
-      const ctl = new AbortController();
-      this.op = ctl;
-      const gate = hit.document ? this.themeGate(hit.document.theme, ctl.signal) : undefined;
-      if (gate) {
-        await gate;
-        if (this.op === ctl) this.op = null;
-        if (this.disposed || ctl.signal.aborted) return;
-      } else this.op = null;
-      // Revalidated at once, so nothing published before now can be missed.
-      this.requestedAt = Date.now();
-      this.owner = scope;
-      this.install(hit.document ?? emptyDocument(this.path), hit.etag);
-      if (this.snapshot.store) void this.performRefresh({ keep: null, recovery: "revalidate" });
+      const gate = this.themeGate(hit.document?.theme, signal);
+      if (gate) await gate;
+      if (!signal.aborted) this.openCopy(hit.document, hit.etag, scope);
       return;
     }
     // `options.offline: "first"`: the saved (or bundled) copy opens at once, online too, then revalidates (protocol §10).
     // Read once: an offline load falls back to the same copy.
     const savedCopy = this.client.persister || this.client.options.seed ? this.savedCopy(scope) : null;
     if (savedCopy) {
-      const ctl = new AbortController();
-      this.op = ctl;
       const saved = await savedCopy;
-      if (this.disposed || ctl.signal.aborted) return;
-      const first = saved?.document?.options?.offline === "first" ? saved.document : null;
-      const gate = first ? this.themeGate(first.theme, ctl.signal) : undefined;
-      if (gate) await gate;
-      if (this.op === ctl) this.op = null;
-      if (this.disposed || ctl.signal.aborted) return;
-      if (first) {
-        this.requestedAt = Date.now();
-        this.owner = scope;
-        this.install(first, saved?.etag);
-        if (this.snapshot.store) void this.performRefresh({ keep: null, recovery: "revalidate" });
+      if (signal.aborted) return;
+      if (saved?.document?.options?.offline === "first") {
+        const gate = this.themeGate(saved.document.theme, signal);
+        if (gate) await gate;
+        if (!signal.aborted) this.openCopy(saved.document, saved.etag, scope);
         return;
       }
     }
-    const ctl = new AbortController();
-    this.op = ctl;
     this.set({ status: "loading", error: null, refreshing: false, refreshError: null });
     const r = await this.fetchDocument(undefined, ctl);
-    if (this.op === ctl) this.op = null;
-    if (this.disposed || ctl.signal.aborted || r.kind === "aborted" || r.kind === "not_modified") return;
-    if (r.kind === "error") {
-      // Offline: a persisted (or bundled) copy of an `options.offline` document stands in, marked stale (protocol §10).
-      const copy = r.error.kind === "network" && savedCopy ? await savedCopy : null;
-      const p = copy && this.client.persister ? await this.client.persister : null;
-      if (this.disposed || ctl.signal.aborted) return;
-      if (!copy) return this.fail(r.error);
-      // A copy saved unchanged keeps its ETag, so the next load can be answered `304`.
-      this.owner = scope;
-      this.install(copy.document ?? emptyDocument(this.path), copy.etag);
-      if (this.snapshot.store) {
-        this.set({ stale: true });
-        if (p) this.offOnline = p.online(() => void this.performRefresh({ keep: null, recovery: "online" }));
-      }
+    if (r.kind === "document") {
+      const gate = this.themeGate(r.document.theme, signal);
+      if (gate) await gate;
+      if (signal.aborted) return;
+      if (this.strangers(this.sentScope)) return this.load(); // the user changed while it was on its way
+      this.op = null;
+      this.requestedAt = this.sentAt;
+      this.owner = this.sentScope;
+      this.install(r.document, r.etag, r.rest !== undefined);
+      if (r.rest) void this.consumeStream(r.rest, ctl);
       return;
     }
-    const gate = this.themeGate(r.document.theme, ctl.signal);
-    if (gate) {
-      await gate;
-      if (this.disposed || ctl.signal.aborted) return;
+    // Offline: a persisted (or bundled) copy of an `options.offline` document stands in, marked stale (protocol §10).
+    const copy = r.kind === "error" && r.error.kind === "network" && savedCopy ? await savedCopy : null;
+    const p = copy && this.client.persister ? await this.client.persister : null;
+    if (signal.aborted) return;
+    this.op = null;
+    if (r.kind !== "error") return;
+    if (!copy) return this.fail(r.error);
+    // A copy saved unchanged keeps its ETag, so the next load can be answered `304`.
+    this.owner = scope;
+    this.install(copy.document ?? emptyDocument(this.path), copy.etag);
+    if (this.snapshot.store) {
+      this.set({ stale: true });
+      if (p) this.offOnline = p.online(() => void this.performRefresh({ keep: null, recovery: "online" }));
     }
-    this.requestedAt = this.sentAt;
-    this.owner = this.sentScope;
-    this.install(r.document, r.etag, r.rest !== undefined);
-    if (r.rest) void this.consumeStream(r.rest, r.controller);
+  }
+
+  /** Ends a load with a copy the client already had, and revalidates it. */
+  private openCopy(document: Document | null, etag: string | undefined, scope: string) {
+    this.op = null;
+    // Revalidated at once, so nothing published before now can be missed.
+    this.requestedAt = Date.now();
+    this.owner = scope;
+    this.install(document ?? emptyDocument(this.path), etag);
+    if (this.snapshot.store) void this.performRefresh({ keep: null, recovery: "revalidate" });
   }
 
   /**
@@ -638,14 +628,12 @@ export class View {
       }
       switch (res.kind) {
         case "document":
-          return res.rest
-            ? { kind: "document", document: res.document, etag: res.etag, rest: res.rest, controller: ctl }
-            : { kind: "document", document: res.document, etag: res.etag, controller: ctl };
+          return { kind: "document", document: res.document, etag: res.etag, rest: res.rest };
         case "not_modified":
           return res;
         case "empty":
           // A `204` is the short form of an empty document with nothing else (protocol §2.1).
-          return { kind: "document", document: emptyDocument(this.currentPath), ...(res.etag !== undefined ? { etag: res.etag } : {}), controller: ctl };
+          return { kind: "document", document: emptyDocument(this.currentPath), etag: res.etag };
         case "network":
           return { kind: "error", error: { kind: "network", message: res.message } };
         case "invalid":
@@ -808,8 +796,8 @@ export class View {
    * Whether the view shows, or is loading, the document of a user who isn't the one now. An empty identity is nobody:
    * what a visitor typed before signing in stays theirs.
    */
-  private strangers(): boolean {
-    const user = userOf(this.snapshot.store ? this.owner : this.sentScope);
+  private strangers(scope = this.snapshot.store ? this.owner : this.sentScope): boolean {
+    const user = userOf(scope);
     return !!user && user !== userOf(this.client.scope());
   }
 
@@ -860,7 +848,7 @@ export class View {
     if (this.disposed || result.kind === "aborted") return;
     // The user changed while it was on its way (a retry of it may even have been sent as the new one).
     if (this.strangers()) {
-      if (result.kind === "document") result.controller.abort();
+      if (result.kind === "document") ctl.abort();
       return this.startOver();
     }
     const before = this.owner;
@@ -876,7 +864,7 @@ export class View {
       }
       if (failure) {
         this.owner = before;
-        result.controller.abort();
+        ctl.abort();
         this.refreshFailed(req, failure);
         if (wasStreaming) this.finishStream();
       } else {
@@ -907,7 +895,7 @@ export class View {
         });
         this.client.obs?.view(this, "refresh");
         this.subscriptionsListener?.();
-        if (result.rest) void this.consumeStream(result.rest, result.controller);
+        if (result.rest) void this.consumeStream(result.rest, ctl);
       }
     } else if (result.kind === "not_modified") {
       this.requestedAt = this.sentAt;
