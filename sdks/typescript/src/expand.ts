@@ -14,7 +14,7 @@ import {
   type SourceNode,
   toOps,
 } from "./types.js";
-import type { RemoteIds } from "./remote.js";
+import type { RemoteIds } from "./remote/ids.js";
 import { ALL_DIMENSIONS, type Dimension } from "./varies.js";
 import { mapChildren, mapSame, walk } from "./walk.js";
 

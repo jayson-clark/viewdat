@@ -26,20 +26,11 @@ import { type Sealer, routedPath } from "./seal.js";
 import { StreamHub, parseChannels, parseLastEventId, type Connection, type VariantKey } from "./stream.js";
 import type { OpList, SectionRef, SourceDocument, SourceOp } from "./types.js";
 import { ALL_DIMENSIONS, guardContext, type Dimension } from "./varies.js";
-import {
-  REMOTE_SINK,
-  mergedCache,
-  newSink,
-  RemoteIds,
-  signBatch,
-  sinkPersonal,
-  sinkUsed,
-  withSink,
-  withSinkOps,
-  type ForwardTarget,
-  type Remote,
-  type RemoteSink,
-} from "./remote.js";
+import type { ForwardTarget } from "./remote/forward.js";
+import { RemoteIds } from "./remote/ids.js";
+import type { Remote } from "./remote/remote.js";
+import { signBatch } from "./remote/signature.js";
+import { REMOTE_SINK, mergedCache, newSink, sinkPersonal, sinkUsed, withSink, withSinkOps, type RemoteSink } from "./remote/sink.js";
 
 /** What a view request produced. */
 export type ViewRun =

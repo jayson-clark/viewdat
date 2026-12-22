@@ -5,7 +5,7 @@ import { qValues } from "./accept.js";
 import type { ClientInfo } from "./client.js";
 import { pickEncoding } from "./compress.js";
 import type { Encoder } from "./encode.js";
-import { withSink, withSinkOps, type RemoteSink } from "./remote.js";
+import { withSink, withSinkOps, type RemoteSink } from "./remote/sink.js";
 import { ViewdatError, type Logger } from "./errors.js";
 import { expandDeferFallback, expandDocument, inlineEnv, resolveDefer, stampNode, type ExpandEnv } from "./expand.js";
 import type { DeferRef, SourceDocument, SourceNode } from "./types.js";

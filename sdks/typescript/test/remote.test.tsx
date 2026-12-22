@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { component, defineCatalog } from "@viewdat/catalog";
 import { createApp, defer, event, ops, server, ViewdatError, type Logger } from "@viewdat/server";
-import { isPlatformPath, Rewriter, signBatch, splitSectionId, verifySignature } from "../src/remote.js";
+import { isPlatformPath, splitSectionId } from "../src/remote/remote.js";
+import { Rewriter } from "../src/remote/rewrite.js";
+import { signBatch, verifySignature } from "../src/remote/signature.js";
 import { jcs } from "../src/jcs.js";
 
 const quiet: Logger = { warn: () => {}, error: () => {} };
