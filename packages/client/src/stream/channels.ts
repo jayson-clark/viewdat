@@ -2,7 +2,8 @@ import type { Op } from "@viewdat/protocol";
 import type { ClientRuntime } from "../client.js";
 import type { ChannelStatus } from "./lazy-channels.js";
 import type { View } from "../view.js";
-import { parseRetryAfter, type StreamingResponse, type StreamingTransport } from "../transport.js";
+import type { StreamingResponse } from "../text-stream.js";
+import { parseRetryAfter, type StreamingTransport } from "../transport.js";
 import { isObj } from "../values.js";
 import { SseParser } from "./sse.js";
 

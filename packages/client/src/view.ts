@@ -7,7 +7,7 @@ import { PrefetchHints } from "./prefetch-hints.js";
 import { boundInBoth } from "./refresh.js";
 import { ViewStore, type Diagnostic, type DocumentError } from "./store.js";
 import type { Snapshot } from "./snapshot.js";
-import type { StreamLine } from "./transport.js";
+import type { StreamLine } from "./text-stream.js";
 import { setKey } from "./values.js";
 
 /** What a view needs from the app: navigation and compiled-in app actions. */

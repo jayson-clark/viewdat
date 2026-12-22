@@ -13,14 +13,5 @@ export { isSnapshot, type Snapshot } from "./snapshot.js";
 export { DEFAULT_ALLOWED_URLS, type UrlAllowList } from "./url.js";
 export type { Diagnostic, LimitName, Limits } from "./store.js";
 export type { AppActionContext, EventResult, NavigateRequest, Origin, Outcome } from "./dispatcher.js";
-export type {
-  ClientIdentity,
-  LoadOptions,
-  LoadResult,
-  StreamFetch,
-  StreamLine,
-  StreamRequest,
-  StreamingResponse,
-  StreamingTransport,
-  Transport,
-} from "./transport.js";
+export type { ClientIdentity, LoadOptions, LoadResult, StreamingTransport, Transport } from "./transport.js";
+export type { StreamFetch, StreamLine, StreamRequest, StreamingResponse } from "./text-stream.js";

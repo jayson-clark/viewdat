@@ -3,7 +3,8 @@ import type { CatalogJson, ClientCatalogJson } from "@viewdat/catalog/runtime";
 import type { Persistence } from "./persist.js";
 import type { Snapshot } from "./snapshot.js";
 import type { Diagnostic, Limits } from "./store.js";
-import type { StreamFetch, Transport } from "./transport.js";
+import type { StreamFetch } from "./text-stream.js";
+import type { Transport } from "./transport.js";
 import type { UrlAllowList } from "./url.js";
 
 /** When the client validates app-action params against the catalog: development builds only (`dev`), `always`, or `never`. */

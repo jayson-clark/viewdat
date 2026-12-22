@@ -17,13 +17,8 @@ export {
   type DispatchHost,
   type Scheduler,
 } from "./dispatcher.js";
-export {
-  PROGRESSIVE_ACCEPT,
-  fetchTextStream,
-  ndjsonLines,
-  parseRetryAfter,
-  utf8Length,
-} from "./transport.js";
+export { PROGRESSIVE_ACCEPT, parseRetryAfter } from "./transport.js";
+export { fetchTextStream, ndjsonLines, utf8Length } from "./text-stream.js";
 export { collectRefKeys, deepEqual, isObj, isPlainRef, resolve, truthy, type StateReader } from "./values.js";
 export { currentBreakpoint } from "@viewdat/catalog/internal";
 export { EnvStore } from "./environment.js";
