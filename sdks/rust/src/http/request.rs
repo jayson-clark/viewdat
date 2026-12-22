@@ -15,7 +15,6 @@ pub(crate) struct EventRequest {
     pub(crate) state: Value,
     pub(crate) section_id: Option<String>,
     /// The request's `sealed`, in place of `args`.
-    #[cfg_attr(not(feature = "sealing"), allow(dead_code))]
     pub(crate) sealed: Option<String>,
 }
 

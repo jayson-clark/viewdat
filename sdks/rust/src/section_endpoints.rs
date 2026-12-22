@@ -3,12 +3,14 @@
 use crate::app::AppHandle;
 use crate::document::Document;
 use crate::error::{Error, Result};
+use crate::expand::{At, Shown, expand_document, expand_ref};
 use crate::http::respond;
 use crate::http::{Body, check_body_size, check_event_headers, method_not_allowed};
 use crate::json::jcs;
 use crate::node::Node;
 use crate::util::percent_decode;
 use bytes::Bytes;
+use http::header::{CONTENT_TYPE, HeaderValue};
 use http::{Method, Response};
 use serde_json::{Map, Value, json};
 
@@ -73,7 +75,7 @@ impl AppHandle {
         ae: Option<&str>,
     ) -> Result<Response<Body>> {
         // 1. Disabled: exactly like a path that doesn't exist, whatever the method and headers.
-        let Some(authorize) = self.inner.sections_api.as_ref() else {
+        let Some(authorize) = self.inner.authorize_preview.as_ref() else {
             return Err(Error::not_found("no such path"));
         };
         let (want, allow) = match &route {
@@ -97,31 +99,17 @@ impl AppHandle {
             check_body_size(&headers, &body, self.inner.max_body)?;
             let doc = parse_document_body(&body)?;
             // `$src` in every mode, and no sealing: no event is ever posted from a preview.
-            let doc = crate::expand::expand_document(doc, &ctx, true).await?;
+            let doc = expand_document(doc, &ctx, true).await?;
             let json = self
                 .encoder(ctx.client_info(), false)
                 .preview()
                 .document(&doc)?;
-            let mut h = respond::no_store();
-            h.insert(
-                http::header::CONTENT_TYPE,
-                http::HeaderValue::from_static("application/json"),
-            );
-            let res = self
-                .respond(ae, 200, format!("{{\"document\":{json}}}"), h, false)
-                .await;
-            return Ok(res.map(Body::full));
+            return Ok(self
+                .respond_plain_json(ae, format!("{{\"document\":{json}}}"))
+                .await);
         }
         let SectionsRoute::Preview(name) = route else {
-            let mut h = respond::no_store();
-            h.insert(
-                http::header::CONTENT_TYPE,
-                http::HeaderValue::from_static("application/json"),
-            );
-            let res = self
-                .respond(ae, 200, self.sections_manifest(), h, false)
-                .await;
-            return Ok(res.map(Body::full));
+            return Ok(self.respond_plain_json(ae, self.sections_manifest()).await);
         };
         // 5. The envelope of an event request.
         check_event_headers(&headers)?;
@@ -132,17 +120,16 @@ impl AppHandle {
             return Err(Error::not_found(format!("no section \"{name}\"")));
         }
         let r = crate::node::section(name, params);
-        let node = crate::expand::expand_ref(r, 1, None, ctx.clone(), true, None).await;
-        let node = match node {
-            Ok(Some(n)) => n,
-            Ok(None) => {
+        let node = match expand_ref(r, At::default(), ctx.clone(), true).await {
+            Ok(Shown::Node(n)) => n,
+            Ok(Shown::Nothing | Shown::Removed) => {
                 return Err(Error::new("render_failed")
                     .with_message("the section's root failed and has no fallback"));
             }
             Err(e) if e.code() == "invalid_params" => return Err(e.with_status(400)),
             Err(e) => return Err(e),
         };
-        // No event is ever posted from a preview: sealed actions are keep their plain `args`.
+        // No event is ever posted from a preview: sealed actions keep their plain `args`.
         let json = self
             .encoder(ctx.client_info(), false)
             .preview()
@@ -162,6 +149,13 @@ impl AppHandle {
             )
             .await;
         Ok(res.map(Body::full))
+    }
+
+    /// A `200` of `application/json`: the manifest and the document preview aren't documents or ops themselves.
+    async fn respond_plain_json(&self, ae: Option<&str>, body: String) -> Response<Body> {
+        let mut h = respond::no_store();
+        h.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        self.respond(ae, 200, body, h, false).await.map(Body::full)
     }
 }
 

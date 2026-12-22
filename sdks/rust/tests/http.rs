@@ -1,4 +1,4 @@
-#![cfg(all(feature = "compression", feature = "schema", feature = "sealing"))]
+#![cfg(all(feature = "compression", feature = "schema"))]
 //! HTTP conformance (spec/conformance/fixtures/http): statuses, error codes,
 //! routing, caching headers, conditional requests, and compression, through
 //! `AppHandle::handle`.

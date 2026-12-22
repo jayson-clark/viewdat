@@ -4,8 +4,9 @@ use crate::app::{AppHandle, Dimension, Inner, PathParams};
 use crate::client::{ClientInfo, ParsedClient};
 use crate::encode::Mode;
 use crate::error::{Error, Result};
-use crate::expand::dimension_bit;
+use crate::expand::{At, Env, dimension_bit, expand_ref};
 use crate::node::{Element, Node, SectionRef, section};
+use crate::remote::{RemoteIds, SinkRef};
 use crate::user::ViewdatUser;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -24,24 +25,16 @@ pub struct Ctx {
     /// How many section references enclose this render.
     pub(crate) depth: u32,
     /// How expansion treats defers and failures here (progressive documents, channel renders).
-    pub(crate) env: Option<Arc<crate::expand::Env>>,
+    pub(crate) env: Option<Arc<Env>>,
     /// Development only: the dimensions the render holding this context reads (http.md §7).
     pub(crate) reads: Option<Arc<AtomicU8>>,
     /// What this request's remote sections add to its response (sections §8.1), shared by every
     /// context made from the request's. Only apps with remotes have one.
-    pub(crate) remote: RemoteSink,
+    pub(crate) remote: Option<SinkRef>,
+    /// The remote ids its response shows (sections §8.2). `None` in an app without remotes, and inside
+    /// `ctx.section()`: those of its node are taken where that is put.
+    pub(crate) ids: Option<Arc<RemoteIds>>,
 }
-
-/// A request's remote-section sink: `None` in an app without remotes, and nothing without the `remote` feature.
-#[cfg(feature = "remote")]
-pub(crate) type RemoteSink = Option<crate::remote::SinkRef>;
-#[cfg(not(feature = "remote"))]
-pub(crate) type RemoteSink = NoSink;
-
-/// The remote-section sink of a build without the `remote` feature: nothing.
-#[cfg(not(feature = "remote"))]
-#[derive(Clone, Default)]
-pub(crate) struct NoSink;
 
 pub(crate) struct CtxInner {
     pub(crate) app: Arc<Inner>,
@@ -234,12 +227,10 @@ impl Ctx {
     ) -> (Ctx, Option<Arc<AtomicU8>>) {
         let reads = (self.inner.app.mode == Mode::Development).then(Arc::<AtomicU8>::default);
         let ctx = Ctx {
-            inner: self.inner.clone(),
             section_id: sid.clone(),
             depth,
-            env: self.env.clone(),
             reads: reads.clone(),
-            remote: self.remote.clone(),
+            ..self.clone()
         };
         (ctx, reads)
     }
@@ -252,58 +243,51 @@ impl Ctx {
         self.section_id.as_deref()
     }
     /// The same context with another expansion env.
-    pub(crate) fn with_env(&self, env: Option<Arc<crate::expand::Env>>) -> Ctx {
+    pub(crate) fn with_env(&self, env: Option<Arc<Env>>) -> Ctx {
         Ctx {
-            inner: self.inner.clone(),
-            section_id: self.section_id.clone(),
-            depth: self.depth,
             env,
-            reads: self.reads.clone(),
-            remote: self.remote.clone(),
+            ..self.clone()
         }
     }
 
-    /// The same context without development read tracking: what a remote section reads for its platform
-    /// isn't the section's own read (the platform's `Vary` is added instead, sections §8.1).
-    #[cfg(feature = "remote")]
-    pub(crate) fn untracked(&self) -> Ctx {
-        let mut c = self.clone();
-        c.reads = None;
-        c
+    /// The context of one render of a published batch, called `label` in the log. `track`: see [`Env`].
+    pub(crate) fn for_batch(&self, label: Arc<str>, track: Option<Arc<AtomicU8>>) -> Ctx {
+        self.with_env(Some(Arc::new(Env {
+            lenient: true,
+            no_sealing: true,
+            label: Some(label),
+            track,
+            ..Env::default()
+        })))
+        .with_own_remote()
     }
 
-    /// The same context with its own remote-section sink, when the app has remotes: one channel render's
-    /// (sections §8.1).
-    pub(crate) fn with_fresh_sink(self) -> Ctx {
-        #[cfg(feature = "remote")]
-        if self.remote.is_some() {
-            return Ctx {
-                remote: Some(crate::remote::SinkRef::default()),
-                ..self
-            };
+    /// The same context for another response: what its remote sections add, and the ids they show, are its own. An app
+    /// without remotes keeps neither.
+    pub(crate) fn with_own_remote(self) -> Ctx {
+        let app = &self.inner.app;
+        let label = self.env.as_ref().and_then(|e| e.label.clone());
+        let remotes = !app.remotes.is_empty();
+        Ctx {
+            remote: remotes.then(SinkRef::default),
+            ids: remotes.then(|| RemoteIds::new(app.clone(), label)),
+            ..self
         }
-        self
     }
 
     /// Appends what this request's remote sections add after the ops of an event answer, a channel render, or a
     /// deferred part (sections §8.1): their state, then their channels. Nothing in an app without remotes.
     pub(crate) fn push_remote_ops(&self, ops: &mut Vec<crate::ops::Op>) {
-        #[cfg(feature = "remote")]
         if let Some(sink) = &self.remote {
             sink.push_ops(ops);
         }
-        #[cfg(not(feature = "remote"))]
-        let _ = ops;
     }
 
     /// Merges what this request's remote sections add into a document (the document's own keys win).
     pub(crate) fn merge_remote(&self, doc: &mut crate::Document) {
-        #[cfg(feature = "remote")]
         if let Some(sink) = &self.remote {
             sink.merge_into(doc);
         }
-        #[cfg(not(feature = "remote"))]
-        let _ = doc;
     }
 
     /// A view's `Vary` and `Cache-Control` once its remote sections have rendered: no more shareable than what
@@ -313,22 +297,12 @@ impl Ctx {
         varies: Option<&[Dimension]>,
         cache: Option<&str>,
     ) -> Option<crate::app::ViewHeaders> {
-        #[cfg(feature = "remote")]
-        if let Some(sink) = &self.remote {
-            return sink.headers(varies, cache);
-        }
-        #[cfg(not(feature = "remote"))]
-        let _ = (varies, cache);
-        None
+        self.remote.as_ref()?.headers(varies, cache)
     }
 
     /// What the platform answers this render loaded vary on, as dimension bits (sections §8.1).
     pub(crate) fn remote_varies(&self) -> u8 {
-        #[cfg(feature = "remote")]
-        if let Some(sink) = &self.remote {
-            return sink.varies_bits();
-        }
-        0
+        self.remote.as_ref().map_or(0, SinkRef::varies_bits)
     }
 
     /// The event name, in an event handler.
@@ -341,21 +315,17 @@ impl Ctx {
     }
     /// The event's raw args (`{}` outside events).
     pub fn args_value(&self) -> &Value {
-        static EMPTY: OnceLock<Value> = OnceLock::new();
-        self.inner
-            .event
-            .get()
-            .map(|e| &e.args)
-            .unwrap_or_else(|| EMPTY.get_or_init(|| Value::Object(Default::default())))
+        match self.inner.event.get() {
+            Some(e) => &e.args,
+            None => empty_object(),
+        }
     }
     /// The state keys the action sent, raw (`{}` outside events).
     pub fn state_value(&self) -> &Value {
-        static EMPTY: OnceLock<Value> = OnceLock::new();
-        self.inner
-            .event
-            .get()
-            .map(|e| &e.state)
-            .unwrap_or_else(|| EMPTY.get_or_init(|| Value::Object(Default::default())))
+        match self.inner.event.get() {
+            Some(e) => &e.state,
+            None => empty_object(),
+        }
     }
     /// The sent state, deserialized; 400 `invalid_state` if it doesn't fit `T`.
     pub fn state<T: DeserializeOwned>(&self) -> Result<T> {
@@ -367,8 +337,8 @@ impl Ctx {
     pub fn state_validated<T: DeserializeOwned + schemars::JsonSchema + 'static>(
         &self,
     ) -> Result<T> {
-        let schema = crate::app::cached_schema_of::<T>();
-        crate::app::check_schema(&schema, self.state_value(), "invalid_state", "state")?;
+        let schema = crate::schema::cached_schema_of::<T>();
+        crate::schema::check_schema(&schema, self.state_value(), "invalid_state", "state")?;
         self.state()
     }
     /// The args, deserialized; 400 `invalid_args` if they don't fit `T`.
@@ -382,8 +352,7 @@ impl Ctx {
     ///
     /// If the section fails (unknown, invalid params, its render errors, too
     /// deep) and has no fallback, the call fails, in every mode; with a
-    /// fallback it yields the fallback. It yields `Ok(None)` (TypeScript:
-    /// `null`) only in production, when the section rendered fine but its
+    /// fallback it yields the fallback. It yields `Ok(None)` only in production, when the section rendered fine but its
     /// output's root was itself a section reference (or defer) that failed
     /// without a fallback and was removed.
     pub fn section(&self, name: impl Into<String>, params: impl Serialize) -> SectionCall {
@@ -394,16 +363,22 @@ impl Ctx {
     }
 }
 
+fn empty_object() -> &'static Value {
+    static EMPTY: OnceLock<Value> = OnceLock::new();
+    EMPTY.get_or_init(|| Value::Object(Default::default()))
+}
+
 /// Numbers with a zero fractional part (`2.0`) as integers: JSON compares
 /// numbers by value (protocol §1), and serde won't read `2.0` as a `u32`.
 fn integral(v: &Value) -> std::borrow::Cow<'_, Value> {
+    /// The integer a float such as `2.0` is.
+    fn whole(n: &serde_json::Number) -> Option<i64> {
+        let f = n.as_f64().filter(|_| n.is_f64())?;
+        (f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15).then_some(f as i64)
+    }
     fn needs(v: &Value) -> bool {
         match v {
-            Value::Number(n) => {
-                n.is_f64()
-                    && n.as_f64()
-                        .is_some_and(|f| f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15)
-            }
+            Value::Number(n) => whole(n).is_some(),
             Value::Array(a) => a.iter().any(needs),
             Value::Object(m) => m.values().any(needs),
             _ => false,
@@ -412,10 +387,8 @@ fn integral(v: &Value) -> std::borrow::Cow<'_, Value> {
     fn fix(v: &mut Value) {
         match v {
             Value::Number(n) => {
-                if let Some(f) = n.as_f64().filter(|f| {
-                    n.is_f64() && f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15
-                }) {
-                    *v = Value::from(f as i64);
+                if let Some(i) = whole(n) {
+                    *v = Value::from(i);
                 }
             }
             Value::Array(a) => a.iter_mut().for_each(fix),
@@ -431,16 +404,21 @@ fn integral(v: &Value) -> std::borrow::Cow<'_, Value> {
     std::borrow::Cow::Owned(v)
 }
 
-pub(crate) fn deserialize<T: DeserializeOwned>(v: &Value, code: &str, what: &str) -> Result<T> {
+/// `v` as a `T` (numbers by value, see [`integral`]), or where and why it doesn't fit (`items[0].qty: invalid type: ..`).
+pub(crate) fn from_json<T: DeserializeOwned>(v: &Value) -> std::result::Result<T, String> {
     serde_path_to_error::deserialize(&*integral(v)).map_err(|e| {
         let path = e.path().to_string();
-        let detail = if path == "." {
+        if path == "." {
             e.inner().to_string()
         } else {
             format!("{path}: {}", e.inner())
-        };
-        Error::bad_request(code, format!("invalid {what}: {detail}"))
+        }
     })
+}
+
+/// [`from_json`] for the args and state of an event: what doesn't fit is a 400 `code`.
+pub(crate) fn deserialize<T: DeserializeOwned>(v: &Value, code: &str, what: &str) -> Result<T> {
+    from_json(v).map_err(|detail| Error::bad_request(code, format!("invalid {what}: {detail}")))
 }
 
 /// A pending [`Ctx::section`] call; `.await` it.
@@ -476,12 +454,13 @@ impl IntoFuture for SectionCall {
     type IntoFuture = Pin<Box<dyn Future<Output = Result<Option<Node>>> + Send>>;
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            let sid = self.ctx.section_id.clone();
-            Ok(
-                crate::expand::expand_ref(self.r, self.ctx.depth + 1, sid, self.ctx, true, None)
-                    .await?
-                    .map(Node::Element),
-            )
+            let at = At {
+                depth: self.ctx.depth,
+                sid: self.ctx.section_id.clone(),
+                ..At::default()
+            };
+            let shown = expand_ref(self.r, at, self.ctx, true).await?;
+            Ok(shown.into_node().map(Node::Element))
         })
     }
 }

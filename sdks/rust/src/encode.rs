@@ -40,14 +40,18 @@ impl Mode {
     /// At startup, with a clear message, if `VIEWDAT_MODE` is set to anything
     /// else (a typo must not silently run the wrong mode).
     pub fn from_env() -> Mode {
-        let var = match std::env::var("VIEWDAT_MODE") {
-            Ok(v) => Some(v),
+        Mode::resolve(Mode::env_value().as_deref()).unwrap_or_else(|msg| panic!("{msg}"))
+    }
+
+    /// The value of `VIEWDAT_MODE`; `None` when it is unset or empty.
+    pub(crate) fn env_value() -> Option<String> {
+        match std::env::var("VIEWDAT_MODE") {
+            Ok(v) => Some(v).filter(|v| !v.trim().is_empty()),
             Err(std::env::VarError::NotPresent) => None,
             Err(std::env::VarError::NotUnicode(_)) => panic!(
                 "viewdat: VIEWDAT_MODE is not valid unicode; expected \"development\" or \"production\""
             ),
-        };
-        Mode::resolve(var.as_deref()).unwrap_or_else(|msg| panic!("{msg}"))
+        }
     }
 
     /// The mode for a `VIEWDAT_MODE` value (`None`: unset). Whitespace around
@@ -90,7 +94,6 @@ pub(crate) enum Sealing {
     Preview,
     /// A view or an event response. Without keys it fails, and so does a path that can't be sealed;
     /// `sealed` replaces `args` for every client.
-    #[cfg(feature = "sealing")]
     On {
         keys: Option<std::sync::Arc<crate::seal::Keys>>,
         /// The routed path (`None`: it doesn't decode). A document seals its own `path` instead.
@@ -98,11 +101,8 @@ pub(crate) enum Sealing {
     },
 }
 
-#[cfg(feature = "sealing")]
 const NO_PATH: &str =
     "a sealed action needs a view or event response (there is no view path to bind the seal to)";
-#[cfg(not(feature = "sealing"))]
-const NO_PATH: &str = "sealed args need the `sealing` feature of the viewdat crate";
 
 /// Encodes one response. Too new (or unknown) for the client:
 /// - a component: the node is kept if it has a `fallback` valid at the
@@ -158,7 +158,6 @@ impl<'a> Encoder<'a> {
     }
 
     /// Seals the `seal: true` actions of this response (views and event responses).
-    #[cfg(feature = "sealing")]
     pub(crate) fn sealing(
         mut self,
         keys: Option<std::sync::Arc<crate::seal::Keys>>,
@@ -249,7 +248,6 @@ impl<'a> Encoder<'a> {
         self.ids = self.dev.then(HashSet::new);
         self.path.clear();
         // A document seals its own `path`, spelled however it likes (protocol §7.3.1).
-        #[cfg(feature = "sealing")]
         if let Sealing::On { path, .. } = &mut self.sealing {
             *path = crate::seal::routed_path(d.path.as_deref().unwrap_or("/"));
         }
@@ -421,10 +419,7 @@ impl<'a> Encoder<'a> {
                 return Ok(true);
             }
         }
-        let what = match since {
-            None => format!("unknown component {}", e.type_),
-            Some(s) => format!("component {} needs {}", e.type_, self.catalog_at(s)),
-        };
+        let what = self.lacks(since, format!("component {}", e.type_));
         self.reject(what, "and has no valid fallback")?;
         Ok(false)
     }
@@ -455,7 +450,6 @@ impl<'a> Encoder<'a> {
     /// Writes `{"type":...` up to (not including) the closing brace.
     fn body(&mut self, n: &Element, skip_fallback: bool, w: &mut Writer) -> Result<()> {
         let checking = self.checking();
-        let v = self.version;
         w.raw("{\"type\":");
         w.str(&n.type_);
         if let Some(id) = &n.id {
@@ -481,25 +475,19 @@ impl<'a> Encoder<'a> {
             let mut val = Cow::Borrowed(val);
             if checking {
                 let info = self.cat().prop_info(&n.type_, k);
-                let since = info.map(|p| p.since);
-                if since.is_none_or(|s| s > v) {
-                    let what = match since {
-                        None => format!("unknown prop {}.{k}", n.type_),
-                        Some(s) => format!("prop {}.{k} needs {}", n.type_, self.catalog_at(s)),
-                    };
-                    self.reject(what, "")?;
+                if !self.has(info.map(|p| p.since), || format!("prop {}.{k}", n.type_))? {
                     continue;
                 }
                 if let Some(p) = info {
                     if p.breakpoints
                         && let Some(m) = breakpoint_map_of(&val)
                     {
-                        match self.breakpoint_map(p.token, m, &n.type_, k)? {
+                        match self.breakpoint_map(p.token.as_deref(), m, &n.type_, k)? {
                             MapCheck::Keep => {}
                             MapCheck::Remove => continue,
                             MapCheck::Replace(m) => val = Cow::Owned(m),
                         }
-                    } else if let Some(group) = p.token
+                    } else if let Some(group) = &p.token
                         && !self.token_ok(group, &val, &n.type_, k)?
                     {
                         continue;
@@ -566,12 +554,7 @@ impl<'a> Encoder<'a> {
             }
             if checking {
                 let since = self.cat().slot_since(&n.type_, s);
-                if since.is_none_or(|x| x > v) {
-                    let what = match since {
-                        None => format!("unknown slot {}.{s}", n.type_),
-                        Some(x) => format!("slot {}.{s} needs {}", n.type_, self.catalog_at(x)),
-                    };
-                    self.reject(what, "")?;
+                if !self.has(since, || format!("slot {}.{s}", n.type_))? {
                     continue;
                 }
             }
@@ -610,12 +593,7 @@ impl<'a> Encoder<'a> {
         for (e, a) in &n.on {
             if checking {
                 let since = self.cat().event_since(&n.type_, e);
-                if since.is_none_or(|x| x > v) {
-                    let what = match since {
-                        None => format!("unknown event {}.{e}", n.type_),
-                        Some(x) => format!("event {}.{e} needs {}", n.type_, self.catalog_at(x)),
-                    };
-                    self.reject(what, "")?;
+                if !self.has(since, || format!("event {}.{e}", n.type_))? {
                     continue;
                 }
             }
@@ -813,15 +791,7 @@ impl<'a> Encoder<'a> {
             return Ok(false);
         }
         let since = self.cat().action_since(name);
-        if self.too_new(since) {
-            let what = match since {
-                None => format!("unknown app action {name}"),
-                Some(s) => format!("app action {name} needs {}", self.catalog_at(s)),
-            };
-            self.reject(what, "")?;
-            return Ok(false);
-        }
-        Ok(true)
+        self.has(since, || format!("app action {name}"))
     }
 
     fn write_action(&mut self, a: &Action, w: &mut Writer) -> Result<()> {
@@ -898,16 +868,7 @@ impl<'a> Encoder<'a> {
                     let mut first = true;
                     for (i, o) in s.optimistic.iter().enumerate() {
                         self.path.push(Seg::Index("optimistic", i));
-                        if !matches!(
-                            o,
-                            Op::Replace { .. }
-                                | Op::Root { .. }
-                                | Op::Update { .. }
-                                | Op::Insert { .. }
-                                | Op::Remove { .. }
-                                | Op::Move { .. }
-                                | Op::SetState { .. }
-                        ) {
+                        if !o.allowed_in_optimistic() {
                             return Err(self.fail(
                                 "invalid_output",
                                 format!(
@@ -1003,16 +964,10 @@ impl<'a> Encoder<'a> {
                 for (k, v) in params {
                     if checking {
                         let info = self.cat().param_info(name, k);
-                        let since = info.map(|(s, _)| s);
-                        if self.too_new(since) {
-                            let what = match since {
-                                None => format!("unknown param {name}.{k}"),
-                                Some(s) => format!("param {name}.{k} needs {}", self.catalog_at(s)),
-                            };
-                            self.reject(what, "")?;
+                        if !self.has(info.map(|p| p.since), || format!("param {name}.{k}"))? {
                             continue;
                         }
-                        if let Some((_, Some(group))) = info
+                        if let Some(group) = info.and_then(|p| p.token.as_deref())
                             && !self.token_ok(group, v, name, k)?
                         {
                             continue;
@@ -1056,7 +1011,6 @@ impl<'a> Encoder<'a> {
         match &self.sealing {
             Sealing::Preview => Ok(None),
             Sealing::Unavailable(why) => Err(fail(why)),
-            #[cfg(feature = "sealing")]
             Sealing::On { keys, path } => {
                 let Some(keys) = keys else {
                     return Err(fail(
@@ -1300,10 +1254,7 @@ impl<'a> Encoder<'a> {
                 if self.has_transitions && self.checking() {
                     let since = self.cat().token_since("transition", t);
                     if self.too_new(since) {
-                        let what = match since {
-                            None => format!("unknown transition \"{t}\""),
-                            Some(s) => format!("transition \"{t}\" needs {}", self.catalog_at(s)),
-                        };
+                        let what = self.lacks(since, format!("transition \"{t}\""));
                         self.reject(what, "(using the default animation)")?;
                         ok = false;
                     }
@@ -1417,6 +1368,25 @@ impl<'a> Encoder<'a> {
 
     fn cat(&self) -> &'a Catalog {
         self.catalog.expect("checking without a catalog")
+    }
+
+    /// Whether the client has `what`, which the catalog has since version `since` (`None`: it doesn't
+    /// have it). [`reject`](Self::reject)s it if not.
+    fn has(&mut self, since: Option<u32>, what: impl FnOnce() -> String) -> Result<bool> {
+        if !self.too_new(since) {
+            return Ok(true);
+        }
+        let what = self.lacks(since, what());
+        self.reject(what, "")?;
+        Ok(false)
+    }
+
+    /// Why the client lacks `what`.
+    fn lacks(&self, since: Option<u32>, what: String) -> String {
+        match since {
+            None => format!("unknown {what}"),
+            Some(s) => format!("{what} needs {}", self.catalog_at(s)),
+        }
     }
 
     /// Something too new or unknown: an error in development, recorded for the log in production.

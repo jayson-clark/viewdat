@@ -1,14 +1,13 @@
 //! Handler traits: what a view, event, section, version, or authorize
 //! function may return, and how a function becomes a registered handler.
 
-use crate::ctx::{Ctx, deserialize};
+use crate::ctx::{Ctx, deserialize, from_json};
 use crate::document::Document;
-#[cfg(feature = "schema")]
-#[cfg(feature = "schema")]
-use crate::error::Error;
 use crate::error::Result;
 use crate::node::Node;
 use crate::ops::Op;
+#[cfg(feature = "schema")]
+use crate::schema::{check_schema, schema_of, validate_schema};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
@@ -30,7 +29,6 @@ pub(crate) type EventFuture = BoxFuture<'static, Result<Vec<Op>>>;
 #[doc(hidden)]
 pub struct EventEntry {
     pub(crate) call: EventFn,
-    #[cfg_attr(not(feature = "sealing"), allow(dead_code))]
     pub(crate) sealed: bool,
 }
 
@@ -49,10 +47,11 @@ pub(crate) type RenderFn = Box<
         + Sync,
 >;
 
-/// What a view handler may return: a `Document` ([`Document::empty`] for nothing to show, `204`),
-/// `Option<Document>` (`None` answers 404), or a `Result` of either.
+/// What a view handler may return: a `Document`, an `Option<Document>` (`None` is nothing to show, like
+/// [`Document::empty`]: `204`), or a `Result` of either. A view that isn't there is an error:
+/// [`Error::not_found`](crate::Error::not_found).
 pub trait IntoView: Send {
-    /// The document, `None` for a 404, or an error.
+    /// The document, `None` for nothing to show, or an error.
     fn into_view(self) -> Result<Option<Document>>;
 }
 impl IntoView for Document {
@@ -170,16 +169,13 @@ pub trait EventHandler<M>: Send + Sync + 'static {
 /// `Route::new(cart).event("cart.remove", sealed(remove))`. It answers a missing (plain `args`
 /// included), malformed, or wrong seal with `400 invalid_seal`, and only then validates the sealed args.
 /// Register it after [`App::seal_keys`](crate::App::seal_keys).
-#[cfg(feature = "sealing")]
 pub struct Sealed<H>(H);
 
 /// Registers `handler` as sealed. See [`Sealed`].
-#[cfg(feature = "sealing")]
 pub fn sealed<M, H: EventHandler<M>>(handler: H) -> Sealed<H> {
     Sealed(handler)
 }
 
-#[cfg(feature = "sealing")]
 impl<M, H: EventHandler<M>> EventHandler<(Sealed<()>, M)> for Sealed<H> {
     fn into_event(self) -> EventEntry {
         EventEntry {
@@ -225,88 +221,6 @@ where
 #[cfg(feature = "schema")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Args<A>(pub A);
-
-/// The JSON Schema of `A` as args validation reads it: an `Option` field is
-/// optional (absent or its type), and `null` is invalid (args conformance),
-/// so `Option<T>` doesn't add `null` to the type.
-#[cfg(feature = "schema")]
-pub(crate) fn schema_of<A: schemars::JsonSchema>() -> Value {
-    let mut schema = serde_json::to_value(schemars::schema_for!(A)).expect("a schema is JSON");
-    optional_not_null(&mut schema);
-    schema
-}
-
-/// [`schema_of`], derived once per type.
-#[cfg(feature = "schema")]
-pub(crate) fn cached_schema_of<A: schemars::JsonSchema + 'static>() -> std::sync::Arc<Value> {
-    use std::any::TypeId;
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
-    static SCHEMAS: OnceLock<Mutex<HashMap<TypeId, Arc<Value>>>> = OnceLock::new();
-    let mut map = SCHEMAS
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    map.entry(TypeId::of::<A>())
-        .or_insert_with(|| Arc::new(schema_of::<A>()))
-        .clone()
-}
-
-/// Removes `null` from the schema of every property an object doesn't require.
-#[cfg(feature = "schema")]
-fn optional_not_null(v: &mut Value) {
-    fn strip(p: &mut Value) {
-        let Value::Object(m) = p else { return };
-        if let Some(Value::Array(types)) = m.get_mut("type") {
-            types.retain(|t| t != "null");
-            if types.len() == 1 {
-                let t = types.remove(0);
-                m.insert("type".into(), t);
-            }
-        }
-        if let Some(Value::Array(any)) = m.get_mut("anyOf") {
-            any.retain(|s| s.get("type").is_none_or(|t| t != "null"));
-            if any.len() == 1 {
-                let only = any.remove(0);
-                m.remove("anyOf");
-                if let Value::Object(o) = only {
-                    m.extend(o);
-                }
-            }
-        }
-    }
-    match v {
-        Value::Object(m) => {
-            let required: Vec<String> = m
-                .get("required")
-                .and_then(Value::as_array)
-                .map(|r| {
-                    r.iter()
-                        .filter_map(|x| x.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Some(Value::Object(props)) = m.get_mut("properties") {
-                for (k, p) in props.iter_mut() {
-                    if !required.contains(k) {
-                        strip(p);
-                    }
-                }
-            }
-            m.values_mut().for_each(optional_not_null);
-        }
-        Value::Array(a) => a.iter_mut().for_each(optional_not_null),
-        _ => {}
-    }
-}
-
-/// Checks `value` against `schema`; the same error serde failures use.
-#[cfg(feature = "schema")]
-pub(crate) fn check_schema(schema: &Value, value: &Value, code: &str, what: &str) -> Result<()> {
-    crate::schema::validate_schema(schema, value).map_err(|issues| {
-        Error::bad_request(code, format!("invalid {what}: {}", issues.join("; ")))
-    })
-}
 
 #[cfg(feature = "schema")]
 impl<F, Fut, R, A> EventHandler<(Fut, R, A, Args<A>)> for F
@@ -392,23 +306,12 @@ where
     fn into_render(self) -> RenderEntry {
         RenderEntry {
             render: Box::new(move |ctx, params| {
-                let p: P = params_of(&params)?;
+                let p: P = from_json(&params)?;
                 Ok(self(ctx, p).map(IntoSection::into_section).boxed())
             }),
             schema: None,
         }
     }
-}
-
-fn params_of<P: DeserializeOwned>(params: &Value) -> std::result::Result<P, String> {
-    serde_path_to_error::deserialize(params).map_err(|e| {
-        let path = e.path().to_string();
-        if path == "." {
-            e.inner().to_string()
-        } else {
-            format!("{path}: {}", e.inner())
-        }
-    })
 }
 
 #[cfg(feature = "schema")]
@@ -424,8 +327,8 @@ where
         let checked = schema.clone();
         RenderEntry {
             render: Box::new(move |ctx, params| {
-                crate::schema::validate_schema(&checked, &params).map_err(|i| i.join("; "))?;
-                let p: P = params_of(&params)?;
+                validate_schema(&checked, &params).map_err(|i| i.join("; "))?;
+                let p: P = from_json(&params)?;
                 Ok(self(ctx, SectionParams(p))
                     .map(IntoSection::into_section)
                     .boxed())

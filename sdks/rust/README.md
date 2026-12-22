@@ -17,8 +17,9 @@ Requires Rust 1.88 or newer, and tokio.
 | `axum` | no | `serve()`, `into_service()`, and `into_router()`, for axum 0.8 |
 | `compression` | yes | Gzip and brotli responses |
 | `schema` | yes | `Args<A>`, `SectionParams<P>`, and `ctx.state_validated()`, which check input against a JSON Schema |
-| `sealing` | yes | [Sealed args](https://jayson-clark.github.io/viewdat/guide/server#sealed-args) |
 | `redis` | no | `RedisBackend`, to run several stream instances |
+| `remote` | no | [Remote sections](https://jayson-clark.github.io/viewdat/guide/server#sections-from-another-server) |
+| `render-worker` | no | `RenderWorker`, for [HTML pages](https://jayson-clark.github.io/viewdat/guide/client#server-rendering) |
 
 Each thread that compresses keeps 1 to 2 MiB of reusable buffers. Turn `compression` off when a proxy compresses for you.
 
@@ -98,7 +99,7 @@ curl -H 'Viewdat-Protocol: 1.0' localhost:8787/
 
 ## Handlers
 
-- **Views** are `async fn(Ctx)`, and return a `Document`.
+- **Views** are `async fn(Ctx)`, and return a `Document`. An `Option<Document>` of `None` is an empty view (`204`).
 - **Events** are `async fn(Ctx)` or `async fn(Ctx, A)`, where `A: Deserialize` is the args. Read the view's state with `ctx.state::<S>()?`.
 - **Ranges and patterns.** Serde checks types only. Take `Args<A>` to also check ranges, lengths, patterns, and formats:
 
@@ -118,7 +119,7 @@ curl -H 'Viewdat-Protocol: 1.0' localhost:8787/
 
 ## Serving
 
-`.serve()` reads `HOST` and `PORT`, and `.serve_at(":3000")` takes an address. Both shut down on ctrl-c and `SIGTERM`, and give running requests 10 seconds.
+`.serve()` reads `HOST` and `PORT`, and `.serve_at(":3000")` takes an address. Both shut down on ctrl-c and `SIGTERM`, and give running requests 10 seconds (`App::shutdown_timeout`).
 
 To mount the app in an axum router:
 

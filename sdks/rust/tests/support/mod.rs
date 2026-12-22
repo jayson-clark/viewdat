@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-#[cfg(all(feature = "schema", feature = "sealing"))]
+#[cfg(feature = "schema")]
 pub mod http_app;
 pub mod shop;
 pub mod streaming;
@@ -28,7 +28,7 @@ impl HandleBytes for viewdat::AppHandle {
     }
 }
 
-/// A view that answers 404, to hang events on: `.view("/cart", blank().event("cart.x", handler))`.
+/// An empty view to hang events on: `.view("/cart", blank().event("cart.x", handler))`.
 pub fn blank() -> Route {
     Route::new(|_ctx: Ctx| async { None::<Document> })
 }

@@ -28,26 +28,12 @@ use crate::client::ParsedClient;
 use crate::ctx::{Ctx, CtxInner};
 use crate::encode::{Encoder, Mode};
 use crate::error::{Error, Result};
+use crate::util::random_unit;
 use bytes::Bytes;
 use futures::FutureExt;
-use http::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_TYPE as CT, ETAG, VARY};
+use http::header::{ACCEPT, ACCEPT_ENCODING, CONTENT_TYPE as CT};
 use http::{HeaderMap, HeaderValue, Method, Response};
 use std::sync::{Arc, OnceLock};
-
-fn rand_unit() -> f64 {
-    use std::cell::Cell;
-    thread_local!(static SEED: Cell<u64> = Cell::new(
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0x9e3779b97f4a7c15) | 1
-    ));
-    SEED.with(|s| {
-        let mut x = s.get();
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        s.set(x);
-        (x >> 11) as f64 / (1u64 << 53) as f64
-    })
-}
 
 /// HTTP/2 may send one `Cookie` header per cookie: joined as HTTP/1.1 sends them (RFC 9113 §8.2.3),
 /// so `header("cookie")` has them all.
@@ -72,28 +58,35 @@ impl AppHandle {
             Validate::Default => self.inner.mode == Mode::Development,
             Validate::Always => true,
             Validate::Never => false,
-            Validate::Sample(p) => rand_unit() < p,
+            Validate::Sample(p) => random_unit() < p,
         }
     }
 
     /// The encoder of a response to this request's view or event: sealed actions are sealed
     /// (protocol §7.3.1) with the request's routed path.
     pub(crate) fn encoder_for(&self, ctx: &Ctx, force_validate: bool) -> Encoder<'_> {
-        let enc = self.encoder(ctx.client_info(), force_validate);
-        #[cfg(feature = "sealing")]
-        let enc = enc.sealing(
+        self.encoder(ctx.client_info(), force_validate).sealing(
             self.inner.sealing.clone(),
             crate::seal::routed_path(&ctx.inner.rel),
-        );
-        enc
+        )
     }
 
+    /// An encoder with no path to bind a seal to: a sealed action fails, unless [`Encoder::sealing`] or
+    /// [`Encoder::preview`] says otherwise.
     pub(crate) fn encoder(&self, client: &ParsedClient, force_validate: bool) -> Encoder<'_> {
         Encoder::with_catalog(&self.inner.catalog)
             .version(client.catalog_version)
             .mode(self.inner.mode)
             .validate(self.should_validate(force_validate))
             .logger(&*self.inner.logger)
+    }
+
+    /// The encoder of a published batch, for a stream connection or another host: production rules in every mode
+    /// (failures are removed, too-new output is stripped, streaming §2.2.2), validated as the app's other output is.
+    pub(crate) fn batch_encoder(&self, client: &ParsedClient) -> Encoder<'_> {
+        self.encoder(client, false)
+            .mode(Mode::Production)
+            .validate(self.should_validate(false))
     }
 
     /// The request's context, after the app's auth hook (or with `user` in its place).
@@ -144,12 +137,10 @@ impl AppHandle {
             depth: 0,
             env: None,
             reads: None,
-            // Only apps with remotes collect what remote sections add (sections §8.1).
-            #[cfg(feature = "remote")]
-            remote: (!self.inner.remotes.is_empty()).then(crate::remote::SinkRef::default),
-            #[cfg(not(feature = "remote"))]
-            remote: crate::ctx::NoSink,
+            remote: None,
+            ids: None,
         }
+        .with_own_remote()
     }
 
     // ── The handler ─────────────────────────────────────────────────────────
@@ -200,26 +191,9 @@ impl AppHandle {
                 }
                 return self.open_stream(parts, None).await;
             }
-            // A platform's signed channel batch (sections §8.4).
             #[cfg(feature = "remote")]
             if let Some(remote) = self.remote_publish_route(path) {
-                if parts.method != Method::POST {
-                    return Err(method_not_allowed(&parts.method, "POST"));
-                }
-                // Read within the body limit before the signature is checked.
-                check_body_size(&parts.headers, &body, self.inner.max_body)?;
-                let signature = parts
-                    .headers
-                    .get("viewdat-signature")
-                    .and_then(|v| v.to_str().ok());
-                let (channel, ops) = remote.receive_batch(signature, &body)?;
-                self.publish(channel, ops).await?;
-                let mut h = respond::headers();
-                h.insert(
-                    respond::VIEWDAT_PROTOCOL,
-                    HeaderValue::from_static(crate::PROTOCOL_VERSION),
-                );
-                return Ok(full(respond::build(204, h, Bytes::new())));
+                return self.handle_remote_publish(remote, &parts, &body).await;
             }
             if let Some(id) = self.theme_route(path) {
                 return self.handle_theme(parts, id, ae).await;
@@ -233,21 +207,10 @@ impl AppHandle {
                         parts.headers.get(ACCEPT).and_then(|v| v.to_str().ok()),
                     );
                 let out = self.run_view(parts, None, false, progressive).await?;
-                let mut h = respond::headers();
-                h.insert(VARY, out.vary);
-                h.insert(CACHE_CONTROL, out.cache_control);
-                if let Some(etag) = out.etag {
-                    h.insert(ETAG, etag);
-                }
+                let h = out.header_map();
                 return Ok(match (out.body, out.parts) {
                     // 304 and 204 (an empty view): no body, no content type or encoding.
-                    (None, _) => {
-                        h.insert(
-                            respond::VIEWDAT_PROTOCOL,
-                            HeaderValue::from_static(crate::PROTOCOL_VERSION),
-                        );
-                        full(respond::build(out.status, h, Bytes::new()))
-                    }
+                    (None, _) => full(respond::build(out.status, h, Bytes::new())),
                     (Some(first), Some(p)) => self.respond_progressive(ae, first, p, h),
                     (Some(body), None) => full(self.respond(ae, 200, body, h, head).await),
                 });
@@ -302,6 +265,28 @@ impl AppHandle {
         }
     }
 
+    /// A platform's signed channel batch (sections §8.4): checked and published here.
+    #[cfg(feature = "remote")]
+    async fn handle_remote_publish(
+        &self,
+        remote: &crate::Remote,
+        parts: &http::request::Parts,
+        body: &Bytes,
+    ) -> Result<Response<Body>> {
+        if parts.method != Method::POST {
+            return Err(method_not_allowed(&parts.method, "POST"));
+        }
+        // Read within the body limit before the signature is checked.
+        check_body_size(&parts.headers, body, self.inner.max_body)?;
+        let signature = parts
+            .headers
+            .get("viewdat-signature")
+            .and_then(|v| v.to_str().ok());
+        let (channel, ops) = remote.receive_batch(signature, body)?;
+        self.publish(channel, ops).await?;
+        Ok(full(respond::build(204, respond::headers(), Bytes::new())))
+    }
+
     /// A progressive response: the document line, then one line per deferred part as it completes (streaming §1).
     fn respond_progressive(
         &self,
@@ -313,10 +298,6 @@ impl AppHandle {
         h.insert(
             CT,
             HeaderValue::from_static(crate::progressive::NDJSON_CONTENT_TYPE),
-        );
-        h.insert(
-            respond::VIEWDAT_PROTOCOL,
-            HeaderValue::from_static(crate::PROTOCOL_VERSION),
         );
         // The size isn't known up front, and line 1 is rarely under the 1 KiB threshold: compress whenever accepted.
         let encoding = if self.inner.compress {

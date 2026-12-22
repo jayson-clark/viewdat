@@ -452,7 +452,7 @@ app.section("recommendedProducts", SectionDef::new(recommended_products))     //
 
 In code, `section("recommendedProducts", { limit: 6 }, ...)` builds a reference, and `ctx.section(...)` renders one right away. The SDK expands references before sending, so the client never sees them. Events sent from a section's output are best registered as global events, since the section can appear on any view. See [sections](../../spec/sections.md) for the full rules.
 
-A section's `render` may return `null` (`None` in Python) to show nothing. That isn't a failure, so the reference's `fallback` isn't used. A view whose root is such a section is [empty](#empty-views), and an op that renders one again removes what it showed.
+A section's `render` may return `null` (`None` in Python and Rust) to show nothing. That isn't a failure, so the reference's `fallback` isn't used. A view whose root is such a section is [empty](#empty-views), and an op that renders one again removes what it showed.
 
 ### Sections from another server
 

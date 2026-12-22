@@ -41,8 +41,13 @@ fn opt_str(m: &Map<String, Value>, k: &str, what: &str) -> R<Option<String>> {
     }
 }
 
+/// The value of the member `k`, which `what` can't be without.
+fn required<T>(value: Option<T>, k: &str, what: &str) -> R<T> {
+    value.ok_or_else(|| ParseError(format!("{what}: missing {k}")))
+}
+
 fn req_str(m: &Map<String, Value>, k: &str, what: &str) -> R<String> {
-    opt_str(m, k, what)?.ok_or_else(|| ParseError(format!("{what}: missing {k}")))
+    required(opt_str(m, k, what)?, k, what)
 }
 
 fn opt_obj(m: &Map<String, Value>, k: &str, what: &str) -> R<Option<Object>> {
@@ -154,16 +159,11 @@ impl Element {
 
 /// An op of a `server` action's `optimistic` (protocol §7.3.2).
 fn optimistic_op(v: &Value) -> R<Op> {
-    match Op::from_json(v)? {
-        op @ (Op::Replace { .. }
-        | Op::Update { .. }
-        | Op::Insert { .. }
-        | Op::Remove { .. }
-        | Op::Move { .. }
-        | Op::Root { .. }
-        | Op::SetState { .. }) => Ok(op),
-        _ => perr(format!("not allowed in optimistic (protocol §7.3.2): {v}")),
+    let op = Op::from_json(v)?;
+    if !op.allowed_in_optimistic() {
+        return perr(format!("not allowed in optimistic (protocol §7.3.2): {v}"));
     }
+    Ok(op)
 }
 
 impl Action {
@@ -218,10 +218,7 @@ impl Action {
             }
             "navigate" => {
                 ActionKind::Navigate {
-                    to: m
-                        .get("to")
-                        .cloned()
-                        .ok_or_else(|| ParseError(format!("{what}: missing to")))?,
+                    to: required(m.get("to").cloned(), "to", &what)?,
                     replace: m.get("replace").cloned(),
                     presentation: match opt_str(m, "presentation", &what)? {
                         None => None,
@@ -233,25 +230,23 @@ impl Action {
             }
             "back" => ActionKind::Back,
             "openUrl" => ActionKind::OpenUrl {
-                url: m
-                    .get("url")
-                    .cloned()
-                    .ok_or_else(|| ParseError(format!("{what}: missing url")))?,
+                url: required(m.get("url").cloned(), "url", &what)?,
             },
             "setState" => ActionKind::SetState {
-                values: opt_obj(m, "values", &what)?
-                    .ok_or_else(|| ParseError(format!("{what}: missing values")))?,
+                values: required(opt_obj(m, "values", &what)?, "values", &what)?,
             },
             "toggleState" => ActionKind::ToggleState {
                 key: req_str(m, "key", &what)?,
             },
             "apply" => ActionKind::Apply {
-                ops: opt_list(m, "ops", &what, Op::from_json)?
-                    .ok_or_else(|| ParseError(format!("{what}: missing ops")))?,
+                ops: required(opt_list(m, "ops", &what, Op::from_json)?, "ops", &what)?,
             },
             "sequence" => ActionKind::Sequence {
-                actions: opt_list(m, "actions", &what, Action::from_json)?
-                    .ok_or_else(|| ParseError(format!("{what}: missing actions")))?,
+                actions: required(
+                    opt_list(m, "actions", &what, Action::from_json)?,
+                    "actions",
+                    &what,
+                )?,
             },
             "refresh" => ActionKind::Refresh {
                 keep: m
@@ -312,10 +307,7 @@ impl Op {
         Ok(match name.as_str() {
             "replace" => Op::Replace {
                 id: req_str(m, "id", w)?,
-                node: Node::from_json(
-                    m.get("node")
-                        .ok_or_else(|| ParseError(format!("{w}: missing node")))?,
-                )?,
+                node: Node::from_json(required(m.get("node"), "node", w)?)?,
                 animate: animate(m, w)?,
                 if_exists: opt_bool(m, "ifExists", w)?,
             },
@@ -329,11 +321,7 @@ impl Op {
             },
             "insert" => Op::Insert {
                 parent: req_str(m, "parent", w)?,
-                nodes: nodes(
-                    m.get("nodes")
-                        .ok_or_else(|| ParseError(format!("{w}: missing nodes")))?,
-                    w,
-                )?,
+                nodes: nodes(required(m.get("nodes"), "nodes", w)?, w)?,
                 slot: opt_str(m, "slot", w)?,
                 at: position(m, w)?,
                 animate: animate(m, w)?,
@@ -378,17 +366,13 @@ impl Op {
                 if_exists: opt_bool(m, "ifExists", w)?,
             },
             "setState" => Op::SetState {
-                values: opt_obj(m, "values", w)?
-                    .ok_or_else(|| ParseError(format!("{w}: missing values")))?,
+                values: required(opt_obj(m, "values", w)?, "values", w)?,
             },
             "meta" => Op::Meta {
                 values: opt_obj(m, "values", w)?.unwrap_or_default(),
             },
             "run" => {
-                let action = Action::from_json(
-                    m.get("action")
-                        .ok_or_else(|| ParseError(format!("{w}: missing action")))?,
-                )?;
+                let action = Action::from_json(required(m.get("action"), "action", w)?)?;
                 if action.sends_event() {
                     return perr("run can't dispatch a server action (protocol §6.9)");
                 }

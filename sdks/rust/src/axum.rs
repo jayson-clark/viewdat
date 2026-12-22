@@ -14,7 +14,9 @@ use bytes::Bytes;
 use futures::future::BoxFuture;
 use http::{Method, Request, Response, header};
 use std::convert::Infallible;
+use std::future::Future;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 /// A `tower::Service` serving the app: mount it with
 /// `Router::new().nest_service("/ui", app.into_service())` or use it as a
@@ -40,7 +42,8 @@ impl AppHandle {
 
     /// Serves the app until ctrl-c or SIGTERM, then shuts down gracefully:
     /// [`drain_streams`](AppHandle::drain_streams) first (so open SSE bodies don't hold the
-    /// shutdown), then no new connections, with a 10 second backstop for requests still running.
+    /// shutdown), then no new connections. Requests still running get
+    /// [`App::shutdown_timeout`](crate::App::shutdown_timeout), 10 seconds by default.
     ///
     /// Listens on the `HOST` and `PORT` environment variables, else `127.0.0.1:8787`. To
     /// listen on every interface, set `HOST=0.0.0.0`. See [`serve_at`](Self::serve_at) for
@@ -58,20 +61,30 @@ impl AppHandle {
         self.inner
             .logger
             .info(&format!("listening on http://{}", listener.local_addr()?));
+        self.serve_until(listener, wait_for_signal()).await
+    }
+
+    /// Serves on `listener` until `stop`, then shuts down.
+    async fn serve_until(
+        &self,
+        listener: tokio::net::TcpListener,
+        stop: impl Future<Output = ()> + Send + 'static,
+    ) -> std::io::Result<()> {
         let app = self.clone();
-        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let (stopped_tx, stopped) = tokio::sync::oneshot::channel::<()>();
         let shutdown = async move {
-            wait_for_signal().await;
+            stop.await;
             app.inner.logger.info("shutting down");
             app.drain_streams();
-            let _ = stop_tx.send(());
+            let _ = stopped_tx.send(());
         };
         let server =
             axum::serve(listener, self.clone().into_router()).with_graceful_shutdown(shutdown);
+        let timeout = self.inner.shutdown_timeout;
         tokio::select! {
             r = server => r,
-            // Backstop: requests still running 10 s after the signal are dropped.
-            _ = async { let _ = stop_rx.await; tokio::time::sleep(std::time::Duration::from_secs(10)).await } => Ok(()),
+            // Requests that still run then are dropped.
+            _ = async { let _ = stopped.await; tokio::time::sleep(timeout).await } => Ok(()),
         }
     }
 
@@ -125,6 +138,12 @@ impl tower::Service<Request<Body>> for ViewdatService {
 }
 
 impl crate::App {
+    /// How long [`serve`](Self::serve) waits for running requests when it shuts down. Default 10 s.
+    pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
+        self.cfg.shutdown_timeout = timeout;
+        self
+    }
+
     /// [`build`](crate::App::build)s the app and [`serve`](AppHandle::serve)s it.
     pub async fn serve(self) -> std::io::Result<()> {
         self.build().serve().await
@@ -187,6 +206,48 @@ async fn wait_for_signal() {
 #[cfg(test)]
 mod tests {
     use super::resolve_addr;
+    use crate::{App, Catalog, Ctx, Document, Logger};
+    use std::time::{Duration, Instant};
+    use tokio::io::AsyncWriteExt;
+
+    struct Quiet;
+    impl Logger for Quiet {
+        fn warn(&self, _: &str) {}
+        fn error(&self, _: &str) {}
+    }
+
+    #[tokio::test]
+    async fn a_request_that_never_ends_holds_the_shutdown_for_its_timeout() {
+        let catalog = r#"{"name":"t","version":1,"components":{}}"#;
+        let (started, running) = tokio::sync::oneshot::channel::<()>();
+        let started = std::sync::Mutex::new(Some(started));
+        let app = App::new(Catalog::from_json(catalog).unwrap())
+            .logger(Quiet)
+            .shutdown_timeout(Duration::from_millis(100))
+            .view("/", move |_ctx: Ctx| {
+                let _ = started.lock().unwrap().take().unwrap().send(());
+                std::future::pending::<Document>()
+            })
+            .build();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            app.serve_until(listener, async { stopped.await.unwrap() })
+                .await
+        });
+        let mut conn = tokio::net::TcpStream::connect(addr).await.unwrap();
+        conn.write_all(b"GET / HTTP/1.1\r\nHost: t\r\n\r\n")
+            .await
+            .unwrap();
+        running.await.unwrap();
+        let at = Instant::now();
+        stop.send(()).unwrap();
+        server.await.unwrap().unwrap();
+        let took = at.elapsed();
+        assert!(took >= Duration::from_millis(100), "{took:?}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
 
     #[test]
     fn addresses() {

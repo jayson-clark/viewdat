@@ -1,4 +1,4 @@
-#![cfg(all(feature = "sealing", feature = "schema"))]
+#![cfg(feature = "schema")]
 //! Behavior beyond the conformance fixtures: sealed args, the section manifest, and the windowing helper.
 
 mod support;
@@ -11,7 +11,8 @@ use std::time::Duration;
 use support::{HandleBytes, Lines, shop_catalog};
 use viewdat::{
     App, AppHandle, ChannelParams, Ctx, Document, Encoder, Error, JsonSchema, Op, Route,
-    SectionDef, SectionParams, StreamOptions, feed_window, node, ops, sealed, section, server,
+    SectionDef, SectionParams, StreamOptions, defer, feed_window, node, ops, sealed, section,
+    server,
 };
 
 const SECRET: &str = "viewdat-test-secret-0123456789abcdef0123456789";
@@ -114,7 +115,7 @@ async fn sealing_without_keys_or_with_a_path_that_doesnt_decode_is_a_500_for_eve
 }
 
 #[test]
-#[should_panic(expected = "at least 32 bytes")]
+#[should_panic(expected = "seal key 1: its secret must be at least 32 bytes")]
 fn a_short_secret_is_a_startup_error() {
     let _ = App::new(shop_catalog())
         .seal_keys([("k1", "short")])
@@ -136,8 +137,20 @@ fn a_secret_of_15_two_byte_characters_is_too_short() {
         .build();
 }
 
+/// With a `kid` and a secret the wrong way round, the `kid` is the secret.
 #[test]
-#[should_panic(expected = "listed twice")]
+fn an_error_about_a_key_has_no_part_of_it() {
+    let secret = "0123456789abcdef0123456789abcdef";
+    let start = || App::new(shop_catalog()).seal_keys([("k1", SECRET), (secret, "k2")]);
+    let said = std::panic::catch_unwind(start).err().unwrap();
+    assert_eq!(
+        *said.downcast::<String>().unwrap(),
+        "viewdat: seal key 2: its secret must be at least 32 bytes (UTF-8)"
+    );
+}
+
+#[test]
+#[should_panic(expected = "seal key 2: its kid \"k1\" is used twice")]
 fn a_duplicate_kid_is_a_startup_error() {
     let _ = App::new(shop_catalog())
         .seal_keys([("k1", SECRET), ("k1", SECRET)])
@@ -231,6 +244,132 @@ async fn a_published_batch_cant_carry_a_sealed_action() {
         lines.joined().contains("render_failed"),
         "{}",
         lines.joined()
+    );
+}
+
+#[tokio::test]
+async fn a_references_fallback_cant_be_sealed_in_a_batch_even_if_it_isnt_shown() {
+    let buy = || {
+        node("Button")
+            .with_id("b")
+            .with_on("press", server("x.y").seal())
+    };
+    let ok = |text: &str| Ok::<_, Error>(node("Text").with_prop("text", text));
+    let lines = Lines::default();
+    let app = App::new(shop_catalog())
+        .logger(lines.clone())
+        .seal_keys([("k1", SECRET)])
+        .section(
+            "hello",
+            SectionDef::new(move |_ctx: Ctx| async move { ok("hello") }),
+        )
+        .section(
+            "nested",
+            SectionDef::new(move |_ctx: Ctx| async move {
+                Ok::<_, Error>(node("Stack").with_child(section("hello", ()).with_fallback(buy())))
+            }),
+        )
+        .section(
+            "alias",
+            SectionDef::new(move |_ctx: Ctx| async move {
+                Ok::<_, Error>(section("hello", ()).with_fallback(buy()))
+            }),
+        )
+        .channel("*", |_c: Ctx, _p: ChannelParams| async { true })
+        .build();
+    // Outside any section, the `publish` fails.
+    let err = app
+        .publish(
+            "c",
+            ops![ops::replace_with(
+                "x",
+                section("hello", ()).with_fallback(buy())
+            )],
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message().contains("can't be published"), "{err}");
+    // Inside one, that section fails.
+    let s = app.test().stream().channels(["c"]).await.unwrap();
+    s.next().await;
+    let unavailable = || node("Text").with_prop("text", "unavailable");
+    app.publish(
+        "c",
+        ops![ops::insert(
+            "list",
+            ["nested", "alias"].map(|name| section(name, ()).with_fallback(unavailable()))
+        )],
+    )
+    .await
+    .unwrap();
+    let shown = json!({ "type": "Text", "props": { "text": "unavailable" } });
+    assert_eq!(s.next().await["ops"][0]["nodes"], json!([shown, shown]));
+    assert!(
+        lines.joined().contains("renders a sealed action"),
+        "{}",
+        lines.joined()
+    );
+}
+
+#[tokio::test]
+async fn a_deferred_part_cant_be_sealed_in_a_batch() {
+    let buy = || {
+        node("Button")
+            .with_id("b")
+            .with_on("press", server("x.y").seal())
+    };
+    let text = |text: &str| node("Text").with_prop("text", text);
+    let late = move || defer("late", text("..."), async move { Ok(buy()) });
+    let lines = Lines::default();
+    let app = App::new(shop_catalog())
+        .logger(lines.clone())
+        .seal_keys([("k1", SECRET)])
+        .section(
+            "plain",
+            SectionDef::new(move |_ctx: Ctx| async move {
+                Ok::<_, Error>(node("Stack").with_child(late().with_fallback(text("later"))))
+            }),
+        )
+        .section(
+            "bare",
+            SectionDef::new(move |_ctx: Ctx| async move {
+                Ok::<_, Error>(node("Stack").with_child(late()))
+            }),
+        )
+        .section(
+            "sealed",
+            SectionDef::new(move |_ctx: Ctx| async move {
+                Ok::<_, Error>(node("Stack").with_child(late().with_fallback(buy())))
+            }),
+        )
+        .channel("*", |_c: Ctx, _p: ChannelParams| async { true })
+        .build();
+    let s = app.test().stream().channels(["c"]).await.unwrap();
+    s.next().await;
+    for (name, shown) in [
+        (
+            "plain",
+            json!([{ "type": "Stack", "children": [
+                { "type": "Text", "id": "late", "props": { "text": "later" } }
+            ] }]),
+        ),
+        ("bare", json!([{ "type": "Stack" }])),
+        // As when the section itself renders one.
+        (
+            "sealed",
+            json!([{ "type": "Text", "props": { "text": "unavailable" } }]),
+        ),
+    ] {
+        let nodes = [section(name, ()).with_fallback(text("unavailable"))];
+        app.publish("c", ops![ops::insert("list", nodes)])
+            .await
+            .unwrap();
+        assert_eq!(s.next().await["ops"][0]["nodes"], shown, "{name}");
+    }
+    let log = lines.joined();
+    assert!(
+        log.contains("defer \"late\" renders a sealed action"),
+        "{log}"
     );
 }
 
@@ -360,4 +499,40 @@ async fn a_sealed_action_inside_a_deferred_part_is_sealed_with_the_documents_pat
         .collect();
     assert_eq!(lines.len(), 2, "the part line arrives: {text}");
     assert_eq!(lines[1]["ops"][0]["node"]["on"]["press"]["sealed"], want);
+}
+
+#[tokio::test]
+async fn a_client_that_accepts_ndjson_gets_the_same_seals() {
+    let button = |id: &str| {
+        node("Button")
+            .with_id(id)
+            .with_on("press", server("x.y").seal())
+    };
+    let app = App::new(shop_catalog())
+        .logger(Lines::default())
+        .seal_keys([("k1", SECRET)])
+        .view("/", move |ctx: Ctx| async move {
+            let mut root = node("Stack").with_child(button("now"));
+            if ctx.query("defer").is_some() {
+                let late = async move { Ok(button("late")) };
+                root = root.with_child(viewdat::defer("late", node("Text"), late));
+            }
+            Document::new(root)
+        })
+        .build();
+    let load = async |url: &str, accept: &str| {
+        let req = http::Request::get(url).header("Accept", accept);
+        let res = app.handle_bytes(req.body(Bytes::new()).unwrap()).await;
+        assert_eq!(res.status(), 200, "{url} {accept}");
+        let text = String::from_utf8(res.body().to_vec()).unwrap();
+        serde_json::from_str::<Value>(text.lines().next().unwrap()).unwrap()
+    };
+    let json = "application/vnd.viewdat+json";
+    let ndjson = "application/vnd.viewdat+ndjson, application/vnd.viewdat+json";
+    let plain = load("/", json).await;
+    assert!(plain["root"]["children"][0]["on"]["press"]["sealed"].is_string());
+    assert_eq!(load("/", ndjson).await, plain);
+    let first = load("/?defer=1", ndjson).await;
+    assert_eq!(first["deferred"], json!(["late"]));
+    assert!(first["root"]["children"][0]["on"]["press"]["sealed"].is_string());
 }

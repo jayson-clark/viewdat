@@ -25,7 +25,10 @@ impl crate::AppHandle {
                 ));
             }
             let mut ops = resolve_published_defers(&app, ops?).await?;
-            crate::ids::own_published(&app.inner, &mut ops);
+            if !app.inner.remotes.is_empty() {
+                crate::remote::RemoteIds::new(app.inner.clone(), Some("publish".into()))
+                    .own_ops(&mut ops);
+            }
             if app.inner.mode == Mode::Development {
                 warn_inline(&app, &channel, &ops);
             }
@@ -92,10 +95,8 @@ async fn resolve_published_defers(app: &crate::AppHandle, ops: Vec<Op>) -> crate
                 let deferred = matches!(node, Node::Defer(_));
                 published_tree(app.clone(), node).await?.map(|mut node| {
                     // A defer's own id gives way to the one of the node it replaces.
-                    match &mut node {
-                        Node::Element(e) if deferred => e.id = Some(id.clone()),
-                        Node::Section(r) if deferred => r.id = Some(id.clone()),
-                        _ => {}
+                    if let Some(own) = node.id_mut().filter(|_| deferred) {
+                        *own = Some(id.clone());
                     }
                     Op::Replace {
                         id,
@@ -165,7 +166,7 @@ fn published_tree(
 ) -> BoxFuture<'static, crate::Result<Option<Node>>> {
     match n {
         Node::Section(_) => futures::future::ready(Ok(Some(n))).boxed(),
-        Node::Element(e) if !crate::node::has_refs(&e) => {
+        Node::Element(e) if !e.has_refs() => {
             futures::future::ready(Ok(Some(Node::Element(e)))).boxed()
         }
         Node::Element(mut e) => async move {
@@ -180,12 +181,9 @@ fn published_tree(
         }
         .boxed(),
         Node::Defer(d) => async move {
-            let with_id = |n: Node| -> Node {
-                let mut n = n;
-                match &mut n {
-                    Node::Element(e) => e.id = Some(d.id.clone()),
-                    Node::Section(r) => r.id = Some(d.id.clone()),
-                    Node::Defer(_) => {}
+            let with_id = |mut n: Node| -> Node {
+                if let Some(own) = n.id_mut() {
+                    *own = Some(d.id.clone());
                 }
                 n
             };

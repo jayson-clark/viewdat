@@ -405,6 +405,20 @@ impl Op {
             Op::Theme { .. } => "theme",
         }
     }
+
+    /// Whether a `server` action's `optimistic` may hold it (protocol §7.3.2).
+    pub(crate) fn allowed_in_optimistic(&self) -> bool {
+        matches!(
+            self,
+            Op::Replace { .. }
+                | Op::Root { .. }
+                | Op::Update { .. }
+                | Op::Insert { .. }
+                | Op::Remove { .. }
+                | Op::Move { .. }
+                | Op::SetState { .. }
+        )
+    }
 }
 
 /// A batch of ops of mixed kinds: `ops![ops::remove("a"), ops::set_state(..)]`

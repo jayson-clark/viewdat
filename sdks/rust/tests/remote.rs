@@ -16,8 +16,8 @@ use support::{HandleBytes, Lines, fixtures};
 use viewdat::__private::{Rewriter, is_platform_path, jcs, split_section_id};
 use viewdat::{
     App, AppHandle, Catalog, Ctx, Dimension, Document, Error, ForwardTarget, Mode, Op,
-    PublishedBatch, Remote, Route, SectionDef, node, ops, sealed, section, server, sign_batch,
-    state, verify_signature,
+    PublishedBatch, Remote, Route, SectionDef, Validate, node, ops, sealed, section, server,
+    sign_batch, state, verify_signature,
 };
 
 const SECRET: &str = "remote-test-secret-0123456789abcdef0123456789";
@@ -443,7 +443,7 @@ async fn publishes_a_platforms_signed_batches_on_the_hosts_channel_rewritten() {
     let plat = App::new(menu_catalog())
         .mode(Mode::Production)
         .logger(Lines::default())
-        .forward_publishes_to(
+        .forward_publishes(
             ForwardTarget::new(
                 "https://shop.test/_viewdat/remote/acme/publish",
                 "k1",
@@ -504,6 +504,89 @@ async fn publishes_a_platforms_signed_batches_on_the_hosts_channel_rewritten() {
 }
 
 #[tokio::test]
+async fn a_forwarded_batch_carries_what_its_own_remote_sections_add() {
+    let posted: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let log = posted.clone();
+    // The shop shows the menu's view as a section, and forwards its batches to a mall that shows the shop's.
+    let shop = host_with(&platform(None, false), |a| {
+        a.forward_publishes(
+            ForwardTarget::new("https://mall.test/publish", "k1", SECRET).transport(
+                move |req: http::Request<Bytes>| {
+                    let body = serde_json::from_slice(req.body()).unwrap();
+                    log.lock().unwrap().push(body);
+                    async { Ok::<_, Infallible>(http::Response::new(Bytes::new())) }
+                },
+            ),
+        )
+    });
+    let menu = section("menu", json!({ "store": "5" })).with_id("menu");
+    shop.publish("home", vec![ops::insert("page", [menu])])
+        .await
+        .unwrap();
+    for _ in 0..100 {
+        if !posted.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let posted = posted.lock().unwrap();
+    assert_eq!(posted.len(), 1);
+    let ops = posted[0]["ops"].as_array().unwrap();
+    assert_eq!(ops.len(), 3, "{ops:?}");
+    let list = &ops[0]["nodes"][0];
+    assert_eq!(
+        (&ops[0]["op"], &list["type"]),
+        (&json!("insert"), &json!("MenuList"))
+    );
+    assert_eq!(
+        list["children"][0]["props"]["label"],
+        json!({ "$state": "acme/label" })
+    );
+    assert_eq!(
+        ops[1..],
+        [
+            json!({ "op": "setState", "values": { "acme/label": "Tea (5)" } }),
+            json!({ "op": "subscribe", "channel": "acme/menu:5" }),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_forwarded_batch_is_validated_as_the_apps_other_output_is() {
+    for (validate, reports) in [(Validate::Always, 1), (Validate::Never, 0)] {
+        let lines = Lines::default();
+        let posted = Arc::new(AtomicBool::new(false));
+        let done = posted.clone();
+        let app = App::new(menu_catalog())
+            .mode(Mode::Production)
+            .logger(lines.clone())
+            .validate_output(validate)
+            .forward_publishes(
+                ForwardTarget::new("https://shop.test/publish", "k1", SECRET).transport(
+                    move |_: http::Request<Bytes>| {
+                        done.store(true, Ordering::SeqCst);
+                        async { Ok::<_, Infallible>(http::Response::new(Bytes::new())) }
+                    },
+                ),
+            )
+            .build();
+        let wrong = node("MenuItem").with_id("i9").with_prop("label", 5);
+        app.publish("menu:5", vec![ops::insert("list", [wrong])])
+            .await
+            .unwrap();
+        for _ in 0..100 {
+            if posted.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(posted.load(Ordering::SeqCst));
+        let log = lines.joined();
+        assert_eq!(log.matches("invalid output").count(), reports, "{log}");
+    }
+}
+
+#[tokio::test]
 async fn refuses_a_batch_with_a_bad_or_old_signature() {
     let h = host(&platform(None, false));
     let body = json!({ "channel": "menu:5", "ops": [] }).to_string();
@@ -521,7 +604,13 @@ async fn refuses_a_batch_with_a_bad_or_old_signature() {
         }
     };
     let now = SystemTime::now();
-    let wrong = send(sign_batch(body.as_bytes(), "k1", "wrong", now)).await;
+    let wrong = send(sign_batch(
+        body.as_bytes(),
+        "k1",
+        &SECRET.replace("test", "wrong"),
+        now,
+    ))
+    .await;
     assert_eq!(wrong.status(), 401);
     assert_eq!(json_of(&wrong)["error"]["code"], "invalid_signature");
     let old = send(sign_batch(
@@ -542,6 +631,82 @@ async fn refuses_a_batch_with_a_bad_or_old_signature() {
         )
         .await;
     assert_eq!(get.status(), 405);
+}
+
+#[tokio::test]
+async fn publish_keys_follow_the_rule_of_seal_keys() {
+    // The message of the panic, or `None` when the keys are taken.
+    fn refusal(make: impl FnOnce() + std::panic::UnwindSafe) -> Option<String> {
+        let p = std::panic::catch_unwind(make).err()?;
+        Some(*p.downcast::<String>().expect("a message"))
+    }
+    fn remote(keys: &[(&str, &str)]) -> Option<String> {
+        let keys: Vec<(String, String)> = keys
+            .iter()
+            .map(|(k, s)| (k.to_string(), s.to_string()))
+            .collect();
+        refusal(|| {
+            let _ = Remote::new("acme", "https://menu.acme.test", "acme-menu").publish_keys(keys);
+        })
+    }
+    fn target(kid: &str, secret: &str) -> Option<String> {
+        refusal(|| {
+            let _ = ForwardTarget::new("https://shop.test/publish", kid, secret);
+        })
+    }
+    let (short, two_byte, long) = (&SECRET[..31], "é".repeat(16), "x".repeat(33));
+    let (bad_kid, bad_secret) = (
+        "its kid must be 1 to 32 of A-Za-z0-9_-",
+        "its secret must be at least 32 bytes (UTF-8)",
+    );
+    for (kid, secret, why) in [
+        ("k1", "", bad_secret),
+        ("k1", short, bad_secret),
+        ("k1", &"é".repeat(15), bad_secret),
+        ("", SECRET, bad_kid),
+        ("a.b", SECRET, bad_kid),
+        ("é", SECRET, bad_kid),
+        (&long, SECRET, bad_kid),
+        // The two the wrong way round, so the `kid` is the secret: one that isn't a `kid`, and one that could be.
+        ("the+secret/in+the/place+of+the+id=", "k1", bad_kid),
+        ("0123456789abcdef0123456789abcdef", "k1", bad_secret),
+    ] {
+        // The whole message: neither of the two is in it.
+        assert_eq!(
+            remote(&[(kid, secret)]),
+            Some(format!("viewdat: publish key 1: {why}"))
+        );
+        assert_eq!(
+            remote(&[("ok", SECRET), (kid, secret)]),
+            Some(format!("viewdat: publish key 2: {why}"))
+        );
+        assert_eq!(
+            target(kid, secret),
+            Some(format!("viewdat: publish key: {why}"))
+        );
+    }
+    assert_eq!(
+        remote(&[("k1", SECRET), ("k2", SECRET), ("k1", &two_byte)]).as_deref(),
+        Some("viewdat: publish key 3: its kid \"k1\" is used twice")
+    );
+    assert_eq!(remote(&[("k1", &two_byte), ("k_1-A", SECRET)]), None);
+    assert_eq!(target("k1", &two_byte), None);
+    // A remote without keys is allowed, and takes no batch.
+    let app = App::new(shop_catalog())
+        .logger(Lines::default())
+        .remote(Remote::new("acme", "https://menu.acme.test", "acme-menu"))
+        .build();
+    let body = json!({ "channel": "menu:5", "ops": [] }).to_string();
+    let sig = sign_batch(body.as_bytes(), "k1", SECRET, SystemTime::now());
+    let res = app
+        .handle_bytes(
+            http::Request::post("/_viewdat/remote/acme/publish")
+                .header("Viewdat-Signature", sig)
+                .body(Bytes::from(body))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(res.status(), 401);
 }
 
 // ── Nothing to show, failures, and varies ───────────────────────────────────
@@ -1539,7 +1704,7 @@ async fn forwards_a_channels_batches_in_order() {
     let plat = App::new(menu_catalog())
         .mode(Mode::Production)
         .logger(Lines::default())
-        .forward_publishes_to(
+        .forward_publishes(
             ForwardTarget::new("https://shop.test/publish", "k1", SECRET).transport(
                 move |req: http::Request<Bytes>| {
                     let b: Value = serde_json::from_slice(req.body()).unwrap();

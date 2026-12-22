@@ -158,6 +158,48 @@ async fn validates_params_applies_defaults_and_reports_invalid_params() {
     assert!(e.message().contains("limit"), "{}", e.message());
 }
 
+/// `2.0` and `2` are the same JSON number (protocol §1): an integer param takes either.
+#[tokio::test]
+async fn an_integer_param_takes_a_number_written_with_a_fraction() {
+    #[derive(Deserialize)]
+    #[cfg_attr(feature = "schema", derive(viewdat::JsonSchema))]
+    struct P {
+        limit: u32,
+    }
+    let (app, _) = dev_app();
+    let app = app.section(
+        "plain",
+        SectionDef::new(|_ctx: Ctx, p: P| async move {
+            Ok::<_, Error>(Text::new(format!("plain {}", p.limit)))
+        }),
+    );
+    #[cfg(feature = "schema")]
+    let app = app.section(
+        "typed",
+        SectionDef::new(
+            |_ctx: Ctx, viewdat::SectionParams(p): viewdat::SectionParams<P>| async move {
+                Ok::<_, Error>(Text::new(format!("typed {}", p.limit)))
+            },
+        ),
+    );
+    let app = app.build();
+    let sections: &[&str] = if cfg!(feature = "schema") {
+        &["plain", "typed"]
+    } else {
+        &["plain"]
+    };
+    for name in sections {
+        let show = |params| app.expand(Document::new(section(*name, params)));
+        let out = show(json!({ "limit": 2.0 })).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(&out).unwrap()["root"]["props"]["text"],
+            format!("{name} 2")
+        );
+        let e = show(json!({ "limit": 2.5 })).await.unwrap_err();
+        assert_eq!(e.code(), "invalid_params", "{e}");
+    }
+}
+
 #[tokio::test]
 async fn warns_in_development_when_the_output_id_wins() {
     let (app, lines) = dev_app();

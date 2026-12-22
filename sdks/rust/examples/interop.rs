@@ -1,6 +1,6 @@
 //! The cross-SDK interop app (scripts/interop): Redis backend, one channel pattern, one section, one sealed event.
 //! Env: PORT, REDIS_URL, PREFIX, SECRET, CATALOG (the exported catalog JSON). Not part of the public API.
-#[cfg(all(feature = "redis", feature = "axum", feature = "sealing"))]
+#[cfg(all(feature = "redis", feature = "axum"))]
 mod app {
     use axum::{Router, extract::RawQuery, routing::get, routing::post};
     use serde_json::json;
@@ -99,13 +99,13 @@ mod app {
     }
 }
 
-#[cfg(all(feature = "redis", feature = "axum", feature = "sealing"))]
+#[cfg(all(feature = "redis", feature = "axum"))]
 #[tokio::main]
 async fn main() {
     app::run().await
 }
 
-#[cfg(not(all(feature = "redis", feature = "axum", feature = "sealing")))]
+#[cfg(not(all(feature = "redis", feature = "axum")))]
 fn main() {
-    eprintln!("build with --features redis,axum (and sealing, a default feature)");
+    eprintln!("build with --features redis,axum");
 }

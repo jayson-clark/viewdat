@@ -2,11 +2,39 @@
 //! base64url of the JSON `{"e": event, "a": args, "p": path}` and `mac` is the base64url of
 //! HMAC-SHA256 over `"<kid>.<payload>"`. A seal makes the args tamper-proof, not secret.
 
-use crate::util::{b64_decode, b64_encode_into, is_b64url};
+use crate::util::{b64_decode, b64_encode_into, is_b64url, percent_decode_strict};
 use crate::value::Object;
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::Value;
 use sha2::Sha256;
+
+/// The rule for a seal key (protocol §7.3.1) and a publish key (sections §8.4): a `kid` of 1 to 32 characters from
+/// `A-Za-z0-9_-`, and a secret of at least 32 bytes (UTF-8). The error is about `name` and has neither of the two: when
+/// they are the wrong way round, the `kid` is the secret.
+pub(crate) fn check_key(name: &str, kid: &str, secret: &str) -> Result<(), String> {
+    if !(1..=32).contains(&kid.len()) || !kid.bytes().all(is_b64url) {
+        return Err(format!("{name}: its kid must be 1 to 32 of A-Za-z0-9_-"));
+    }
+    if secret.len() < 32 {
+        return Err(format!(
+            "{name}: its secret must be at least 32 bytes (UTF-8)"
+        ));
+    }
+    Ok(())
+}
+
+/// [`check_key`] for each of `keys`, none of which may have the `kid` of another. An error names a key by its place:
+/// `seal key 2`.
+pub(crate) fn check_keys(kind: &str, keys: &[(String, String)]) -> Result<(), String> {
+    for (i, (kid, secret)) in keys.iter().enumerate() {
+        let name = format!("{kind} {}", i + 1);
+        check_key(&name, kid, secret)?;
+        if keys[..i].iter().any(|(k, _)| k == kid) {
+            return Err(format!("{name}: its kid {kid:?} is used twice"));
+        }
+    }
+    Ok(())
+}
 
 struct Key {
     kid: String,
@@ -17,33 +45,17 @@ struct Key {
 pub(crate) struct Keys(Vec<Key>);
 
 impl Keys {
-    /// Validates the keys: a non-empty list, `kid`s of 1 to 32 characters from `A-Za-z0-9_-` without duplicates, secrets of at least 32 bytes (UTF-8).
+    /// Validates the keys: at least one, each as [`check_keys`] says.
     pub(crate) fn new(keys: Vec<(String, String)>) -> Result<Keys, String> {
         if keys.is_empty() {
             return Err("seal_keys needs at least one key".into());
         }
-        let mut out: Vec<Key> = Vec::with_capacity(keys.len());
-        for (kid, secret) in keys {
-            let ok = (1..=32).contains(&kid.len()) && kid.bytes().all(is_b64url);
-            if !ok {
-                return Err(format!(
-                    "seal key id {kid:?} must be 1 to 32 characters from A-Za-z0-9_-"
-                ));
-            }
-            if out.iter().any(|k| k.kid == kid) {
-                return Err(format!("seal key id {kid:?} is listed twice"));
-            }
-            if secret.len() < 32 {
-                return Err(format!(
-                    "the secret of seal key {kid:?} must be at least 32 bytes (for example the base64 of 32 random bytes)"
-                ));
-            }
-            out.push(Key {
-                kid,
-                secret: secret.into_bytes(),
-            });
-        }
-        Ok(Keys(out))
+        check_keys("seal key", &keys)?;
+        let keys = keys.into_iter().map(|(kid, secret)| Key {
+            kid,
+            secret: secret.into_bytes(),
+        });
+        Ok(Keys(keys.collect()))
     }
 
     /// The `sealed` string for an action's event and args (`{}` when absent) on `path` (the routed path), made with the first key.
@@ -104,21 +116,7 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 /// doesn't start with `/`, has an invalid percent sequence, or the bytes aren't UTF-8.
 pub(crate) fn routed_path(path: &str) -> Option<String> {
     let path = path.split('?').next().unwrap_or("");
-    let b = path.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' {
-            let hex = |x: Option<&u8>| x.and_then(|c| (*c as char).to_digit(16));
-            let (h, l) = (hex(b.get(i + 1))?, hex(b.get(i + 2))?);
-            out.push((h * 16 + l) as u8);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok().filter(|d| d.starts_with('/'))
+    percent_decode_strict(path).filter(|p| p.starts_with('/'))
 }
 
 #[cfg(test)]
