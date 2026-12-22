@@ -523,7 +523,7 @@ const app = createApp({
 });
 ```
 
-In Python the platform passes `forward_publishes=[ForwardTarget(url=..., key=RemoteKey("k1", ...), channels=["menu:*"])]` to `App`, and in Rust it calls `.forward_publishes_to(ForwardTarget::new(url, kid, secret).channels(["menu:*"]))`. A target's `channels` are names, or prefixes ending in `*`.
+In Python the platform passes `forward_publishes=[ForwardTarget(url=..., key=RemoteKey("k1", ...), channels=["menu:*"])]` to `App`, and in Rust it calls `.forward_publishes_to(ForwardTarget::new(url, kid, secret).channels(["menu:*"]))`. A target's `channels` are names, or prefixes ending in `*`. A batch that doesn't reach your server within the target's `timeout` (10 seconds by default) is dropped, and the failure is logged.
 
 The platform expands a forwarded batch once, for no user, so per-user content goes in a `refresh` instead. Your channel rules decide who may subscribe: a remote's channels are refused until you register a pattern for them, such as `app.channel("acme/:channel", (ctx, { channel }) => channel.startsWith("menu:"))` for menus every visitor may see.
 
