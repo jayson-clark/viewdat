@@ -1,38 +1,24 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Document } from "@viewdat/protocol";
-import { createClient, type Diagnostic, type ViewHost } from "@viewdat/client";
+import { createClient, type Diagnostic } from "@viewdat/client";
 import { checkSchema } from "../src/dev/validator.ts";
 import { fixtures } from "../../conformance/src/index.ts";
+import { catalog, doc, flush, host, json } from "./fixtures.js";
 
-const catalogJson = {
-  name: "shop",
-  version: 1,
-  minProtocol: "1.0",
-  components: { Stack: { since: 1, props: { type: "object" }, children: true }, Text: { since: 1, props: { type: "object" } } },
-};
+/** The validator module is imported lazily (and transformed on first use in tests): give it room to load. */
+const loaded = () => flush(200);
 
-const validDoc = (): Document => ({
-  viewdat: "1.0",
-  path: "/x",
-  root: { type: "Stack", id: "root", children: [{ type: "Text", id: "t", props: { text: "hi" } }] },
-});
 // `path` must start with "/", and `bogus` is not a document property
-const invalidDoc = () => ({ ...validDoc(), path: "nope", bogus: 1 }) as unknown as Document;
-
-const host = (): ViewHost => ({ navigate() {}, back() {}, openUrl() {}, hasAppAction: () => false, runAppAction() {} });
-const flush = async () => {
-  // The validator module is imported lazily (and transformed on first use in tests): give it room to load.
-  for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r));
-};
+const invalidDoc = () => ({ ...doc("/x"), path: "nope", bogus: 1 }) as unknown as Document;
 
 function setup(options: { validate?: "dev" | "always" | "never" } = {}) {
   const diags: Diagnostic[] = [];
   const client = createClient({
     baseUrl: "https://api.test",
-    catalog: catalogJson,
+    catalog,
     platform: "web",
-    fetch: (async () => new Response(JSON.stringify(validDoc()), { headers: { "Content-Type": "application/vnd.viewdat+json" } })) as unknown as typeof fetch,
+    fetch: async () => json(doc("/x")),
     onDiagnostic: (d) => diags.push(d),
     ...options,
   });
@@ -46,7 +32,7 @@ describe("development schema validation", () => {
   it("reports a schema-invalid document with its JSON pointer path", async () => {
     const { view, schema } = setup();
     view.setDocument(invalidDoc());
-    await flush(); // the validator loads lazily; payloads seen before it is ready are checked when it resolves
+    await loaded(); // the validator loads lazily; payloads seen before it is ready are checked when it resolves
     expect(schema()).toHaveLength(1);
     const d = schema()[0]!;
     expect(d.message).toMatch(/document violates protocol\.schema\.json/);
@@ -58,16 +44,16 @@ describe("development schema validation", () => {
 
   it("checks synchronously once the validator has loaded", async () => {
     const { view, schema } = setup();
-    view.setDocument(validDoc());
-    await flush();
+    view.setDocument(doc("/x"));
+    await loaded();
     view.setDocument(invalidDoc());
     expect(schema()).toHaveLength(1);
   });
 
   it("reports a schema-invalid batch, including from sources other than events", async () => {
     const { view, schema } = setup();
-    view.setDocument(validDoc());
-    await flush();
+    view.setDocument(doc("/x"));
+    await loaded();
     await view.applyBatch([{ op: "update", id: "t", props: { text: "yo" }, extra: true } as never], "stream");
     expect(schema()).toHaveLength(1);
     expect((schema()[0]!.detail as any).kind).toBe("batch");
@@ -76,9 +62,9 @@ describe("development schema validation", () => {
 
   it("is silent for valid documents and batches", async () => {
     const { view, schema } = setup();
-    view.setDocument(validDoc());
+    view.setDocument(doc("/x"));
     await view.applyBatch([{ op: "update", id: "t", props: { text: "yo" } }], "channel");
-    await flush();
+    await loaded();
     expect(schema()).toEqual([]);
   });
 
@@ -86,7 +72,7 @@ describe("development schema validation", () => {
     const { view, schema } = setup({ validate: "never" });
     view.setDocument(invalidDoc());
     await view.applyBatch([{ op: "bogus" } as never], "local");
-    await flush();
+    await loaded();
     expect(schema()).toEqual([]);
   });
 
@@ -95,7 +81,7 @@ describe("development schema validation", () => {
     const { view, schema } = setup({ validate: "always" });
     view.setDocument(invalidDoc());
     await view.applyBatch([{ op: "bogus" } as never], "local");
-    await flush();
+    await loaded();
     expect(schema()).toEqual([]);
   });
 });

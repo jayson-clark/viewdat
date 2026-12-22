@@ -1,78 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Document } from "@viewdat/protocol";
-import type { ClientOptions, ViewHost } from "@viewdat/client";
-import { checkFontUrls, createRuntime, resolve } from "@viewdat/client/internal";
+import { checkFontUrls, resolve } from "@viewdat/client/internal";
 import { memoryPersistence } from "@viewdat/client/persistence";
-
-const catalogJson = {
-  name: "shop",
-  version: 1,
-  minProtocol: "1.0",
-  tokens: { breakpoint: { sm: 1, md: 1, lg: 1 } },
-  breakpoints: ["sm", "md", "lg"],
-  $defs: { "tokens.breakpoint": { enum: ["sm", "md", "lg"] } },
-  components: { Stack: { since: 1, props: { type: "object" }, children: true }, Text: { since: 1, props: { type: "object" } } },
-};
-const doc = (extra: Partial<Document> = {}): Document => ({
-  viewdat: "1.0",
-  path: "/v",
-  root: { type: "Stack", id: "root", children: [{ type: "Text", id: "t", props: { text: "hi" } }] },
-  state: { n: 1 },
-  ...extra,
-});
-const json = (body: unknown, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/vnd.viewdat+json", ...headers } });
-const empty = (etag = '"e"') => new Response(null, { status: 204, headers: { ETag: etag } });
-const host = (): ViewHost => ({ navigate: () => {}, back: () => {}, openUrl: () => {}, hasAppAction: () => false, runAppAction: () => {} });
-const flush = async () => {
-  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
-};
-
-function setup(responder: (url: string, init: RequestInit | undefined, n: number) => Response | Promise<Response>, options: Partial<ClientOptions> = {}) {
-  const calls: { url: string; headers: Record<string, string> }[] = [];
-  const timers: { at: number; fn: () => void }[] = [];
-  let t = 0;
-  const diagnostics: string[] = [];
-  const client = createRuntime({
-    baseUrl: "https://api.test",
-    catalog: catalogJson,
-    fetch: (async (url: string, init?: RequestInit) => {
-      calls.push({ url: String(url), headers: init?.headers as Record<string, string> });
-      return responder(String(url), init, calls.length - 1);
-    }) as unknown as typeof fetch,
-    scheduler: {
-      setTimeout: (fn, ms) => {
-        const timer = { at: t + ms, fn };
-        timers.push(timer);
-        return timer;
-      },
-      clearTimeout: (h) => void timers.splice(timers.indexOf(h as never), 1),
-    },
-    locale: () => "en",
-    online: () => true,
-    onDiagnostic: (d) => diagnostics.push(d.code),
-    ...options,
-  });
-  const advance = async (ms: number) => {
-    t += ms;
-    for (const timer of timers.filter((x) => x.at <= t)) {
-      timers.splice(timers.indexOf(timer), 1);
-      timer.fn();
-    }
-    await flush();
-  };
-  return { client, calls, diagnostics, advance };
-}
+import { catalog, doc, flush, host, json, setup } from "./fixtures.js";
 
 describe("empty views", () => {
+  const empty = (etag: string) => new Response(null, { status: 204, headers: { ETag: etag } });
+
   it("a 204 load is status empty; a refresh moves it to ready and back, with If-None-Match", async () => {
     let n = 0;
-    const { client, calls } = setup((_u, init) => {
-      const h = init?.headers as Record<string, string>;
+    const { client, calls } = setup((c) => {
       n++;
       if (n === 1) return empty('"e1"');
-      if (n === 2) return json(doc(), { ETag: '"d1"' });
-      return h["If-None-Match"] === '"d1"' ? empty('"e2"') : json(doc());
+      if (n === 2) return json(doc("/v"), { headers: { ETag: '"d1"' } });
+      return c.headers["If-None-Match"] === '"d1"' ? empty('"e2"') : json(doc("/v"));
     });
     const v = client.openView("/v", host());
     await v.load();
@@ -93,7 +33,7 @@ describe("empty views", () => {
 
   it("an empty document keeps its state and channels, and root ops fill and empty it", async () => {
     const live = { viewdat: "1.0", path: "/v", root: null, state: { n: 1 }, channels: ["announcements"] };
-    const { client } = setup(() => json(live, { ETag: '"l1"' }));
+    const { client } = setup(() => json(live, { headers: { ETag: '"l1"' } }));
     const v = client.openView("/v", host());
     await v.load();
     expect(v.getSnapshot().status).toBe("empty");
@@ -119,7 +59,7 @@ describe("empty views", () => {
       path: "/v",
       document: null,
       etag: '"e1"',
-      catalog: "shop@1",
+      catalog: "shop@14",
       locale: "en",
     });
     const off = setup(() => Promise.reject(new TypeError("offline")), { persistence });
@@ -130,8 +70,19 @@ describe("empty views", () => {
 });
 
 describe("environment", () => {
+  const sized = (breakpoints: Record<string, number>) =>
+    setup(() => json(null), {
+      breakpoints,
+      catalog: {
+        ...catalog,
+        tokens: { breakpoint: { sm: 1, md: 1, lg: 1 } },
+        breakpoints: ["sm", "md", "lg"],
+        $defs: { "tokens.breakpoint": { enum: ["sm", "md", "lg"] } },
+      },
+    });
+
   it("setViewport derives breakpoint and orientation; keys notify on their own", () => {
-    const { client } = setup(() => empty(), { breakpoints: { sm: 0, md: 600 } });
+    const { client } = sized({ sm: 0, md: 600 });
     const bp = vi.fn();
     const scheme = vi.fn();
     client.env.subscribe(bp, "breakpoint");
@@ -147,7 +98,7 @@ describe("environment", () => {
   });
 
   it("min compares positions in the catalog's breakpoint order", () => {
-    const { client } = setup(() => empty(), { breakpoints: { sm: 0, md: 600, lg: 1000 } });
+    const { client } = sized({ sm: 0, md: 600, lg: 1000 });
     const at = (width: number) => {
       client.env.setViewport({ width, height: 500 });
       return [
@@ -162,8 +113,8 @@ describe("environment", () => {
   });
 
   it("rejects breakpoint widths that aren't the catalog's, or don't increase in its order", () => {
-    expect(() => setup(() => empty(), { breakpoints: { sm: 0, md: 600, xl: 900 } })).toThrow(/"xl" is not a breakpoint/);
-    expect(() => setup(() => empty(), { breakpoints: { sm: 0, md: 600, lg: 500 } })).toThrow(/"lg" \(500px\) must be wider than "md"/);
+    expect(() => sized({ sm: 0, md: 600, xl: 900 })).toThrow(/"xl" is not a breakpoint/);
+    expect(() => sized({ sm: 0, md: 600, lg: 500 })).toThrow(/"lg" \(500px\) must be wider than "md"/);
   });
 });
 
@@ -171,7 +122,7 @@ describe("themes", () => {
   const theme = { tokens: { tone: { primary: "#111" } }, fonts: { f: { family: "F", files: { "400": "https://cdn.test/f.woff2" } } } };
 
   it("waits for the document's theme, shares one fetch, and exposes view.theme", async () => {
-    const { client, calls } = setup((url) => (url.includes("/_viewdat/themes/") ? Response.json(theme) : json(doc({ theme: "brand@7" }))));
+    const { client, calls } = setup(({ url }) => (url.includes("/_viewdat/themes/") ? Response.json(theme) : json(doc("/v", "hi", { theme: "brand@7" }))));
     const a = client.openView("/v", host());
     const b = client.openView("/v", host());
     await Promise.all([a.load(), b.load()]);
@@ -183,12 +134,12 @@ describe("themes", () => {
 
   it("renders after 2 s without the theme, switches when it arrives, and a theme op switches", async () => {
     let release!: (r: Response) => void;
-    const { client, advance } = setup((url) =>
+    const { client, advance } = setup(({ url }) =>
       url.includes("brand@8") || url.includes("brand%408")
         ? Response.json(theme)
         : url.includes("themes")
           ? new Promise<Response>((r) => (release = r))
-          : json(doc({ theme: "brand@7" })),
+          : json(doc("/v", "hi", { theme: "brand@7" })),
     );
     const v = client.openView("/v", host());
     const loading = v.load();
@@ -210,7 +161,7 @@ describe("themes", () => {
   it("reports theme_failed, does not cache the failure, and uses the client default theme", async () => {
     let fail = true;
     const { client, diagnostics } = setup(
-      (url) => (url.includes("themes") ? (fail ? new Response("{}", { status: 404 }) : Response.json(theme)) : json(doc())),
+      ({ url }) => (url.includes("themes") ? (fail ? new Response("{}", { status: 404 }) : Response.json(theme)) : json(doc("/v"))),
       {
         theme: "base",
       },
@@ -218,7 +169,7 @@ describe("themes", () => {
     const v = client.openView("/v", host());
     await v.load();
     await flush();
-    expect(diagnostics).toContain("theme_failed");
+    expect(diagnostics.map((d) => d.code)).toContain("theme_failed");
     expect(v.theme).toBeNull();
     fail = false;
     expect(await client.themes.load("base")).toEqual(theme);
@@ -226,7 +177,7 @@ describe("themes", () => {
 
   it("persists themes", async () => {
     const persistence = memoryPersistence();
-    const a = setup((url) => (url.includes("themes") ? Response.json(theme) : json(doc({ theme: "t1" }))), { persistence });
+    const a = setup(({ url }) => (url.includes("themes") ? Response.json(theme) : json(doc("/v", "hi", { theme: "t1" }))), { persistence });
     await a.client.openView("/v", host()).load();
     await a.client.persister;
     await flush();

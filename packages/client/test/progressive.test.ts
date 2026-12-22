@@ -1,16 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Document, Op } from "@viewdat/protocol";
-import type { ViewHost, StreamLine } from "@viewdat/client";
+import type { StreamLine } from "@viewdat/client";
 import { createRuntime, ndjsonLines, PROGRESSIVE_ACCEPT, type RuntimeOptions } from "@viewdat/client/internal";
+import { catalog, flush, host } from "./fixtures.js";
 
-const catalogJson = {
-  name: "shop",
-  version: 14,
-  minProtocol: "1.0",
+const withSkeletons = {
+  ...catalog,
   components: {
-    Stack: { since: 1, props: { type: "object" }, children: true },
-    TextField: { since: 1, props: { type: "object" }, bindable: ["value"] },
-    Text: { since: 1, props: { type: "object" } },
+    ...catalog.components,
     Skeleton: { since: 1, props: { type: "object" } },
     Grid: { since: 1, props: { type: "object" }, children: true },
   },
@@ -38,12 +35,6 @@ const first = (extra: Partial<Document> = {}): Document => ({
 
 const line = (v: unknown) => `${JSON.stringify(v)}\n`;
 const replace = (id: string, type = "Grid"): { ops: Op[] } => ({ ops: [{ op: "replace", id, node: { type, id } }] });
-
-const host = (): ViewHost => ({ navigate: () => {}, back: () => {}, openUrl: () => {}, hasAppAction: () => false, runAppAction: () => {} });
-
-const flush = async () => {
-  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
-};
 
 /** A response whose body the test writes to; aborting the request errors the body. */
 function streamed(headers: Record<string, string> = { "Content-Type": NDJSON }, status = 200) {
@@ -87,7 +78,7 @@ function env(responses: (Streamed | Response)[], options: Partial<RuntimeOptions
   const incomplete: { path: string; deferred: readonly string[] }[] = [];
   const client = createRuntime({
     baseUrl: "https://api.test",
-    catalog: catalogJson,
+    catalog: withSkeletons,
     platform: "web",
     fetch,
     streaming: { progressive: true },
