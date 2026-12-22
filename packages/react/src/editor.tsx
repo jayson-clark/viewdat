@@ -7,7 +7,8 @@ import type { ViewStore } from "@viewdat/client/internal";
 import { isSectionRef } from "@viewdat/client/internal";
 import { EditorContext, type EditorSeam } from "./context.js";
 import { useLatest } from "./latest.js";
-import { StoreView, useDocumentStore, type LocalThemeProps, type ViewEventHandler } from "./view.js";
+import { StoreView, useDocumentStore, type ViewEventHandler } from "./store-view.js";
+import type { LocalThemeProps } from "./theme.js";
 
 /**
  * Source mode (protocol §9): an editor rendering a locally held document may keep section

@@ -6,7 +6,7 @@ import type { RemoteViewProps } from "./view.js";
 
 export { urlMatches } from "@viewdat/client/internal";
 export { CoreProvider } from "./provider.js";
-export { useViewSelector, useActionHref, useDiagnostic } from "./view.js";
+export { useViewSelector, useActionHref, useDiagnostic } from "./view-hooks.js";
 export { metaTitle } from "./meta.js";
 export { useSchemeTheme } from "./theme.js";
 export { ThemeContext, RouteScreenContext, type RouteScreen } from "./context.js";
