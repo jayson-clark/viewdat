@@ -3,13 +3,11 @@
 
 use crate::ctx::{Ctx, deserialize, from_json};
 use crate::document::Document;
-#[cfg(feature = "schema")]
-use crate::error::Error;
 use crate::error::Result;
 use crate::node::Node;
 use crate::ops::Op;
 #[cfg(feature = "schema")]
-use crate::util::lock;
+use crate::schema::{check_schema, schema_of, validate_schema};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
@@ -224,85 +222,6 @@ where
 #[derive(Debug, Clone, PartialEq)]
 pub struct Args<A>(pub A);
 
-/// The JSON Schema of `A` as args validation reads it: an `Option` field is
-/// optional (absent or its type), and `null` is invalid (args conformance),
-/// so `Option<T>` doesn't add `null` to the type.
-#[cfg(feature = "schema")]
-pub(crate) fn schema_of<A: schemars::JsonSchema>() -> Value {
-    let mut schema = serde_json::to_value(schemars::schema_for!(A)).expect("a schema is JSON");
-    optional_not_null(&mut schema);
-    schema
-}
-
-/// [`schema_of`], derived once per type.
-#[cfg(feature = "schema")]
-pub(crate) fn cached_schema_of<A: schemars::JsonSchema + 'static>() -> std::sync::Arc<Value> {
-    use std::any::TypeId;
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
-    static SCHEMAS: OnceLock<Mutex<HashMap<TypeId, Arc<Value>>>> = OnceLock::new();
-    let mut map = lock(SCHEMAS.get_or_init(Default::default));
-    map.entry(TypeId::of::<A>())
-        .or_insert_with(|| Arc::new(schema_of::<A>()))
-        .clone()
-}
-
-/// Removes `null` from the schema of every property an object doesn't require.
-#[cfg(feature = "schema")]
-fn optional_not_null(v: &mut Value) {
-    fn strip(p: &mut Value) {
-        let Value::Object(m) = p else { return };
-        if let Some(Value::Array(types)) = m.get_mut("type") {
-            types.retain(|t| t != "null");
-            if types.len() == 1 {
-                let t = types.remove(0);
-                m.insert("type".into(), t);
-            }
-        }
-        if let Some(Value::Array(any)) = m.get_mut("anyOf") {
-            any.retain(|s| s.get("type").is_none_or(|t| t != "null"));
-            if any.len() == 1 {
-                let only = any.remove(0);
-                m.remove("anyOf");
-                if let Value::Object(o) = only {
-                    m.extend(o);
-                }
-            }
-        }
-    }
-    match v {
-        Value::Object(m) => {
-            let required: Vec<String> = m
-                .get("required")
-                .and_then(Value::as_array)
-                .map(|r| {
-                    r.iter()
-                        .filter_map(|x| x.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default();
-            if let Some(Value::Object(props)) = m.get_mut("properties") {
-                for (k, p) in props.iter_mut() {
-                    if !required.contains(k) {
-                        strip(p);
-                    }
-                }
-            }
-            m.values_mut().for_each(optional_not_null);
-        }
-        Value::Array(a) => a.iter_mut().for_each(optional_not_null),
-        _ => {}
-    }
-}
-
-/// Checks `value` against `schema`; the same error serde failures use.
-#[cfg(feature = "schema")]
-pub(crate) fn check_schema(schema: &Value, value: &Value, code: &str, what: &str) -> Result<()> {
-    crate::schema::validate_schema(schema, value).map_err(|issues| {
-        Error::bad_request(code, format!("invalid {what}: {}", issues.join("; ")))
-    })
-}
-
 #[cfg(feature = "schema")]
 impl<F, Fut, R, A> EventHandler<(Fut, R, A, Args<A>)> for F
 where
@@ -408,7 +327,7 @@ where
         let checked = schema.clone();
         RenderEntry {
             render: Box::new(move |ctx, params| {
-                crate::schema::validate_schema(&checked, &params).map_err(|i| i.join("; "))?;
+                validate_schema(&checked, &params).map_err(|i| i.join("; "))?;
                 let p: P = from_json(&params)?;
                 Ok(self(ctx, SectionParams(p))
                     .map(IntoSection::into_section)

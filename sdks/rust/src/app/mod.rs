@@ -15,8 +15,6 @@ pub use handlers::{
     SectionRender, ViewHandler,
 };
 pub use handlers::{Sealed, sealed};
-#[cfg(feature = "schema")]
-pub(crate) use handlers::{cached_schema_of, check_schema};
 pub(crate) use route::{PathParams, RoutePattern, find};
 
 use crate::catalog::Catalog;

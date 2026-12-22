@@ -318,8 +318,8 @@ impl Ctx {
     pub fn state_validated<T: DeserializeOwned + schemars::JsonSchema + 'static>(
         &self,
     ) -> Result<T> {
-        let schema = crate::app::cached_schema_of::<T>();
-        crate::app::check_schema(&schema, self.state_value(), "invalid_state", "state")?;
+        let schema = crate::schema::cached_schema_of::<T>();
+        crate::schema::check_schema(&schema, self.state_value(), "invalid_state", "state")?;
         self.state()
     }
     /// The args, deserialized; 400 `invalid_args` if they don't fit `T`.
