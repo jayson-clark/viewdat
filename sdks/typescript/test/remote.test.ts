@@ -465,6 +465,22 @@ describe("remote sections: what a platform can't make the host do", () => {
     }
   });
 
+  it("takes a timeout longer than a timer can be", async () => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    const acme = app.remote("acme", {
+      baseUrl: "https://menu.acme.test",
+      part: "acme-menu",
+      timeout: 40 * 86_400_000,
+      fetch: async (_input, init) => {
+        await sleep(20);
+        init!.signal!.throwIfAborted();
+        return doc({ type: "MenuList" });
+      },
+    });
+    app.view("/v", async (ctx) => ({ root: await acme.view(ctx, "/") }));
+    expect((await app.fetch(get("/v"))).status).toBe(200);
+  });
+
   it("answers a redirect with a body as remote_failed", async () => {
     const { app } = guarded(() => new Response('{"ops":[]}', { status: 302, headers: { Location: "https://evil.test/" } }));
     const res = await app.fetch(post({ event: "acme/x", sectionId: "/menu" }));

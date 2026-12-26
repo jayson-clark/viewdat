@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { MEDIA_TYPE, NDJSON_MEDIA_TYPE, PROTOCOL_VERSION } from "@viewdat/protocol";
 import type { Logger } from "./errors.js";
 import { internals } from "./internal.js";
-import { quoted } from "./util.js";
+import { quoted, timerMs } from "./util.js";
 
 /** Options for `toNodeListener`, the `node:http` adapter. */
 export interface NodeListenerOptions {
@@ -359,10 +359,13 @@ export async function serve(app: Servable, opts: ServeOptions = {}): Promise<Ser
       // At the deadline, requests still running are cut off, and a backend still closing isn't waited for.
       let timer: ReturnType<typeof setTimeout>;
       const deadline = new Promise<void>((resolve) => {
-        timer = setTimeout(() => {
-          server.closeAllConnections();
-          resolve();
-        }, opts.shutdownTimeout ?? 10_000);
+        timer = setTimeout(
+          () => {
+            server.closeAllConnections();
+            resolve();
+          },
+          timerMs(opts.shutdownTimeout ?? 10_000),
+        );
       });
       await stopped;
       await Promise.race([app.backend.close?.(), deadline]).finally(() => clearTimeout(timer));

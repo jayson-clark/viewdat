@@ -17,7 +17,7 @@ import {
 } from "./types.js";
 import type { RemoteIds } from "./remote/ids.js";
 import { holdsSeal, stampNode } from "./section-actions.js";
-import { issuesText, within } from "./util.js";
+import { issuesText, timerMs, within } from "./util.js";
 import { ALL_DIMENSIONS, type Dimension } from "./varies.js";
 
 export interface SectionDef<Ctx = any, P = any> {
@@ -275,7 +275,7 @@ export function renderDefer(d: DeferRef, defaultTimeout: number, outer?: AbortSi
     };
     if (outer?.aborted) return fail(deferError(d, "was cancelled"));
     outer?.addEventListener("abort", onAbort, { once: true });
-    if (Number.isFinite(ms)) timer = setTimeout(() => fail(deferError(d, `timed out after ${ms} ms`)), ms);
+    if (Number.isFinite(ms)) timer = setTimeout(() => fail(deferError(d, `timed out after ${ms} ms`)), timerMs(ms));
     Promise.resolve()
       .then(() => d.render({ signal: ac.signal }))
       .then(

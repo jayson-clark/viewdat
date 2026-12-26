@@ -28,6 +28,9 @@ export function issuesText({ issues }: ZodError): string {
   return issues.length > MAX_ISSUES ? `${text}; and ${issues.length - MAX_ISSUES} more` : text;
 }
 
+/** A duration from the app's options as a timer takes it: past about 24.8 days (or Infinity) a timer would fire at once. */
+export const timerMs = (ms: number): number => Math.min(ms, 2 ** 31 - 1);
+
 /** `promise`, or a rejection with `late()` when it hasn't settled after `ms`. */
 export function within<T>(promise: Promise<T>, ms: number, late: () => Error): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;

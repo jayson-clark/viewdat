@@ -11,7 +11,7 @@ import { ViewdatError } from "../errors.js";
 import { checkKeys } from "../keys.js";
 import { validChannel } from "../routes.js";
 import type { SourceNode, SourceOp } from "../types.js";
-import { isObject, quoted } from "../util.js";
+import { isObject, quoted, timerMs } from "../util.js";
 import { unguarded } from "../varies.js";
 import { Rewriter, failed } from "./rewrite.js";
 import { verifySignature, type RemoteKey } from "./signature.js";
@@ -115,7 +115,11 @@ export class Remote<C = any> {
   private async request(path: string, init: RequestInit): Promise<Response> {
     const url = this.baseUrl + path;
     try {
-      return await (this.options.fetch ?? fetch)(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(this.options.timeout ?? REMOTE_TIMEOUT_MS) });
+      return await (this.options.fetch ?? fetch)(url, {
+        ...init,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timerMs(this.options.timeout ?? REMOTE_TIMEOUT_MS)),
+      });
     } catch (e) {
       throw failed(`${init.method} ${quoted(path)} failed: ${(e as Error)?.message ?? e}`, e);
     }

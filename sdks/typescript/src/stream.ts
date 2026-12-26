@@ -6,7 +6,7 @@ import { validChannel } from "./routes.js";
 import { ALL_DIMENSIONS, type Dimension } from "./varies.js";
 import { ViewdatError, type Logger } from "./errors.js";
 import { baselineAge, DEFAULT_RECOVERY_WINDOW, helloFrame, PING, sseFrame } from "./sse.js";
-import { limiter, quoted, within } from "./util.js";
+import { limiter, quoted, timerMs, within } from "./util.js";
 import { StreamWriter } from "./writer.js";
 import { jcs } from "./jcs.js";
 import { isSectionRef, type Source, type SourceOp, type SourceNode } from "./types.js";
@@ -373,7 +373,7 @@ export class StreamHub<C> {
             this.counters.ageClosed++;
             this.close(conn);
           },
-          this.maxAge * (0.9 + 0.1 * Math.random()),
+          timerMs(this.maxAge * (0.9 + 0.1 * Math.random())),
         );
         (conn.ageTimer as { unref?: () => void }).unref?.();
       }
@@ -859,7 +859,7 @@ export class StreamHub<C> {
         c.writer.release();
         this.write(c, null);
       }
-    }, this.pingInterval);
+    }, timerMs(this.pingInterval));
     (this.pinger as { unref?: () => void }).unref?.();
   }
 

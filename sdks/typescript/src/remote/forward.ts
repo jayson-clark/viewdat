@@ -4,7 +4,7 @@ import type { Logger } from "../errors.js";
 import { checkKey } from "../keys.js";
 import type { SourceOp } from "../types.js";
 import { signBatch, type RemoteKey } from "./signature.js";
-import { quoted } from "../util.js";
+import { quoted, timerMs } from "../util.js";
 
 /** Options for `createApp({ forwardPublishes })` on the platform: where its channel batches go (sections §8.4). */
 export interface ForwardTarget {
@@ -78,7 +78,7 @@ export class Forwarder {
         headers: { "Content-Type": "application/json", "Viewdat-Signature": await signBatch(body, t.key) },
         body,
         redirect: "manual",
-        signal: AbortSignal.timeout(left),
+        signal: AbortSignal.timeout(timerMs(left)),
       });
       await res.body?.cancel();
       if (!res.ok) this.logger.error(`forwarding a batch of ${quoted(channel)} to ${t.url}: ${res.status}`);

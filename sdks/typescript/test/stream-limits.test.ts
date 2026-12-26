@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp, ops, type StreamOptions } from "@viewdat/server";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { testClient } from "@viewdat/server/testing";
-import { logs, quiet, settle, until } from "./helpers.js";
+import { logs, quiet, settle, sleep, until } from "./helpers.js";
 import { shop } from "./shop.js";
 
 function streamApp(stream: StreamOptions = {}, extra: Partial<Parameters<typeof createApp>[0]> = {}) {
@@ -237,6 +237,14 @@ describe("stream limits", () => {
     await expect(s.next(2000)).rejects.toThrow(/ended/);
     expect(Date.now() - t0).toBeLessThan(1000);
     expect(app.streamMetrics()).toMatchObject({ connections: 0, ageClosed: 1 });
+  });
+
+  it("takes a maxConnectionAge and a pingInterval longer than a timer can be", async () => {
+    const { app } = streamApp({ maxConnectionAge: 60 * 86_400_000, pingInterval: Infinity });
+    const s = await testClient(app).stream({ channels: ["a"] });
+    await sleep(20);
+    expect(app.streamMetrics()).toMatchObject({ connections: 1, ageClosed: 0 });
+    s.close();
   });
 
   it("treats no auth hook (or a null user) as anonymous: not counted against the per-user cap", async () => {

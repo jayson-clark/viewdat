@@ -16,6 +16,7 @@ import { ViewdatError } from "./errors.js";
 import { expandDocument } from "./expand.js";
 import { internals } from "./internal.js";
 import type { SourceDocument } from "./types.js";
+import { timerMs } from "./util.js";
 import { findById } from "./walk.js";
 
 /** What a test says about the client making the request. */
@@ -240,7 +241,7 @@ async function testStream(res: Response, ac: AbortController): Promise<TestStrea
           waiters.delete(w);
           r();
         };
-        const t = setTimeout(w, left);
+        const t = setTimeout(w, timerMs(left));
         waiters.add(w);
       });
     }

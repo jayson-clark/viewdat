@@ -1,6 +1,6 @@
 import type { ChannelBackend, PublishedBatch } from "./channel-backend.js";
 import { consoleLogger, type Logger } from "./errors.js";
-import { quoted } from "./util.js";
+import { quoted, timerMs } from "./util.js";
 
 export interface MemoryBackendOptions {
   /**
@@ -168,7 +168,7 @@ export class MemoryBackend implements ChannelBackend {
 
   private startSweeper() {
     if (this.sweeper || !(this.sweepEvery > 0) || !Number.isFinite(this.sweepEvery)) return;
-    this.sweeper = setInterval(() => this.sweep(), this.sweepEvery);
+    this.sweeper = setInterval(() => this.sweep(), timerMs(this.sweepEvery));
     (this.sweeper as { unref?: () => void }).unref?.();
   }
 
