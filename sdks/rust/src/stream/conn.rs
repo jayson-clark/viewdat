@@ -1,6 +1,7 @@
 //! One open SSE connection: its subscriptions, outgoing queue, and body.
 
 use super::*;
+use std::borrow::Cow;
 
 /// Per-channel subscription state on a connection.
 pub(super) struct Sub {
@@ -96,39 +97,51 @@ impl Conn {
         if let Some(v) = variants.get(&dims) {
             return v.clone();
         }
-        let client = self.ctx.client_info();
         let mut w = crate::json::Writer::with_capacity(64);
         w.byte(b'{');
         let mut first = true;
-        for v in DIMS {
-            if dims & dimension_bit(v) == 0 {
-                continue;
-            }
-            w.member(&mut first, v.name());
-            match v {
-                Dimension::Catalog => w.str(&format!(
-                    "{}@{}",
-                    client.catalog_name, client.catalog_version
-                )),
-                Dimension::Locale => w.str(client.locale.as_deref().unwrap_or("")),
-                Dimension::Platform => w.str(client.platform.as_deref().unwrap_or("")),
-                Dimension::Timezone => w.str(client.timezone.as_deref().unwrap_or("")),
-                Dimension::User => w.str(&self.identity),
-            }
-        }
-        if dims & GUEST_BIT != 0 {
-            // What tells this connection from others without a user; empty with one.
-            w.member(&mut first, "guest");
-            w.str(&if self.identity.is_empty() {
-                self.id.to_string()
-            } else {
-                String::new()
-            });
+        for (name, value) in self.parts(dims) {
+            w.member(&mut first, name);
+            w.str(&value);
         }
         w.byte(b'}');
         let v: Arc<str> = Arc::from(w.into_string());
         variants.insert(dims, v.clone());
         v
+    }
+
+    /// The variant for a log line.
+    pub(super) fn variant_label(&self, dims: u8) -> String {
+        let parts = self.parts(dims);
+        let parts: Vec<_> = parts.map(|(k, v)| format!("{k}={}", quoted(&v))).collect();
+        parts.join("&")
+    }
+
+    /// The connection's string for each of `dims`, in the order of their names.
+    fn parts(&self, dims: u8) -> impl Iterator<Item = (&'static str, Cow<'_, str>)> {
+        let client = self.ctx.client_info();
+        let of = |v: &'static Dimension| {
+            let value = match v {
+                Dimension::Catalog => {
+                    format!("{}@{}", client.catalog_name, client.catalog_version).into()
+                }
+                Dimension::Locale => client.locale.as_deref().unwrap_or("").into(),
+                Dimension::Platform => client.platform.as_deref().unwrap_or("").into(),
+                Dimension::Timezone => client.timezone.as_deref().unwrap_or("").into(),
+                Dimension::User => self.identity.as_str().into(),
+            };
+            (v.name(), value)
+        };
+        let guest = (dims & GUEST_BIT != 0).then(|| {
+            // What tells this connection from others without a user; empty with one.
+            let id = match self.identity.is_empty() {
+                true => self.id.to_string(),
+                false => String::new(),
+            };
+            ("guest", id.into())
+        });
+        let own = DIMS.iter().filter(move |v| dims & dimension_bit(**v) != 0);
+        own.map(of).chain(guest)
     }
 
     /// Bytes that wait for the client. A single queued batch isn't counted: one large message alone isn't a slow client.

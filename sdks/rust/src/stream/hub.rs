@@ -90,7 +90,8 @@ async fn listen(
         };
         if let Some(hub) = hub.upgrade() {
             hub.error(&format!(
-                "channel \"{name}\": the backend failed to listen; retrying: {e}"
+                "channel {}: the backend failed to listen; retrying: {e}",
+                quoted(&name)
             ));
         }
         tokio::time::sleep(delay).await;
@@ -440,7 +441,8 @@ impl Hub {
                         Err(e) => {
                             inc(&self.counters.replay_misses);
                             self.error(&format!(
-                                "channel \"{ch}\": the backend's replay failed: {e}"
+                                "channel {}: the backend's replay failed: {e}",
+                                quoted(&ch)
                             ));
                         }
                     }
@@ -449,7 +451,10 @@ impl Hub {
                 // Read after the seq: a batch published in between makes the channel look fresher, never older.
                 let age = match after {
                     None => baseline_age(self.backend.age(&ch).await.unwrap_or_else(|e| {
-                        self.error(&format!("channel \"{ch}\": the backend's age failed: {e}"));
+                        self.error(&format!(
+                            "channel {}: the backend's age failed: {e}",
+                            quoted(&ch)
+                        ));
                         Some(0)
                     })),
                     Some(_) => None,
@@ -534,7 +539,10 @@ impl Hub {
         match self.backend.seq(ch).await {
             Ok(s) => s,
             Err(e) => {
-                self.error(&format!("channel \"{ch}\": the backend's seq failed: {e}"));
+                self.error(&format!(
+                    "channel {}: the backend's seq failed: {e}",
+                    quoted(ch)
+                ));
                 0
             }
         }
@@ -582,7 +590,8 @@ impl Hub {
             Err(_) => format!("it took longer than {} s", limit.as_secs()),
         };
         self.error(&format!(
-            "channel \"{ch}\": authorization failed ({why}); treated as forbidden"
+            "channel {}: authorization failed ({why}); treated as forbidden",
+            quoted(ch)
         ));
         false
     }
@@ -903,7 +912,8 @@ impl Hub {
         let (channel, seq) = (&plan.batch.channel, plan.batch.seq);
         if self.dev() && renders > super::RENDER_WARNING {
             self.warn(&format!(
-                "channel \"{channel}\" seq {seq} rendered {renders} variants (more than {}): declare `varies` on its sections precisely (sections §2.1)",
+                "channel {} seq {seq} rendered {renders} variants (more than {}): declare `varies` on its sections precisely (sections §2.1)",
+                quoted(channel),
                 super::RENDER_WARNING
             ));
         }
@@ -919,7 +929,8 @@ impl Hub {
             // This may be the publisher's task, or the backend's own.
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&info))).is_err() {
                 self.error(&format!(
-                    "on_delivered panicked (channel \"{channel}\" seq {seq})"
+                    "on_delivered panicked (channel {} seq {seq})",
+                    quoted(channel)
                 ));
             }
         }
@@ -931,8 +942,8 @@ impl Hub {
             Err(e) => {
                 // The seq is still sent, so clients' ordering stays intact (streaming §2.2.2).
                 self.error(&format!(
-                    "channel \"{}\" seq {}: the batch isn't a JSON array of ops ({e}); sending it empty",
-                    batch.channel, batch.seq
+                    "channel {} seq {}: the batch isn't a JSON array of ops ({e}); sending it empty",
+                    quoted(&batch.channel), batch.seq
                 ));
                 Vec::new()
             }
@@ -1029,8 +1040,9 @@ impl Hub {
                 Ok(v) => v,
                 Err(e) => {
                     hub.error(&format!(
-                        "channel \"{}\" seq {}: the expansion cache failed: {e}",
-                        plan2.batch.channel, plan2.batch.seq
+                        "channel {} seq {}: the expansion cache failed: {e}",
+                        quoted(&plan2.batch.channel),
+                        plan2.batch.seq
                     ));
                     Arc::from(format!(
                         "M{}",
@@ -1067,8 +1079,9 @@ impl Hub {
             return format!("M{}", baseline_message(channel, seq, None));
         };
         let label: Arc<str> = Arc::from(format!(
-            "channel \"{channel}\" seq {seq} variant {}",
-            conn.variant(dims)
+            "channel {} seq {seq} variant {{{}}}",
+            quoted(channel),
+            conn.variant_label(dims)
         ));
         // Every section this render expands (nested ones and ctx.section() calls included) reports its `varies`.
         let track = Arc::new(AtomicU8::new(0));
@@ -1194,9 +1207,9 @@ impl Hub {
                     .join(",")
             };
             app.logger.warn(&format!(
-                "section \"{name}\" declares varies [{}], but its output on channel \"{}\" also varies on [{}] (nested sections): each variant is now rendered separately; declare the full `varies` (sections §2)",
+                "section \"{name}\" declares varies [{}], but its output on channel {} also varies on [{}] (nested sections): each variant is now rendered separately; declare the full `varies` (sections §2)",
                 list(declared),
-                plan.batch.channel,
+                quoted(&plan.batch.channel),
                 list(extra)
             ));
         }

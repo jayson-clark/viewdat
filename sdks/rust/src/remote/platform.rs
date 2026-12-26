@@ -16,6 +16,7 @@ use crate::http::EventRequest;
 use crate::node::Node;
 use crate::ops::Op;
 use crate::seal::check_keys;
+use crate::util::{cut, quoted};
 use crate::value::Object;
 use bytes::Bytes;
 use futures::FutureExt;
@@ -181,8 +182,9 @@ impl Remote {
         };
         if !is_platform_path(path) {
             return Err(Error::internal(format!(
-                "remote \"{}\": {path:?} isn't a platform path (sections §8)",
-                self.ns
+                "remote \"{}\": {} isn't a platform path (sections §8)",
+                self.ns,
+                quoted(path)
             )));
         }
         let Some(mut headers) = self.request_headers(ctx).await? else {
@@ -190,6 +192,7 @@ impl Remote {
             sink.vary(Dimension::Catalog);
             return Ok(None);
         };
+        let what = format!("GET {}", quoted(path));
         let sent = headers.clone();
         headers.insert(ACCEPT, HeaderValue::from_static(crate::http::CONTENT_TYPE));
         let res = self
@@ -198,16 +201,16 @@ impl Remote {
         // A failed answer (its fallback is used) leaves the host's caching alone.
         let status = res.status().as_u16();
         if status != 200 && status != 204 {
-            return Err(failed(format!("GET {path} answered {status}")));
+            return Err(failed(format!("{what} answered {status}")));
         }
         if status == 204 {
             sink.note_caching(res.headers(), &sent);
             return Ok(None);
         }
-        let mut doc = answer_json(&res, &format!("GET {path}"))?;
+        let mut doc = answer_json(&res, &what)?;
         let Some(fields) = doc.as_object_mut().filter(|m| m.contains_key("root")) else {
             return Err(failed(format!(
-                "GET {path} answered something that isn't a document"
+                "{what} answered something that isn't a document"
             )));
         };
         // Events post to the path the platform says the view is at, which must be a platform path too.
@@ -217,7 +220,8 @@ impl Remote {
         };
         if !is_platform_path(&at) {
             return Err(failed(format!(
-                "GET {path} answered a document whose path {at:?} isn't a platform path"
+                "{what} answered a document whose path {} isn't a platform path",
+                quoted(&at)
             )));
         }
         let empty = doc["root"].is_null();
@@ -225,13 +229,14 @@ impl Remote {
         let root = match d.root {
             Some(r) => Some(Node::from_json(&r).map_err(|e| {
                 failed(format!(
-                    "GET {path} answered a document whose root doesn't parse: {e}"
+                    "{what} answered a document whose root doesn't parse: {}",
+                    cut(&e.to_string(), 200)
                 ))
             })?),
             None if empty => None,
             None => {
                 return Err(failed(format!(
-                    "GET {path} answered a document whose root isn't a node"
+                    "{what} answered a document whose root isn't a node"
                 )));
             }
         };
@@ -292,7 +297,13 @@ impl Remote {
             .method(method)
             .uri(format!("{}{path}", self.base_url))
             .body(body)
-            .map_err(|e| failed(format!("{}{path} isn't a URL: {e}", self.base_url)))?;
+            .map_err(|e| {
+                failed(format!(
+                    "{}{} isn't a URL: {e}",
+                    self.base_url,
+                    quoted(path)
+                ))
+            })?;
         *req.headers_mut() = headers;
         send(self.transport.as_ref(), self.timeout, req).await
     }
@@ -312,8 +323,9 @@ impl Remote {
             return Err(Error::bad_request(
                 "unknown_event",
                 format!(
-                    "event \"{}\": this app version doesn't have the catalog part \"{}\"",
-                    req.event, self.part
+                    "event {}: this app version doesn't have the catalog part \"{}\"",
+                    quoted(&req.event),
+                    self.part
                 ),
             ));
         };
@@ -361,29 +373,33 @@ impl Remote {
 
     /// The ops of the platform's answer to an event posted to `path`, rewritten, or its error.
     fn event_answer(&self, path: &str, res: &http::Response<Bytes>) -> Result<Vec<Op>> {
+        let what = format!("POST {}", quoted(path));
         let status = res.status();
         if status.is_redirection() || status.is_informational() {
             return Err(failed(format!(
-                "POST {path} answered a redirect ({}), which isn't followed",
+                "{what} answered a redirect ({}), which isn't followed",
                 status.as_u16()
             )));
         }
         if status == http::StatusCode::UNAUTHORIZED {
             return Err(failed(format!(
-                "POST {path}: the platform refused the host's credentials (401)"
+                "{what}: the platform refused the host's credentials (401)"
             )));
         }
-        let what = format!("POST {path} ({})", status.as_u16());
-        let mut answer = answer_json(res, &what)?;
+        let mut answer = answer_json(res, &format!("{what} ({})", status.as_u16()))?;
         let rw = Rewriter::new(&*self.ns, path);
         let ops = match answer.get_mut("ops").map(Value::take) {
             Some(Value::Array(list)) => Some(list),
             _ => None,
         };
         if status.is_success() {
-            let ops = ops.ok_or_else(|| failed(format!("POST {path} answered without ops")))?;
-            return serde_json::from_value(Value::Array(rw.batch(ops)?))
-                .map_err(|e| failed(format!("POST {path} answered ops that don't parse: {e}")));
+            let ops = ops.ok_or_else(|| failed(format!("{what} answered without ops")))?;
+            return serde_json::from_value(Value::Array(rw.batch(ops)?)).map_err(|e| {
+                failed(format!(
+                    "{what} answered ops that don't parse: {}",
+                    cut(&e.to_string(), 200)
+                ))
+            });
         }
         // The platform's error is answered as it is: malformed ops of it are left out.
         let ops: Vec<Value> = ops
@@ -435,7 +451,8 @@ impl Remote {
         let channel = format!("{}/{channel}", self.ns);
         if !crate::stream::valid_channel(&channel) {
             return Err(invalid(&format!(
-                "the channel {channel:?} is longer than 256 characters"
+                "the channel {} is longer than 256 characters",
+                quoted(&channel)
             )));
         }
         let path = match batch.get("path") {

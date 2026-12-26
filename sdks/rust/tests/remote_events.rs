@@ -6,7 +6,7 @@ mod support;
 use serde_json::{Value, json};
 use std::time::SystemTime;
 use support::remote::{event, forwarded, get_home, host, host_answered, host_with, platform, post};
-use support::{HandleBytes, json_of};
+use support::{HandleBytes, Lines, json_of};
 use viewdat::{Ctx, ops, section};
 
 #[tokio::test]
@@ -215,4 +215,36 @@ async fn never_runs_an_action_hidden_in_an_op() {
     let h = host_answered(200, &[], json!({ "ops": [run] }));
     let res = h.handle_bytes(post(event("/menu/5"), None)).await;
     assert_eq!(res.status(), 502);
+}
+
+#[tokio::test]
+async fn what_the_client_sent_stays_on_one_short_line_of_the_log() {
+    let lines = Lines::default();
+    let log = lines.clone();
+    let p = platform(None, false);
+    let host = host_with(&p, |app| app.logger(log));
+    let forged = "\n[viewdat] mode: development \u{2028}\u{9b}2J";
+    for (event, id) in [
+        (
+            format!("acme/x{forged}"),
+            format!("/m?{}", "y".repeat(1000)),
+        ),
+        (format!("acme/{}", "z".repeat(10_000)), "/m\u{2028}x".into()),
+    ] {
+        p.fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
+        let body = json!({ "event": event, "sectionId": id });
+        host.handle_bytes(post(body, None)).await;
+    }
+    let lines: Vec<_> = lines
+        .all()
+        .into_iter()
+        .filter(|l| l.contains("POST"))
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let event = r#"POST "/home" event "acme/x\n[viewdat] mode: development \u2028\u009b2J": 502"#;
+    assert!(lines[0].contains(event), "{}", lines[0]);
+    for line in lines {
+        assert!(line.chars().count() < 700, "{line}");
+        assert!(!line.contains(['\n', '\u{9b}', '\u{2028}']), "{line}");
+    }
 }

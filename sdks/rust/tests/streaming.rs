@@ -700,6 +700,40 @@ async fn renders_wait_their_turn_and_the_wait_isnt_the_sections() {
     assert_eq!(most.load(Ordering::SeqCst), 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_channel_name_and_the_clients_headers_are_quoted_in_the_log() {
+    let (app, lines) = base(Mode::Production);
+    let app = app
+        .channel("room/:name", |_ctx: Ctx, p: ChannelParams| async move {
+            match p["name"].starts_with("bad") {
+                true => Err(Error::internal("authorizer bug")),
+                false => Ok(true),
+            }
+        })
+        .section(
+            "broken",
+            SectionDef::new(|_ctx: Ctx| async {
+                Err::<viewdat::Node, _>(Error::internal("section bug"))
+            }),
+        )
+        .build();
+    let query = "?channels=room%2Fbad%0Aerror%3A%20forged,room%2Fok";
+    let user = [("Authorization", "u\" forged")];
+    let mut body = connect(&app, query, &user).await.into_body();
+    read_blocks(&mut body, &mut String::new(), 4).await;
+    let broken = ops::replace(section("broken", ()).with_id("b"));
+    app.publish("room/ok", vec![broken]).await.unwrap();
+    read_blocks(&mut body, &mut String::new(), 1).await;
+    let log = lines.all();
+    let log: Vec<_> = log.iter().filter(|l| l.contains("forged")).collect();
+    assert!(log.len() > 1, "{log:?}");
+    assert!(log.iter().all(|l| !l.contains('\n')), "{log:?}");
+    let refused = r#"error: channel "room/bad\nerror: forged": authorization failed"#;
+    assert!(log.iter().any(|l| l.starts_with(refused)), "{log:?}");
+    let user = r#"user="u\" forged""#;
+    assert!(log.iter().any(|l| l.contains(user)), "{log:?}");
+}
+
 tokio::task_local! {
     static TENANT: &'static str;
 }

@@ -2,6 +2,7 @@
 
 use super::failed;
 use crate::error::{Error, Result};
+use crate::util::quoted;
 use crate::value::Object;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -721,7 +722,10 @@ pub fn split_section_id(section_id: Option<&str>) -> Result<Envelope> {
 }
 
 pub(super) fn not_a_platform_path(path: &str) -> Error {
-    invalid(&format!("{path:?} isn't a platform path (sections §8)"))
+    invalid(&format!(
+        "{} isn't a platform path (sections §8)",
+        quoted(path)
+    ))
 }
 
 pub(super) fn invalid(message: &str) -> Error {

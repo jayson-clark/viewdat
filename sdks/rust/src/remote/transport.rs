@@ -2,6 +2,7 @@
 
 use super::failed;
 use crate::error::{Error, Result};
+use crate::util::quoted;
 use bytes::Bytes;
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -104,7 +105,8 @@ pub(super) async fn send(
     timeout: Duration,
     request: http::Request<Bytes>,
 ) -> Result<http::Response<Bytes>> {
-    let what = format!("{} {}", request.method(), request.uri());
+    let uri = quoted(&request.uri().to_string());
+    let what = format!("{} {uri}", request.method());
     let transport = transport.cloned().unwrap_or_else(default_transport);
     match tokio::time::timeout(timeout, transport.send(request)).await {
         Err(_) => Err(failed(format!(

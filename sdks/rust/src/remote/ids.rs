@@ -6,7 +6,7 @@ use crate::error::Result;
 use crate::expand::labelled;
 use crate::node::{Element, Node};
 use crate::ops::Op;
-use crate::util::lock;
+use crate::util::{lock, quoted};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{OnceCell, watch};
@@ -183,7 +183,8 @@ impl RemoteIds {
         for id in found {
             if ids.contains(&id) || l.is_taken(&id) {
                 return Err(failed(format!(
-                    "another remote section of this response already has the id {id:?}"
+                    "another remote section of this response already has the id {}",
+                    quoted(&id)
                 )));
             }
             ids.insert(id);
@@ -218,7 +219,8 @@ impl RemoteIds {
             if l.is_taken(id) {
                 drop(l);
                 let what = format!(
-                    "two nodes of one response have the remote id {id:?}: the second is sent without it"
+                    "two nodes of one response have the remote id {}: the second is sent without it",
+                    quoted(id)
                 );
                 self.app
                     .logger

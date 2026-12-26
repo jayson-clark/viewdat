@@ -25,6 +25,21 @@ pub(crate) fn cut(s: &str, most: usize) -> Cow<'_, str> {
     }
 }
 
+/// A string from a client in a log line: quoted, on one line, and cut, so it can't pass for another entry or fill the
+/// log.
+pub(crate) fn quoted(s: &str) -> String {
+    let mut out = String::new();
+    for c in crate::stream::json_str(&cut(s, 200)).chars() {
+        // Line breaks and control characters that JSON leaves as they are.
+        if matches!(c, '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}') {
+            out.push_str(&format!("\\u{:04x}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 // ── base64url (RFC 4648 §5, no padding) ─────────────────────────────────────
 
 pub(crate) const B64_ALPHABET: &[u8; 64] =
@@ -158,6 +173,16 @@ mod tests {
             assert_eq!(b64_decode(&s).unwrap(), bytes);
         }
         assert!(b64_decode("a").is_none() && b64_decode("a+").is_none());
+    }
+
+    #[test]
+    fn quotes_what_clients_send() {
+        assert_eq!(quoted("a \"b\" é"), r#""a \"b\" é""#);
+        assert_eq!(quoted("a\nb\u{9b}\u{2028}"), r#""a\nb\u009b\u2028""#);
+        assert_eq!(
+            quoted(&"é".repeat(201)),
+            format!("\"{}…\"", "é".repeat(200))
+        );
     }
 
     #[test]

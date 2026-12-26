@@ -8,7 +8,7 @@
 
 use crate::channels::{BoxFuture, ChannelBackend, Deliver, PublishedBatch, Unlisten};
 use crate::error::{Error, Logger, Result, StderrLogger};
-use crate::util::lock;
+use crate::util::{lock, quoted};
 use futures::{FutureExt, StreamExt};
 use redis::aio::ConnectionManager;
 use redis::{Msg, Script, Value as Reply};
@@ -494,7 +494,10 @@ async fn resubscribe(
         });
         for ((channel, list), r) in chunk.iter().zip(futures::future::join_all(reads).await) {
             let (cur, batches) = r.map_err(|e| {
-                Error::internal(format!("reading the missed batches of \"{channel}\": {e}"))
+                Error::internal(format!(
+                    "reading the missed batches of {}: {e}",
+                    quoted(channel)
+                ))
             })?;
             for b in batches {
                 deliver(inner, list, &b);
@@ -531,8 +534,9 @@ fn deliver(inner: &Inner, list: &[(u64, Deliver)], batch: &PublishedBatch) {
         let call = AssertUnwindSafe(|| d(batch.clone()));
         if std::panic::catch_unwind(call).is_err() {
             inner.logger.error(&format!(
-                "redis: a listener of channel \"{}\" panicked on seq {}",
-                batch.channel, batch.seq
+                "redis: a listener of channel {} panicked on seq {}",
+                quoted(&batch.channel),
+                batch.seq
             ));
         }
     }

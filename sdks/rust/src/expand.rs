@@ -17,6 +17,7 @@ use crate::error::{Error, Result};
 use crate::node::{Defer, Element, Node, SectionRef, Src};
 use crate::ops::{Animate, Op};
 use crate::remote::ids::Claim;
+use crate::util::quoted;
 use futures::FutureExt;
 use futures::future::{BoxFuture, join_all, join3};
 use serde_json::Value;
@@ -753,7 +754,7 @@ fn failed(r: &SectionRef, e: Error, ctx: &Ctx, strict: bool) -> Result<Shown> {
 
 fn section_error(code: &str, r: &SectionRef, what: impl std::fmt::Display) -> Error {
     let name = match &r.id {
-        Some(id) => format!("section \"{}\" (id \"{id}\")", r.section),
+        Some(id) => format!("section \"{}\" (id {})", r.section, quoted(id)),
         None => format!("section \"{}\"", r.section),
     };
     Error::new(code).with_message(format!("{name} {what}"))

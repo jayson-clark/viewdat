@@ -260,7 +260,8 @@ fn warn_inline(app: &crate::AppHandle, channel: &str, ops: &[Op]) {
     }
     if !found.is_empty() {
         app.inner.logger.warn(&format!(
-            "publish(\"{channel}\"): inline nodes go to every subscriber unchanged, but these carry string props (localized text?): {}. Publish a section reference instead (streaming §2.1.1).",
+            "publish({}): inline nodes go to every subscriber unchanged, but these carry string props (localized text?): {}. Publish a section reference instead (streaming §2.1.1).",
+            quoted(channel),
             found.join(", ")
         ));
     }

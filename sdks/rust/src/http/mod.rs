@@ -28,7 +28,7 @@ use crate::client::ParsedClient;
 use crate::ctx::{Ctx, CtxInner};
 use crate::encode::{Encoder, Mode};
 use crate::error::{Error, Result};
-use crate::util::random_unit;
+use crate::util::{quoted, random_unit};
 use bytes::Bytes;
 use futures::FutureExt;
 use http::header::{ACCEPT, ACCEPT_ENCODING, CONTENT_TYPE as CT};
@@ -255,9 +255,9 @@ impl AppHandle {
         match r {
             Ok(res) => res,
             Err(e) => {
-                let path = uri.path();
+                let path = quoted(uri.path());
                 let what = match event.get() {
-                    Some(ev) => format!("{method} {path} (event \"{ev}\")"),
+                    Some(ev) => format!("{method} {path} event {}", quoted(ev)),
                     None => format!("{method} {path}"),
                 };
                 full(self.error_response(ae, e, head, Some(&what)).await)
