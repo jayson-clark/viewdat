@@ -578,7 +578,7 @@ app.publish(format!("order/{id}"), ops![     // from a handler: ctx.app().publis
 
 **Your own request context.** In TypeScript, a published section runs in the async context its subscriber's connection was opened in: an `AsyncLocalStorage` holds what it held for that request, never the publisher's values. It can be up to `maxConnectionAge` old, so keep nothing in it that ends with a request, such as a transaction.
 
-**Authorization.** A channel is refused as `forbidden` when no pattern matches it, when `authorize` returns false or throws, or when its name is longer than 256 characters. The first matching pattern decides. A pattern may end in `*`, which matches the rest of the name (`params["*"]`). `auth` and `authorize` run when the stream opens, not on every message ([what that means for revoked sessions](security.md#stream-limits)).
+**Authorization.** A channel is refused as `forbidden` when no pattern matches it, when `authorize` returns false, throws, or takes longer than 10 s, or when its name is longer than 256 characters. The first matching pattern decides. A pattern may end in `*`, which matches the rest of the name (`params["*"]`). `auth` and `authorize` run when the stream opens, not on every message ([what that means for revoked sessions](security.md#stream-limits)).
 
 Registering a channel turns on the `/_viewdat/stream` endpoint. The protocol is in [streaming](../../spec/streaming.md#2-live-channels).
 
@@ -635,7 +635,7 @@ To use another store, implement `ChannelBackend` (in `@viewdat/server/channels`,
 | `replayHits`, `replayMisses` | Reconnecting channels that could, or couldn't, be caught up from the replay buffer |
 | `deliveries`, `renders` | Batches delivered, and sections rendered for them |
 | `rendersPerPublish` | `{ count, sum, max }` of renders per batch |
-| `slowClosed`, `ageClosed` | Connections closed because the client stopped reading, or at the age limit |
+| `slowClosed`, `ageClosed` | Connections closed at `maxBufferedBytes` (usually a client that stopped reading), or at the age limit |
 | `refused` | Connections refused by a limit or shutdown |
 | `histories` | Gzip connections holding compression history |
 

@@ -6,7 +6,7 @@ import { validChannel } from "./routes.js";
 import { ALL_DIMENSIONS, type Dimension } from "./varies.js";
 import { ViewdatError, type Logger } from "./errors.js";
 import { baselineAge, DEFAULT_RECOVERY_WINDOW, helloFrame, PING, sseFrame } from "./sse.js";
-import { limiter } from "./util.js";
+import { limiter, within } from "./util.js";
 import { StreamWriter } from "./writer.js";
 import { jcs } from "./jcs.js";
 import { isSectionRef, type Source, type SourceOp, type SourceNode } from "./types.js";
@@ -15,6 +15,8 @@ import { isSectionRef, type Source, type SourceOp, type SourceNode } from "./typ
 
 /** Concurrent `authorize` calls per connect request; the rest wait (streaming §2.8). */
 const AUTHORIZE_CONCURRENCY = 16;
+/** How long one `authorize` call may take (streaming §2.8). */
+const AUTHORIZE_MS = 10_000;
 /** How long a client has to read the rest of a stream the server ended. */
 const CLOSE_GRACE_MS = 10_000;
 /** How many batches of a replay render at once for one connection. */
@@ -32,7 +34,10 @@ export interface StreamOptions {
   recoveryWindow?: number;
   /** A `: ping` comment is sent on connections idle this long, in ms. Default 20,000. */
   pingInterval?: number;
-  /** A connection whose client has this many bytes unread is closed; it reconnects and replays. Default 1 MiB. */
+  /**
+   * A connection whose client has this many bytes unread is closed; it reconnects and replays. Several batches queued
+   * behind the connection's initial messages (a slow `authorize`, a long replay) count too, as published. Default 1 MiB.
+   */
   maxBufferedBytes?: number;
   /** Small-window gzip on connections whose client accepts gzip (streaming §2.6). Default: the app's `compress`. */
   compress?: boolean;
@@ -99,7 +104,7 @@ export interface StreamMetrics {
   renders: number;
   /** Renders per delivered batch: count, sum, and max (`viewdat_channel_renders_per_publish`). */
   rendersPerPublish: { count: number; sum: number; max: number };
-  /** Connections closed because their client stopped reading. */
+  /** Connections closed at `maxBufferedBytes`: their client stopped reading, or too much was queued behind their initial messages. */
   slowClosed: number;
   /** Connections closed at `maxConnectionAge`. */
   ageClosed: number;
@@ -116,13 +121,14 @@ interface Sub {
   /** Highest seq sent (or announced) for this channel on this connection. */
   baseline: number;
   /** Batches that arrived before the channel's initial message was written; null once live. */
-  queue: PublishedBatch[] | null;
+  queue: { batch: PublishedBatch; bytes: number }[] | null;
 }
 
 /** How long a read of shared widenings is trusted. */
 const WIDEN_REFRESH_MS = 5000;
 
 let connectionSeq = 0;
+const utf8 = new TextEncoder();
 
 /**
  * What a rendered batch may be keyed by: the dimensions, and `guest`, which tells connections without a user apart. It is
@@ -136,6 +142,8 @@ export class Connection<C = unknown> {
   /** For logs only: the protocol has no connection ids. */
   readonly id = ++connectionSeq;
   readonly subs = new Map<string, Sub>();
+  /** What the queues of `subs` hold together. */
+  readonly queued = { batches: 0, bytes: 0 };
   closed = false;
   lastWrite = Date.now();
   /** Variant key per dimension set. */
@@ -153,6 +161,11 @@ export class Connection<C = unknown> {
     private readonly parts: Record<Dimension, string>,
     readonly writer: StreamWriter,
   ) {}
+
+  /** Bytes that wait for the client. A single queued batch isn't counted: one large message alone isn't a slow client. */
+  get waiting(): number {
+    return this.writer.backlog + (this.queued.batches > 1 ? this.queued.bytes : 0);
+  }
 
   private part(d: VariantKey): string {
     if (d !== "guest") return this.parts[d];
@@ -440,11 +453,11 @@ export class StreamHub<C> {
   }
 
   private async allowed(conn: Connection<C>, ch: string): Promise<boolean> {
-    if (!validChannel(ch)) return false;
+    if (conn.closed || !validChannel(ch)) return false;
     try {
-      return await this.host.authorize(conn, ch);
+      return await within(this.host.authorize(conn, ch), AUTHORIZE_MS, () => new Error(`took longer than ${AUTHORIZE_MS / 1000} s`));
     } catch (e) {
-      this.host.logger.error(`channel "${ch}": authorization threw; treated as forbidden`, e);
+      this.host.logger.error(`channel "${ch}": authorization failed; treated as forbidden`, e);
       return false;
     }
   }
@@ -496,7 +509,9 @@ export class StreamHub<C> {
   /** Writes the batches queued while the channel's initial message was pending, then goes live. */
   private async drain(conn: Connection<C>, ch: string, sub: Sub) {
     while (sub.queue?.length) {
-      const b = sub.queue.shift()!;
+      const { batch: b, bytes } = sub.queue.shift()!;
+      conn.queued.batches--;
+      conn.queued.bytes -= bytes;
       if (b.seq <= sub.baseline) continue;
       const msg = await this.messageFor(conn, b);
       if (conn.closed || conn.subs.get(ch) !== sub) return;
@@ -522,12 +537,17 @@ export class StreamHub<C> {
     if (st.closed) return;
     const started = performance.now();
     let plan: Plan | undefined;
+    let bytes: number | undefined;
     const groups = new Map<string, Member<C>[]>();
     for (const conn of st.subs) {
       const sub = conn.subs.get(batch.channel);
       if (!sub) continue;
       if (sub.queue) {
-        sub.queue.push(batch);
+        bytes ??= utf8.encode(batch.ops).byteLength;
+        sub.queue.push({ batch, bytes });
+        conn.queued.batches++;
+        conn.queued.bytes += bytes;
+        if (conn.waiting > this.maxBuffered) this.closeSlow(conn);
         continue;
       }
       plan ??= this.plan(batch);
@@ -774,16 +794,19 @@ export class StreamHub<C> {
   private write(conn: Connection<C>, msg: Uint8Array | null) {
     if (conn.closed) return;
     // Checked before writing: one large message alone isn't a slow client.
-    if (conn.writer.backlog > this.maxBuffered) {
-      this.counters.slowClosed++;
-      this.host.logger.warn(`stream ${conn.id}: the client stopped reading (${conn.writer.backlog} bytes unread); closing`);
-      // Drop the unread bytes and close at once, freeing the socket; the client reconnects and replays.
-      this.close(conn, true);
-      return;
-    }
+    if (conn.waiting > this.maxBuffered) return this.closeSlow(conn);
     if (msg) conn.writer.write(msg);
     else conn.writer.writeLight(PING);
     conn.lastWrite = Date.now();
+  }
+
+  /** Drops what waits for the client and closes at once, freeing the socket; the client reconnects and replays. */
+  private closeSlow(conn: Connection<C>) {
+    this.counters.slowClosed++;
+    const { batches } = conn.queued;
+    const why = batches > 1 ? `${batches} batches are queued behind its initial messages` : "the client stopped reading";
+    this.host.logger.warn(`stream ${conn.id}: ${why} (${conn.waiting} bytes); closing`);
+    this.close(conn, true);
   }
 
   /** Closes a connection and releases its subscriptions. `abort` drops unsent bytes and fails the body (slow clients). */

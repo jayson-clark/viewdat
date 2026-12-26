@@ -125,7 +125,7 @@ These stream options apply to each instance:
 | `maxConcurrentRenders` | 100 | Later renders wait their turn | How many published batches may render at once, one per subscriber variant. Lower it if they overload your database |
 | `maxReplay` | 1,000 batches | The client refreshes | The longest outage to replay through, per channel |
 | `maxConnectionAge` | 1 h | The client reconnects, and is authorized again | How soon a revoked session must stop streaming |
-| `maxBufferedBytes` | 1 MiB | A client that stopped reading is disconnected | Rarely changed |
+| `maxBufferedBytes` | 1 MiB | A client that stopped reading is disconnected | Rarely changed. In a stream that is still opening, updates that wait for its first messages count too |
 | `max_pending_deliveries` | 1,000 | `publish` waits | Rust only |
 
 Connections close at a random point in the last tenth of `maxConnectionAge`, so they don't all reconnect together. `0` turns the age limit off.

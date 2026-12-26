@@ -126,7 +126,7 @@ describe("GET /_viewdat/stream", () => {
       { channel: "x".repeat(257), error: { code: "forbidden" } },
       { channel: "throws", error: { code: "forbidden" } },
     ]);
-    expect(log.some((l) => l.includes(`channel "throws": authorization threw`))).toBe(true);
+    expect(log.some((l) => l.includes(`channel "throws": authorization failed`))).toBe(true);
     s.close();
   });
 
@@ -275,6 +275,7 @@ describe("GET /_viewdat/stream", () => {
         chunks.push(value);
       }
     })();
+    await until(() => chunks.length >= 3); // header, hello, initial message
     await app.publish("order/1", [ops.update("s", { props: { n: 1 } })]);
     await until(() => app.streamMetrics().renders === 1);
     // The text received so far (each segment is sync-flushed, so a prefix of the stream decompresses).
