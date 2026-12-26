@@ -26,6 +26,7 @@ use tokio::time::Instant;
 mod conn;
 mod hub;
 mod options;
+mod plans;
 mod publish;
 
 use conn::*;

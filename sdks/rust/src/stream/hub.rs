@@ -130,6 +130,7 @@ pub(crate) struct Hub {
     pub(super) inflight: Mutex<HashMap<String, Shared<BoxFuture<'static, Lookup>>>>,
     /// Dimensions learned per set of directly referenced section names (see `learn`).
     pub(super) learned: Mutex<HashMap<String, u8>>,
+    pub(super) plans: Mutex<super::plans::Plans>,
     pub(super) warned_widening: Mutex<HashSet<String>>,
     pub(super) pinging: AtomicBool,
     /// Set by `close_all`: new connections get `503 shutting_down`.
@@ -179,6 +180,7 @@ impl Hub {
             channels: Mutex::default(),
             inflight: Mutex::default(),
             learned: Mutex::default(),
+            plans: Mutex::default(),
             warned_widening: Mutex::default(),
             pinging: AtomicBool::new(false),
             closing: AtomicBool::new(false),
@@ -990,8 +992,15 @@ impl Hub {
         conn: &Arc<Conn>,
         batch: PublishedBatch,
     ) -> Bytes {
-        let plan = self.plan(batch);
-        self.resolve(&plan, conn, plan.dims).await.0
+        let kept = lock(&self.plans).get(&batch);
+        let plan = kept.unwrap_or_else(|| {
+            let plan = self.plan(batch);
+            lock(&self.plans).keep(&plan);
+            plan
+        });
+        let learned = lock(&self.learned).get(&plan.names_key).copied();
+        let dims = plan.dims | learned.unwrap_or(0);
+        self.resolve(&plan, conn, dims).await.0
     }
 
     /// The message for `conn`'s variant, keyed by `dims` (widened as needed

@@ -734,6 +734,28 @@ async fn a_channel_name_and_the_clients_headers_are_quoted_in_the_log() {
     assert!(log.iter().any(|l| l.contains(user)), "{log:?}");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_batch_replayed_to_many_connections_is_parsed_once() {
+    let (app, lines, _) = stream_app(StreamOptions::new());
+    let app = app.build();
+    let good = vec![ops::update("s").prop("n", 1)];
+    app.publish("order/1", good).await.unwrap();
+    // Parsing this one is logged.
+    app.backend()
+        .publish("order/1", "nonsense".to_owned())
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        let replay = [("Last-Event-ID", "order%2F1:0")];
+        let res = connect(&app, "?channels=order%2F1", &replay).await;
+        let mut out = String::new();
+        read_blocks(&mut res.into_body(), &mut out, 3).await;
+        assert!(out.contains(r#""seq":1,"ops":[{"#), "{out}");
+        assert!(out.contains(r#""seq":2,"ops":[]"#), "{out}");
+    }
+    assert_eq!(lines.joined().matches("isn't a JSON array").count(), 1);
+}
+
 /// A tree of 64 levels in slots (protocol §11) takes about 195 levels of JSON.
 #[tokio::test(start_paused = true)]
 async fn delivers_the_deepest_tree_the_protocol_allows_and_refuses_what_it_cant() {
