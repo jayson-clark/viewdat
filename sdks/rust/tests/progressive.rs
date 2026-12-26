@@ -113,6 +113,48 @@ async fn dropping_the_body_cancels_deferred_renders() {
     );
 }
 
+/// A part's future that holds the section's `Ctx`, which holds the parts, is cancelled too.
+#[tokio::test(start_paused = true)]
+async fn an_abandoned_progressive_request_cancels_parts_that_captured_the_ctx() {
+    let (sent, mut held) = tokio::sync::mpsc::channel::<()>(1);
+    let app = App::new(shop_catalog())
+        .logger(Lines::default())
+        .section(
+            "deferring",
+            SectionDef::new(move |ctx: Ctx| {
+                let sent = sent.clone();
+                async move {
+                    Ok::<_, Error>(
+                        node("Stack").with_child(defer("p", node("Text"), async move {
+                            let _held = (sent, ctx);
+                            std::future::pending::<()>().await;
+                            Ok(node("Text"))
+                        })),
+                    )
+                }
+            }),
+        )
+        .section(
+            "slow",
+            SectionDef::new(|_ctx: Ctx| async {
+                std::future::pending::<()>().await;
+                Ok::<_, Error>(node("Text"))
+            }),
+        )
+        .view("/", |_ctx: Ctx| async {
+            let both = [section("deferring", ()), section("slow", ())];
+            Document::new(node("Stack").with_children(both))
+        })
+        .build();
+    let req = get("/", &[("Accept", NDJSON)]);
+    let r = tokio::time::timeout(Duration::from_secs(5), app.handle(req)).await;
+    assert!(r.is_err());
+    drop(app);
+    // `None` once the app and the part's future, the only ones with a sender, are gone.
+    let gone = tokio::time::timeout(Duration::from_secs(5), held.recv()).await;
+    assert_eq!(gone, Ok(None));
+}
+
 /// Dropping a progressive request before its response starts cancels the parts already started.
 #[tokio::test(start_paused = true)]
 async fn an_abandoned_progressive_request_cancels_its_parts() {

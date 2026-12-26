@@ -63,12 +63,21 @@ impl Parts {
     }
 }
 
-/// The last reference to the parts is gone: the response was abandoned
-/// (the request future dropped mid-expansion, or the body dropped), so every
-/// part still rendering is cancelled.
-impl Drop for Parts {
+/// The response's hold on its parts. Dropped with the response (the request future mid-expansion, or the body), it
+/// cancels every part still rendering. The parts can't do so themselves: a defer's future may have captured a `Ctx`
+/// that refers to them, and is then kept by them.
+struct Owner(Arc<Parts>);
+
+impl std::ops::Deref for Owner {
+    type Target = Arc<Parts>;
+    fn deref(&self) -> &Arc<Parts> {
+        &self.0
+    }
+}
+
+impl Drop for Owner {
     fn drop(&mut self) {
-        self.abort_all();
+        self.0.abort_all();
     }
 }
 
@@ -189,7 +198,7 @@ async fn render_part(
 /// A progressive document: line 1 (with `deferred`), and the parts to come.
 pub(crate) struct Progressive {
     pub(crate) deferred: Vec<String>,
-    parts: Arc<Parts>,
+    parts: Owner,
     rx: mpsc::UnboundedReceiver<Done>,
 }
 
@@ -203,7 +212,7 @@ impl Progressive {
         NdjsonBody {
             first: Some(first),
             remaining: self.deferred.iter().cloned().collect(),
-            parts: self.parts,
+            _parts: self.parts,
             rx: self.rx,
             #[cfg(feature = "compression")]
             z: encoding.map(crate::compress::LineEncoder::new),
@@ -224,16 +233,16 @@ pub(crate) async fn render(
     validate: bool,
 ) -> Result<(String, Option<Progressive>)> {
     let (tx, rx) = mpsc::unbounded_channel();
-    let parts = Arc::new(Parts {
+    let parts = Owner(Arc::new(Parts {
         app: app.clone(),
         validate,
         seal_path: crate::seal::routed_path(doc.path.as_deref().unwrap_or("/")),
         tasks: Mutex::default(),
         placeholders: watch::Sender::new(None),
         tx,
-    });
+    }));
     let pctx = ctx.with_env(Some(Arc::new(Env {
-        collect: Some(parts.clone()),
+        collect: Some(parts.0.clone()),
         ..Env::default()
     })));
     let doc = match expand_document(doc, &pctx, app.inner.mode == crate::Mode::Development).await {
@@ -241,19 +250,13 @@ pub(crate) async fn render(
             ctx.merge_remote(&mut d);
             d
         }
-        Err(e) => {
-            parts.abort_all();
-            return Err(e);
-        }
+        Err(e) => return Err(e),
     };
     let ids = parts.ids();
     let mut enc = app.encoder_for(ctx, validate).watch(ids.clone());
     let json = match enc.document(&doc) {
         Ok(j) => j,
-        Err(e) => {
-            parts.abort_all();
-            return Err(e);
-        }
+        Err(e) => return Err(e),
     };
     if ids.is_empty() {
         return Ok((json, None));
@@ -341,7 +344,7 @@ fn deferred_ids(n: &Node, found: &HashSet<String>, out: &mut Vec<String>) {
 pub(crate) struct NdjsonBody {
     first: Option<String>,
     remaining: HashSet<String>,
-    parts: Arc<Parts>,
+    _parts: Owner,
     rx: mpsc::UnboundedReceiver<Done>,
     #[cfg(feature = "compression")]
     z: Option<crate::compress::LineEncoder>,
@@ -396,12 +399,6 @@ impl futures::Stream for NdjsonBody {
                 }
             }
         }
-    }
-}
-
-impl Drop for NdjsonBody {
-    fn drop(&mut self) {
-        self.parts.abort_all();
     }
 }
 
