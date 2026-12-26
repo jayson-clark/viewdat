@@ -3,7 +3,7 @@ import type { Action, Document } from "@viewdat/protocol";
 import type { Diagnostic, LoadResult, Transport } from "@viewdat/client";
 import { createRuntime, type RuntimeOptions } from "@viewdat/client/internal";
 import { memoryPersistence } from "@viewdat/client/persistence";
-import { cart, catalog, clock, doc, fakeFetch, flush, host, json, setup } from "./fixtures.js";
+import { cart, catalog, clock, doc, fakeFetch, flush, host, json, keyOf, setup } from "./fixtures.js";
 
 type Answer = LoadResult | Promise<LoadResult>;
 /** A transport whose loads are answered by `answer` (in call order); events answer with `event`. */
@@ -141,7 +141,7 @@ describe("empty views", () => {
     await first.client.persister;
     await first.advance(600);
     await first.client.flushPersisted();
-    expect(JSON.parse((await persistence.get("viewdat:default:en:/v"))!)).toEqual({
+    expect(JSON.parse((await persistence.get(keyOf("/v")))!)).toEqual({
       path: "/v",
       document: null,
       etag: '"e1"',

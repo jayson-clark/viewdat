@@ -17,13 +17,15 @@ export interface Persistence {
   set(key: string, value: string): Promise<void>;
   /** Removes `key`; a missing key is not an error. */
   delete(key: string): Promise<void>;
-  /** Every key in the store (the client filters to its own `viewdat:` prefix). */
+  /** Every key in the store (the client filters to its own, which start with `viewdat:`). */
   keys(): Promise<readonly string[]>;
 }
 
 const PREFIX = "viewdat:";
 /** Themes are public and shared by every user: their keys can't collide with a document's (`%` is always escaped in an identity). */
-const THEME_PREFIX = `${PREFIX}%theme:`;
+const THEME = "%theme:";
+/** Keys from before they named the server and catalog (`viewdat:identity:locale:path`, `viewdat:%theme:id`): never read again. */
+const OLD_KEY = /^viewdat:(?!@)(%theme:|[^:]*:[^:]+:)/;
 
 /**
  * What the persister writes for a view: its document (`null` for an empty view, protocol §2.1) and the ETag it was
@@ -38,7 +40,8 @@ type Browser = {
 };
 
 /**
- * Reads and writes offline documents. Entries are namespaced by the app's `identity()` (e.g. the
+ * Reads and writes offline documents. Entries are namespaced by the server and catalog, so that clients sharing a
+ * storage (a vendor's in another app's page) keep apart, then by the app's `identity()` (e.g. the
  * user id) and the locale, the way the in-memory document cache is. A document is written only while the
  * scope it was requested in (`ClientRuntime.scope`) is still the current one.
  */
@@ -55,17 +58,27 @@ export class Persister {
 
   constructor(
     private readonly store: Persistence,
+    /** What this client's keys start with. */
+    private readonly prefix: string,
     private readonly scope: () => string,
     private readonly locale: () => string,
     private readonly catalogId: string,
     private readonly sched: Scheduler,
     private readonly report: (message: string) => void,
     private readonly onPersist?: (snapshot: Snapshot) => void | Promise<void>,
-  ) {}
+  ) {
+    // Best effort: what stays is only storage in use, and the next start tries again.
+    this.deleteKeys((k) => OLD_KEY.test(k)).catch(() => {});
+  }
+
+  private async deleteKeys(which: (key: string) => boolean): Promise<void> {
+    const keys = await this.store.keys();
+    await Promise.all(keys.filter(which).map((k) => this.store.delete(k)));
+  }
 
   /** The key of `path` in `scope`, without the scope's leading count of clears. */
   private key(scope: string, path: string): string {
-    return PREFIX + scope.slice(scope.indexOf(":") + 1) + path;
+    return this.prefix + scope.slice(scope.indexOf(":") + 1) + path;
   }
 
   /** The persisted snapshot of `path` (protocol §10.1): entries are snapshots without their theme, which is stored once by id. */
@@ -130,7 +143,7 @@ export class Persister {
   /** A persisted theme (ids are immutable, so there is nothing to revalidate). */
   async loadTheme(id: string): Promise<ThemeResource | null> {
     try {
-      const raw = await this.store.get(THEME_PREFIX + id);
+      const raw = await this.store.get(this.prefix + THEME + id);
       const t = raw ? (JSON.parse(raw) as ThemeResource) : null;
       return typeof t === "object" && t !== null ? t : null;
     } catch (err) {
@@ -140,7 +153,7 @@ export class Persister {
   }
 
   saveTheme(id: string, theme: ThemeResource): void {
-    const key = THEME_PREFIX + id;
+    const key = this.prefix + THEME + id;
     const gen = this.cleared;
     this.run(
       async () => {
@@ -167,15 +180,14 @@ export class Persister {
     await Promise.all(this.inflight);
   }
 
-  /** Drops every persisted document (all identities and locales) and pending write. */
+  /** Drops every document and theme this client's server and catalog persisted (all identities and locales), and pending writes. */
   async clear(): Promise<void> {
     this.cleared++;
     for (const p of this.pending.values()) this.sched.clearTimeout(p.timer);
     this.pending.clear();
     try {
       await Promise.all(this.inflight); // a write already underway would land after the listing
-      const keys = await this.store.keys();
-      await Promise.all(keys.filter((k) => k.startsWith(PREFIX)).map((k) => this.store.delete(k)));
+      await this.deleteKeys((k) => k.startsWith(this.prefix) || OLD_KEY.test(k));
       this.failing.clear();
     } catch (err) {
       this.report(`clear failed: ${(err as Error)?.message ?? err}`);
@@ -257,14 +269,18 @@ export class Persister {
   }
 }
 
-/** The client's persister: namespaced by the client's scope, versioned by the catalog. */
+/** The client's persister: namespaced by its server, catalog and scope, versioned by the catalog. */
 export function createPersister(client: ClientRuntime, locale: () => string): Persister {
-  const { options } = client;
+  const { options, catalogId } = client;
+  // `@` is escaped in an identity, so no old key starts the same.
+  const server = encodeURIComponent(options.baseUrl.replace(/\/+$/, ""));
+  const catalog = encodeURIComponent(catalogId.slice(0, catalogId.lastIndexOf("@")));
   return new Persister(
     options.persistence!,
+    `${PREFIX}@${server}:${catalog}:`,
     client.scope,
     locale,
-    client.catalogId,
+    catalogId,
     client.scheduler,
     (msg) => client.diagnostic({ code: "persist_failed", message: `persistence: ${msg}` }),
     options.onPersist,

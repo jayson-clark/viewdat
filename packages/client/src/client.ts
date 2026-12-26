@@ -82,7 +82,7 @@ export interface ViewdatClient {
    */
   prefetch(path: string): Promise<void>;
   /**
-   * Removes every persisted document (all identities). Call it on logout. Views on screen are saved again only once
+   * Removes every document persisted for this client's server and catalog (all identities). Call it on logout. Views on screen are saved again only once
    * they load a document requested after the call. A no-op without `persistence`.
    */
   clearPersisted(): Promise<void>;

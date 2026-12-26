@@ -87,7 +87,8 @@ export interface ClientOptions {
   /**
    * Where documents with `options.offline: true` are persisted, with their latest state (protocol §10).
    * Adapters: `memoryPersistence`/`webStoragePersistence` (`@viewdat/client/persistence`),
-   * `asyncStoragePersistence` (`@viewdat/react-native`). Off when unset.
+   * `asyncStoragePersistence` (`@viewdat/react-native`). Clients of different servers or catalogs can share one store.
+   * Off when unset.
    */
   persistence?: Persistence;
   /**

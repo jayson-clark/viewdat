@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Document } from "@viewdat/protocol";
 import type { ClientOptions, Persistence } from "@viewdat/client";
 import { memoryPersistence, webStoragePersistence } from "@viewdat/client/persistence";
-import { doc, flush, host, json, setup, textOf } from "./fixtures.js";
+import { catalog, doc, flush, host, json, keyOf, setup, textOf } from "./fixtures.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -27,7 +27,7 @@ describe("offline persistence", () => {
     await advance(1);
     expect(set).toHaveBeenCalledTimes(1);
     const [key, value] = set.mock.calls[0]!;
-    expect(key).toBe("viewdat:default:en:/o");
+    expect(key).toBe(keyOf("/o"));
     expect(JSON.parse(value).document.state).toEqual({ n: 2 });
     plain.dispose();
     s.dispose();
@@ -41,7 +41,7 @@ describe("offline persistence", () => {
       seen.push({
         path: snap.path,
         text: (snap.document!.root as any).children[0].props.text,
-        stored: (await persistence.get("viewdat:default:en:/o")) !== null,
+        stored: (await persistence.get(keyOf("/o"))) !== null,
       });
       if (fail) throw new Error("disk full");
     };
@@ -62,7 +62,7 @@ describe("offline persistence", () => {
 
   it("deletes a stale entry when the document is no longer offline, once, when watching starts", async () => {
     const persistence = memoryPersistence();
-    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@14" }));
+    await persistence.set(keyOf("/o"), JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@14" }));
     const del = vi.spyOn(persistence, "delete");
     const { client } = setup(() => json(doc("/o")), { persistence }); // the server no longer marks it offline
     const s = client.openView("/o", host());
@@ -79,7 +79,7 @@ describe("offline persistence", () => {
 
   it("deletes a loaded copy saved under another catalog version", async () => {
     const persistence = memoryPersistence();
-    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@13" }));
+    await persistence.set(keyOf("/o"), JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@13" }));
     const { client } = setup(() => Promise.reject(new TypeError("offline")), { persistence });
     const s = client.openView("/o", host());
     await s.load();
@@ -92,7 +92,7 @@ describe("offline persistence", () => {
   it('opens an offline: "first" copy at once online, then revalidates it', async () => {
     const persistence = memoryPersistence();
     const first = (text: string) => doc("/f", text, { options: { offline: "first" } });
-    await persistence.set("viewdat:default:en:/f", JSON.stringify({ path: "/f", document: first("saved"), catalog: "shop@14", locale: "en" }));
+    await persistence.set(keyOf("/f"), JSON.stringify({ path: "/f", document: first("saved"), catalog: "shop@14", locale: "en" }));
     let answer!: (r: Response) => void;
     const { client, calls } = setup(() => new Promise<Response>((r) => (answer = r)), { persistence });
     const s = client.openView("/f", host());
@@ -110,7 +110,7 @@ describe("offline persistence", () => {
   it("keeps the served ETag with a copy until its document changes, so revalidating can be answered 304", async () => {
     const persistence = memoryPersistence();
     const first = doc("/f", "served", { options: { offline: "first" }, state: { n: 0 } });
-    const saved = async () => JSON.parse((await persistence.get("viewdat:default:en:/f"))!) as { etag?: string };
+    const saved = async () => JSON.parse((await persistence.get(keyOf("/f")))!) as { etag?: string };
     const one = setup(() => json(first, { headers: { ETag: '"v1"' } }), { persistence });
     const s = one.client.openView("/f", host());
     await s.load();
@@ -137,7 +137,7 @@ describe("offline persistence", () => {
 
   it("waits for the server online when the copy is plain offline: true", async () => {
     const persistence = memoryPersistence();
-    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc("/o", "saved"), catalog: "shop@14", locale: "en" }));
+    await persistence.set(keyOf("/o"), JSON.stringify({ path: "/o", document: offlineDoc("/o", "saved"), catalog: "shop@14", locale: "en" }));
     const { client } = setup(() => json(offlineDoc("/o", "fresh")), { persistence });
     const s = client.openView("/o", host());
     await s.load();
@@ -189,7 +189,7 @@ describe("offline persistence", () => {
 
   it("drops an entry in the format before snapshots", async () => {
     const persistence = memoryPersistence();
-    await persistence.set("viewdat:default:en:/o", JSON.stringify({ v: "shop@14", doc: offlineDoc() }));
+    await persistence.set(keyOf("/o"), JSON.stringify({ v: "shop@14", doc: offlineDoc() }));
     const { client } = setup(() => Promise.reject(new TypeError("offline")), { persistence });
     const s = client.openView("/o", host());
     await s.load();
@@ -201,7 +201,7 @@ describe("offline persistence", () => {
 
   it("opens a persisted snapshot offline, and writes one", async () => {
     const persistence = memoryPersistence();
-    await persistence.set("viewdat:default:en:/o", JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@14", locale: "en" }));
+    await persistence.set(keyOf("/o"), JSON.stringify({ path: "/o", document: offlineDoc(), catalog: "shop@14", locale: "en" }));
     const { client } = setup(() => Promise.reject(new TypeError("offline")), { persistence });
     const s = client.openView("/o", host());
     await s.load();
@@ -220,7 +220,7 @@ describe("offline persistence", () => {
     await flush();
     s.dispose();
     await flush();
-    expect(await persistence.keys()).toEqual(["viewdat:default:en:/o"]);
+    expect(await persistence.keys()).toEqual([keyOf("/o")]);
   });
 
   it("opens a persisted copy as stale when offline, and refreshes on reconnect", async () => {
@@ -285,10 +285,56 @@ describe("offline persistence", () => {
     await b.load();
     b.dispose();
     await flush();
-    expect([...(await persistence.keys())].sort()).toEqual(["viewdat:u1:en:/o", "viewdat:u2:en:/o"]);
+    expect([...(await persistence.keys())].sort()).toEqual([keyOf("/o", "u1"), keyOf("/o", "u2")]);
     await persistence.set("other", "kept");
     await client.clearPersisted();
     expect(await persistence.keys()).toEqual(["other"]);
+  });
+
+  it("clients of two servers or catalogs on one storage keep their views and themes apart", async () => {
+    const persistence = memoryPersistence();
+    let online = true;
+    const client = (text: string, options: Partial<ClientOptions>) =>
+      setup(
+        (c) => {
+          if (!online) throw new Error("offline");
+          return json(c.url.includes("/themes/") ? { tokens: { color: { [text]: {} } } } : { ...offlineDoc("/home", text), theme: "t" });
+        },
+        { persistence, ...options },
+      ).client;
+    const all = (): [string, ReturnType<typeof client>][] => [
+      ["app", client("app", {})],
+      ["other server", client("other server", { baseUrl: "https://vendor.test/" })],
+      ["other catalog", client("other catalog", { catalog: { ...catalog, name: "vendor" } })],
+    ];
+    const show = async (c: ReturnType<typeof client>) => {
+      const v = c.openView("/home", host());
+      await v.load();
+      await flush();
+      const { status, theme } = v.getSnapshot();
+      const shown = status === "ready" ? [textOf(v), Object.keys(theme!.resource.tokens!.color!)[0]] : status;
+      v.dispose();
+      await flush();
+      return shown;
+    };
+    const clients = all();
+    for (const [text, c] of clients) expect(await show(c)).toEqual([text, text]);
+    online = false;
+    for (const [text, c] of all()) expect(await show(c)).toEqual([text, text]);
+    await clients[0]![1].clearPersisted();
+    const shown = [];
+    for (const [, c] of all()) shown.push(await show(c));
+    expect(shown).toEqual(["error", ["other server", "other server"], ["other catalog", "other catalog"]]);
+  });
+
+  it("deletes the keys of before they named the server and catalog, and no others", async () => {
+    const persistence = memoryPersistence();
+    const others = ["other", "viewdat", "viewdat:", "viewdat:mine", keyOf("/o"), keyOf("/o").replace("shop", "vendor")];
+    for (const k of ["viewdat:u1:en:/o", "viewdat::en:/o", "viewdat:a%40b:pt-BR:/o?x=1", "viewdat:%theme:t1", ...others]) await persistence.set(k, "{}");
+    const { client } = setup(() => json(offlineDoc()), { persistence });
+    await client.persister;
+    await flush();
+    expect(await persistence.keys()).toEqual(others);
   });
 
   it("a different user's offline copy is never shown", async () => {
@@ -343,7 +389,7 @@ describe("offline persistence", () => {
       state.user = "u2";
       client.refreshAll("login");
       await flush();
-      expect(await saved()).toEqual({ "viewdat:u2:en:/o": "of u2" });
+      expect(await saved()).toEqual({ [keyOf("/o", "u2")]: "of u2" });
     });
 
     it("a document requested before the change isn't saved as the new user's", async () => {
@@ -357,16 +403,16 @@ describe("offline persistence", () => {
       await loading;
       await flush();
       // Dropped, and loaded again for the new user, before the app even says so.
-      expect(await saved()).toEqual({ "viewdat:u2:en:/o": "of u2" });
+      expect(await saved()).toEqual({ [keyOf("/o", "u2")]: "of u2" });
       client.refreshAll("login");
       await flush();
-      expect(await saved()).toEqual({ "viewdat:u2:en:/o": "of u2" });
+      expect(await saved()).toEqual({ [keyOf("/o", "u2")]: "of u2" });
     });
 
     it("switching back while the other user's document is in flight saves neither's as the other's", async () => {
       const { client, state, view, saved } = await mounted();
       await view.load();
-      expect(await saved()).toEqual({ "viewdat:u1:en:/o": "of u1" });
+      expect(await saved()).toEqual({ [keyOf("/o", "u1")]: "of u1" });
       let release!: () => void;
       state.gate = new Promise((r) => (release = r));
       state.user = "u2";
@@ -376,7 +422,7 @@ describe("offline persistence", () => {
       release();
       await flush();
       view.dispose();
-      expect(await saved()).toEqual({ "viewdat:u1:en:/o": "of u1" });
+      expect(await saved()).toEqual({ [keyOf("/o", "u1")]: "of u1" });
     });
 
     it("clearPersisted before the change sticks: the view isn't written back until it loads again", async () => {
@@ -389,7 +435,7 @@ describe("offline persistence", () => {
       state.user = "u2";
       client.refreshAll("login");
       await flush();
-      expect(await saved()).toEqual({ "viewdat:u2:en:/o": "of u2" });
+      expect(await saved()).toEqual({ [keyOf("/o", "u2")]: "of u2" });
     });
 
     it("a 304 for the new user makes the copy theirs", async () => {
@@ -410,7 +456,7 @@ describe("offline persistence", () => {
       client.refreshAll("login");
       await flush();
       await advance(500);
-      expect([...(await persistence.keys())].sort()).toEqual(["viewdat:u1:en:/o", "viewdat:u2:en:/o"]);
+      expect([...(await persistence.keys())].sort()).toEqual([keyOf("/o", "u1"), keyOf("/o", "u2")]);
     });
 
     it("a failed refresh for the new user doesn't leave the old one's view on screen", async () => {
@@ -755,7 +801,7 @@ describe("offline persistence", () => {
     await a.load();
     a.dispose();
     await flush();
-    expect(await persistence.keys()).toEqual(["viewdat:default:en:/o"]);
+    expect(await persistence.keys()).toEqual([keyOf("/o")]);
     loc = "fr";
     down = true;
     const b = client.openView("/o", host());
@@ -778,7 +824,7 @@ describe("offline persistence", () => {
     s.getSnapshot().store!.writeState("n", 7);
     await advance(500);
     expect(set).toHaveBeenCalledTimes(1);
-    expect(await persistence.keys()).toEqual(["viewdat:u1:en:/o"]);
+    expect(await persistence.keys()).toEqual([keyOf("/o", "u1")]);
   });
 
   it("reports a failing write once per path until a write succeeds", async () => {
@@ -846,14 +892,14 @@ describe("offline persistence", () => {
     doc$.visibilityState = "hidden";
     handlers["doc:visibilitychange"]!();
     await flush();
-    expect(await persistence.keys()).toEqual(["viewdat:default:en:/o"]);
+    expect(await persistence.keys()).toEqual([keyOf("/o")]);
 
     s.getSnapshot().store!.writeState("n", 3);
     await client.flushPersisted();
-    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).document.state).toEqual({ n: 3 });
+    expect(JSON.parse((await persistence.get(keyOf("/o")))!).document.state).toEqual({ n: 3 });
     s.getSnapshot().store!.writeState("n", 4);
     handlers.pagehide!();
     await flush();
-    expect(JSON.parse((await persistence.get("viewdat:default:en:/o"))!).document.state).toEqual({ n: 4 });
+    expect(JSON.parse((await persistence.get(keyOf("/o")))!).document.state).toEqual({ n: 4 });
   });
 });
