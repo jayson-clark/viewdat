@@ -474,6 +474,10 @@ class Pipeline:
                     )
                 )
                 if matches_etag(inm, version_tag):
+                    if self.app._remotes:
+                        # The limits of remote sections aren't known without the render: a cache
+                        # keeps the ``Cache-Control`` it has (http.md §3.1).
+                        headers = {"Vary": cache_headers(None, None)[0]}
                     return ViewOut(304, version_tag, headers)
 
         sink = ctx._remote_sink

@@ -167,3 +167,27 @@ async def test_a_private_answer_in_a_channel_batch_is_rendered_for_each_guest() 
             await h.publish("page", [ops.replace("menu", ref)])
             got = [(await s.next())["ops"][1]["values"]["acme/who"] for s in (a, b, c)]
             assert len(set(got)) == 3
+
+
+@pytest.mark.anyio
+async def test_a_304_before_the_render_doesnt_repeat_the_views_own_caching() -> None:
+    async def answer(*_: Any) -> RemoteResponse:
+        body = _json.dumps({"root": {"type": "MenuItem", "id": "i"}})
+        headers = {"cache-control": "private, max-age=5", "vary": "Viewdat-Locale"}
+        return RemoteResponse(200, headers, body)
+
+    app = App(SHOP_CATALOG, mode="production")
+    acme = app.remote("acme", base_url="https://menu.acme.test", part="acme-menu", transport=answer)
+
+    @app.route("/").view(varies=["catalog"], cache="public, max-age=600", version=lambda ctx: "1")
+    async def view(ctx: Any) -> Any:
+        return {"root": await acme.view(ctx, "/m")}
+
+    first = await app.handle(req("GET", "/", H))
+    assert first.header("cache-control") == "private, max-age=5"
+    again = await app.handle(req("GET", "/", {**H, "If-None-Match": first.header("etag") or ""}))
+    assert (again.status, again.header("cache-control")) == (304, None)
+    assert again.header("vary") == (
+        "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Viewdat-Timezone, "
+        "Viewdat-Platform, Viewdat-Catalog"
+    )
