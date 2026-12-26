@@ -49,7 +49,7 @@ describe("renderMatrix", () => {
     expect(at(700, "brand").html).toContain("md");
     expect(at(1000, "brand").html).toContain("lg");
     // `visible` on a breakpoint is CSS: the node is in the markup, hidden at the other breakpoints.
-    expect(at(700, "brand").html).toContain('class="viewdat-hide-0 viewdat-hide-1"');
+    expect(at(700, "brand").html).toContain('class="viewdat-hide-0-600 viewdat-hide-600-900"');
     expect(at(1000, "brand").html).toContain("@media (min-width:900px)");
     expect(at(1000, "brand").html).not.toContain("dark only");
     expect(at(1000, "brand", "dark").html).toContain("dark only");

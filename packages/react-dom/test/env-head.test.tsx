@@ -66,7 +66,18 @@ describe("hidden by breakpoint", () => {
       registry,
       breakpoints: BREAKPOINTS,
     });
-    expect(html).toMatch(/class="viewdat-hide-0"/);
+    expect(html).toMatch(/class="viewdat-hide-0-600"/);
+  });
+
+  it("a page whose providers have other widths hides each one's nodes at its own", () => {
+    const at = (md: number, lg: number) => renderDocumentToString(page(), { registry, breakpoints: { sm: 0, md, lg } });
+    const rules = (html: string) => new Map([...html.matchAll(/(@media [^{]*)\{(\.[\w-]+)\{/g)].map((m) => [m[2]!, m[1]!]));
+    const a = rules(at(600, 900));
+    const b = rules(at(700.5, 900));
+    expect([...a.keys()]).toEqual([".viewdat-hide-0-600", ".viewdat-hide-600-900", ".viewdat-hide-900-up"]);
+    expect([...b.keys()]).toEqual([".viewdat-hide-0-700_5", ".viewdat-hide-700_5-900", ".viewdat-hide-900-up"]);
+    // A class that both have hides at the same widths.
+    for (const [name, media] of b) if (a.has(name)) expect(a.get(name)).toBe(media);
   });
 
   it("renders both nodes in display:contents wrappers with one stylesheet, and hydrates without a mismatch", async () => {
@@ -74,12 +85,12 @@ describe("hidden by breakpoint", () => {
     expect(html).toContain("desktop");
     expect(html).toContain("mobile");
     expect(html).toContain("display:contents");
-    expect(html.match(/\.viewdat-hide-0\{display:none!important\}/g)).toHaveLength(1);
+    expect(html.match(/\.viewdat-hide-0-600\{display:none!important\}/g)).toHaveLength(1);
     expect(html.match(/@media \(min-width:900px\)/g)).toHaveLength(1);
     expect(html).toContain(">dark<");
     // desktop is hidden at sm and md; mobile at lg.
-    expect(html).toMatch(/class="viewdat-hide-0 viewdat-hide-1"[^>]*>(<style[^>]*>[^<]*<\/style>)?<p[^>]*>desktop/);
-    expect(html).toMatch(/class="viewdat-hide-2"/);
+    expect(html).toMatch(/class="viewdat-hide-0-600 viewdat-hide-600-900"[^>]*>(<style[^>]*>[^<]*<\/style>)?<p[^>]*>desktop/);
+    expect(html).toMatch(/class="viewdat-hide-900-up"/);
 
     const container = document.createElement("div");
     container.innerHTML = html;
