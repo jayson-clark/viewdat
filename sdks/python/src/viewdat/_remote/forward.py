@@ -125,7 +125,7 @@ class Forwarder:
                 "Content-Type": "application/json",
                 "Viewdat-Signature": sign_batch(body, t.key),
             }
-            transport = t.transport or shared_transport()
+            transport = t.transport or shared_transport(t.timeout)
             res = await send_request(transport, left, "POST", t.url, headers, body)
             if not 200 <= res.status < 300:
                 self._logger.error(f'forwarding a batch of "{channel}" to {t.url}: {res.status}')

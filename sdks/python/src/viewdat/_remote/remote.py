@@ -23,7 +23,6 @@ from .transport import (
     MAX_ANSWER_BYTES,
     RemoteResponse,
     Transport,
-    default_transport,
     send_request,
     shared_transport,
 )
@@ -75,11 +74,7 @@ class Remote:
         self._headers = headers
         self._keys = tuple(publish_keys)
         check_keys("publish key", self._keys)
-        if transport is None:
-            transport = (
-                shared_transport() if timeout == DEFAULT_TIMEOUT else default_transport(timeout)
-            )
-        self._transport = transport
+        self._transport: Transport = transport or shared_transport(timeout)
         self._info = info
 
     async def view(self, ctx: Context, path: str) -> dict[str, Any] | None:

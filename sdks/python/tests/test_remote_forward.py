@@ -90,6 +90,30 @@ async def test_forwards_a_channels_batches_in_order() -> None:
 
 
 @pytest.mark.anyio
+async def test_a_targets_timeout_is_that_of_its_default_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    used: list[float] = []
+
+    class Call:
+        def __init__(self, timeout: float) -> None:
+            used.append(timeout)
+
+        def run(self, *_: Any) -> RemoteResponse:
+            return RemoteResponse(204)
+
+        def stop(self) -> None:
+            pass
+
+    monkeypatch.setattr("viewdat._remote.transport._Call", Call)
+    target = ForwardTarget(url="https://shop.test/x", key=KEY, timeout=25)
+    plat = App(MENU_CATALOG, mode="production", forward_publishes=[target])
+    await plat.publish("menu:5", [ops.remove("i1")])
+    await forwarded(plat)
+    assert used == [25]
+
+
+@pytest.mark.anyio
 async def test_a_host_that_refuses_a_forwarded_batch_is_logged(lines: Any) -> None:
     async def refuse(*_: Any) -> RemoteResponse:
         return RemoteResponse(401)

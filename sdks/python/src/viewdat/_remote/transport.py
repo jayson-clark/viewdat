@@ -72,9 +72,10 @@ def _pool(server: str) -> ThreadPoolExecutor:
 
 
 @functools.cache
-def shared_transport() -> Transport:
-    """The one default transport of targets and remotes that don't name their own."""
-    return default_transport()
+def shared_transport(timeout: float) -> Transport:
+    """The default transport of the targets and remotes with this timeout that don't name their
+    own."""
+    return default_transport(timeout)
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
