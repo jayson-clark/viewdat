@@ -10,11 +10,13 @@ from typing import Any
 import pytest
 from conftest import SHOP_CATALOG, Lines
 from helpers import doc, req, run
+from remote_host import SHOP_CATALOG as MALL_CATALOG
 from shop_components import Text
 
 from viewdat import App, Document, section
 from viewdat._request import Response
 from viewdat._tasks import call, gather
+from viewdat.remote import RemoteResponse
 from viewdat.testing import TestClient
 
 
@@ -168,6 +170,31 @@ def test_sync_auth_and_dedupe_run_in_a_thread(mode: str) -> None:
     assert run(app.handle(post)).status == 200
     want = "thread" if mode == "thread" else "loop"
     assert seen == [f"auth:{want}", f"get:{want}", f"set:{want}"]
+
+
+@pytest.mark.parametrize("mode", ["thread", "inline"])
+def test_a_remotes_sync_headers_run_in_a_thread(mode: str) -> None:
+    main_thread = threading.get_ident()
+    seen: list[bool] = []
+
+    def headers(ctx: Any) -> dict[str, str]:
+        seen.append(threading.get_ident() == main_thread)
+        return {"Authorization": "t"}
+
+    async def answer(*_: Any) -> RemoteResponse:
+        return RemoteResponse(204)
+
+    app = App(MALL_CATALOG, mode="production", logger=Lines(), sync_handlers=mode)  # type: ignore[arg-type]
+    acme = app.remote(
+        "acme", base_url="https://acme.test", part="acme-menu", headers=headers, transport=answer
+    )
+
+    @app.route("/").view
+    async def view(ctx: Any) -> Any:
+        return await acme.view(ctx, "/menu")
+
+    assert run(app.handle(req("GET", "/", {"Viewdat-Catalog": "shop@5"}))).status == 204
+    assert seen == [mode == "inline"]
 
 
 def test_a_blocking_sync_handler_does_not_block_a_concurrent_request_in_thread_mode() -> None:

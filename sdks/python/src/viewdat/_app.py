@@ -195,9 +195,9 @@ class App:
     one of those needs it, which answers ``500 internal`` and logs a configuration error.
 
     ``sync_handlers`` says where non-async handlers, views, sections, version functions,
-    channel authorizers, the ``auth`` hook, and a sync ``DedupeStore`` run: ``"thread"``
-    (default) in a worker thread so blocking work doesn't stall the
-    event loop, or ``"inline"`` on the event loop (fastest for functions that never block).
+    channel authorizers, the ``auth`` hook, a remote's ``headers``, and a sync ``DedupeStore``
+    run: ``"thread"`` (default) in a worker thread so blocking work doesn't stall the event loop,
+    or ``"inline"`` on the event loop (fastest for functions that never block).
     Async functions always run on the loop.
 
     ``seal_keys`` (``[(kid, secret), ...]``): the first key seals ``seal=True``
@@ -449,6 +449,7 @@ class App:
             timeout=timeout,
             transport=transport,
             info=self.info,
+            thread=headers is not None and self._in_thread(headers),
         )
         self._remotes[ns] = r
         return r

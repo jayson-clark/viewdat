@@ -12,7 +12,7 @@ from .._http import CONTENT_TYPE, decode_component, dumps
 from .._keys import check_keys
 from .._probe import unguarded
 from .._sse import valid_channel
-from .._tasks import maybe
+from .._tasks import HANDLERS, RENDERS, call
 from .._types import Op
 from .errors import failed, invalid
 from .rewrite import Rewriter, Size
@@ -45,7 +45,17 @@ class Remote:
     """A platform registered with ``app.remote(ns, ...)`` (sections §8). Show one of its views
     from a section's render with ``await remote.view(ctx, path)``."""
 
-    __slots__ = ("ns", "base_url", "part", "timeout", "_headers", "_keys", "_transport", "_info")
+    __slots__ = (
+        "ns",
+        "base_url",
+        "part",
+        "timeout",
+        "_headers",
+        "_thread",
+        "_keys",
+        "_transport",
+        "_info",
+    )
 
     def __init__(
         self,
@@ -58,6 +68,7 @@ class Remote:
         timeout: float = DEFAULT_TIMEOUT,
         transport: Transport | None = None,
         info: CatalogInfo,
+        thread: bool,
     ) -> None:
         if not isinstance(ns, str) or not _NAMESPACE.fullmatch(ns):
             raise ValueError(f'remote "{ns}": a namespace is a lowercase name (a-z, 0-9, -)')
@@ -72,6 +83,8 @@ class Remote:
         #: Seconds a request to the platform may take.
         self.timeout: float = timeout
         self._headers = headers
+        #: Whether ``headers`` runs in a worker thread.
+        self._thread = thread
         self._keys = tuple(publish_keys)
         check_keys("publish key", self._keys)
         self._transport: Transport = transport or shared_transport(timeout)
@@ -140,7 +153,8 @@ class Remote:
         if client.timezone is not None:
             out["Viewdat-Timezone"] = client.timezone
         if self._headers is not None:
-            extra = await maybe(self._headers(ctx))
+            pool = RENDERS if ctx._env.lenient else HANDLERS
+            extra = await call(self._headers, ctx, thread=self._thread, pool=pool)
             if extra:
                 out.update(extra)
         return out
