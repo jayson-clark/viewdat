@@ -70,17 +70,15 @@ impl AppHandle {
         })
     }
 
-    /// The handler for `name` at `rel`: the first view on this path with such an event, else the
-    /// global event of that name. Nothing is allocated until a view matches.
+    /// The handler for `name` at `rel`: that of the view a `GET` of `rel` loads (http.md §4), else the global event of
+    /// that name. Nothing is allocated unless the view has it.
     fn route_event<'a>(&'a self, rel: &str, name: &str) -> Option<(&'a EventEntry, PathParams)> {
-        let view = self.inner.views.iter().find_map(|r| {
-            let entry = r.value.events.iter().find(|(n, _)| n == name)?;
-            r.is_match(rel).then_some((&entry.1, r))
+        let view = self.inner.views.iter().find(|r| r.is_match(rel));
+        let own = view.and_then(|r| {
+            let (_, entry) = r.value.events.iter().find(|(n, _)| n == name)?;
+            Some((entry, r.params(rel)))
         });
-        match view {
-            Some((entry, route)) => Some((entry, route.params(rel))),
-            None => self.inner.events.get(name).map(|e| (e, PathParams::new())),
-        }
+        own.or_else(|| Some((self.inner.events.get(name)?, PathParams::new())))
     }
 
     /// Runs an event; returns the response body `{"ops":[...]}`.
