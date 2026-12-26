@@ -1,6 +1,7 @@
 //! Small helpers shared by the modules: a poison-tolerant lock, a random number,
 //! unpadded base64url, and percent-decoding.
 
+use std::borrow::Cow;
 use std::sync::{Mutex, MutexGuard};
 
 /// Locks `m`, ignoring poisoning: the data these locks guard stays consistent
@@ -14,6 +15,14 @@ pub(crate) fn random_unit() -> f64 {
     let mut b = [0u8; 4];
     let n = getrandom::fill(&mut b).map_or(0, |_| u32::from_le_bytes(b));
     n as f64 / (u32::MAX as f64 + 1.0)
+}
+
+/// `s`, cut off after `most` characters.
+pub(crate) fn cut(s: &str, most: usize) -> Cow<'_, str> {
+    match s.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &s[..end]).into(),
+        None => s.into(),
+    }
 }
 
 // ── base64url (RFC 4648 §5, no padding) ─────────────────────────────────────

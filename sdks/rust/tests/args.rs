@@ -103,6 +103,45 @@ async fn every_args_fixture_matches() {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct Bulk {
+    #[serde(default)]
+    sorts: Vec<Sort>,
+}
+
+#[tokio::test]
+async fn a_validation_message_lists_20_issues_and_has_a_limit() {
+    let app = App::new(shop_catalog())
+        .view(
+            "/cart",
+            support::blank()
+                .event("bulk", |_ctx: Ctx, Args(_): Args<Bulk>| async {})
+                .event("plain", |_ctx: Ctx, _: Bulk| async {}),
+        )
+        .build();
+    let message = async |event: &str, args: Value| {
+        let e = app.test().event("/cart", event).args(args).await;
+        e.unwrap_err().message().to_owned()
+    };
+    let sorts = |n: usize| viewdat::json!({ "sorts": vec!["x"; n] });
+    let all = message("bulk", sorts(20)).await;
+    assert!(
+        all.matches("sorts[").count() == 20 && !all.contains("more"),
+        "{all}"
+    );
+    let some = message("bulk", sorts(5000)).await;
+    assert!(
+        some.matches("sorts[").count() == 20 && some.ends_with("; and 4980 more"),
+        "{some}"
+    );
+    for event in ["bulk", "plain"] {
+        let long = message(event, viewdat::json!({ "k".repeat(5000): 1 })).await;
+        assert!(long.chars().count() < 4200 && long.ends_with('…'), "{long}");
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 #[allow(dead_code)]
 struct Promo {
     #[schemars(length(min = 3))]

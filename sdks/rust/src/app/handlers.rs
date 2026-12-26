@@ -7,7 +7,7 @@ use crate::error::Result;
 use crate::node::Node;
 use crate::ops::Op;
 #[cfg(feature = "schema")]
-use crate::schema::{check_schema, schema_of, validate_schema};
+use crate::schema::{MAX_ISSUES, check_schema, issues, schema_of};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde::de::DeserializeOwned;
@@ -327,7 +327,10 @@ where
         let checked = schema.clone();
         RenderEntry {
             render: Box::new(move |ctx, params| {
-                validate_schema(&checked, &params).map_err(|i| i.join("; "))?;
+                let issues = issues(&checked, &checked, &params, MAX_ISSUES);
+                if issues.count > 0 {
+                    return Err(issues.text());
+                }
                 let p: P = from_json(&params)?;
                 Ok(self(ctx, SectionParams(p))
                     .map(IntoSection::into_section)

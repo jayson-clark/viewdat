@@ -2,7 +2,7 @@
 //! lookup tables used by version checks, and the development-mode validation of
 //! props and params against its schemas.
 
-use crate::schema::issues;
+use crate::schema::{MAX_ISSUES, issues};
 use serde_json::{Map, Value};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -521,9 +521,9 @@ impl Catalog {
                 Some((_, v)) => {
                     // References are the client's to resolve: they are not validated.
                     let Some(p) = plain(v) else { continue };
-                    let issues = issues(&self.json, s, &p);
+                    let issues = issues(&self.json, s, &p, MAX_ISSUES);
                     if issues.count > 0 {
-                        report(format!("{subject}.{key}: {}", issues.list.join("; ")));
+                        report(format!("{subject}.{key}: {}", issues.text()));
                     }
                 }
             }

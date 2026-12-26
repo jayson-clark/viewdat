@@ -12,7 +12,7 @@
 //! formats are ignored, as JSON Schema says.
 
 use crate::json::json_eq;
-use crate::util::lock;
+use crate::util::{cut, lock};
 use fancy_regex::Regex;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// assert!(validate_schema(&schema, &json!({ "sku": "ab" })).is_err());
 /// ```
 pub fn validate_schema(schema: &Value, value: &Value) -> Result<(), Vec<String>> {
-    let issues = issues(schema, schema, value);
+    let issues = issues(schema, schema, value, usize::MAX);
     if issues.count == 0 {
         Ok(())
     } else {
@@ -84,26 +84,39 @@ fn json_type(v: &Value) -> &'static str {
 /// How far a value may nest: past any request body (128) or document (256), and short of the end of a stack.
 const MAX_DEPTH: u32 = 256;
 
+/// The most an error message says about what failed a schema: a small request can have an issue per item it sends.
+pub(crate) const MAX_ISSUES: usize = 20;
+pub(crate) const MAX_ISSUES_CHARS: usize = 4096;
+
 /// What is wrong with a value.
 pub(crate) struct Issues {
-    pub(crate) list: Vec<String>,
+    list: Vec<String>,
     pub(crate) count: usize,
-    /// Whether to write them down: for a branch of an `anyOf`, only whether there are any matters.
-    listed: bool,
+    /// How many of them to write down.
+    most: usize,
 }
 
 impl Issues {
-    fn new(listed: bool) -> Issues {
+    fn new(most: usize) -> Issues {
         Issues {
             list: Vec::new(),
             count: 0,
-            listed,
+            most,
+        }
+    }
+
+    /// For an error message: `items[0].qty: expected >= 1; missing sku; and 3 more`.
+    pub(crate) fn text(&self) -> String {
+        let text = cut(&self.list.join("; "), MAX_ISSUES_CHARS).into_owned();
+        match self.count - self.list.len() {
+            0 => text,
+            more => format!("{text}; and {more} more"),
         }
     }
 
     fn add(&mut self, at: Option<&Path<'_>>, what: std::fmt::Arguments<'_>) {
         self.count += 1;
-        if self.listed {
+        if self.list.len() < self.most {
             self.list.push(match at {
                 Some(at) => format!("{at}: {what}"),
                 None => what.to_string(),
@@ -112,9 +125,9 @@ impl Issues {
     }
 }
 
-/// Everything wrong with `value` by `schema`, whose `$ref`s point into `root`.
-pub(crate) fn issues(root: &Value, schema: &Value, value: &Value) -> Issues {
-    let mut out = Issues::new(true);
+/// Everything wrong with `value` by `schema`, whose `$ref`s point into `root`; the first `most` written down.
+pub(crate) fn issues(root: &Value, schema: &Value, value: &Value, most: usize) -> Issues {
+    let mut out = Issues::new(most);
     let here = At {
         root,
         tried: &RefCell::default(),
@@ -199,7 +212,7 @@ impl<'a> At<'a> {
         if let Some(ok) = self.tried.borrow().get(&key) {
             return *ok;
         }
-        let mut found = Issues::new(false);
+        let mut found = Issues::new(0);
         check(self, branch, v, &mut found);
         let ok = found.count == 0;
         // Anything else is quick to check again, and the text of a property's name has no address of its own.
@@ -608,9 +621,15 @@ pub(crate) fn check_schema(
     code: &str,
     what: &str,
 ) -> crate::Result<()> {
-    validate_schema(schema, value).map_err(|issues| {
-        crate::Error::bad_request(code, format!("invalid {what}: {}", issues.join("; ")))
-    })
+    let issues = issues(schema, schema, value, MAX_ISSUES);
+    if issues.count == 0 {
+        return Ok(());
+    }
+    let text = issues.text();
+    Err(crate::Error::bad_request(
+        code,
+        format!("invalid {what}: {text}"),
+    ))
 }
 
 #[cfg(test)]
