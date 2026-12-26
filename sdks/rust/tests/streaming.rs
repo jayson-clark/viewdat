@@ -658,6 +658,48 @@ async fn a_panic_in_on_delivered_is_logged() {
     assert_eq!(lines.joined().matches("on_delivered panicked").count(), 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn renders_wait_their_turn_and_the_wait_isnt_the_sections() {
+    let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (r, m) = (running.clone(), most.clone());
+    let (app, _, _) = stream_app(StreamOptions::new().max_concurrent_renders(2));
+    let app = app
+        .section(
+            "slow",
+            SectionDef::new(move |ctx: Ctx| {
+                let (r, m) = (r.clone(), m.clone());
+                async move {
+                    m.fetch_max(r.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_secs(6)).await;
+                    r.fetch_sub(1, Ordering::SeqCst);
+                    Ok::<_, Error>(text(ctx.identity()?))
+                }
+            })
+            .varies([Dimension::User]),
+        )
+        .build();
+    let mut streams = Vec::new();
+    for n in 0..6 {
+        let user = format!("u{n}");
+        let headers = [("Authorization", user.as_str())];
+        let mut body = connect(&app, "?channels=order%2F1", &headers)
+            .await
+            .into_body();
+        let mut out = String::new();
+        read_blocks(&mut body, &mut out, 2).await;
+        streams.push((user, body, out));
+    }
+    let slow = ops::replace(section("slow", ()).with_id("s"));
+    app.publish("order/1", vec![slow]).await.unwrap();
+    // Two at a time: the last ones start after 12 s, longer than a section may take.
+    tokio::time::sleep(Duration::from_secs(19)).await;
+    for (user, mut body, mut out) in streams {
+        read_blocks(&mut body, &mut out, 3).await;
+        assert!(out.contains(&format!(r#""text":"{user}""#)), "{out}");
+    }
+    assert_eq!(most.load(Ordering::SeqCst), 2);
+}
+
 tokio::task_local! {
     static TENANT: &'static str;
 }

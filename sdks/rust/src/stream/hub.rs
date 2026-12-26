@@ -138,6 +138,8 @@ pub(crate) struct Hub {
     /// Published batches rendering or waiting to be written (fan-out backpressure).
     pub(super) pending: AtomicUsize,
     pub(super) drained: tokio::sync::Notify,
+    /// The renders that may still start (`max_concurrent_renders`).
+    pub(super) turns: tokio::sync::Semaphore,
     /// The SSE hello's bytes, the same buffer for every connection so its compressed segment is shared too (streaming §2.6).
     pub(super) hello: std::sync::OnceLock<Bytes>,
 }
@@ -167,6 +169,7 @@ impl Hub {
         backend: Arc<dyn ChannelBackend>,
         opts: StreamOptions,
     ) -> Hub {
+        let turns = tokio::sync::Semaphore::new(opts.max_concurrent_renders);
         Hub {
             app,
             backend,
@@ -182,6 +185,7 @@ impl Hub {
             counters: Counters::default(),
             pending: AtomicUsize::new(0),
             drained: tokio::sync::Notify::new(),
+            turns,
             hello: std::sync::OnceLock::new(),
         }
     }
@@ -1057,10 +1061,16 @@ impl Hub {
         // Every section this render expands (nested ones and ctx.section() calls included) reports its `varies`.
         let track = Arc::new(AtomicU8::new(0));
         let ctx = conn.ctx.for_batch(label.clone(), Some(track.clone()));
-        let ops = match std::panic::AssertUnwindSafe(expand_ops(plan.ops.clone(), &ctx))
+        // Only the app's own code takes a turn: waiting for the cache in here would have renders wait for each other.
+        let turn = match plan.sections.is_empty() {
+            true => None,
+            false => self.turns.acquire().await.ok(),
+        };
+        let expanded = std::panic::AssertUnwindSafe(expand_ops(plan.ops.clone(), &ctx))
             .catch_unwind()
-            .await
-        {
+            .await;
+        drop(turn);
+        let ops = match expanded {
             Ok(Ok(ops)) => {
                 // What the platform answers vary on is this render's too; a no-store one makes it per
                 // subscriber (sections §8.1).
