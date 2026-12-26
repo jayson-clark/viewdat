@@ -1,10 +1,10 @@
-import { createServer, get as httpGet, type Server } from "node:http";
+import { Agent, ServerResponse, createServer, get as httpGet, type Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGunzip, constants as zc } from "node:zlib";
 import { components, createApp, defer, ops } from "@viewdat/server";
 import { toNodeListener } from "@viewdat/server/node";
-import { logs, quiet, settle, until } from "./helpers.js";
+import { logs, quiet, settle, sleep, until } from "./helpers.js";
 import { shop } from "./shop.js";
 
 let server: Server | undefined;
@@ -335,6 +335,66 @@ describe("slow clients over a real socket", () => {
     res.resume();
     await clientClosed;
   });
+
+  /** Runs `test` with the adapter's 10 s without a read shortened to `short` ms. */
+  const shortStall = async (short: number, test: () => Promise<void>) => {
+    const real = ServerResponse.prototype.setTimeout;
+    const spy = vi.spyOn(ServerResponse.prototype, "setTimeout").mockImplementation(function (this: ServerResponse, ms, cb) {
+      return real.call(this, ms && short, cb);
+    });
+    try {
+      await test();
+    } finally {
+      spy.mockRestore();
+    }
+  };
+  const open = async (url: string, agent?: Agent) => {
+    const req = httpGet(url, { ...(agent ? { agent } : {}), headers: { Accept: "application/vnd.viewdat+ndjson" } });
+    const res = await new Promise<import("node:http").IncomingMessage>((r) => req.on("response", r));
+    return { req, res };
+  };
+
+  it("cuts off a client that stops reading a document, whole or with parts still to come", () =>
+    shortStall(60, async () => {
+      const app = createApp({ catalog: shop, mode: "production", compress: false, logger: quiet });
+      const { Stack, Text } = components(shop);
+      const text = "x".repeat(20_000_000); // more than the sockets hold
+      app.view("/whole", () => ({ root: Text({ text }) }));
+      let cancelled = false;
+      const part = ({ signal }: { signal: AbortSignal }) => new Promise<never>(() => signal.addEventListener("abort", () => (cancelled = true)));
+      app.view("/parts", () => ({ root: Stack({ children: [Text({ text }), defer("a", Text({ text: "." }), part)] }) }));
+      const base = await listen(app.fetch);
+      for (const path of ["/whole", "/parts"]) {
+        const { req, res } = await open(base + path);
+        res.pause();
+        res.on("error", () => {}); // cut off
+        await until(async () => (await new Promise<number>((r) => server!.getConnections((_e, n) => r(n)))) === 0);
+        req.destroy();
+      }
+      await until(() => cancelled);
+    }));
+
+  it("doesn't cut off a client that waits for a part, or a kept-alive connection after a large document", () =>
+    shortStall(300, async () => {
+      const app = createApp({ catalog: shop, mode: "production", compress: false, logger: quiet });
+      const { Stack, Text } = components(shop);
+      const text = "x".repeat(20_000_000);
+      const late = async () => (await sleep(450), Text({ text: "late" }));
+      app.view("/large", () => ({ root: Text({ text }) }));
+      app.view("/parts", () => ({ root: Stack({ children: [Text({ text }), defer("a", Text({ text: "." }), late)] }) }));
+      app.view("/slow", async () => ({ root: await late() }));
+      const base = await listen(app.fetch);
+      server!.keepAliveTimeout = 0;
+      const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+      for (const path of ["/parts", "/large", "/slow"]) {
+        const { res } = await open(base + path, agent);
+        let end = "";
+        for await (const chunk of res) end = (end + chunk).slice(-200);
+        expect(res.complete).toBe(true);
+        if (path !== "/large") expect(end).toContain("late");
+      }
+      agent.destroy();
+    }));
 
   it("keeps a reading client connected", async () => {
     const { app, base } = await streamingApp({ maxBufferedBytes: 64 * 1024 });
