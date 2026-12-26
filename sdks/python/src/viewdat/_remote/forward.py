@@ -52,7 +52,7 @@ class ForwardTarget:
 class Forwarder:
     """Posts published batches, signed, to an app's forward targets."""
 
-    __slots__ = ("_targets", "_encode", "_logger", "_vars", "_last")
+    __slots__ = ("_targets", "_encode", "_logger", "_vars", "_last", "_posts")
 
     def __init__(
         self,
@@ -70,6 +70,7 @@ class Forwarder:
         self._vars = context
         #: The last post to each host and channel, while it runs: the next one waits for it.
         self._last: dict[tuple[str, str], asyncio.Task[None]] = {}
+        self._posts: set[asyncio.Task[None]] = set()
 
     def forward(self, channel: str, ops: Sequence[Any]) -> None:
         """Posts a batch, in the background, to each target that takes its channel, encoded once.
@@ -87,12 +88,30 @@ class Forwarder:
                 self._post(channel, encoded, t, now + t.timeout, self._last.get(key)), self._vars
             )
             self._last[key] = post
+            self._posts.add(post)
 
             def done(post: asyncio.Task[None], key: tuple[str, str] = key) -> None:
+                self._posts.discard(post)
                 if self._last.get(key) is post:
                     del self._last[key]
 
             post.add_done_callback(done)
+
+    async def finish(self, seconds: float) -> None:
+        """Waits up to ``seconds`` for the posts still running, which end at their own deadlines,
+        and drops the rest: the server is stopping."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + seconds
+        while self._posts and (left := end - loop.time()) > 0:
+            await asyncio.wait(self._posts, timeout=left)
+        if late := list(self._posts):
+            for post in late:
+                post.cancel()
+            await asyncio.wait(late)
+            self._logger.error(
+                f"shutting down: {len(late)} forwarded batches weren't delivered within "
+                f"{seconds:g} s and were dropped"
+            )
 
     async def _encoded(self, channel: str, ops: Sequence[Any]) -> list[Op] | None:
         try:

@@ -293,6 +293,8 @@ class App:
         self._identity = identity
         #: Set by ``drain_streams()``: new stream connections are refused (503 shutting_down).
         self._closing = False
+        #: Seconds the shutdown waits for batches that are being forwarded.
+        self._shutdown_timeout = 10.0
         #: The event loop serving requests, for ``publish_threadsafe``.
         self._loop: asyncio.AbstractEventLoop | None = None
         self._views: Routes[ViewDef] = Routes()
@@ -688,8 +690,9 @@ class App:
     def lifespan(self, _app: object = None) -> contextlib.AbstractAsyncContextManager[None]:
         """An async context manager for the server's lifespan: it records the event loop (for
         ``publish_threadsafe``) and starts the channel backend on entry, and closes streams
-        and the backend on exit (also when the start failed). Pass it to FastAPI or Starlette,
-        whose lifespan events don't reach mounted apps::
+        and the backend on exit (also when the start failed), once the batches being forwarded to
+        other hosts have been posted (at most 10 s, or ``serve``'s ``shutdown_timeout``). Pass it
+        to FastAPI or Starlette, whose lifespan events don't reach mounted apps::
 
             api = FastAPI(lifespan=viewdat_app.lifespan)
 
@@ -721,9 +724,12 @@ class App:
             self._closing = True
             if self._hub_instance is not None:
                 self._hub_instance.close_all()  # already on the loop
-            aclose = getattr(backend, "aclose", None)
-            if aclose is not None:
-                await aclose()
+            try:
+                await self._forwarder.finish(self._shutdown_timeout)
+            finally:
+                aclose = getattr(backend, "aclose", None)
+                if aclose is not None:
+                    await aclose()
 
     def serve(
         self,
@@ -740,7 +746,8 @@ class App:
         The host and port are the arguments, else the ``HOST`` and ``PORT`` environment
         variables, else ``127.0.0.1:8787``. On a signal, stream connections are
         closed first (clients reconnect elsewhere and replay), then the server stops, with
-        ``shutdown_timeout`` seconds (default 10) as a backstop for responses still open.
+        ``shutdown_timeout`` seconds (default 10) as a backstop for responses still open, and as
+        long again for batches still being forwarded.
         ``asgi`` is the application to serve when this app is mounted in a bigger one (the FastAPI
         app whose ``lifespan`` is ``app.lifespan``); by default, ``app.asgi()``."""
         try:
@@ -748,6 +755,7 @@ class App:
         except ImportError:
             raise RuntimeError("app.serve() needs uvicorn: pip install 'viewdat[serve]'") from None
         viewdat = self
+        self._shutdown_timeout = shutdown_timeout
 
         class Server(uvicorn.Server):
             def handle_exit(self, sig: int, frame: Any) -> None:

@@ -114,6 +114,37 @@ async def test_a_targets_timeout_is_that_of_its_default_transport(
 
 
 @pytest.mark.anyio
+async def test_the_shutdown_waits_for_forwarded_batches_and_says_what_it_drops(lines: Any) -> None:
+    posted: list[str] = []
+
+    async def slow(method: str, url: str, h: Mapping[str, str], body: bytes | None) -> Any:
+        if "stuck" in url:
+            await asyncio.Event().wait()
+        await asyncio.sleep(0.02)
+        posted.append(_json.loads(body or b"")["ops"][0]["id"])
+        return RemoteResponse(204)
+
+    def platform(host: str) -> App:
+        target = ForwardTarget(url=f"https://{host}.test/x", key=KEY, transport=slow)
+        return App(MENU_CATALOG, mode="production", logger=lines, forward_publishes=[target])
+
+    plat = platform("shop")
+    async with plat.lifespan():
+        for i in ("1", "2"):
+            await plat.publish("menu:5", [ops.remove(i)])
+    assert (posted, lines) == (["1", "2"], [])
+
+    plat = platform("stuck")
+    plat._shutdown_timeout = 0.05
+    async with plat.lifespan():
+        for i in ("3", "4"):
+            await plat.publish("menu:5", [ops.remove(i)])
+    assert lines == [
+        "error: shutting down: 2 forwarded batches weren't delivered within 0.05 s and were dropped"
+    ]
+
+
+@pytest.mark.anyio
 async def test_a_host_that_refuses_a_forwarded_batch_is_logged(lines: Any) -> None:
     async def refuse(*_: Any) -> RemoteResponse:
         return RemoteResponse(401)
