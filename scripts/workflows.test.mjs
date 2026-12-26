@@ -119,3 +119,30 @@ esac`;
     expect(out).toContain(`already exists on ${"b".repeat(40)}`);
   });
 });
+
+describe("release, run twice", () => {
+  const publish = (status) =>
+    sh(step("release.yml", "cargo publish"), { cwd: root, env: { RELEASE_TAG: "v1.2.3" }, stubs: { curl: `printf ${status}`, cargo: "" } });
+  const published = (r) => r.calls.some((c) => c.startsWith("cargo publish"));
+
+  it("publishes a crate version only when crates.io doesn't have it", () => {
+    expect(published(publish(404))).toBe(true);
+    const again = publish(200);
+    expect([again.status, published(again)]).toEqual([0, false]);
+    const down = publish(503);
+    expect([down.status, published(down)]).toEqual([1, false]);
+  });
+
+  it("creates a GitHub release only when there is none", () => {
+    const create = (exists) =>
+      sh(step("release.yml", "Create the release"), {
+        cwd: root,
+        env: { TAG: "v1.2.3" },
+        stubs: { gh: `case "$2" in view) exit ${exists ? 0 : 1} ;; esac` },
+      });
+    const created = (r) => r.calls.some((c) => c.startsWith("gh release create"));
+    expect(created(create(false))).toBe(true);
+    const again = create(true);
+    expect([again.status, created(again)]).toEqual([0, false]);
+  });
+});

@@ -91,7 +91,7 @@ jobs:
           name: release-npm
           path: ${{ runner.temp }}/npm/*.tgz
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30 # a failed publish job can be re-run for as long
 
   npm:
     name: Publish to npm
@@ -159,7 +159,7 @@ jobs:
             sdks/python/dist/*.tar.gz
             sdks/python/dist/*.whl
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30 # a failed publish job can be re-run for as long
 
   pypi:
     name: Publish to PyPI
@@ -216,7 +216,17 @@ jobs:
         working-directory: sdks/rust
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish --locked --no-verify
+          RELEASE_TAG: ${{ github.ref_name }}
+        # A version already published (a rerun after a failure) is skipped; `cargo publish` would fail on it.
+        run: |
+          version="${RELEASE_TAG#v}"
+          status="$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -A 'viewdat-release (github.com/jayson-clark/viewdat)' \
+            "https://crates.io/api/v1/crates/viewdat/$version")"
+          case "$status" in
+            200) echo "viewdat@$version is already published" ;;
+            404) cargo publish --locked --no-verify ;;
+            *) echo "::error::crates.io answered $status when asked about viewdat@$version"; exit 1 ;;
+          esac
 
   github-release:
     name: GitHub release
@@ -243,6 +253,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "the GitHub release $TAG already exists"
+            exit 0
+          fi
           pre=()
           case "$TAG" in *-*) pre=(--prerelease) ;; esac
           gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "${pre[@]}"
