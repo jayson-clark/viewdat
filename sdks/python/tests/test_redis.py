@@ -526,6 +526,40 @@ def test_a_listen_cancelled_while_subscribing_leaves_no_channel() -> None:
     run(main())
 
 
+def test_a_failed_subscribe_fails_everyone_who_waits_for_it() -> None:
+    async def main() -> None:
+        async with tier() as (b,):
+            await b.start()
+            real = b._client.pubsub()
+            gate = asyncio.Event()
+
+            class Failing:
+                async def subscribe(self, *_: str) -> None:
+                    await gate.wait()
+                    b._ps = real
+                    raise ConnectionError("down")
+
+            b._ps = Failing()
+            got: list[int] = []
+            listens = [
+                asyncio.ensure_future(b.listen("c", lambda x: got.append(x.seq))) for _ in range(2)
+            ]
+            await asyncio.sleep(0.01)
+            gate.set()
+            async with asyncio.timeout(5):
+                results = await asyncio.gather(*listens, return_exceptions=True)
+                assert [type(r) for r in results] == [ConnectionError] * 2
+                assert not b._chans and not b._confirm
+                # Tried again, as the hub does.
+                await b.listen("c", lambda x: got.append(x.seq))
+                seq = await b.publish("c", "[]")
+                while not got:
+                    await asyncio.sleep(0.005)
+            assert got == [seq]
+
+    run(main())
+
+
 def test_a_reread_that_keeps_failing_drops_what_it_held() -> None:
     from redis.exceptions import ConnectionError as RedisConnectionError
 

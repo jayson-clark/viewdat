@@ -301,9 +301,10 @@ class RedisBackend:
             st.delivers[deliver] = None
             try:
                 await self._subscribe(channel)
-            except BaseException:  # cancelled or failed: don't leave a channel nobody listens to
-                st.delivers.pop(deliver, None)
-                if not st.delivers and self._chans.get(channel) is st:
+            except BaseException:
+                # Cancelled or failed: a channel that isn't subscribed mustn't look as if it were,
+                # to those that wait for it here (they fail too) or to the next ``listen``.
+                if self._chans.get(channel) is st:
                     del self._chans[channel]
                 raise
         else:
@@ -332,8 +333,12 @@ class RedisBackend:
             if self._reader is None or self._reader.done():
                 self._reader = task_in(self._read_loop(), self._vars)
             await fut
-        except BaseException:
-            self._confirm.pop(name, None)
+        except BaseException as e:
+            if self._confirm.get(name) is fut:
+                del self._confirm[name]
+            if not fut.done():
+                fut.set_exception(ConnectionError(f"subscribing to {name!r} failed: {e!r}"))
+                fut.exception()  # retrieved: there may be nobody else waiting for it
             raise
 
     async def _unsubscribe(self, channel: str) -> None:
