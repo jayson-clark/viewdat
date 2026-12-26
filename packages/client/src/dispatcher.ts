@@ -154,6 +154,11 @@ export class Dispatcher {
     return this.store.getPath();
   }
 
+  /** The `pending` keys of the server events still outstanding (§7.3). */
+  pendingKeys(): Iterable<string> {
+    return this.pendingCounts.keys();
+  }
+
   /** Dispatches an action. Resolves when it finishes (§7.4). */
   dispatch(action: Action, origin?: Origin, error?: AppActionContext["error"]): Promise<Outcome> {
     return this.disposed ? Promise.resolve("cancelled") : this.execute(action, origin, error);

@@ -1,0 +1,102 @@
+{
+  "kind": "refresh",
+  "description": "an explicit refresh carries the confirmed value of a key in keep, not a preview; the pending key of an outstanding event is true even though keep doesn't list it and the new state lacks it",
+  "catalog": {
+    "bindable": {
+      "TextField": [
+        "value"
+      ]
+    }
+  },
+  "trigger": "explicit",
+  "keep": [
+    "draft"
+  ],
+  "before": {
+    "viewdat": "1.0",
+    "path": "/chat",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "TextField",
+          "props": {
+            "value": {
+              "$state": "draft"
+            }
+          }
+        },
+        {
+          "type": "Button",
+          "id": "send",
+          "props": {
+            "busy": {
+              "$state": "sending"
+            }
+          }
+        }
+      ]
+    },
+    "state": {
+      "draft": "",
+      "sending": false
+    }
+  },
+  "currentState": {
+    "draft": "Hello",
+    "sending": false
+  },
+  "outstanding": [
+    {
+      "do": "server",
+      "event": "message.send",
+      "send": [
+        "draft"
+      ],
+      "pending": "sending",
+      "optimistic": [
+        {
+          "op": "setState",
+          "values": {
+            "draft": ""
+          }
+        }
+      ]
+    }
+  ],
+  "after": {
+    "viewdat": "1.0",
+    "path": "/chat",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "TextField",
+          "props": {
+            "value": {
+              "$state": "draft"
+            }
+          }
+        },
+        {
+          "type": "Button",
+          "id": "send",
+          "props": {
+            "busy": {
+              "$state": "sending"
+            }
+          }
+        }
+      ]
+    },
+    "state": {}
+  },
+  "expect": {
+    "state": {
+      "draft": "Hello",
+      "sending": true
+    }
+  }
+}

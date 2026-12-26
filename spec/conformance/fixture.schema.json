@@ -358,6 +358,7 @@
         "keep": { "type": "array", "items": { "type": "string" } },
         "before": { "type": "object" },
         "currentState": { "type": "object" },
+        "outstanding": { "type": "array", "items": { "type": "object" }, "minItems": 1, "description": "Server actions dispatched on `currentState` just before the refresh, whose responses haven't arrived when the state is checked. Default: none." },
         "after": { "type": "object" },
         "expect": { "type": "object", "required": ["state"], "properties": { "state": { "type": "object" } }, "additionalProperties": false }
       },

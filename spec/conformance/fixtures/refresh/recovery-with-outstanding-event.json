@@ -1,0 +1,102 @@
+{
+  "kind": "refresh",
+  "description": "a recovery refresh carries the confirmed value of a bound key, not the preview an outstanding event shows, and the event's pending key stays true",
+  "catalog": {
+    "bindable": {
+      "TextField": [
+        "value"
+      ]
+    }
+  },
+  "trigger": "recovery",
+  "before": {
+    "viewdat": "1.0",
+    "path": "/chat",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "TextField",
+          "props": {
+            "value": {
+              "$state": "draft"
+            }
+          }
+        },
+        {
+          "type": "Button",
+          "id": "send",
+          "props": {
+            "busy": {
+              "$state": "sending"
+            }
+          }
+        }
+      ]
+    },
+    "state": {
+      "draft": "",
+      "sending": false
+    }
+  },
+  "currentState": {
+    "draft": "Hello",
+    "sending": false
+  },
+  "outstanding": [
+    {
+      "do": "server",
+      "event": "message.send",
+      "send": [
+        "draft"
+      ],
+      "pending": "sending",
+      "optimistic": [
+        {
+          "op": "setState",
+          "values": {
+            "draft": ""
+          }
+        }
+      ]
+    }
+  ],
+  "after": {
+    "viewdat": "1.0",
+    "path": "/chat",
+    "root": {
+      "type": "Stack",
+      "id": "root",
+      "children": [
+        {
+          "type": "TextField",
+          "props": {
+            "value": {
+              "$state": "draft"
+            }
+          }
+        },
+        {
+          "type": "Button",
+          "id": "send",
+          "props": {
+            "busy": {
+              "$state": "sending"
+            }
+          }
+        }
+      ]
+    },
+    "state": {
+      "draft": "",
+      "sending": false
+    }
+  },
+  "expect": {
+    "state": {
+      "draft": "Hello",
+      "sending": true
+    }
+  }
+}

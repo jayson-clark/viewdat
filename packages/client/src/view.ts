@@ -875,15 +875,19 @@ export class View {
     if (next) void this.performRefresh(next);
   }
 
-  /** The state a refresh carries over (protocol §6.10): the keys in `keep`, and for a recovery those bound in both trees. */
+  /**
+   * The state a refresh carries over (protocol §6.10): the keys in `keep`, and for a recovery those bound in both trees,
+   * without the previews it discards; and `true` for the `pending` keys of events still outstanding.
+   */
   private carried(req: PendingRefresh, store: ViewStore, next: Document): Record<string, Json> {
     const keys = new Set(req.keep);
     if (req.recovery) for (const k of boundInBoth(store.getRoot(), next.root, this.client.info.bindable)) keys.add(k);
     const out: Record<string, Json> = {};
     for (const k of keys) {
-      const v = store.getState(k);
+      const v = store.getConfirmedState(k);
       if (v !== undefined) setKey(out, k, v);
     }
+    if (this.dispatcher) for (const k of this.dispatcher.pendingKeys()) setKey(out, k, true);
     return out;
   }
 

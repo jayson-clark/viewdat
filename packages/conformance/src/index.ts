@@ -175,7 +175,7 @@ export async function runRefresh(f: any): Promise<RunResult> {
     onDiagnostic: () => {},
     transport: {
       loadDocument: async () => ({ kind: "document", document: structuredClone(f.after) }),
-      sendEvent: async () => ({ ok: true, ops: [] }),
+      sendEvent: () => new Promise(() => {}), // `outstanding` actions are never answered
     },
   });
   const noop = () => {};
@@ -188,6 +188,7 @@ export async function runRefresh(f: any): Promise<RunResult> {
     const reset: Record<string, Json> = {};
     for (const k of Object.keys(store.getStateObject())) if (!Object.hasOwn(current, k)) reset[k] = null;
     store.writeStateValues({ ...reset, ...current });
+    for (const action of f.outstanding ?? []) void view.dispatch(action);
     view.refresh(f.trigger === "explicit" ? { kind: "explicit", ...(f.keep ? { keep: f.keep } : {}) } : { kind: "recovery", cause: "conformance" });
     for (let i = 0; i < 20 && view.getSnapshot().refreshing; i++) await new Promise<void>((r) => setImmediate(r));
     await new Promise<void>((r) => setImmediate(r));

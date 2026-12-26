@@ -48,13 +48,14 @@ The error codes are those of [protocol §6.1](../protocol.md#61-batch-semantics)
   "catalog": { "bindable": { "TextField": ["value"] } },   // mini catalog: bindable props per type
   "trigger": "recovery",                                  // or "explicit", with "keep": [...]
   "before": { /* Document as originally loaded */ },
-  "currentState": { /* client state at the moment of refresh */ },
+  "currentState": { /* client state at the moment of refresh, before "outstanding" is dispatched */ },
+  "outstanding": [ /* server actions dispatched just before the refresh, whose responses haven't arrived (optional) */ ],
   "after": { /* Document returned by the refresh */ },
   "expect": { "state": { /* resulting state map */ } }
 }
 ```
 
-Checks the carry-over rules of [protocol §6.10](../protocol.md#610-refresh): a recovery refresh keeps keys bound in both `before.root` and `after.root` (plain references in bindable props, anywhere in the tree including slots and fallbacks), and an explicit refresh keeps only `keep`.
+Checks the carry-over rules of [protocol §6.10](../protocol.md#610-refresh): a recovery refresh keeps keys bound in both `before.root` and `after.root` (plain references in bindable props, anywhere in the tree including slots and fallbacks), and an explicit refresh keeps only `keep`. With `outstanding`, the actions are dispatched on `currentState`, showing their `optimistic` previews and setting their `pending` keys, and none is answered before the check: the previews aren't carried, and the `pending` keys stay `true`.
 
 ### `resolve`: client reference resolution
 

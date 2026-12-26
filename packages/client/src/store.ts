@@ -327,6 +327,10 @@ export class ViewStore {
   getState(key: string): Json | undefined {
     return this.state.get(key);
   }
+  /** The value of `key` without any pending preview (§7.3.2). A key written locally since is no preview's. */
+  getConfirmedState(key: string): Json | undefined {
+    return this.shadow.has(key) ? this.shadow.get(key) : this.state.get(key);
+  }
   readonly readState: StateReader = (key) => this.state.get(key);
   getStateObject(): Record<string, Json> {
     return Object.fromEntries(this.state);
