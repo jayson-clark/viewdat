@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from .. import _json
-from .._errors import ViewdatError
+from .._errors import ViewdatError, quoted
 from .._http import CONTENT_TYPE, decode_component, dumps
 from .._keys import check_keys
 from .._probe import unguarded
@@ -86,7 +86,9 @@ class Remote:
         # not from what is forwarded.
         ctx = unguarded(ctx)
         if not is_platform_path(path):
-            raise ValueError(f'remote "{self.ns}": "{path}" isn\'t a platform path (sections §8)')
+            raise ValueError(
+                f'remote "{self.ns}": {quoted(str(path))} isn\'t a platform path (sections §8)'
+            )
         headers = await self._request_headers(ctx)
         sink: RemoteSink | None = ctx._remote_sink
         if headers is None:
@@ -95,24 +97,27 @@ class Remote:
             return None
         res = await self._send("GET", path, {**headers, "Accept": CONTENT_TYPE}, None)
         if res.status != 200 and res.status != 204:
-            raise failed(f"GET {path} answered {res.status}")
+            raise failed(f"GET {quoted(path)} answered {res.status}")
         # Only an answer that is shown counts: a failure's fallback is the host's own.
         if res.status == 204:
             if sink is not None:
                 note_caching(sink, res.headers, headers)
             return None
-        doc = _answer_json(res, f"GET {path}")
+        doc = _answer_json(res, f"GET {quoted(path)}")
         if not isinstance(doc, dict) or "root" not in doc:
-            raise failed(f"GET {path} answered something that isn't a document")
+            raise failed(f"GET {quoted(path)} answered something that isn't a document")
         # Events post to the path the platform says the view is at, which must be a platform
         # path too.
         at = doc["path"] if isinstance(doc.get("path"), str) else path
         if not is_platform_path(at):
-            raise failed(f'GET {path} answered a document whose path "{at}" isn\'t a platform path')
+            raise failed(
+                f"GET {quoted(path)} answered a document whose path {quoted(at)} isn't a "
+                "platform path"
+            )
         size = Size()
         rewritten = Rewriter(self.ns, at).document(doc, size)
         if doc["root"] is not None and rewritten["root"] is None:
-            raise failed(f"GET {path} answered a document whose root isn't a node")
+            raise failed(f"GET {quoted(path)} answered a document whose root isn't a node")
         if sink is not None:
             sink.add_document(rewritten, size)
             note_caching(sink, res.headers, headers)
@@ -145,7 +150,13 @@ class Remote:
     ) -> RemoteResponse:
         """A request to platform path ``path``."""
         return await send_request(
-            self._transport, self.timeout, method, self.base_url + path, headers, body, path
+            self._transport,
+            self.timeout,
+            method,
+            self.base_url + path,
+            headers,
+            body,
+            quoted(path),
         )
 
     async def _forward(
@@ -170,16 +181,18 @@ class Remote:
             headers["Viewdat-Idempotency-Key"] = idempotency_key
         res = await self._send("POST", path, headers, dumps(self._event_body(req, sid)))
         if res.status == 401:
-            raise failed(f"POST {path}: the platform refused the host's credentials (401)")
+            raise failed(f"POST {quoted(path)}: the platform refused the host's credentials (401)")
         if res.status < 200 or 300 <= res.status < 400:
-            raise failed(f"POST {path} answered a redirect ({res.status}), which isn't followed")
-        answer = _answer_json(res, f"POST {path} ({res.status})")
+            raise failed(
+                f"POST {quoted(path)} answered a redirect ({res.status}), which isn't followed"
+            )
+        answer = _answer_json(res, f"POST {quoted(path)} ({res.status})")
         rewriter = Rewriter(self.ns, path)
         if not 200 <= res.status < 300:
             raise _event_error(res.status, answer, rewriter)
         ops = answer.get("ops") if isinstance(answer, dict) else None
         if not isinstance(ops, list):
-            raise failed(f"POST {path} answered without ops")
+            raise failed(f"POST {quoted(path)} answered without ops")
         return rewriter.batch(ops)
 
     def _event_body(self, req: Mapping[str, Any], section_id: str | None) -> dict[str, Any]:

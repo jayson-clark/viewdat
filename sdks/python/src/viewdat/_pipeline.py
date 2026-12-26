@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from . import _json
 from ._client import ClientInfo, parse_client
 from ._encode import PROTOCOL_VERSION, Encoder
-from ._errors import Logger, PrefixedLogger, ViewdatError
+from ._errors import Logger, PrefixedLogger, ViewdatError, quoted
 from ._expand import (
     DeferEnv,
     ExpandEnv,
@@ -321,7 +321,7 @@ class Pipeline:
         """The ``ViewdatError`` for a failure of any kind, logged when it is a 5xx."""
         err = e if isinstance(e, ViewdatError) else ViewdatError("internal", str(e), status=500)
         if err.status >= 500:
-            where = f"{request.method} {request.path}" + (f" ({label})" if label else "")
+            where = f"{request.method} {quoted(request.path)}" + (f" ({label})" if label else "")
             self.app.logger.error(
                 f"{where}: {err.code}: {err.message}",
                 exc_info=e if err is not e else (e.__cause__ or None),
@@ -674,7 +674,9 @@ class Pipeline:
             await call(dedupe.set, key, ctx, answer, thread=self.app._in_thread(dedupe.set))
         except Exception as e:
             # The event ran: failing it now would invite the user to run it again.
-            self.app.logger.error(f'dedupe.set failed for event "{ctx.event}"', exc_info=e)
+            self.app.logger.error(
+                f"dedupe.set failed for event {quoted(ctx.event or '')}", exc_info=e
+            )
 
     # ── Channels (called by the stream hub) ────────────────────────────────
 
@@ -724,9 +726,9 @@ def _with_ops(e: ViewdatError, ops: Sequence[Any]) -> ViewdatError:
 
 
 def _event_label(body: Mapping[str, Any]) -> str:
-    label = f'event "{body["event"]}"'
+    label = f"event {quoted(body['event'])}"
     if "sectionId" in body:
-        label += f' section "{body["sectionId"]}"'
+        label += f" section {quoted(body['sectionId'])}"
     return label
 
 

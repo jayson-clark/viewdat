@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import quote
 
 from . import _json
-from ._errors import Logger, ViewdatError
+from ._errors import Logger, ViewdatError, quoted
 from ._sse import PING_FRAME, Frame, StreamWriter, sse_frame, valid_channel
 from ._tasks import gather, task_in
 from ._types import DIMENSIONS, VARIANT_KEYS, VariantKey, is_ref
@@ -252,6 +252,10 @@ class Connection:
             parts = self.parts
             k = self._keys[sig] = "&".join(f"{d}={quote(parts[d], safe='')}" for d in dims)
         return k
+
+    def variant_label(self, dims: Sequence[str]) -> str:
+        """This connection's variant for a log line."""
+        return "&".join(f"{d}={quoted(self.parts[d])}" for d in dims)
 
 
 def _ordered(dims: set[VariantKey]) -> tuple[VariantKey, ...]:
@@ -594,7 +598,7 @@ class StreamHub:
                 return bool(await self._authorize(conn, ch))
         except Exception as e:  # treated as forbidden
             self.logger.error(
-                f'channel "{ch}": authorization failed; treated as forbidden', exc_info=e
+                f"channel {quoted(ch)}: authorization failed; treated as forbidden", exc_info=e
             )
             return False
 
@@ -617,7 +621,7 @@ class StreamHub:
                 un = await self.backend.listen(ch, lambda b: self._deliver(st, b))
             except Exception as e:
                 self.logger.error(
-                    f'channel "{ch}": the backend failed to listen; retrying', exc_info=e
+                    f"channel {quoted(ch)}: the backend failed to listen; retrying", exc_info=e
                 )
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 5.0)
@@ -723,7 +727,7 @@ class StreamHub:
             parts = await asyncio.shield(assigned)
         except Exception as e:
             self.logger.error(
-                f'channel "{plan.channel}" seq {plan.seq}: delivery failed',
+                f"channel {quoted(plan.channel)} seq {plan.seq}: delivery failed",
                 exc_info=e,
             )
             return
@@ -775,7 +779,7 @@ class StreamHub:
         channel, seq = plan.channel, plan.seq
         if self.dev and plan.renders > RENDER_WARNING:
             self.logger.warning(
-                f'channel "{channel}" seq {seq} rendered {plan.renders} variants (more than '
+                f"channel {quoted(channel)} seq {seq} rendered {plan.renders} variants (more than "
                 f"{RENDER_WARNING}): declare `varies` on its sections precisely (sections §2.1)"
             )
         cb = self.opts.on_delivered
@@ -798,7 +802,7 @@ class StreamHub:
         except ValueError as e:
             # The seq is still sent, so clients' ordering stays intact (streaming §2.2.2).
             self.logger.error(
-                f'channel "{batch.channel}" seq {batch.seq}: the batch isn\'t a JSON array of '
+                f"channel {quoted(batch.channel)} seq {batch.seq}: the batch isn't a JSON array of "
                 "ops; sending it empty",
                 exc_info=e,
             )
@@ -883,7 +887,7 @@ class StreamHub:
                 v = await self.backend.expansion(key, lambda: self._render(plan, conn, dims))
         except Exception as e:
             self.logger.error(
-                f'channel "{channel}" seq {seq}: the expansion cache failed', exc_info=e
+                f"channel {quoted(channel)} seq {seq}: the expansion cache failed", exc_info=e
             )
             v = "M" + _json.dumps({"channel": channel, "seq": seq, "ops": []}).decode()
         if v.startswith("W"):
@@ -904,9 +908,7 @@ class StreamHub:
         channel, seq = plan.channel, plan.seq
         plan.renders += 1
         self.m.renders += 1
-        label = (
-            f'channel "{channel}" seq {seq} variant {{{conn.variant_key(",".join(dims), dims)}}}'
-        )
+        label = f"channel {quoted(channel)} seq {seq} variant {{{conn.variant_label(dims)}}}"
         ops: list[Any] = []
         varies: set[VariantKey] = set()
         try:
@@ -954,7 +956,7 @@ class StreamHub:
             self._warned_widening.add(name)
             self.logger.warning(
                 f'section "{name}" declares varies {list(declared)}, but its output on channel '
-                f'"{plan.channel}" also varies on {extra} (nested sections): each variant '
+                f"{quoted(plan.channel)} also varies on {extra} (nested sections): each variant "
                 "is now rendered separately; declare the full `varies` (sections §2)"
             )
 

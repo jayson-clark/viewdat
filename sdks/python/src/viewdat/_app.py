@@ -18,7 +18,7 @@ import pydantic
 
 from ._catalog import CatalogInfo, load_catalog
 from ._cors import Cors, _Rules
-from ._errors import Logger, ViewdatError, default_logger
+from ._errors import Logger, ViewdatError, default_logger, quoted
 from ._expand import DEFAULT_DEFER_TIMEOUT, SectionDef, sealed_event
 from ._http import dumps
 from ._identity import IdentityError, default_identity
@@ -615,13 +615,13 @@ class App:
         if not valid_channel(channel):
             raise TypeError("publish: the channel must be a string of 1 to 256 characters")
         if not isinstance(ops, (list, tuple)):
-            raise TypeError(f'publish("{channel}"): expected a list of ops')
+            raise TypeError(f"publish({quoted(channel)}): expected a list of ops")
         lst = await resolve_defers(self, to_ops(ops))
         for o in lst:
             if (ev := sealed_event(o)) is not None:
                 raise ViewdatError(
                     "internal",
-                    f'publish("{channel}"): the action for event "{ev}" is sealed, but a '
+                    f'publish({quoted(channel)}): the action for event "{ev}" is sealed, but a '
                     "published batch has no view path to seal for (protocol §7.3.1)",
                     status=500,
                 )

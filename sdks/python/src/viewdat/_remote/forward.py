@@ -8,7 +8,7 @@ from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .._errors import Logger
+from .._errors import Logger, quoted
 from .._http import dumps
 from .._keys import check_key
 from .._tasks import task_in
@@ -117,7 +117,7 @@ class Forwarder:
         try:
             return await self._encode(ops)
         except Exception as e:  # logged: publish() has already returned
-            self._logger.error(f'forwarding a batch of "{channel}" failed', exc_info=e)
+            self._logger.error(f"forwarding a batch of {quoted(channel)} failed", exc_info=e)
             return None
 
     async def _post(
@@ -147,6 +147,10 @@ class Forwarder:
             transport = t.transport or shared_transport(t.timeout)
             res = await send_request(transport, left, "POST", t.url, headers, body)
             if not 200 <= res.status < 300:
-                self._logger.error(f'forwarding a batch of "{channel}" to {t.url}: {res.status}')
+                self._logger.error(
+                    f"forwarding a batch of {quoted(channel)} to {t.url}: {res.status}"
+                )
         except Exception as e:  # one host failing doesn't fail the others
-            self._logger.error(f'forwarding a batch of "{channel}" to {t.url} failed', exc_info=e)
+            self._logger.error(
+                f"forwarding a batch of {quoted(channel)} to {t.url} failed", exc_info=e
+            )

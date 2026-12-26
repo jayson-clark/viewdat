@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from ._errors import ViewdatError
+from ._errors import ViewdatError, quoted
 from ._expand import run_defer
 from ._tasks import gather
 from ._types import is_defer, is_node
@@ -99,7 +99,7 @@ def warn_inline(app: App, channel: str, lst: Sequence[Any]) -> None:
                 visit(n, f"ops[{i}].nodes[{j}]")
     if found:
         app.logger.warning(
-            f'publish("{channel}"): inline nodes go to every subscriber unchanged, but these '
+            f"publish({quoted(channel)}): inline nodes go to every subscriber unchanged, but these "
             f"carry string props (localized text?): {', '.join(found)}. Publish a section "
             "reference instead (streaming §2.1.1)."
         )
