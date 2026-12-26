@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import functools
 import http.client
+import re
 import socket
 import urllib.error
 import urllib.request
@@ -15,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.client import HTTPResponse
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from .errors import failed
 
@@ -78,6 +79,20 @@ def shared_transport(timeout: float) -> Transport:
     return default_transport(timeout)
 
 
+_AUTHORITY = re.compile(r"[a-z]+://[^/?#]*", re.I)
+
+
+def encoded(url: str) -> str:
+    """``url`` with what its path and query can't hold percent-encoded, as JavaScript's ``fetch``
+    sends it: spaces, non-ASCII characters (urllib refuses both), and a few more. Escapes it has
+    are left alone."""
+    m = _AUTHORITY.match(url)
+    start = m.end() if m else 0
+    path, mark, query = url[start:].partition("?")
+    safe = "%!$&()*+,/:;=@[]|#"
+    return url[:start] + quote(path, safe=safe + "'") + mark + quote(query, safe=safe + "?^`{}")
+
+
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(
         self,
@@ -114,7 +129,7 @@ class _Call:
     def run(
         self, method: str, url: str, headers: dict[str, str], body: bytes | None
     ) -> RemoteResponse:
-        req = _Request(url, data=body, headers=headers, method=method)
+        req = _Request(encoded(url), data=body, headers=headers, method=method)
         req.call = self
         try:
             with _OPENER.open(req, timeout=self.timeout) as r:
