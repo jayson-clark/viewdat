@@ -6,13 +6,13 @@ import asyncio
 import gzip
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, assert_type
+from typing import TYPE_CHECKING, Any, Literal, assert_type
 
 import brotli
 import pytest
 from conftest import SHOP_CATALOG, Lines
-from helpers import doc, js, req, run, stream_app
-from pydantic import BaseModel, Field
+from helpers import doc, js, req, run, shop_app, stream_app
+from pydantic import BaseModel, ConfigDict, Field
 from shop_components import Button, Carousel, Stack, Text
 
 from viewdat import App, Document, Request, ViewdatError, back, ops, refresh, section, server, state
@@ -707,3 +707,28 @@ def test_asyncio_run_cant_nest_the_helpers() -> None:
         assert res.status == 200
 
     asyncio.run(main())
+
+
+class BulkArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[Literal["a", "b"]] = []
+
+
+def test_a_validation_message_lists_20_issues_and_has_a_limit() -> None:
+    app = shop_app()
+
+    @app.event("bulk.add")
+    async def add(ctx: Any, args: BulkArgs) -> list[Any]:
+        return []
+
+    def error_for(args: dict[str, Any]) -> str:
+        r = run(app.handle(req("POST", "/", body={"event": "bulk.add", "args": args})))
+        assert r.status == 400
+        return js(r)["error"]["message"]
+
+    everything = error_for({"items": ["x"] * 20})
+    assert everything.count("items.") == 20 and "more" not in everything
+    some = error_for({"items": ["x"] * 5000})
+    assert some.count("items.") == 20 and some.endswith("; and 4980 more")
+    long = error_for({"k" * 5000: 1})
+    assert len(long) < 4200 and long.endswith("…")

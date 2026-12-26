@@ -39,6 +39,11 @@ class ViewdatError(Exception):
         return f"ViewdatError({self.code!r}, {self.message!r}, status={self.status})"
 
 
+def cut(s: str, most: int) -> str:
+    """``s``, cut off after ``most`` characters."""
+    return s if len(s) <= most else f"{s[:most]}…"
+
+
 class Logger(Protocol):
     """What the SDK logs to. A stdlib ``logging.Logger`` satisfies it."""
 
