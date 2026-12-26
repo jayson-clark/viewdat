@@ -795,6 +795,18 @@ describe("inputs", () => {
     diagnostics.length = 0; // the invalid value is reported in development
   });
 
+  it("DateField keeps a date whose year is being typed", () => {
+    render(
+      view({ type: "DateField", id: "d", props: json({ value: { $state: "day" }, label: "Day", min: "2020-01-01", max: "2030-12-31" }) as never }, { day: "" }),
+    );
+    const input = screen.getByLabelText("Day") as HTMLInputElement;
+    // What a browser reports after each digit of the year.
+    for (const value of ["0002-03-14", "0020-03-14", "0202-03-14", "2026-03-14"]) {
+      fireEvent.change(input, { target: { value } });
+      expect(input.value).toBe(value);
+    }
+  });
+
   it("Checkbox and Switch bind `checked` and expose their state", () => {
     render(
       view(
