@@ -487,7 +487,7 @@ allowUrls: ["https://docs.example.com/help"]       // this host, at or under thi
 allowUrls: (url) => url.hostname === "example.com" // decide yourself
 ```
 
-Setting `allowUrls` replaces the default list. Relative URLs resolve against `baseUrl`. `navigate` is in-app only and refuses absolute URLs. See [security](security.md) for the rest.
+Setting `allowUrls` replaces the default list. Relative URLs resolve against `baseUrl`, and your `openUrl` gets the absolute URL. `navigate` is in-app only and refuses absolute URLs. See [security](security.md) for the rest.
 
 ## Server rendering
 

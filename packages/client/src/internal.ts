@@ -4,7 +4,7 @@
 
 export { createRuntime, runtimeOf, type ClientRuntime, type RuntimeOptions } from "./client.js";
 export { LOADING, View } from "./view.js";
-export { isExternalUrl, isLinkUrl, isViewPath, urlAllowed, urlMatches } from "./url.js";
+export { isExternalUrl, isLinkUrl, isViewPath, urlAllowed, urlMatches, urlToOpen } from "./url.js";
 export {
   DEFAULT_LIMITS,
   ViewStore,

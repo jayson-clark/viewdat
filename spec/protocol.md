@@ -553,7 +553,7 @@ An action "finishes" when its effect has completed. For `server`, that is when t
 
 ### 7.5 URL allowlist
 
-A server, or content it relays, decides which URLs `openUrl` opens, so a client MUST check every such URL against an **allowlist** before opening it. The check is made centrally in the client, after references are resolved, and covers every URL the client would hand to the platform (browser, `Linking`, system handler). A relative URL is resolved against the client's base URL first.
+A server, or content it relays, decides which URLs `openUrl` opens, so a client MUST check every such URL against an **allowlist** before opening it. The check is made centrally in the client, after references are resolved, and covers every URL the client would hand to the platform (browser, `Linking`, system handler). A relative URL is resolved against the client's base URL first, and the platform is handed the resolved URL, the one that was checked.
 
 - **Default:** the schemes `https:`, `mailto:`, and `tel:`. In development (§13), also `http:` URLs whose host is `localhost`, `127.0.0.1`, or `[::1]`.
 - **Configuration:** the app replaces the default (in the official client, `createClient({ allowUrls })`). An entry is a scheme (`"https:"`), matching every URL with it, or a URL (`"https://example.com/help/"`), matching the same scheme and host (and port, when the entry names one) at or under its path. The host, port, and path compared MUST be the ones a browser opening the URL would use; a URL the client's own parser may read another way is refused. A function MAY decide instead.

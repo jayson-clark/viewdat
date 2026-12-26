@@ -16,7 +16,7 @@ export interface ViewHost {
   navigate(req: NavigateRequest): void | Promise<void>;
   /** Goes back (a `back` action). */
   back(): void | Promise<void>;
-  /** Opens an external URL. Only URLs the allowlist accepts reach it. */
+  /** Opens an external URL. Only absolute URLs that the allowlist accepts reach it. */
   openUrl(url: string): void | Promise<void>;
   /** True if the app implements this app action. */
   hasAppAction(name: string): boolean;
@@ -403,7 +403,7 @@ export class View {
       transport: { sendEvent: (path, req, o) => this.client.transport.sendEvent(path, req, o) },
       scheduler: this.client.scheduler,
       host: this.dispatchHost(),
-      allowsUrl: (u) => this.client.allowsUrl(u),
+      urlToOpen: (u) => this.client.urlToOpen(u),
       onApply: (ops, source, result) => {
         if (result.ok && (source === "channel" || source === "event")) this.appliedDuringRefresh?.push(ops);
         this.client.obs?.ops(this, ops, source, result);

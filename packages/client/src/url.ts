@@ -42,20 +42,24 @@ export const isLinkUrl = (u: unknown): u is string => typeof u === "string" && /
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:$/i;
 
+/** Whether `raw` names its own scheme, read as URL parsers do: past leading spaces and control characters, and tabs and newlines. */
+const hasScheme = (raw: string) => SCHEME_PREFIX.test(raw.replace(/^[\0-\x20]+/, "").replace(/[\t\n\r]/g, ""));
+
 /**
  * `raw` as an absolute URL: as is, or relative to `baseUrl` (itself relative to the page, on the web).
  * A string with a scheme that does not parse is refused, never resolved relatively: some URL
- * polyfills (React Native) throw on `javascript:...`, which would otherwise become `https://base/javascript:...`.
+ * polyfills throw on `javascript:...`, which would otherwise become `https://base/javascript:...`.
  */
 function resolveUrl(raw: string, baseUrl: string): URL | null {
   try {
-    return new URL(raw);
-  } catch {
-    if (SCHEME_PREFIX.test(raw.replace(/^[\0-\x20]+/, "").replace(/[\t\n\r]/g, ""))) return null;
-  }
-  try {
+    if (hasScheme(raw)) return new URL(raw);
     const page = (globalThis as { location?: { href?: string } }).location?.href;
-    return new URL(raw, new URL(baseUrl, page));
+    // Joined here and not by `URL`: React Native's own appends every relative URL to the whole base.
+    const [, scheme, host = "", path] = /^([a-z][a-z0-9+.-]*:)(\/\/[^/?#]*)?([^?#]*)/i.exec(new URL(baseUrl, page).href)!;
+    const rel = raw.trim();
+    if (rel.startsWith("//")) return new URL(scheme + rel);
+    if (rel.startsWith("/")) return new URL(scheme + host + rel);
+    return new URL(scheme! + host + (/^([?#]|$)/.test(rel) ? path : path!.replace(/[^/]*$/, "") || "/") + rel);
   } catch {
     return null;
   }
@@ -106,8 +110,17 @@ export function urlMatches(url: URL, allow: UrlAllowList): boolean {
   return false;
 }
 
-/** Whether `allow` lets `raw` (relative URLs resolve against `baseUrl`) be opened. */
-export function urlAllowed(raw: string, baseUrl: string, allow: UrlAllowList = defaultAllowedUrls): boolean {
+/**
+ * What to hand the platform to open `raw`: an absolute URL as given, a relative one resolved against `baseUrl` (a
+ * browser would resolve it against the page, and React Native can't open it). Null when `allow` doesn't let it be opened.
+ */
+export function urlToOpen(raw: string, baseUrl: string, allow: UrlAllowList = defaultAllowedUrls): string | null {
   const url = resolveUrl(raw, baseUrl);
-  return url !== null && urlMatches(url, allow);
+  if (!url || !urlMatches(url, allow)) return null;
+  return hasScheme(raw) ? raw : url.href;
+}
+
+/** Whether `allow` lets `raw` (relative URLs resolve against `baseUrl`) be opened. */
+export function urlAllowed(raw: string, baseUrl: string, allow?: UrlAllowList): boolean {
+  return urlToOpen(raw, baseUrl, allow) !== null;
 }

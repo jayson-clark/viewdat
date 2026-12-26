@@ -2,7 +2,7 @@ import type { ComponentType } from "react";
 import type { Json } from "@viewdat/protocol";
 import type { ThemeResource } from "@viewdat/catalog/runtime";
 import type { AppActionContext, Diagnostic, Env, NavigateRequest, UrlAllowList, ViewHost } from "@viewdat/client";
-import { devBuild, urlAllowed, type ClientRuntime, type EnvStore } from "@viewdat/client/internal";
+import { devBuild, urlToOpen, type ClientRuntime, type EnvStore } from "@viewdat/client/internal";
 import type { Animator } from "./animation.js";
 import type { ViewdatPlatform } from "./platform.js";
 import type { AppActions, DiagnosticHandler, NavigationAdapter, PresentedKind } from "./types.js";
@@ -83,7 +83,12 @@ export class Runtime {
 
   /** Whether the app's allowlist lets `url` be opened or loaded. */
   allowsUrl(url: string): boolean {
-    return this.client ? this.client.allowsUrl(url) : urlAllowed(url, ".", this.allowUrls);
+    return this.urlToOpen(url) !== null;
+  }
+
+  /** The absolute URL an `openUrl` of `url` opens, or null when the allowlist refuses it. */
+  urlToOpen(url: string): string | null {
+    return this.client ? this.client.urlToOpen(url) : urlToOpen(url, ".", this.allowUrls);
   }
 
   get env(): EnvStore {

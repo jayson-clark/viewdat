@@ -1161,6 +1161,8 @@ describe("links", () => {
     expect(href({ do: "navigate", to: "/docs" }, { navigation })).toBe("/app/docs");
 
     expect(href({ do: "openUrl", url: "javascript:alert(1)" })).toBeNull();
+    // What it opens depends on `baseUrl`, so it is a button that opens the resolved URL.
+    expect(href({ do: "openUrl", url: "/help" })).toBeNull();
     expect(href({ do: "openUrl", url: "https://x.test/a" }, { allowUrls: ["https://y.test"] })).toBeNull();
     expect(href({ do: "navigate", to: "//evil.test" })).toBeNull();
     expect(href({ do: "navigate", to: "/\\evil.test" })).toBeNull();

@@ -89,7 +89,7 @@ function createViewDispatcher(store: ViewStore, rt: Runtime, onEvent: () => View
   return new Dispatcher(store, {
     host,
     scheduler: rt.client?.scheduler,
-    allowsUrl: (u) => rt.allowsUrl(u),
+    urlToOpen: (u) => rt.urlToOpen(u),
     transport: {
       async sendEvent(_path, body): Promise<EventResult> {
         const handler = onEvent();
