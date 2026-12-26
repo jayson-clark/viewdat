@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Document, Op } from "@viewdat/protocol";
 import type { StreamLine } from "@viewdat/client";
 import { createRuntime, ndjsonLines, PROGRESSIVE_ACCEPT, type RuntimeOptions } from "@viewdat/client/internal";
@@ -252,6 +252,49 @@ describe("progressive documents", () => {
     expect(e2.view.getSnapshot().incomplete).toBe(true);
     expect(e2.view.getSnapshot().deferred).toEqual(["recs", "deals"]);
     expect(e2.diags.find((d) => d.code === "progressive_error")!.message).toContain("not a batch");
+  });
+
+  describe("a stream that goes silent", () => {
+    afterEach(() => vi.useRealTimers());
+
+    /** A view whose stream sent its first line, on a clock `wait` moves. */
+    const started = async (timeout?: number) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const s = streamed();
+      const e = env([s], timeout === undefined ? {} : { timeout });
+      s.push(line(first()));
+      await e.view.load();
+      const wait = async (ms: number) => {
+        await flush();
+        vi.advanceTimersByTime(ms);
+        await flush();
+        return e.view.getSnapshot().incomplete;
+      };
+      return { ...e, s, wait };
+    };
+
+    it("ends as a broken one does, once nothing arrived for `timeout`", async () => {
+      const { view, s, wait, incomplete, diags } = await started();
+      expect(await wait(59_000)).toBe(false);
+      s.push(line(replace("recs")));
+      expect(await wait(59_000)).toBe(false); // counted from the last arrival
+      s.push("\n"); // a blank line is one too
+      expect(await wait(59_000)).toBe(false);
+      expect(await wait(1000)).toBe(true);
+      expect(view.getSnapshot().deferred).toEqual(["deals"]);
+      expect(incomplete).toHaveLength(1);
+      expect(diags.find((d) => d.code === "progressive_error")!.message).toContain("nothing received for 60 s");
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("outlasts the server's default defer timeout when `timeout` is shorter, and never ends with `timeout: 0`", async () => {
+      const short = await started(5000);
+      expect(await short.wait(44_000)).toBe(false);
+      expect(await short.wait(1000)).toBe(true);
+      const off = await started(0);
+      expect(await off.wait(3_600_000)).toBe(false);
+      off.view.dispose();
+    });
   });
 
   it("cancels the stream on refresh; the refresh is progressive and keeps bound input on line 1", async () => {

@@ -669,7 +669,7 @@ defer("recs", Skeleton::new(), async move { Ok(recommendations(recs::for_user(&u
 ```
 
 - Deferred parts render concurrently and arrive in the order they finish. A client that doesn't support streaming gets the complete document in one response.
-- A part that throws or takes longer than `deferTimeout` (30 s, or the part's own `timeout`) becomes its fallback. Without one, the placeholder stays.
+- A part that throws or takes longer than `deferTimeout` (30 s, or the part's own `timeout`) becomes its fallback. Without one, the placeholder stays. The web and native clients give up on a response that is silent for 60 s, so for slower parts raise their [`timeout`](client.md#progressive-documents) too.
 - A part is cancelled when it times out or the client disconnects.
 - Each id must be unique in the view.
 - In an event response or a published batch, `defer` is awaited.

@@ -45,6 +45,7 @@ The first line is a document with one extra field, allowed only there:
 - A line that isn't valid JSON, isn't a batch, or exceeds the payload limit ends the stream as broken.
 - The server sends one line per deferred part, in completion order, and ends the response after the last one. Deferred parts render concurrently.
 - The stream is **incomplete** if it ends, cleanly or not, while deferred ids are unresolved. The client keeps what it has, exposes the remaining ids to the app (so a placeholder component can show an inline error and a retry), and calls the app's `onIncomplete` hook if configured. Retrying is a recovery refresh ([protocol §6.10](protocol.md#610-refresh)): bound input is kept.
+- A client SHOULD end a stream on which nothing arrives for a long time, as if the connection had broken. Servers send nothing while deferred parts render, so the limit MUST be longer than the default defer timeout (§1.3) and configurable. Any bytes count as an arrival, blank lines included, which a client skips.
 - Progressive batches are applied with the channel rule for missing targets ([§2.4](#24-mapping-batches-to-views)): an op whose target an event already removed is skipped, not a recovery. Every other batch rule applies.
 - A refresh performed while a progressive load is still streaming cancels that stream when the refresh starts. The refresh is itself progressive when the client supports it. If the refresh fails or returns `304`, the cancelled stream's remaining ids are incomplete. A view with unresolved deferred ids never sends `If-None-Match`.
 

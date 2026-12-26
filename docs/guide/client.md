@@ -67,7 +67,7 @@ The registry implements the catalog's components ([catalogs](catalogs.md#impleme
 | `breakpoints` | none | Minimum widths. See [Environment](#environment). |
 | `theme` | none | The default server theme id. See [Server themes](#server-themes). |
 | `allowUrls` | `https:`, `mailto:`, `tel:` | What `openUrl` may open. See [Security](#security-which-urls-can-be-opened). |
-| `timeout` | 60,000 ms | For a page load or an event. `0` turns it off. |
+| `timeout` | 60,000 ms | For a page load or an event. `0` turns it off. See also [progressive documents](#progressive-documents). |
 | `limits` | `payloadBytes` 1 MiB | Payload and tree limits. See [protocol §11](../../spec/protocol.md#11-limits-recommended-defaults). |
 | `validate` | `"dev"` | Catalog and schema validation: `"dev"`, `"always"`, or `"never"`. |
 | `streaming` | off | See [Streaming](#streaming). |
@@ -398,6 +398,8 @@ Skeleton: ({ node }) => {
 ```
 
 If the response ends early, the view keeps what it has, its status has `incomplete: true`, and `onIncomplete({ path, deferred, retry })` is called.
+
+A response that goes silent ends the same way: when nothing arrives for as long as `timeout` (60 s), or for 45 s if `timeout` is shorter. The server sends nothing while a part renders, so if its [`deferTimeout`](server.md#progressive-documents) (30 s) or a part's own `timeout` is longer than that, set the client's `timeout` above it.
 
 ### Live channels
 
