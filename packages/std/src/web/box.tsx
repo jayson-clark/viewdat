@@ -64,22 +64,20 @@ interface Box {
  */
 export function useBox(p: Props, parent: FlexParent | null, styleAt: (level: Level) => Style, select?: string): Box {
   const table = useBreakpoints();
-  return useMemo(() => {
-    const levels = table ? levelsOf(p, parent, table.order) : [];
-    // A style for other elements than the node's own (`select`) is always a stylesheet.
-    if ((!levels.length || !table) && select === undefined) return { style: inline(styleAt(BASE)), sheet: null };
-    const css = stylesheet(styleAt, table ? levels : [], table?.order ?? [], table?.byName ?? {});
-    const name = `viewdat-std-${hash(css + (select ?? ""))}`;
-    return {
-      className: name,
-      style: undefined,
-      sheet: (
-        <style href={`viewdat-std-${name}`} precedence="viewdat">
-          {css.replaceAll("&", `.${name}${select ?? ""}`)}
-        </style>
-      ),
-    };
-  }, [p, table, parent, styleAt, select]);
+  const levels = table ? levelsOf(p, parent, table.order) : [];
+  // A style for other elements than the node's own (`select`) is always a stylesheet.
+  if ((!levels.length || !table) && select === undefined) return { style: inline(styleAt(BASE)), sheet: null };
+  const css = stylesheet(styleAt, table ? levels : [], table?.order ?? [], table?.byName ?? {});
+  const name = `viewdat-std-${hash(css + (select ?? ""))}`;
+  return {
+    className: name,
+    style: undefined,
+    sheet: (
+      <style href={`viewdat-std-${name}`} precedence="viewdat">
+        {css.replaceAll("&", `.${name}${select ?? ""}`)}
+      </style>
+    ),
+  };
 }
 
 /** What a container tells its children (one object while it doesn't change, so they don't re-render). */
