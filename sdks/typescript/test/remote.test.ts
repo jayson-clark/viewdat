@@ -359,7 +359,7 @@ describe("remote sections: malformed platform output", () => {
       expect(await shown(press)).toEqual({ child: { type: "Page", id: "fb" }, cache: "max-age=300" });
   });
 
-  it("reads at most 16 MiB of an answer", async () => {
+  it("reads at most 4 MiB of an answer", async () => {
     let sent = 0;
     const chunk = new Uint8Array(1024 * 1024).fill(32);
     const { app } = hostWith(() => new Response(new ReadableStream({ pull: (c) => (sent++, c.enqueue(chunk)) })));
@@ -368,7 +368,7 @@ describe("remote sections: malformed platform output", () => {
     });
     const res = await app.fetch(get("/"));
     expect((await res.json()).root.children).toEqual([{ type: "Page", id: "fb" }]);
-    expect(sent).toBeLessThan(20);
+    expect(sent).toBeLessThan(8);
   });
 
   it("never seals for the platform, with or without seal keys", async () => {

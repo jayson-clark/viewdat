@@ -221,8 +221,11 @@ function errorStatus(status: number): number {
 /** How long a request to a platform may take by default, in ms. */
 const REMOTE_TIMEOUT_MS = 10_000;
 
-/** The largest platform answer read: 16 MiB, as in the other SDKs. */
-const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
+/**
+ * The largest platform answer read, as in the other SDKs. Parsing holds up every other request, so it is only some times
+ * the 768 KiB of output a response may show (sections §8.2): enough for indentation, `\u` escapes, and members that are dropped.
+ */
+const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
 /** A platform answer's JSON body, read only up to `MAX_ANSWER_BYTES` (after decompression), or `remote_failed`. */
 async function json(res: Response, what: string): Promise<unknown> {
