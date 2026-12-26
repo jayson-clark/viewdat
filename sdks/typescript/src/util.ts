@@ -7,8 +7,22 @@ export function hasKeys(o: object): boolean {
   return false;
 }
 
-/** What failed a schema, for an error message: `items.0.qty: expected number; (root): ...`. */
-export const issuesText = (error: ZodError): string => error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
+/** `s`, cut off after `max` characters (never between the halves of one). */
+export function cut(s: string, max: number): string {
+  if (s.length <= max) return s;
+  return `${s.slice(0, /[\ud800-\udbff]/.test(s[max - 1]!) ? max - 1 : max)}…`;
+}
+
+/** The most an error message says about what failed a schema: a small request can have an issue per item it sends. */
+const MAX_ISSUES = 20;
+const MAX_ISSUES_CHARS = 4096;
+
+/** What failed a schema, for an error message: `items.0.qty: expected number; (root): ...; and 3 more`. */
+export function issuesText({ issues }: ZodError): string {
+  const listed = issues.slice(0, MAX_ISSUES).map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`);
+  const text = cut(listed.join("; "), MAX_ISSUES_CHARS);
+  return issues.length > MAX_ISSUES ? `${text}; and ${issues.length - MAX_ISSUES} more` : text;
+}
 
 /** `promise`, or a rejection with `late()` when it hasn't settled after `ms`. */
 export function within<T>(promise: Promise<T>, ms: number, late: () => Error): Promise<T> {
