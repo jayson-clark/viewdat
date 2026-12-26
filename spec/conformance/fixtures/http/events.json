@@ -17,6 +17,20 @@
             }
           }
         }
+      },
+      "/items/new": {
+        "render": {
+          "document": {
+            "viewdat": "1.0",
+            "path": "/items/new",
+            "root": {
+              "type": "Text",
+              "props": {
+                "text": "new"
+              }
+            }
+          }
+        }
       }
     },
     "events": [
@@ -63,6 +77,20 @@
               "op": "meta",
               "values": {
                 "handler": "item"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "path": "/items/:id",
+        "name": "x.go",
+        "result": {
+          "ops": [
+            {
+              "op": "meta",
+              "values": {
+                "handler": "item go"
               }
             }
           ]
@@ -181,6 +209,64 @@
                 "op": "meta",
                 "values": {
                   "handler": "path"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "a less specific pattern with the event doesn't answer for the view that owns the path",
+        "method": "POST",
+        "path": "/items/new",
+        "body": {
+          "event": "x.item"
+        },
+        "expect": {
+          "status": 400,
+          "body": {
+            "error": {
+              "code": "unknown_event"
+            }
+          }
+        }
+      },
+      {
+        "description": "nor does it hide a global handler there",
+        "method": "POST",
+        "path": "/items/new",
+        "body": {
+          "event": "x.go"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": [
+              {
+                "op": "meta",
+                "values": {
+                  "handler": "global"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "description": "on its own paths it does",
+        "method": "POST",
+        "path": "/items/42",
+        "body": {
+          "event": "x.go"
+        },
+        "expect": {
+          "status": 200,
+          "body": {
+            "ops": [
+              {
+                "op": "meta",
+                "values": {
+                  "handler": "item go"
                 }
               }
             ]

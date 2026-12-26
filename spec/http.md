@@ -66,7 +66,7 @@ Servers SHOULD send an `ETag` with every document. A client that holds the **unm
 - ETags are **opaque and SDK-specific**. Clients and caches compare them only for equality and never parse them. A fleet that mixes SDKs (or SDK versions) gets cache misses, not errors, because a differently computed ETag simply doesn't match.
 - The ETag covers the encoded document, so it changes with anything that changes the output (data, locale, catalog version). SDKs compute it automatically by hashing the output. That saves transfer and client work, but not the render.
 - To skip the render too, a view can declare a cheap **version function** (`etag: (ctx) => cart.updatedAt`). The SDK combines it with the request's varying headers and answers `304` before rendering when it matches. A version-function ETag includes the user's identity ([protocol §14](protocol.md#14-user-identity), resolved only here) unless the view's `varies` excludes `user`, so one user's ETag never matches another's.
-- A `304` carries the same `ETag`, `Vary`, and `Cache-Control` as the `200` it stands for, and no body. `If-None-Match` is compared weakly (a `W/` prefix is ignored), may list several ETags, and `*` matches any.
+- A `304` carries the same `ETag`, `Vary`, and `Cache-Control` as the `200` it stands for, and no body. One exception: a `304` answered before the render, from a version function, in an app that has remote sections ([sections §8.1](sections.md#81-loading)). Their platforms' limits on caching aren't known without the render, so that `304` MUST leave out `Cache-Control` (a cache then keeps the one it stored with the `200`), and its `Vary` MUST name every dimension. `If-None-Match` is compared weakly (a `W/` prefix is ignored), may list several ETags, and `*` matches any.
 
 ### 3.2 Empty views
 
@@ -93,7 +93,7 @@ Content-Type: application/json
 → 200 { "ops": [ ... ] }
 ```
 
-- Events are routed by `(path, event)` first. If no view-specific handler matches, servers fall back to **global events** registered by name alone (used by [sections](sections.md#5-global-events), which can appear on any view). If neither matches, respond `400` with code `unknown_event`.
+- Events are routed by `(path, event)` first: the handler is one that belongs to the most specific pattern matching the path ([§1](#1-base-url)), the pattern whose view a `GET` of that path loads. A less specific pattern that also matches is never tried, whichever events it has. If that pattern has no handler for the event, servers fall back to **global events** registered by name alone (used by [sections](sections.md#5-global-events), which can appear on any view). If neither matches, respond `400` with code `unknown_event`.
 - `args` are the action's `args` with references resolved.
 - `state` contains the keys selected by the action's `send`.
 - `sectionId` is copied from the action's `sectionId` field when present ([protocol §7.3](protocol.md#73-server)). SDKs expose it to handlers as `ctx.sectionId`. Like `args`, it is untrusted input.

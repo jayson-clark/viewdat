@@ -475,7 +475,7 @@ The client sends its locale and time zone with every request, and the server doe
 
 **When the language, time zone, or signed-in user changes, call `client.refreshAll(cause)`**, for example `client.refreshAll("locale")`. It refreshes every mounted view, reconnects the live channels, and empties the prefetch cache.
 
-When the user changed, `client.refreshAll` needs [`identity`](#offline-and-persistence) to know it: every view then loads from scratch, so nothing the previous user saw or typed stays. For any other change, and when a visitor signs in (`identity` returned `""` before), input is kept.
+When the user changed, `client.refreshAll` needs [`identity`](#offline) to know it: every view then loads from scratch, so nothing the previous user saw or typed stays. For any other change, and when a visitor signs in (`identity` returned `""` before), input is kept.
 
 ## Security: which URLs can be opened
 
