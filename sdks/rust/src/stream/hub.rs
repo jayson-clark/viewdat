@@ -753,8 +753,9 @@ impl Hub {
         }
         .boxed();
         // Writes of successive batches happen in seq order. When nothing is in flight on the
-        // channel and the renders complete at once (inline nodes, cached or synchronous
-        // sections), write now: no task, and batches go out in publish order.
+        // channel and there is no section to render, write now: no task, and batches go out in publish
+        // order. A section renders on a task of its own, since this may be the publisher's: its
+        // task-locals and tracing span (a user, a tenant) aren't the subscribers'.
         let mut last = lock(&chan.last_write);
         if last
             .as_mut()
@@ -764,7 +765,7 @@ impl Hub {
         }
         // Renders run with IN_DELIVERY set: a section that publishes from here is spawned (no re-entrant deadlock).
         let mut work = Box::pin(IN_DELIVERY.scope((), work));
-        if last.is_none() {
+        if last.is_none() && plan.sections.is_empty() {
             let waker = futures::task::noop_waker();
             if let Poll::Ready(parts) = work.as_mut().poll(&mut Context::from_waker(&waker)) {
                 drop(last);

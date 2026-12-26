@@ -642,6 +642,31 @@ async fn a_section_render_may_publish() {
     assert_eq!(channels, [json!("audit"), json!("main")]);
 }
 
+tokio::task_local! {
+    static TENANT: &'static str;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_published_section_doesnt_see_the_publishers_task_locals() {
+    let (app, _, _) = stream_app(StreamOptions::new());
+    let app = app
+        .section(
+            "tenant",
+            SectionDef::new(|_ctx: Ctx| async {
+                Ok::<_, Error>(text(TENANT.try_with(|t| *t).unwrap_or("none")))
+            })
+            .varies([]),
+        )
+        .build();
+    let s = app.test().stream().channels(["order/1"]).await.unwrap();
+    s.next().await;
+    let batch = vec![ops::replace(section("tenant", ()).with_id("t"))];
+    let publish = app.publish("order/1", batch);
+    TENANT.scope("the publisher's", publish).await.unwrap();
+    let m = s.next().await;
+    assert_eq!(m["ops"][0]["node"]["props"]["text"], "none");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_hung_section_holds_its_channel_up_only_so_long() {
     let (app, _, _) = stream_app(StreamOptions::new());
