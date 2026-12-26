@@ -73,7 +73,7 @@ pub(crate) fn view_headers(varies: Option<&[Dimension]>, cache: Option<&str>) ->
     };
     ViewHeaders {
         vary: header("Vary", &vary),
-        cache_control: header("Cache-Control", &cache_control),
+        cache_control: Some(header("Cache-Control", &cache_control)),
     }
 }
 

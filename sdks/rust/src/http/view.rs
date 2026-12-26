@@ -1,7 +1,7 @@
 //! Loading a view (http.md §3): routing, version-function ETags, rendering,
 //! and the content-hash ETag.
 
-use super::headers::{etag_header, matches_etag};
+use super::headers::{etag_header, matches_etag, view_headers};
 use crate::app::{ALL_DIMENSIONS, AppHandle, Dimension, Route, ViewHeaders, find};
 use crate::ctx::Ctx;
 use crate::document::Document;
@@ -64,7 +64,9 @@ impl ViewResponse {
     pub(crate) fn header_map(&self) -> HeaderMap {
         let mut h = super::respond::headers();
         h.insert(VARY, self.headers.vary.clone());
-        h.insert(CACHE_CONTROL, self.headers.cache_control.clone());
+        if let Some(cache_control) = &self.headers.cache_control {
+            h.insert(CACHE_CONTROL, cache_control.clone());
+        }
         if let Some(etag) = &self.etag {
             h.insert(ETAG, etag.clone());
         }
@@ -155,7 +157,15 @@ impl AppHandle {
         {
             let tag = self.version_tag(def, &ctx, &v)?;
             if matches_etag(inm, tag.to_str().unwrap_or_default()) {
-                return Ok(ViewResponse::not_modified(tag, headers.clone()));
+                // The limits of remote sections aren't known without the render (http.md §3.1).
+                let headers = match self.inner.remotes.is_empty() {
+                    true => headers.clone(),
+                    false => ViewHeaders {
+                        cache_control: None,
+                        ..view_headers(None, None)
+                    },
+                };
+                return Ok(ViewResponse::not_modified(tag, headers));
             }
             version_tag = Some(tag);
         }

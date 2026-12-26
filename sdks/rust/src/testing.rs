@@ -262,6 +262,14 @@ pub fn find_node<'a>(n: &'a Value, id: &str) -> Option<&'a Value> {
     n.get("fallback").and_then(|f| find_node(f, id))
 }
 
+fn caching(h: &crate::app::ViewHeaders) -> Vec<(String, String)> {
+    let mut out = vec![("Vary".into(), hv(Some(&h.vary)))];
+    if let Some(c) = &h.cache_control {
+        out.push(("Cache-Control".into(), hv(Some(c))));
+    }
+    out
+}
+
 impl IntoFuture for TestViewRequest {
     type Output = Result<TestView>;
     type IntoFuture = Pin<Box<dyn Future<Output = Result<TestView>> + Send>>;
@@ -278,10 +286,7 @@ impl IntoFuture for TestViewRequest {
             Ok(TestView {
                 status: out.status,
                 etag: hv(out.etag.as_ref()),
-                headers: vec![
-                    ("Vary".into(), hv(Some(&out.headers.vary))),
-                    ("Cache-Control".into(), hv(Some(&out.headers.cache_control))),
-                ],
+                headers: caching(&out.headers),
                 document,
             })
         })
@@ -407,10 +412,7 @@ impl IntoFuture for TestProgressiveRequest {
             );
             let parts = request_parts(&self.app, "GET", &self.path, &o);
             let out = self.app.run_view(parts, o.user.clone(), true, true).await?;
-            let mut headers = vec![
-                ("Vary".into(), hv(Some(&out.headers.vary))),
-                ("Cache-Control".into(), hv(Some(&out.headers.cache_control))),
-            ];
+            let mut headers = caching(&out.headers);
             if let Some(etag) = &out.etag {
                 headers.push(("ETag".into(), hv(Some(etag))));
             }
