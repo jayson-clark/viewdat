@@ -261,7 +261,7 @@ It takes the size props, and lays out its view in a column like a `Stack`'s.
 
 `DateField` is a calendar date, bound by `value` as `YYYY-MM-DD` (`""` for none), between `min` and `max`. A date has no time or time zone, so it never shifts a day: read it as one. On the web it is `<input type="date">`. On React Native it uses `@react-native-community/datetimepicker` when the app has it (an optional peer, in Expo Go too): Android's date dialog, and on iOS a calendar in a dialog, where choosing a day is the answer. Without it, the date is typed as `YYYY-MM-DD`.
 
-`Button` takes `label`, `tone`, `variant` (`solid`, `outline`, `text`), `icon`, `busy` (shows a spinner and ignores presses), and `disabled`; its `press` event fires on click, tap, or keyboard. On the web, a button that goes to a URL or path is a real link. Every component takes the standard `a11yLabel`, `a11yHint`, `a11yRole`, and `a11yHidden` props.
+`Button` takes `label`, `tone`, `variant` (`solid`, `outline`, `text`), `icon`, `busy` (shows a spinner, which on the web fades instead of turning for users who reduce motion, and ignores presses), and `disabled`; its `press` event fires on click, tap, or keyboard. On the web, a button that goes to a URL or path is a real link. Every component takes the standard `a11yLabel`, `a11yHint`, `a11yRole`, and `a11yHidden` props.
 
 ## Server output
 

@@ -140,4 +140,20 @@ out.still = getComputedStyle(v.nextElementSibling).display;`;
     expect(await inChrome(html(root), script)).toEqual({ muted: true, video: "visible", still: "none" });
     expect(await inChrome(html(root), script, 400, ["--force-prefers-reduced-motion"])).toEqual({ muted: true, video: "hidden", still: "block" });
   }, 30_000);
+
+  it("a busy Button's spinner turns and a Switch's knob slides, but for users who reduce motion one fades and the other jumps", async () => {
+    const root: RNode = {
+      type: "Stack",
+      id: "r",
+      children: [
+        { type: "Button", id: "b", props: { label: "Save", busy: true } },
+        { type: "Switch", id: "s", props: { label: "On", checked: true } },
+      ],
+    };
+    const script = `const [spin] = document.querySelector("button svg").getAnimations();
+out.spinner = Object.keys(Object.assign({}, ...spin.effect.getKeyframes())).filter((k) => k === "transform" || k === "opacity");
+out.knob = getComputedStyle(document.querySelector("[role=switch] > span")).transitionDuration;`;
+    expect(await inChrome(html(root), script)).toEqual({ spinner: ["transform"], knob: "0.12s" });
+    expect(await inChrome(html(root), script, 400, ["--force-prefers-reduced-motion"])).toEqual({ spinner: ["opacity"], knob: "0s" });
+  }, 30_000);
 });

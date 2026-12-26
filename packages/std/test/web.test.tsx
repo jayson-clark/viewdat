@@ -665,7 +665,7 @@ describe("inputs", () => {
     expect(busy.getAttribute("aria-busy")).toBe("true");
     expect(busy.getAttribute("aria-disabled")).toBe("true");
     expect(busy.hasAttribute("disabled")).toBe(false); // stays focusable
-    expect(busy.querySelector("svg animateTransform")).not.toBeNull();
+    expect(busy.querySelector("svg.viewdat-std-spinner")).not.toBeNull();
     rerender(tree({ disabled: true, variant: "outline", tone: "danger" }));
     const off = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
     expect(off.disabled).toBe(true);
