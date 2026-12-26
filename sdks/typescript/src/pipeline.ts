@@ -266,7 +266,11 @@ export class Pipeline {
     if (version !== null && version !== undefined) {
       const variant = (def.varies ?? ALL_DIMENSIONS).map((d) => variantValue(d, scope));
       versionTag = etagOf(JSON.stringify([app.opts.buildId ?? "", String(version), scope.ctx.client.protocol, scope.ctx.path, variant]));
-      if (isFresh(versionTag)) return { status: 304, etag: versionTag, headers: cacheHeaders(def.varies, def.cache) };
+      if (isFresh(versionTag)) {
+        // The limits of remote sections aren't known without the render: a cache keeps the `Cache-Control` it has (http.md §3.1).
+        const headers = app.remotes.size ? { Vary: cacheHeaders(undefined, undefined).Vary } : cacheHeaders(def.varies, def.cache);
+        return { status: 304, etag: versionTag, headers };
+      }
     }
 
     const result = await def.render(ctx, m.params);

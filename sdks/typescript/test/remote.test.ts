@@ -475,6 +475,24 @@ describe("remote sections: what a platform can't make the host do", () => {
     expect(res.headers.get("cache-control")).toContain("max-age=60");
   });
 
+  it("doesn't repeat the view's own caching on a 304 answered before the render", async () => {
+    const { app } = guarded(() =>
+      Response.json({ root: { type: "MenuList" } }, { headers: { "Cache-Control": "private, max-age=5", Vary: "Viewdat-Locale" } }),
+    );
+    app.view("/versioned", {
+      varies: ["catalog"],
+      cache: "public, max-age=600",
+      version: () => 1,
+      render: () => ({ root: { section: "menu", params: { path: "/" } } }),
+    });
+    const first = await app.fetch(get("/versioned"));
+    expect(first.headers.get("cache-control")).toBe("private, max-age=5");
+    const again = await app.fetch(get("/versioned", { "If-None-Match": first.headers.get("etag")! }));
+    expect(again.status).toBe(304);
+    expect(again.headers.get("cache-control")).toBeNull();
+    expect(again.headers.get("vary")).toBe("Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Viewdat-Timezone, Viewdat-Platform, Viewdat-Catalog");
+  });
+
   it("renders a channel batch for each guest when the platform's answer is private", async () => {
     let n = 0;
     const { app } = guarded(() =>
