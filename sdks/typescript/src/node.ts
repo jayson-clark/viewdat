@@ -290,7 +290,7 @@ export interface ServeOptions {
    * Android emulator (10.0.2.2, the host's 127.0.0.1) can't reach. Use `0.0.0.0` for a phone on the LAN.
    */
   host?: string;
-  /** How long a graceful shutdown waits for open requests before cutting them off, in ms. Default 10,000. */
+  /** How long a graceful shutdown may take, in ms: open requests are then cut off, and the channel backend is no longer waited for. Default 10,000. */
   shutdownTimeout?: number;
   /** Options of the Node adapter (`publicUrl`, `trustProxy`, ...). */
   listener?: NodeListenerOptions;
@@ -336,11 +336,16 @@ export async function serve(app: Servable, opts: ServeOptions = {}): Promise<Ser
       app.drainStreams(); // new streams now get 503 shutting_down; their clients reconnect elsewhere and replay
       const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeIdleConnections();
-      // Requests still running at the deadline are cut off.
-      const backstop = setTimeout(() => server.closeAllConnections(), opts.shutdownTimeout ?? 10_000);
+      // At the deadline, requests still running are cut off, and a backend still closing isn't waited for.
+      let timer: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          server.closeAllConnections();
+          resolve();
+        }, opts.shutdownTimeout ?? 10_000);
+      });
       await stopped;
-      clearTimeout(backstop);
-      await app.backend.close?.();
+      await Promise.race([app.backend.close?.(), deadline]).finally(() => clearTimeout(timer));
     })());
   const onSignal = (signal: string) => {
     app.logger.info?.(`${signal}: closing streams, then the server`);

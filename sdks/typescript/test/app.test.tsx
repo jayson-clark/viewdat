@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { z } from "zod";
 import { ViewdatError, back, components, createApp, event, ops, refresh, section, server, state, type DedupeStore } from "@viewdat/server";
+import { MemoryBackend } from "../src/memory-backend.js";
 import { testClient } from "@viewdat/server/testing";
 import { logs, quiet, sleep } from "./helpers.js";
 import { shop } from "./shop.js";
@@ -613,6 +614,20 @@ describe("app.serve()", () => {
     await handle.close();
     await expect(fetch(`http://127.0.0.1:${handle.port}/`)).rejects.toThrow();
     handle = undefined;
+  });
+
+  it("closes within shutdownTimeout when the channel backend doesn't", async () => {
+    let closing = 0;
+    class Stuck extends MemoryBackend {
+      override close(): Promise<void> {
+        closing++;
+        return new Promise(() => {});
+      }
+    }
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet, stream: { backend: new Stuck() } });
+    const { close } = await app.serve({ port: 0, shutdownTimeout: 20 });
+    await close();
+    expect(closing).toBe(1);
   });
 });
 

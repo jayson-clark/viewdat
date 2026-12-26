@@ -47,7 +47,7 @@ let app = App::new(catalog()).stream(StreamOptions::new().backend(backend.clone(
 - **`maxmemory` with headroom.** A full Redis rejects writes, so publishes fail. Alert well before the limit.
 - **`min-replicas-to-write 1`** when you run replicas. It limits how many updates a failover can lose.
 
-**Failover.** Point every instance at the address of the current primary, never at a reader endpoint. Publishes fail during a failover, so a handler should log a failed publish rather than fail the event. Instances reconnect by themselves, and clients that missed something refresh. If Redis loses its data, every connected client refreshes, spread over `recoveryWindow` (3 s).
+**Failover.** Point every instance at the address of the current primary, never at a reader endpoint. Publishes fail during a failover (in TypeScript, after at most 5 seconds without a connection), so a handler should log a failed publish rather than fail the event. Instances reconnect by themselves, and clients that missed something refresh. If Redis loses its data, every connected client refreshes, spread over `recoveryWindow` (3 s).
 
 **Memory.** Replay logs take most of it. A channel with listeners keeps its last 1,000 batches, or the last 2 minutes if that is more, until 24 hours after its last publish. Without listeners it keeps 2 minutes. To estimate the worst case, multiply busy channels × 1,000 × the average batch size. Publishing [section references](server.md#live-updates) keeps batches small, and the backend's `replay` option lowers the count. Rendered messages are also cached, for 30 s.
 

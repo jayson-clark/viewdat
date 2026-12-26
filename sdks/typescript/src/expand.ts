@@ -17,7 +17,7 @@ import {
 } from "./types.js";
 import type { RemoteIds } from "./remote/ids.js";
 import { holdsSeal, stampNode } from "./section-actions.js";
-import { issuesText } from "./util.js";
+import { issuesText, within } from "./util.js";
 import { ALL_DIMENSIONS, type Dimension } from "./varies.js";
 
 export interface SectionDef<Ctx = any, P = any> {
@@ -405,14 +405,8 @@ async function expandRef(
 /** A section of a published batch may take this long: later batches of the channel wait for it (streaming §2.2.2). */
 const CHANNEL_SECTION_MS = 10_000;
 
-async function inTime<T>(rendered: Maybe<T>): Promise<T> {
-  if (!isPromise(rendered)) return rendered;
-  let timer: ReturnType<typeof setTimeout>;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`took longer than ${CHANNEL_SECTION_MS / 1000} s`)), CHANNEL_SECTION_MS);
-  });
-  return Promise.race([rendered, late]).finally(() => clearTimeout(timer));
-}
+const inTime = <T>(rendered: Maybe<T>): Maybe<T> =>
+  isPromise(rendered) ? within(rendered, CHANNEL_SECTION_MS, () => new Error(`took longer than ${CHANNEL_SECTION_MS / 1000} s`)) : rendered;
 
 function failed(ref: SectionRef, e: unknown, env: ExpandEnv, strict: boolean): SourceNode | null {
   const err = e instanceof ViewdatError ? e : sectionError("render_failed", ref, String(e), e);
