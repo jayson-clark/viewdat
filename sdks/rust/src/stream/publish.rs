@@ -9,7 +9,8 @@ impl crate::AppHandle {
     /// them with that subscriber's context, once per variant. Defers are
     /// awaited here, since a published batch travels as JSON. Inline nodes go
     /// to every subscriber unchanged: in development the SDK warns about
-    /// string props on them.
+    /// string props on them. Ops whose JSON nests more than 256 deep are an
+    /// error (`invalid_output`).
     pub fn publish(
         &self,
         channel: impl Into<String>,
