@@ -49,6 +49,11 @@ export interface StreamOptions {
   maxConnectionsPerUser?: number;
   /** Open connections on this instance; a new one gets `503 overloaded` with `Retry-After: 5`. Default 10,000. */
   maxConnections?: number;
+  /**
+   * Published batches rendering at once on this instance; later renders wait their turn, in order, which doesn't count
+   * toward the 10 s a section may take. Default 100.
+   */
+  maxConcurrentRenders?: number;
   /** Most batches replayed per channel on a reconnect; a client that missed more gets the baseline and recovers. Default 1,000. */
   maxReplay?: number;
   /**
@@ -249,6 +254,8 @@ export class StreamHub<C> {
   private readonly maxConnections: number;
   private readonly maxReplay: number;
   private readonly maxAge: number;
+  /** Runs a render when there is room. Only the render: waiting on the cache in there would have renders wait for each other. */
+  private readonly renderSlot: ReturnType<typeof limiter>;
   private readonly counters: Omit<StreamMetrics, "connections" | "channels" | "histories"> = {
     connects: 0,
     reconnects: 0,
@@ -274,6 +281,7 @@ export class StreamHub<C> {
     this.maxConnections = opts.maxConnections ?? 10_000;
     this.maxReplay = opts.maxReplay ?? 1000;
     this.maxAge = opts.maxConnectionAge ?? 60 * 60 * 1000;
+    this.renderSlot = limiter(Math.max(1, opts.maxConcurrentRenders ?? 100));
   }
 
   /**
@@ -694,7 +702,7 @@ export class StreamHub<C> {
     let varies: ReadonlySet<VariantKey> = new Set();
     try {
       // Not in the publisher's context: its AsyncLocalStorage values (a user, a tenant) aren't this subscriber's.
-      ({ ops, varies } = await conn.run(() => this.host.render(conn, plan.ops, label)));
+      ({ ops, varies } = await this.renderSlot(() => conn.run(() => this.host.render(conn, plan.ops, label))));
     } catch (e) {
       this.host.logger.error(`${label}: expansion failed; sending an empty batch`, e);
     }

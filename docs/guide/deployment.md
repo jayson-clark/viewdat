@@ -122,6 +122,7 @@ These stream options apply to each instance:
 | `maxConnections` | 10,000 | `503 overloaded` | Keep the open-file limit (`ulimit -n`) above it |
 | `maxConnectionsPerUser` | 10 | `429 too_many_connections` | The tabs and devices one account has open. Anonymous connections aren't counted |
 | `maxChannelsPerConnection` | 100 | Extra channels get `too_many_channels` | The channels of all the views open at once |
+| `maxConcurrentRenders` | 100 | Later renders wait their turn | How many published batches may render at once, one per subscriber variant. Lower it if they overload your database |
 | `maxReplay` | 1,000 batches | The client refreshes | The longest outage to replay through, per channel |
 | `maxConnectionAge` | 1 h | The client reconnects, and is authorized again | How soon a revoked session must stop streaming |
 | `maxBufferedBytes` | 1 MiB | A client that stopped reading is disconnected | Rarely changed |

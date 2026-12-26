@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp, ops, type StreamOptions } from "@viewdat/server";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { testClient } from "@viewdat/server/testing";
@@ -102,6 +102,67 @@ describe("stream limits", () => {
     expect((await s.take(40)).every((m) => m.seq === 0)).toBe(true);
     expect(peak).toBe(16);
     s.close();
+  });
+
+  it("renders at most maxConcurrentRenders batches at once, first come, first served, nested and shared renders included", async () => {
+    const { app } = streamApp({ maxConcurrentRenders: 2, maxConnectionsPerUser: 100 });
+    let active = 0;
+    let peak = 0;
+    const order: string[] = [];
+    app.section("inner", { varies: ["user"], render: () => ({ type: "Text", props: { text: "in" } }) });
+    // Declares less than its nested section varies on, so the first render stores its message under a wider key too.
+    app.section("outer", {
+      varies: ["locale"],
+      render: async (ctx) => {
+        order.push((ctx.user as { id: string }).id);
+        peak = Math.max(peak, ++active);
+        await settle(2);
+        const node = await ctx.section("inner");
+        active--;
+        return node;
+      },
+    });
+    const users = Array.from({ length: 12 }, (_, i) => `u${i}`);
+    const streams = await Promise.all(users.map((id) => testClient(app).stream({ channels: ["a"], user: { id } })));
+    await Promise.all(streams.map((s) => s.next()));
+    const publish = () => app.publish("a", [ops.replace("x", { section: "outer" })]);
+    await Promise.all([publish(), publish()]);
+    for (const s of streams) expect((await s.take(2)).map((m) => m.seq)).toEqual([1, 2]);
+    // By now it is known to vary on the user: a render for each, all wanted at once.
+    order.length = 0;
+    await publish();
+    await Promise.all(streams.map((s) => s.next()));
+    expect(order).toEqual(users);
+    expect(peak).toBe(2);
+    for (const s of streams) s.close();
+  });
+
+  it("doesn't count the wait for a render slot toward a section's 10 s", async () => {
+    const { app } = streamApp({ maxConcurrentRenders: 1 });
+    const done: (() => void)[] = [];
+    app.section("slow", {
+      varies: ["user"],
+      render: () => new Promise((r) => done.push(() => r({ type: "Text", props: { text: "done" } }))),
+    });
+    const streams = await Promise.all(["u1", "u2"].map((id) => testClient(app).stream({ channels: ["a"], user: { id } })));
+    await Promise.all(streams.map((s) => s.next()));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await app.publish("a", [ops.replace("x", { section: "slow" })]);
+      for (let i = 0; i < 2; i++) {
+        await settle(2);
+        expect(done).toHaveLength(i + 1);
+        await vi.advanceTimersByTimeAsync(8000);
+        done[i]!();
+      }
+      await settle(2);
+    } finally {
+      vi.useRealTimers();
+    }
+    for (const s of streams) {
+      expect(JSON.stringify((await s.next()).ops)).toContain("done");
+      s.close();
+    }
   });
 
   it("closes connections at maxConnectionAge (jittered down by up to 10%)", async () => {

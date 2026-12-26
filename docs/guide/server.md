@@ -574,7 +574,7 @@ app.publish(format!("order/{id}"), ops![     // from a handler: ctx.app().publis
 
 **Publish section references, not rendered nodes.** Subscribers differ in language, time zone, app version, and user. A reference is rendered for each of them, once per distinct combination. Inline nodes go to everyone unchanged, so keep them free of text and user data. Development warns about inline text.
 
-**Keep published sections fast.** Pass the data as `params` so rendering needs no database, and declare a precise `varies`: the example renders once per language and time zone, however many people subscribe. A section that takes longer than 10 s has failed, and later batches on its channel wait for it.
+**Keep published sections fast.** Pass the data as `params` so rendering needs no database, and declare a precise `varies`: the example renders once per language and time zone, however many people subscribe. A section that takes longer than 10 s has failed, and later batches on its channel wait for it. An instance renders at most 100 batches at once ([`maxConcurrentRenders`](deployment.md#limits)); the wait for a turn isn't part of the 10 s.
 
 **Your own request context.** In TypeScript, a published section runs in the async context its subscriber's connection was opened in: an `AsyncLocalStorage` holds what it held for that request, never the publisher's values. It can be up to `maxConnectionAge` old, so keep nothing in it that ends with a request, such as a transaction.
 

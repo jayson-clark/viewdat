@@ -19,20 +19,25 @@ export function within<T>(promise: Promise<T>, ms: number, late: () => Error): P
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** Runs at most `n` of the queued tasks at once. */
+/** Runs at most `n` of the queued tasks at once, first come, first served. */
 export function limiter(n: number): <T>(task: () => Promise<T>) => Promise<T> {
   let active = 0;
-  const waiting: (() => void)[] = [];
+  let waiting: (() => void)[] = [];
+  let head = 0; // the first still waiting: shifting a long list copies it
   return async <T>(task: () => Promise<T>): Promise<T> => {
     if (active >= n) await new Promise<void>((r) => waiting.push(r));
     else active++;
     try {
       return await task();
     } finally {
-      const next = waiting.shift();
-      if (next)
+      const next = waiting[head];
+      if (next) {
+        if (++head === waiting.length) {
+          waiting = [];
+          head = 0;
+        }
         next(); // the slot passes to the next task
-      else active--;
+      } else active--;
     }
   };
 }
