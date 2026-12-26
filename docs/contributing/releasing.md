@@ -21,7 +21,13 @@ When CI passes on the merge commit, the [cut-release workflow](../../.github/wor
 
 The release workflow runs only on a `v*` tag. It checks that the tag matches `VERSION` and every package, that the tagged commit is on `main` and passed CI, that the changelog has the entry, and that the tests pass. Then jobs with no access to a registry build the npm tarballs (`pnpm pack`), the Python package (`uv build`), and the packaged crate (`cargo package`), and three publish jobs wait for approval in their GitHub environments: npm (`npm publish` of each tarball, trusted publishing with provenance), PyPI (trusted publishing), and crates.io (`cargo publish`). The publish jobs run nothing from the repository or its dependencies: they only upload. npm packages go in dependency order, and a rerun skips the npm and PyPI files that are already published. No npm or PyPI token is stored: the registries trust this repository's release workflow in its environment. A prerelease version (one with a hyphen, like `0.1.0-rc.1`) is published to npm's `next` dist-tag instead of `latest`, and its GitHub release is marked as a prerelease; pip and cargo skip prereleases unless asked for one. After all three succeed, it creates the GitHub release with the changelog section as notes. Nothing publishes without the owner merging a release PR and approving each environment.
 
-If a publish job fails, fix the cause and re-run the failed jobs of that release run; the tag already exists, so cut-release won't start another.
+If a publish job fails, fix the cause and re-run the failed jobs of that release run.
+
+If the release was tagged but no release run started (the dispatch failed), re-run the failed cut-release run: it dispatches again when the tag is on that commit and has neither a release run nor a GitHub release. Or start it by hand:
+
+```sh
+gh workflow run release.yml --ref v1.1.0
+```
 
 ## Repository rules
 

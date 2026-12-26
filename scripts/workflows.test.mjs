@@ -1,0 +1,121 @@
+// The shell in the release workflows, run against stand-ins for `gh`, `cargo` and `curl`: the workflows themselves only
+// run on a real release.
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+const root = join(import.meta.dirname, "..");
+
+/** The `run: |` block of the step called `name`. */
+function step(workflow, name) {
+  const lines = readFileSync(join(root, ".github/workflows", workflow), "utf8").split("\n");
+  const at = lines.findIndex((l) => l.trim() === `- name: ${name}`);
+  const run = lines.findIndex((l, i) => i > at && l.trim() === "run: |");
+  if (at === -1 || run === -1) throw new Error(`${workflow} has no step "${name}" with a script`);
+  const indent = lines[run].indexOf("run:") + 2;
+  const body = [];
+  for (const line of lines.slice(run + 1)) {
+    if (line.trim() && line.search(/\S/) < indent) break;
+    body.push(line.slice(indent));
+  }
+  return body.join("\n");
+}
+
+const temps = [];
+afterEach(() => {
+  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** Runs a script as Actions does (`bash -e`) in `cwd`, with each stub a shell script first on PATH. */
+function sh(script, { cwd, stubs = {}, env = {} }) {
+  const bin = mkdtempSync(join(tmpdir(), "viewdat-bin-"));
+  temps.push(bin);
+  for (const [name, body] of Object.entries(stubs)) {
+    writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${bin}/calls"\n${body}\n`);
+    chmodSync(join(bin, name), 0o755);
+  }
+  for (const f of ["calls", "output", "summary"]) writeFileSync(join(bin, f), "");
+  const r = spawnSync("bash", ["-e", "-c", script], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      GITHUB_OUTPUT: join(bin, "output"),
+      GITHUB_STEP_SUMMARY: join(bin, "summary"),
+      RUNNER_TEMP: bin,
+      ...env,
+    },
+  });
+  const read = (f) => readFileSync(join(bin, f), "utf8");
+  return { status: r.status, out: r.stdout + r.stderr, output: read("output"), calls: read("calls").split("\n").filter(Boolean) };
+}
+
+describe("cut-release", () => {
+  /** A repo whose last commit changed VERSION to 1.2.3. */
+  function releaseCommit() {
+    const dir = mkdtempSync(join(tmpdir(), "viewdat-repo-"));
+    temps.push(dir);
+    mkdirSync(join(dir, "scripts"));
+    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
+    git("init", "-q");
+    for (const version of ["1.2.2", "1.2.3"]) {
+      writeFileSync(join(dir, "VERSION"), `${version}\n`);
+      writeFileSync(join(dir, "CHANGELOG.md"), `## [${version}] - 2026-01-01\n\n- Something.\n`);
+      git("add", ".");
+      git("commit", "-qm", version);
+    }
+    return dir;
+  }
+
+  const SHA = "a".repeat(40);
+  /** `gh` for a repository where the tag is on `tag` (if set), with `runs` release runs and maybe a GitHub release. */
+  const gh = ({ tag, runs = 0, released = false }) => `case "$*" in
+  *commits/tags/*) ${tag ? `echo ${tag}` : "echo 'Not Found'; exit 1"} ;;
+  *release.yml/runs*) echo ${runs} ;;
+  *releases/tags/*) exit ${released ? 0 : 1} ;;
+esac`;
+
+  /** Both steps, as the workflow chains them. */
+  function cut(state) {
+    const cwd = releaseCommit();
+    const env = { GITHUB_REPOSITORY: "o/r", SHA };
+    const check = sh(step("cut-release.yml", "Is this a release commit?"), { cwd, env, stubs: { gh: gh(state) } });
+    expect(check.status, check.out).toBe(0);
+    const outputs = Object.fromEntries(
+      check.output
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => l.split("=")),
+    );
+    if (!outputs.tag) return { out: check.out, did: [] };
+    const run = sh(step("cut-release.yml", "Tag the commit and dispatch the release"), {
+      cwd,
+      env: { ...env, TAG: outputs.tag, TAGGED: outputs.tagged ?? "" },
+      stubs: { gh: "" },
+    });
+    expect(run.status, run.out).toBe(0);
+    return { out: check.out, did: run.calls.map((c) => (c.includes("git/refs") ? "tag" : c.includes("workflow run") ? "dispatch" : c)) };
+  }
+
+  it("tags and dispatches a new version", () => {
+    expect(cut({}).did).toEqual(["tag", "dispatch"]);
+  });
+
+  it("dispatches again when the tag is on this commit and nothing came of it", () => {
+    expect(cut({ tag: SHA }).did).toEqual(["dispatch"]);
+  });
+
+  it("leaves a tag that has a release run or a GitHub release", () => {
+    expect(cut({ tag: SHA, runs: 1 }).did).toEqual([]);
+    expect(cut({ tag: SHA, released: true }).did).toEqual([]);
+  });
+
+  it("says when the tag is on another commit", () => {
+    const { did, out } = cut({ tag: "b".repeat(40) });
+    expect(did).toEqual([]);
+    expect(out).toContain(`already exists on ${"b".repeat(40)}`);
+  });
+});

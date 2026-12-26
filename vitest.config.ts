@@ -17,7 +17,7 @@ export default defineConfig({
     ],
   },
   test: {
-    include: ["{packages/*,sdks/typescript}/test/**/*.test.{ts,tsx}"],
+    include: ["{packages/*,sdks/typescript}/test/**/*.test.{ts,tsx}", "scripts/*.test.mjs"],
     benchmark: { include: ["{packages/*,sdks/typescript}/bench/**/*.bench.ts"] },
   },
 });
