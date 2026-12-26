@@ -142,6 +142,7 @@ it("10,000 connections in one process", async () => {
     conns.push(c);
   }
   await Promise.all(conns.map((c) => c.reader.read()));
+  await sleep(10); // that was the hello: the channels follow once they are authorized
   expect(app.streamMetrics()).toMatchObject({ connections: N, channels: N });
   for (const c of conns) c.ac.abort();
   await sleep(10);
