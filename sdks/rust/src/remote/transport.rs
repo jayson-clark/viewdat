@@ -17,7 +17,7 @@ pub(super) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// answered with the complete response. Any `Fn(http::Request<Bytes>) -> impl Future<Output =
 /// Result<http::Response<Bytes>, E>>` with `E: Display` is one, so tests can route requests to another app in
 /// the same process. The default is a shared `reqwest` client (rustls) that follows no redirects and reads at
-/// most 16 MiB of an answer. Its trust roots are the bundled webpki roots (the public CAs): a platform or host
+/// most 4 MiB of an answer. Its trust roots are the bundled webpki roots (the public CAs): a platform or host
 /// whose certificate is issued by a private CA needs a transport of your own (a `reqwest::Client` with that root
 /// added, for example).
 pub trait RemoteTransport: Send + Sync + 'static {
@@ -42,12 +42,14 @@ where
     }
 }
 
-/// The most a platform's (or host's) answer may hold: a longer one is `502 remote_failed`.
-const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
+/// The most a platform's (or host's) answer may hold, as in the other SDKs: a longer one is `502 remote_failed`.
+/// Parsing holds up a worker thread, so it is only some times the 768 KiB of output a response may show (sections
+/// §8.2): enough for indentation, `\u` escapes, and members that are dropped.
+pub(super) const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
 
 /// The default transport: one `reqwest` client for the process. It follows no redirects (a `3xx` is answered
 /// as it is, and is `502 remote_failed`: the visitor's token stays with the platform), and reads at most
-/// 16 MiB of an answer.
+/// `MAX_ANSWER_BYTES` of an answer.
 struct Reqwest(reqwest::Client);
 
 impl RemoteTransport for Reqwest {

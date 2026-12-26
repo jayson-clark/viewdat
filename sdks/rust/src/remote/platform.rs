@@ -6,7 +6,9 @@ use super::rewrite::{
     split_section_id,
 };
 use super::signature::{PUBLISH_KEY, verify_signature};
-use super::transport::{DEFAULT_TIMEOUT, RemoteTransport, header_name, header_value, send};
+use super::transport::{
+    DEFAULT_TIMEOUT, MAX_ANSWER_BYTES, RemoteTransport, header_name, header_value, send,
+};
 use crate::app::{AppHandle, Dimension};
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
@@ -202,8 +204,7 @@ impl Remote {
             sink.note_caching(res.headers(), &sent);
             return Ok(None);
         }
-        let mut doc: Value = serde_json::from_slice(res.body())
-            .map_err(|_| failed(format!("GET {path} answered something that isn't JSON")))?;
+        let mut doc = answer_json(&res, &format!("GET {path}"))?;
         let Some(fields) = doc.as_object_mut().filter(|m| m.contains_key("root")) else {
             return Err(failed(format!(
                 "GET {path} answered something that isn't a document"
@@ -372,12 +373,8 @@ impl Remote {
                 "POST {path}: the platform refused the host's credentials (401)"
             )));
         }
-        let mut answer: Value = serde_json::from_slice(res.body()).map_err(|_| {
-            failed(format!(
-                "POST {path} ({}) answered something that isn't JSON",
-                status.as_u16()
-            ))
-        })?;
+        let what = format!("POST {path} ({})", status.as_u16());
+        let mut answer = answer_json(res, &what)?;
         let rw = Rewriter::new(&*self.ns, path);
         let ops = match answer.get_mut("ops").map(Value::take) {
             Some(Value::Array(list)) => Some(list),
@@ -395,7 +392,8 @@ impl Remote {
             .take(MAX_OPS)
             .filter_map(|o| rw.op(o).ok()?)
             .collect();
-        let ops: Vec<Op> = match check_batch(&ops) {
+        // None when the rewriting stopped at the limit (`spend(0)` fails then): the ones before it may not make sense alone.
+        let ops: Vec<Op> = match rw.spend(0).and_then(|()| check_batch(&ops)) {
             Ok(()) => ops.iter().filter_map(|o| Op::from_json(o).ok()).collect(),
             Err(_) => Vec::new(),
         };
@@ -453,6 +451,18 @@ impl Remote {
             .map_err(|e| invalid(&format!("the batch's ops: {e}")))?;
         Ok((channel, ops))
     }
+}
+
+/// A platform answer's JSON body, or `remote_failed`.
+fn answer_json(res: &http::Response<Bytes>, what: &str) -> Result<Value> {
+    // An app's own transport may have no limit.
+    if res.body().len() > MAX_ANSWER_BYTES {
+        return Err(failed(format!(
+            "{what}: the answer is longer than {MAX_ANSWER_BYTES} bytes"
+        )));
+    }
+    serde_json::from_slice(res.body())
+        .map_err(|_| failed(format!("{what} answered something that isn't JSON")))
 }
 
 /// The status an event's error is answered with. Those about the event itself are the platform's; any other `4xx` is
