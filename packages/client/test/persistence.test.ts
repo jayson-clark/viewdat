@@ -33,6 +33,21 @@ describe("offline persistence", () => {
     s.dispose();
   });
 
+  it("a copy saved while an event is outstanding has its pending key false: nobody who opens it waits for that event", async () => {
+    const persistence = memoryPersistence();
+    const { client, advance } = setup((c) => (c.method === "POST" ? new Promise<Response>(() => {}) : json(offlineDoc())), { persistence });
+    const s = client.openView("/o", host());
+    await s.load();
+    await client.persister;
+    void s.dispatch({ do: "server", event: "o.pay", pending: "paying" });
+    await flush();
+    expect(s.getSnapshot().store!.getState("paying")).toBe(true);
+    await advance(500);
+    expect(JSON.parse((await persistence.get(keyOf("/o")))!).document.state).toEqual({ n: 1, paying: false });
+    expect(s.getSnapshot().store!.getState("paying")).toBe(true); // on screen it still is
+    s.dispose();
+  });
+
   it("onPersist: called with each saved copy after it is written; a failure is a persist_failed diagnostic", async () => {
     const persistence = memoryPersistence();
     const seen: { path: string; text: string; stored: boolean }[] = [];

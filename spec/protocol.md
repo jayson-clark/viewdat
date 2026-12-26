@@ -579,7 +579,7 @@ Stored or authored documents may contain **section references** (`{ "section": "
 ## 10. Offline
 
 - A client MUST NOT queue server events for later delivery. An event dispatched without connectivity fails immediately, with error code `offline` passed to `onError`.
-- Documents with `options.offline: true` MAY be persisted with their latest state. Opening such a view offline renders the persisted copy, and the client reports it as stale to the app (so it can show a banner). On reconnect the client `refresh`es it.
+- Documents with `options.offline: true` MAY be persisted with their latest state, in which the `pending` keys (§7.3) of outstanding dispatches are `false`. Opening such a view offline renders the persisted copy, and the client reports it as stale to the app (so it can show a banner). On reconnect the client `refresh`es it.
 - A persisted document with `options.offline: "first"` opens from its copy whenever there is one, online too, so the view shows at once. The client then loads it again at once (with `If-None-Match` when the copy has an `etag`, §10.1), and a changed document replaces the copy by a recovery refresh (§6.10), which carries bound state over. The copy isn't stale: the view is `ready` while it revalidates. Servers use it for views that are the same for everyone or change slowly, where showing the last copy for a moment is better than waiting.
 - A client that persists a document also persists the theme resource it names ([§15](#15-themes)), so the view renders with its theme offline.
 - Local actions (`setState`, `toggleState`, `apply`, app actions) work offline as usual.

@@ -3,6 +3,7 @@ import type { Scheduler } from "./dispatcher.js";
 import type { ClientRuntime } from "./client.js";
 import type { ViewStore } from "./store.js";
 import { isSnapshot, type Snapshot } from "./snapshot.js";
+import { setKey } from "./values.js";
 
 /**
  * Where offline documents are kept (protocol §10). Values are opaque strings: the client does the
@@ -102,9 +103,10 @@ export class Persister {
    * from an earlier version of the view is deleted once, when watching starts. `owner` returns the
    * scope the store's document was requested in: nothing is written once that or the current scope is another
    * one (the user or locale changed, or saved copies were cleared). `etag` is read at each write: the served ETag while the store is unchanged since it was served, else
-   * undefined. The returned function stops watching and writes what is pending.
+   * undefined. `pending` lists the `pending` keys of outstanding events: whoever opens the copy isn't waiting for them, so it
+   * has them false. The returned function stops watching and writes what is pending.
    */
-  watch(store: ViewStore, path: string, owner: () => string, etag: () => string | undefined): () => void {
+  watch(store: ViewStore, path: string, owner: () => string, etag: () => string | undefined, pending: () => Iterable<string> = () => []): () => void {
     const scope = owner();
     const key = this.key(scope, path);
     const current = () => owner() === scope && this.scope() === scope;
@@ -119,7 +121,9 @@ export class Persister {
         this.schedule(key, path, () => {
           if (!current()) return null;
           const tag = etag();
-          return tag ? { document: store.toDocument(), etag: tag } : { document: store.toDocument() };
+          const document = store.toDocument();
+          for (const k of pending()) if (document.state) setKey(document.state, k, false);
+          return tag ? { document, etag: tag } : { document };
         });
       } else if (saved) {
         saved = false;

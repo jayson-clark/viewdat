@@ -480,6 +480,7 @@ export class View {
         this.path,
         () => this.shownScope,
         () => (this.snapshot.store === store && this.pristine(store) ? this.etag : undefined),
+        () => this.dispatcher?.pendingKeys() ?? [],
       );
       if (!this.disposed) this.persistOff = off;
       else off(); // closed before the chunk loaded: writes what it had
