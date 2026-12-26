@@ -11,7 +11,14 @@ from typing import Any
 
 #: For the app's sync functions only. In asyncio's default pool, slow ones would hold up the
 #: threads that async views and the SDK's own compression use.
-_HANDLERS = ThreadPoolExecutor(max_workers=40, thread_name_prefix="viewdat")
+HANDLERS = ThreadPoolExecutor(max_workers=40, thread_name_prefix="viewdat")
+#: For the sync sections of published batches: one publish can want a render per subscriber, which
+#: requests (``auth``, views, events) mustn't queue behind.
+RENDERS = ThreadPoolExecutor(max_workers=40, thread_name_prefix="viewdat-render")
+
+
+class TookTooLong(Exception):
+    """A function of the app was still running at the end of its ``timeout`` (``call``)."""
 
 
 async def gather[T](*coros: Coroutine[Any, Any, T]) -> list[T]:
@@ -35,10 +42,12 @@ def task_in[T](coro: Coroutine[Any, Any, T], context: contextvars.Context) -> as
     return asyncio.get_running_loop().create_task(coro, context=context.copy())
 
 
-def in_thread[T](fn: Callable[..., T], *args: Any) -> Awaitable[T]:
+def in_thread[T](
+    fn: Callable[..., T], *args: Any, pool: ThreadPoolExecutor = HANDLERS
+) -> Awaitable[T]:
     """Runs a sync function of the app in a worker thread, with the caller's context variables."""
     ctx = contextvars.copy_context()
-    return asyncio.get_running_loop().run_in_executor(_HANDLERS, lambda: ctx.run(fn, *args))
+    return asyncio.get_running_loop().run_in_executor(pool, lambda: ctx.run(fn, *args))
 
 
 def is_async(fn: Any) -> bool:
@@ -53,7 +62,37 @@ async def maybe(v: Any) -> Any:
     return await v if inspect.isawaitable(v) else v
 
 
-async def call(fn: Callable[..., Any], *args: Any, thread: bool) -> Any:
-    """The result of a function of the app, sync or async, called in a worker thread if
-    ``thread``, else on the event loop."""
-    return await maybe(await in_thread(fn, *args) if thread else fn(*args))
+async def call(
+    fn: Callable[..., Any],
+    *args: Any,
+    thread: bool,
+    pool: ThreadPoolExecutor = HANDLERS,
+    timeout: float | None = None,
+) -> Any:
+    """The result of a function of the app, sync or async, called in a worker thread (of
+    ``pool``) if ``thread``, else on the event loop. ``TookTooLong`` after ``timeout`` seconds,
+    counted from when the function starts, not while it waits for a thread. A sync function can't
+    be stopped: past its timeout it keeps its thread until it returns."""
+    if timeout is None:
+        return await maybe(await in_thread(fn, *args, pool=pool) if thread else fn(*args))
+    loop = asyncio.get_running_loop()
+    limit = asyncio.timeout(None if thread else timeout)
+    waiting = True
+
+    def started() -> None:
+        if waiting:
+            limit.reschedule(loop.time() + timeout)
+
+    def run() -> Any:
+        loop.call_soon_threadsafe(started)
+        return fn(*args)
+
+    try:
+        async with limit:
+            return await maybe(await in_thread(run, pool=pool) if thread else fn(*args))
+    except TimeoutError:
+        if limit.expired():
+            raise TookTooLong(f"took longer than {timeout:g} s") from None
+        raise
+    finally:
+        waiting = False

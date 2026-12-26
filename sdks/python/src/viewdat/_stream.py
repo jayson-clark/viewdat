@@ -86,6 +86,9 @@ class StreamOptions:
     #: Open connections on this instance; a new one answers ``503 overloaded`` with
     #: ``Retry-After: 5``.
     max_connections: int = 10_000
+    #: Published batches rendering at once on this instance; later renders wait their turn, in
+    #: order, which doesn't count toward the 10 s a section may take.
+    max_concurrent_renders: int = 100
     #: Batches replayed per channel on a reconnect; a client further behind gets a baseline
     #: (and recovers).
     max_replay: int = 1000
@@ -344,6 +347,9 @@ class StreamHub:
         self._shared_widen: Any = (
             backend if hasattr(backend, "widenings") and hasattr(backend, "learn") else None
         )
+        #: Held by each render. Only by the render: with the wait on the cache inside, renders
+        #: would wait for each other.
+        self._render_slots = asyncio.Semaphore(max(1, options.max_concurrent_renders))
         self._pinger: asyncio.TimerHandle | None = None
         self._tasks: set[asyncio.Future[Any]] = set()
         #: Open connections per user identity (anonymous ones aren't counted).
@@ -878,7 +884,8 @@ class StreamHub:
         ops: list[Any] = []
         varies: set[VariantKey] = set()
         try:
-            ops, varies = await task_in(self._render_fn(conn, plan.ops, label), conn.vars)
+            async with self._render_slots:
+                ops, varies = await task_in(self._render_fn(conn, plan.ops, label), conn.vars)
         except Exception as e:
             self.logger.error(f"{label}: expansion failed; sending an empty batch", exc_info=e)
         msg = "M" + _json.dumps({"channel": channel, "seq": seq, "ops": ops}).decode()

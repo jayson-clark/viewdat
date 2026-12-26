@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import pytest
 from asgi_driver import SseReader, request
 from conftest import SHOP_CATALOG, Lines
-from helpers import any_channel_app, open_stream, run
+from helpers import any_channel_app, connect, open_stream, req, run, until
+from shop_components import Text
 
-from viewdat import App, StreamOptions, _json
+from viewdat import App, StreamOptions, _json, ops, section
 
 
 def test_connections_per_user_and_per_process() -> None:
@@ -60,6 +65,143 @@ def test_authorize_calls_per_request_are_bounded() -> None:
         ex = await request(app.asgi(), "GET", "/_viewdat/stream", query=f"channels={chans}")
         msgs = await SseReader(ex).take(41)
         assert len(msgs) == 41 and peak == 16
+        app.drain_streams()
+
+    run(main())
+
+
+def test_max_concurrent_renders_first_come_first_served() -> None:
+    async def main() -> None:
+        app = any_channel_app(max_concurrent_renders=2)
+        running = peak = 0
+        order: list[str] = []
+        app.section("inner", varies=["user"])(lambda ctx: Text(text=ctx.user))
+
+        # Declares less than its nested section varies on, so the first render stores its message
+        # under a wider key too.
+        @app.section("outer", varies=["locale"])
+        async def outer(ctx: Any) -> Any:
+            nonlocal running, peak
+            order.append(ctx.user)
+            running += 1
+            peak = max(peak, running)
+            await asyncio.sleep(0.001)
+            out = await ctx.section("inner")
+            running -= 1
+            return out
+
+        users = [f"u{i}" for i in range(12)]
+        readers = [await connect(app, "a", authorization=u) for u in users]
+        for r in readers:
+            await r.take(2)
+        batch = [ops.replace("x", section("outer"))]
+        await asyncio.gather(app.publish("a", batch), app.publish("a", batch))
+        for r in readers:
+            assert [m["seq"] for m in await r.take(2)] == [1, 2]
+        # By now it is known to vary on the user: a render for each, all wanted at once.
+        order.clear()
+        await app.publish("a", batch)
+        for u, r in zip(users, readers, strict=True):
+            assert (await r.take(1))[0]["ops"][0]["node"]["props"]["text"] == u
+        assert order == users and peak == 2
+        app.drain_streams()
+
+    run(main())
+
+
+@pytest.mark.parametrize("wait_for", ["slot", "thread"])
+def test_the_wait_for_a_turn_is_not_part_of_a_sections_limit(
+    wait_for: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """12 renders of 0.03 s, one at a time, with a limit of 0.2 s each."""
+    monkeypatch.setattr("viewdat._expand.CHANNEL_SECTION_TIMEOUT", 0.2)
+    if wait_for == "thread":
+        monkeypatch.setattr("viewdat._expand.RENDERS", ThreadPoolExecutor(max_workers=1))
+
+    async def main() -> None:
+        lines = Lines()
+        slots = 1 if wait_for == "slot" else 100
+        app = App(
+            SHOP_CATALOG,
+            mode="production",
+            logger=lines,
+            stream=StreamOptions(max_concurrent_renders=slots),
+        )
+        app.channel("*")(lambda ctx: True)
+
+        @app.section("slow", varies=["locale"])
+        def slow(ctx: Any) -> Any:
+            time.sleep(0.03)
+            return Text(text="done")
+
+        readers = [await connect(app, "a", viewdat_locale=f"en-{i}") for i in range(12)]
+        for r in readers:
+            await r.take(2)
+        await app.publish("a", [ops.replace("x", section("slow"))])
+        for r in readers:
+            assert (await r.take(1, wait=5))[0]["ops"][0]["node"]["props"]["text"] == "done"
+        assert lines == []
+        app.drain_streams()
+
+    run(main())
+
+
+def test_a_sync_section_is_timed_from_when_its_thread_starts_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("viewdat._expand.CHANNEL_SECTION_TIMEOUT", 0.05)
+    release = threading.Event()
+
+    async def main() -> None:
+        lines = Lines()
+        app = App(SHOP_CATALOG, mode="production", logger=lines)
+        app.channel("*")(lambda ctx: True)
+
+        @app.section("hung", varies=[])
+        def hung(ctx: Any) -> Any:
+            release.wait(10)
+
+        r = await connect(app, "a")
+        await r.take(2)
+        try:
+            await app.publish("a", [ops.replace("x", section("hung"))])
+            assert (await r.take(1))[0]["ops"] == []
+        finally:
+            release.set()
+        assert any("took longer than 0.05 s" in ln for ln in lines)
+        app.drain_streams()
+
+    run(main())
+
+
+def test_requests_dont_queue_for_a_thread_behind_published_sections() -> None:
+    release = threading.Event()
+
+    async def main() -> None:
+        app = App(SHOP_CATALOG, mode="production", logger=Lines())
+        app.channel("*")(lambda ctx: True)
+        app.route("/").view(lambda ctx: {"root": Text(text="hi")})
+        busy = 0
+
+        @app.section("slow", varies=["locale"])
+        def slow(ctx: Any) -> Any:
+            nonlocal busy
+            busy += 1
+            release.wait(10)
+            return Text(text="done")
+
+        readers = [await connect(app, "a", viewdat_locale=f"en-{i}") for i in range(60)]
+        for r in readers:
+            await r.take(2)
+        try:
+            await app.publish("a", [ops.replace("x", section("slow"))])
+            await until(lambda: busy == 40)
+            async with asyncio.timeout(2):
+                assert (await app.handle(req("GET", "/"))).status == 200
+        finally:
+            release.set()
+        for r in readers:
+            assert len(await r.take(1)) == 1
         app.drain_streams()
 
     run(main())
