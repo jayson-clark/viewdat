@@ -4,6 +4,7 @@ clients, shutdown, single-flight, nested varies, publishing, and the test helper
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import gc
 import zlib
 from typing import Any
@@ -492,6 +493,73 @@ def test_single_flight_across_instances_through_the_backend() -> None:
         assert got == ["v"] * 10 and calls == 1
         a.drain_streams()
         b.drain_streams()
+
+    run(main())
+
+
+_CURRENT: contextvars.ContextVar[str | None] = contextvars.ContextVar("current", default=None)
+
+
+@pytest.mark.parametrize("mode", ["async", "thread"])
+def test_renders_with_the_context_variables_of_the_subscribers_connection(mode: str) -> None:
+    async def main() -> None:
+        gate = asyncio.Event()
+
+        async def auth(r: Any) -> Any:
+            user = r.headers.get("authorization")
+            _CURRENT.set(user)
+            return user
+
+        app = App(SHOP_CATALOG, mode="production", logger=Lines(), auth=auth)
+
+        @app.channel("held")
+        async def held(ctx: Any) -> bool:
+            await gate.wait()
+            return True
+
+        app.channel("*")(lambda ctx: True)
+
+        def who(ctx: Any) -> Any:
+            return Text(text=f"{ctx.user}/{_CURRENT.get()}")
+
+        async def who_async(ctx: Any) -> Any:
+            await asyncio.sleep(0)
+            return who(ctx)
+
+        app.section("who", varies=["user"])(who if mode == "thread" else who_async)
+
+        @app.event("x.publish")
+        async def publish(ctx: Any, args: dict) -> list[Any]:
+            assert _CURRENT.get() == "bob"
+            await app.publish(args["channel"], [ops.replace(section("who", id="w"))])
+            return []
+
+        async def bob_publishes(channel: str) -> None:
+            body = {"event": "x.publish", "args": {"channel": channel}}
+            assert (
+                await app.handle(req("POST", "/", {"authorization": "bob"}, body))
+            ).status == 200
+
+        def texts(msgs: list[Any]) -> list[str]:
+            return [m["ops"][0]["node"]["props"]["text"] for m in msgs]
+
+        live = [await connect(app, "a", authorization=u) for u in ("alice", "carol")]
+        for r in live:
+            await r.take(2)
+        await bob_publishes("a")
+        assert [texts(await r.take(1)) for r in live] == [["alice/alice"], ["carol/carol"]]
+
+        replayed = await connect(app, "a", authorization="dave", last_event_id="a:0")
+        assert texts((await replayed.take(2))[1:]) == ["dave/dave"]
+
+        # Published while the connection still waits for another channel's authorization.
+        queued = await connect(app, "b,held", authorization="erin")
+        await until(lambda: "b" in app._hub._channels)
+        await asyncio.sleep(0.01)  # its seq is read
+        await bob_publishes("b")
+        gate.set()
+        assert texts((await queued.take(4))[3:]) == ["erin/erin"]
+        app.drain_streams()
 
     run(main())
 

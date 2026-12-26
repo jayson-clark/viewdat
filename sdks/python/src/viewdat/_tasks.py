@@ -28,6 +28,13 @@ async def gather[T](*coros: Coroutine[Any, Any, T]) -> list[T]:
     return [t.result() for t in tasks]
 
 
+def task_in[T](coro: Coroutine[Any, Any, T], context: contextvars.Context) -> asyncio.Task[T]:
+    """A task in a copy of ``context``, not in the caller's: work that several requests share, or
+    that is for another request than the running one, mustn't see the caller's context variables
+    (a user, a tenant, a database session). A copy, since two tasks can't be in one context."""
+    return asyncio.get_running_loop().create_task(coro, context=context.copy())
+
+
 def in_thread[T](fn: Callable[..., T], *args: Any) -> Awaitable[T]:
     """Runs a sync function of the app in a worker thread, with the caller's context variables."""
     ctx = contextvars.copy_context()

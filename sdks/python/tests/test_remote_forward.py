@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from collections.abc import Mapping
 from typing import Any
 
@@ -123,6 +124,24 @@ async def test_a_forwarded_batch_that_fails_to_render_is_logged(lines: Any) -> N
     await plat.publish("menu:5", [ops.remove("i1")])
     await forwarded(plat)
     assert lines == ['error: forwarding a batch of "menu:5" to https://shop.test/x failed']
+
+
+_CURRENT: contextvars.ContextVar[str | None] = contextvars.ContextVar("current", default=None)
+
+
+@pytest.mark.anyio
+async def test_a_forwarded_batch_is_rendered_without_the_publishers_context_variables() -> None:
+    posted: list[Any] = []
+    h = host(Platform(), forward_publishes=[to_mall(posted)])
+
+    @h.section("who")
+    async def who(ctx: Any) -> Any:
+        return node("MenuItem", props={"label": f"{ctx.user}/{_CURRENT.get()}"})
+
+    _CURRENT.set("bob")
+    await h.publish("page", [ops.replace("x", {"section": "who"})])
+    await forwarded(h)
+    assert posted[0]["ops"][0]["node"]["props"]["label"] == "None/None"
 
 
 @pytest.mark.anyio

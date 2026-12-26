@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import contextvars
 import inspect
 import os
 import re
@@ -302,13 +303,15 @@ class App:
         self.stream_options = stream if stream is not None else StreamOptions()
         self._channel_routes: list[_ChannelRoute] = []
         self._hub_instance: StreamHub | None = None
+        #: The context variables where the app was made, which are no request's.
+        self._vars = contextvars.copy_context()
         self._backend_instance: ChannelBackend | None = None
         self._backend_started = False
         #: Platforms whose views this app shows as remote sections (sections §8), by namespace.
         self._remotes: dict[str, Remote] = {}
         self._pipeline = Pipeline(self)
         self._forwarder = Forwarder(
-            forward_publishes or (), self._pipeline.encode_for_hosts, self.logger
+            forward_publishes or (), self._pipeline.encode_for_hosts, self.logger, self._vars
         )
 
     def identity_of(self, user: Any) -> str:
@@ -762,6 +765,7 @@ class App:
                 render=self._pipeline.render_for_connection,
                 authorize=lambda conn, ch: self._pipeline.authorize_channel(conn.context[0], ch),
                 options=self.stream_options,
+                context=self._vars,
             )
         return h
 

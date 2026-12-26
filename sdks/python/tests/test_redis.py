@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import os
 import re
 import secrets
@@ -450,6 +451,35 @@ def test_a_published_batch_reaches_connections_of_both_instances_with_their_own_
             assert ma["seq"] == mb["seq"] == ia["seq"] + 1
             assert ma["ops"][0]["node"]["props"]["text"] == "ua"
             assert mb["ops"][0]["node"]["props"]["text"] == "ub"
+            a.drain_streams()
+            b.drain_streams()
+
+    run(main())
+
+
+def test_renders_with_the_context_variables_of_each_connection() -> None:
+    current: contextvars.ContextVar[str | None] = contextvars.ContextVar("current", default=None)
+
+    async def main() -> None:
+        async with tier(2) as (b1, b2):
+            a, b = stream_app(backend=b1), stream_app(backend=b2)
+            for app in (a, b):
+
+                @app.section("who", varies=["user"])
+                async def who(ctx: Any) -> Any:
+                    return Text(text=f"{ctx.user}/{current.get()}")
+
+            # Bob's connection is the first on the channel: it starts the Redis subscription.
+            readers = []
+            for user in ("bob", "ann"):
+                current.set(user)
+                readers.append(await connect(b, "order%2F1", Authorization=user))
+                await readers[-1].take(2)
+            current.set("eve")
+            for app in (a, b):
+                await app.publish("order/1", [ops.replace(section("who", id="w"))])
+                got = [(await r.take(1))[0]["ops"][0]["node"]["props"]["text"] for r in readers]
+                assert got == ["bob/bob", "ann/ann"]
             a.drain_streams()
             b.drain_streams()
 

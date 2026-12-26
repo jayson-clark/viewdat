@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 from .._errors import Logger
 from .._http import dumps
 from .._keys import check_key
+from .._tasks import task_in
 from .._types import Op
 from .signature import RemoteKey, sign_batch
 from .transport import DEFAULT_TIMEOUT, Transport, send_request, shared_transport
@@ -50,18 +52,22 @@ class ForwardTarget:
 class Forwarder:
     """Posts published batches, signed, to an app's forward targets."""
 
-    __slots__ = ("_targets", "_encode", "_logger", "_last")
+    __slots__ = ("_targets", "_encode", "_logger", "_vars", "_last")
 
     def __init__(
         self,
         targets: Sequence[ForwardTarget],
         encode: Callable[[Sequence[Any]], Coroutine[Any, Any, list[Op]]],
         logger: Logger,
+        context: contextvars.Context,
     ) -> None:
         self._targets = tuple(targets)
         #: Expands and encodes a source batch for the hosts.
         self._encode = encode
         self._logger = logger
+        #: The context variables posts are made with, which aren't the publisher's: a batch is
+        #: rendered for the hosts as for no user.
+        self._vars = context
         #: The last post to each host and channel, while it runs: the next one waits for it.
         self._last: dict[tuple[str, str], asyncio.Task[None]] = {}
 
@@ -73,12 +79,12 @@ class Forwarder:
         targets = [t for t in self._targets if t.takes(channel)]
         if not targets:
             return
-        encoded = asyncio.ensure_future(self._encoded(channel, ops))
+        encoded = task_in(self._encoded(channel, ops), self._vars)
         now = asyncio.get_running_loop().time()
         for t in targets:
             key = (t.url, channel)
-            post = asyncio.ensure_future(
-                self._post(channel, encoded, t, now + t.timeout, self._last.get(key))
+            post = task_in(
+                self._post(channel, encoded, t, now + t.timeout, self._last.get(key)), self._vars
             )
             self._last[key] = post
 

@@ -13,16 +13,18 @@ Redis Cluster."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import logging
 import time
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
 from typing import Any
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from ._jcs import jcs
+from ._tasks import task_in
 from .channels import PublishedBatch
 
 # The scripts of streaming A.3 and A.4, verbatim.
@@ -170,6 +172,9 @@ class RedisBackend:
         self._flights: dict[str, asyncio.Future[str]] = {}
         self._widen: dict[str, tuple[float, frozenset[str]]] = {}
         self._tasks: set[asyncio.Future[Any]] = set()
+        #: The context variables where the backend was made. Its tasks run with these, not with
+        #: those of the request that happened to start one.
+        self._vars = contextvars.copy_context()
 
     # ── Lifecycle ─────────────────────────────────────────────────────────
 
@@ -219,8 +224,8 @@ class RedisBackend:
         if self._owns:
             await self._client.aclose()
 
-    def _spawn(self, coro: Awaitable[Any]) -> asyncio.Future[Any]:
-        t = asyncio.ensure_future(coro)
+    def _spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Future[Any]:
+        t = task_in(coro, self._vars)
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
         return t
@@ -325,7 +330,7 @@ class RedisBackend:
                 self._ps = self._client.pubsub()
             await self._ps.subscribe(name)
             if self._reader is None or self._reader.done():
-                self._reader = asyncio.ensure_future(self._read_loop())
+                self._reader = task_in(self._read_loop(), self._vars)
             await fut
         except BaseException:
             self._confirm.pop(name, None)

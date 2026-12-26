@@ -5,11 +5,12 @@ to every subscriber of that variant."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import itertools
 import random
 import time
 import weakref
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
@@ -17,7 +18,7 @@ from urllib.parse import quote
 from . import _json
 from ._errors import Logger, ViewdatError
 from ._sse import PING_FRAME, Frame, StreamWriter, sse_frame, valid_channel
-from ._tasks import gather
+from ._tasks import gather, task_in
 from ._types import DIMENSIONS, VARIANT_KEYS, VariantKey, is_ref
 from ._walk import below
 from .channels import ChannelBackend, PublishedBatch
@@ -191,6 +192,7 @@ class Connection:
         "_keys",
         "tasks",
         "age_timer",
+        "vars",
         "__weakref__",
     )
 
@@ -220,6 +222,9 @@ class Connection:
         #: The tasks writing initial messages, cancelled by ``close``.
         self.tasks: set[asyncio.Future[None]] = set()
         self.age_timer: asyncio.TimerHandle | None = None
+        #: The context variables of the request that opened the connection: what is rendered for it
+        #: runs with these, whoever publishes.
+        self.vars: contextvars.Context = contextvars.copy_context()
 
     def variant_key(self, sig: str, dims: Sequence[str]) -> str:
         """The key of this connection's variant for a batch varying on ``dims``. Values are
@@ -292,7 +297,9 @@ class _ChannelState:
 
 
 Member = tuple[Connection, _Sub]
-RenderFn = Callable[[Connection, list[Any], str], Awaitable[tuple[list[Any], set[VariantKey]]]]
+RenderFn = Callable[
+    [Connection, list[Any], str], Coroutine[Any, Any, tuple[list[Any], set[VariantKey]]]
+]
 AuthorizeFn = Callable[[Connection, str], Awaitable[bool]]
 
 
@@ -309,8 +316,12 @@ class StreamHub:
         render: RenderFn,
         authorize: AuthorizeFn,
         options: StreamOptions,
+        context: contextvars.Context,
     ) -> None:
         self.backend = backend
+        #: What the hub does for all its connections runs with these context variables, which are
+        #: no request's.
+        self._vars = context
         self.logger = logger
         self.dev = dev
         self.sections = sections
@@ -361,9 +372,10 @@ class StreamHub:
     def __len__(self) -> int:
         return len(self._conns)
 
-    def _spawn(self, coro: Awaitable[Any]) -> asyncio.Future[Any]:
-        """A task kept alive until it finishes (the loop only holds weak references)."""
-        t = asyncio.ensure_future(coro)
+    def _spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Future[Any]:
+        """A task of the hub's own, kept alive until it finishes (the loop only holds weak
+        references)."""
+        t = task_in(coro, self._vars)
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
         return t
@@ -866,7 +878,7 @@ class StreamHub:
         ops: list[Any] = []
         varies: set[VariantKey] = set()
         try:
-            ops, varies = await self._render_fn(conn, plan.ops, label)
+            ops, varies = await task_in(self._render_fn(conn, plan.ops, label), conn.vars)
         except Exception as e:
             self.logger.error(f"{label}: expansion failed; sending an empty batch", exc_info=e)
         msg = "M" + _json.dumps({"channel": channel, "seq": seq, "ops": ops}).decode()
@@ -971,7 +983,9 @@ class StreamHub:
     def _start_pinger(self) -> None:
         if self._pinger is not None or not self.ping_interval > 0:
             return
-        self._pinger = asyncio.get_running_loop().call_later(self.ping_interval, self._ping)
+        self._pinger = asyncio.get_running_loop().call_later(
+            self.ping_interval, self._ping, context=self._vars
+        )
 
     def _stop_pinger(self) -> None:
         if self._pinger is not None:
