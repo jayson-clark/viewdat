@@ -134,3 +134,19 @@ def test_the_cli_prints_the_manifest(tmp_path: Any) -> None:
     assert out == b'{"sections":{"plain":{"meta":{"a":2,"b":1},"params":{"type":"object"}}}}\n'
     bad = subprocess.run([sys.executable, "-m", "viewdat", "nope"], capture_output=True)
     assert bad.returncode == 2 and b"usage" in bad.stderr
+
+
+def test_a_document_to_preview_may_have_64_levels_of_nodes_but_not_nest_without_end() -> None:
+    app = sections_app()
+
+    def preview(levels: int) -> tuple[int, Any]:
+        root: Any = {"type": "Text", "props": {"text": "x"}}
+        for _ in range(levels - 1):
+            root = {"type": "List", "slots": {"header": [root]}}
+        body = {"document": {"path": "/", "root": root}}
+        status, _, answer = run(call(app, "POST", "/_viewdat/preview", body))
+        return status, answer
+
+    assert preview(64)[0] == 200
+    status, answer = preview(300)
+    assert (status, answer["error"]["code"]) == (400, "invalid_request")

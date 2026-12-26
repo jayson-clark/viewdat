@@ -17,6 +17,9 @@ if TYPE_CHECKING:
 
 #: The responses are compressed, so they vary by Accept-Encoding.
 _HEADERS = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+#: How deep a document to preview may nest: a tree may have 64 levels of nodes (protocol §11), each
+#: up to three levels of JSON.
+_DOCUMENT_DEPTH = 256
 
 
 async def handle_sections(pipeline: Pipeline, request: Request, rest: str) -> Response:
@@ -92,7 +95,7 @@ async def _admit(
 async def handle_preview(pipeline: Pipeline, request: Request) -> Response:
     """``POST /_viewdat/preview``: a whole source document, expanded (sections §6.3)."""
     ctx, env = await _admit(pipeline, request, "POST", "/_viewdat/preview", True)
-    body = await pipeline.read_json(request, "previews")
+    body = await pipeline.read_json(request, "previews", _DOCUMENT_DEPTH)
     doc: Any = body.get("document") if isinstance(body, dict) and len(body) == 1 else None
     root = doc.get("root", False) if isinstance(doc, dict) else False
     path = doc.get("path") if isinstance(doc, dict) else None

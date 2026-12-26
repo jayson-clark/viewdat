@@ -63,6 +63,8 @@ _EVENT_HEADERS = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
 _EMPTY_KEYS = {"viewdat", "path", "root"}
 #: Seconds one ``authorize`` call may take, from when it starts (streaming §2.8).
 AUTHORIZE_TIMEOUT = 10.0
+#: How deep an event request may nest, as in the Rust SDK.
+_MAX_DEPTH = 128
 _REMOTE_PUBLISH = re.compile(r"/_viewdat/remote/([^/]+)/publish")
 
 
@@ -168,9 +170,10 @@ class Pipeline:
         await self.app.publish(channel, ops)
         return Response(204, [("Viewdat-Protocol", PROTOCOL_VERSION)])
 
-    async def read_json(self, request: Request, what: str) -> Any:
+    async def read_json(self, request: Request, what: str, max_depth: int = _MAX_DEPTH) -> Any:
         """The JSON body of an event request or a preview: ``Viewdat-Protocol`` present (CSRF
-        protection), ``application/json``, within ``max_body_bytes``."""
+        protection), ``application/json``, within ``max_body_bytes``, and nested at most
+        ``max_depth`` deep."""
         if not request.headers.get("viewdat-protocol"):
             raise ViewdatError(
                 "missing_protocol",
@@ -186,11 +189,16 @@ class Pipeline:
             raise too_large(self.app.max_body_bytes)
         raw = await request.body(self.app.max_body_bytes)
         try:
-            return _json.loads(raw)
+            body = _json.loads(raw)
         except _json.JSONDecodeError:
             raise ViewdatError(
                 "invalid_request", "the request body is not JSON", status=400
             ) from None
+        if _json.deeper_than(body, max_depth):
+            raise ViewdatError(
+                "invalid_request", f"the request body nests more than {max_depth} deep", status=400
+            )
+        return body
 
     # ── Stream endpoint (streaming §2.2) ──────────────────────────────────
 

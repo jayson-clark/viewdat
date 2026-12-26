@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import reprlib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -11,6 +12,7 @@ from urllib.parse import quote
 from .._encode import OPTIMISTIC_OPS, sends_event
 from .._errors import ViewdatError
 from .._http import dumps
+from .._json import deeper_than
 from .._sse import valid_channel
 from .._walk import below
 from .errors import failed
@@ -33,7 +35,8 @@ _REQUIRED = {
 
 
 def _malformed(what: str, got: Any) -> ViewdatError:
-    return failed(f"the platform's output is malformed ({what}): {got!r:.200}")
+    # reprlib: repr() itself would walk all of a huge value, and overflow the stack on a deep one.
+    return failed(f"the platform's output is malformed ({what}): {reprlib.repr(got):.200}")
 
 
 #: How far a document or an op may nest (its objects and lists): deeper ones would overflow a
@@ -121,17 +124,10 @@ def _typed(v: Any, types: type | tuple[type, ...], what: str) -> Any:
 
 
 def _check_depth(v: Any, what: str) -> None:
-    level = [v]
-    for _ in range(MAX_DEPTH):
-        level = [
-            x
-            for c in level
-            for x in (c.values() if type(c) is dict else c)
-            if type(x) is dict or type(x) is list
-        ]
-        if not level:
-            return
-    raise failed(f"the platform's output is malformed ({what} nested more than {MAX_DEPTH} deep)")
+    if deeper_than(v, MAX_DEPTH):
+        raise failed(
+            f"the platform's output is malformed ({what} nested more than {MAX_DEPTH} deep)"
+        )
 
 
 def _check_plain(v: Any) -> None:

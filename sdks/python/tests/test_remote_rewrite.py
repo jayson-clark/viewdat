@@ -176,3 +176,10 @@ def test_stops_soon_after_a_limit_in_a_huge_output(root: Any) -> None:
     with pytest.raises(ViewdatError, match="more than 786432 bytes"):
         Counting("acme", "/p").document({"root": root})
     assert walked < 330_000
+
+
+@pytest.mark.anyio
+async def test_a_malformed_op_that_nests_too_deep_is_the_platforms_failure() -> None:
+    body = b'{"ops":[{"x":' + b"[" * 50_000 + b"]" * 50_000 + b"}]}"
+    res = await post(answered(200, body), {"event": "acme/x", "sectionId": "/menu/5"})
+    assert (res.status, _json.loads(res.body)["error"]["code"]) == (502, "remote_failed")
