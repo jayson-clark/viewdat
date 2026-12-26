@@ -33,6 +33,14 @@ impl crate::AppHandle {
                 warn_inline(&app, &channel, &ops);
             }
             let json = crate::Encoder::new().source().ops(&ops)?;
+            // Every instance would send it empty.
+            if crate::json::nests_too_deep(json.as_bytes()) {
+                return Err(crate::Error::new("invalid_output").with_message(format!(
+                    "publish({}): the ops nest more than {} objects and lists deep",
+                    quoted(&channel),
+                    crate::json::MAX_NESTING
+                )));
+            }
             // Hosts that show this app's views as remote sections get the batch too (sections §8.4).
             #[cfg(feature = "remote")]
             let targets = app.forward_targets(&channel);

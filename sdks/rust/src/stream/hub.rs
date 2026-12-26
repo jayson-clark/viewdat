@@ -941,7 +941,7 @@ impl Hub {
     }
 
     pub(super) fn plan(&self, batch: PublishedBatch) -> Arc<Plan> {
-        let ops: Vec<Op> = match serde_json::from_str(&batch.ops) {
+        let ops: Vec<Op> = match crate::json::parse(batch.ops.as_bytes()) {
             Ok(ops) => ops,
             Err(e) => {
                 // The seq is still sent, so clients' ordering stays intact (streaming §2.2.2).

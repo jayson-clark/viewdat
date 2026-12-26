@@ -1560,7 +1560,7 @@ fn canonical<S: Serializer>(
 ) -> std::result::Result<S::Ok, S::Error> {
     use serde::ser::Error as _;
     match r {
-        Ok(Some(text)) => serde_json::from_str::<Value>(&text)
+        Ok(Some(text)) => crate::json::parse::<Value>(text.as_bytes())
             .map_err(S::Error::custom)?
             .serialize(s),
         Ok(None) => s.serialize_none(),

@@ -734,6 +734,44 @@ async fn a_channel_name_and_the_clients_headers_are_quoted_in_the_log() {
     assert!(log.iter().any(|l| l.contains(user)), "{log:?}");
 }
 
+/// A tree of 64 levels in slots (protocol §11) takes about 195 levels of JSON.
+#[tokio::test(start_paused = true)]
+async fn delivers_the_deepest_tree_the_protocol_allows_and_refuses_what_it_cant() {
+    let (app, lines, _) = stream_app(StreamOptions::new());
+    let app = app
+        .section(
+            "leaf",
+            SectionDef::new(|_ctx: Ctx| async { Ok::<_, Error>(text("leaf")) }),
+        )
+        .build();
+    let mut body = connect(&app, "?channels=order%2F1", &[]).await.into_body();
+    let mut out = String::new();
+    read_blocks(&mut body, &mut out, 2).await;
+    let deep = |levels: usize| {
+        let leaf = viewdat::Node::from(section("leaf", ()));
+        (1..levels).fold(leaf, |inner, _| {
+            node("List").with_slot("header", inner).into()
+        })
+    };
+    let replace = |n: viewdat::Node| ops::replace(node("Stack").with_id("s").with_child(n));
+    app.publish("order/1", vec![replace(deep(63))])
+        .await
+        .unwrap();
+    read_blocks(&mut body, &mut out, 3).await;
+    assert_eq!(out.matches("header").count(), 62, "{}", lines.joined());
+    assert!(out.contains("leaf"));
+    // The deepest value: the batch, its op, and `state` are three levels.
+    let value = (0..253).fold(json!("x"), |inner, _| json!([inner]));
+    let set = vec![ops::set_state(json!({ "v": value }))];
+    app.publish("order/1", set).await.unwrap();
+    read_blocks(&mut body, &mut out, 4).await;
+    assert!(out.contains(&"[".repeat(253)));
+    let refused = app.publish("order/1", vec![replace(deep(100))]).await;
+    let e = refused.unwrap_err();
+    assert_eq!(e.code(), "invalid_output");
+    assert!(e.message().contains("more than 256"), "{e}");
+}
+
 tokio::task_local! {
     static TENANT: &'static str;
 }

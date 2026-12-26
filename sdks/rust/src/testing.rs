@@ -282,7 +282,7 @@ impl IntoFuture for TestViewRequest {
                 .await?;
             let document = out
                 .body
-                .map(|b| serde_json::from_str(&b).expect("the encoder writes valid JSON"));
+                .map(|b| crate::json::parse(b.as_bytes()).expect("the encoder writes valid JSON"));
             Ok(TestView {
                 status: out.status,
                 etag: hv(out.etag.as_ref()),
@@ -356,7 +356,8 @@ impl IntoFuture for TestEventRequest {
                 .app
                 .run_event(parts, req, self.o.user.clone(), self.idempotency_key, true)
                 .await?;
-            let v: Value = serde_json::from_str(&body).expect("the encoder writes valid JSON");
+            let v: Value =
+                crate::json::parse(body.as_bytes()).expect("the encoder writes valid JSON");
             Ok(match v {
                 Value::Object(mut m) => match m.remove("ops") {
                     Some(Value::Array(a)) => a,
@@ -416,8 +417,9 @@ impl IntoFuture for TestProgressiveRequest {
             if let Some(etag) = &out.etag {
                 headers.push(("ETag".into(), hv(Some(etag))));
             }
-            let parse =
-                |l: &str| serde_json::from_str::<Value>(l).expect("the encoder writes valid JSON");
+            let parse = |l: &str| {
+                crate::json::parse::<Value>(l.as_bytes()).expect("the encoder writes valid JSON")
+            };
             let status = out.status;
             let (content_type, lines) = match (out.body, out.parts) {
                 (None, _) => (crate::http::CONTENT_TYPE, Vec::new()),
@@ -525,7 +527,7 @@ impl IntoFuture for TestStreamRequest {
                         for line in buf[..at].lines() {
                             if let Some(json) = line.strip_prefix("data: ") {
                                 s.messages.push_back(
-                                    serde_json::from_str(json).expect("SSE data is JSON"),
+                                    crate::json::parse(json.as_bytes()).expect("SSE data is JSON"),
                                 );
                             }
                         }
