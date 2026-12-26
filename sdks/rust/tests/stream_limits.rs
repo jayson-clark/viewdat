@@ -77,6 +77,33 @@ async fn caps_connections_per_user_and_per_process() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn refuses_before_auth_runs() {
+    let auths = Arc::new(AtomicUsize::new(0));
+    let n = auths.clone();
+    let app = App::new(shop_catalog())
+        .logger(Lines::default())
+        .auth(move |_ctx: Ctx| {
+            n.fetch_add(1, Ordering::SeqCst);
+            async { Ok("u1".to_owned()) }
+        })
+        .stream(StreamOptions::new().max_connections(1))
+        .channel("*", |_ctx: Ctx, _p: ChannelParams| async { true })
+        .build();
+    let (s, _, _, open) = status(&app, open_req("u1", "")).await;
+    assert_eq!((s, auths.load(Ordering::SeqCst)), (200, 1));
+    let (s, body, retry, _) = status(&app, open_req("u1", "")).await;
+    assert_eq!(
+        (s, body["error"]["code"].as_str(), retry.as_deref()),
+        (503, Some("overloaded"), Some("5"))
+    );
+    drop(open);
+    app.drain_streams();
+    let (s, ..) = status(&app, open_req("u1", "")).await;
+    assert_eq!((s, auths.load(Ordering::SeqCst)), (503, 1));
+    assert_eq!(app.stream_metrics().refused, 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn close_streams_refuses_new_connections_with_shutting_down() {
     let (app, _) = app(StreamOptions::new());
     let s = app.test().stream().channels(["a"]).await.unwrap();

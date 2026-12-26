@@ -249,6 +249,10 @@ impl Hub {
 
     /// Refuses a new connection while shutting down (`503 shutting_down`) or at
     /// `max_connections` (`503 overloaded`).
+    pub(crate) fn check_open(&self) -> crate::Result<()> {
+        self.check_capacity(&lock(&self.conns))
+    }
+
     fn check_capacity(&self, conns: &Conns) -> crate::Result<()> {
         if self.is_closing() {
             return Err(self
