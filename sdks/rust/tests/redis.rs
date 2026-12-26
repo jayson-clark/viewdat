@@ -216,6 +216,50 @@ async fn the_subscriber_resubscribes_and_replays_after_a_reconnect() {
 }
 
 /// An app on a backend with a channel `*` everyone may subscribe to.
+#[cfg(feature = "test-util")]
+#[tokio::test]
+async fn a_listener_that_panics_doesnt_end_the_subscriber() {
+    let Some(rig) = Rig::new() else { return };
+    let lines = Lines::default();
+    let a = rig.backend().await;
+    let b = RedisBackend::builder(&rig.url, &rig.prefix)
+        .logger(lines.clone())
+        .connect()
+        .await
+        .unwrap();
+    let panics = Arc::new(|b: PublishedBatch| panic!("seq {}", b.seq));
+    let _bad = b.listen("news", panics).await.unwrap();
+    let (deliver, seen) = collector();
+    let _good = b.listen("news", deliver).await.unwrap();
+    b.seq("news").await.unwrap();
+    let got = |n: usize| {
+        let seen = seen.clone();
+        eventually("the batches", move || {
+            let ok = seen.lock().unwrap().len() == n;
+            async move { ok }
+        })
+    };
+    for n in 1..=2 {
+        a.publish("news", "[]".into()).await.unwrap();
+        got(n).await;
+    }
+    // One missed while the connection was gone, and one after that.
+    b.reconnect_subscriber(Duration::from_millis(100));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    a.publish("news", "[]".into()).await.unwrap();
+    got(3).await;
+    a.publish("news", "[]".into()).await.unwrap();
+    got(4).await;
+    let logged = lines.joined();
+    assert_eq!(
+        logged
+            .matches("a listener of channel \"news\" panicked")
+            .count(),
+        4
+    );
+    rig.clean().await;
+}
+
 fn app_on(backend: RedisBackend) -> AppHandle {
     builder_on(backend).build()
 }

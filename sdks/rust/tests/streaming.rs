@@ -642,6 +642,22 @@ async fn a_section_render_may_publish() {
     assert_eq!(channels, [json!("audit"), json!("main")]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_panic_in_on_delivered_is_logged() {
+    let options = StreamOptions::new().on_delivered(|d| panic!("seq {}", d.seq));
+    let (app, lines, _) = stream_app(options);
+    let app = app.build();
+    let s = app.test().stream().channels(["order/1"]).await.unwrap();
+    s.next().await;
+    for n in 1..=2 {
+        app.publish("order/1", vec![ops::update("s").prop("n", n)])
+            .await
+            .unwrap();
+        assert_eq!(s.next().await["seq"], n);
+    }
+    assert_eq!(lines.joined().matches("on_delivered panicked").count(), 2);
+}
+
 tokio::task_local! {
     static TENANT: &'static str;
 }

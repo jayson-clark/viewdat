@@ -892,14 +892,20 @@ impl Hub {
             ));
         }
         if let Some(f) = &self.opts.on_delivered {
-            f(&DeliveryInfo {
+            let info = DeliveryInfo {
                 channel: channel.to_string(),
                 seq,
                 renders,
                 variants,
                 subscribers: written,
                 elapsed,
-            });
+            };
+            // This may be the publisher's task, or the backend's own.
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&info))).is_err() {
+                self.error(&format!(
+                    "on_delivered panicked (channel \"{channel}\" seq {seq})"
+                ));
+            }
         }
     }
 

@@ -14,6 +14,7 @@ use redis::aio::ConnectionManager;
 use redis::{Msg, Script, Value as Reply};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -496,9 +497,7 @@ async fn resubscribe(
                 Error::internal(format!("reading the missed batches of \"{channel}\": {e}"))
             })?;
             for b in batches {
-                for (_, d) in list.iter() {
-                    d(b.clone());
-                }
+                deliver(inner, list, &b);
             }
             inner.delivered(channel, cur);
         }
@@ -523,9 +522,19 @@ fn dispatch(inner: &Arc<Inner>, listeners: &Listeners, ch_prefix: &str, msg: Msg
     };
     let Ok(seq) = seq.parse::<u64>() else { return };
     inner.delivered(channel, seq);
-    let batch = PublishedBatch::new(channel, seq, ops);
+    deliver(inner, list, &PublishedBatch::new(channel, seq, ops));
+}
+
+/// Calls a channel's listeners. One that panics mustn't end the subscriber task, which nothing would restart.
+fn deliver(inner: &Inner, list: &[(u64, Deliver)], batch: &PublishedBatch) {
     for (_, d) in list {
-        d(batch.clone());
+        let call = AssertUnwindSafe(|| d(batch.clone()));
+        if std::panic::catch_unwind(call).is_err() {
+            inner.logger.error(&format!(
+                "redis: a listener of channel \"{}\" panicked on seq {}",
+                batch.channel, batch.seq
+            ));
+        }
     }
 }
 
