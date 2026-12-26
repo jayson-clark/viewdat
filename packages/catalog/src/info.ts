@@ -2,6 +2,7 @@ import type { ClientCatalogJson } from "./client-catalog.js";
 import type { Catalog } from "./define.js";
 import type { CatalogJson, JsonSchema } from "./json.js";
 import { CATALOG_JSON } from "./marks.js";
+import { own } from "./own.js";
 import { valueTokenGroup } from "./token-ref.js";
 
 /**
@@ -107,7 +108,7 @@ function catalogInfo(json: CatalogJson): CatalogInfo {
     slotSince: (type, slot) => (slot === "children" ? components.get(type)?.since : components.get(type)?.slots.get(slot)),
     actionSince: (name) => actions.get(name)?.since,
     paramSince: (action, param) => actions.get(action)?.params.get(param)?.since,
-    tokenSince: (group, value) => tokens[group]?.[value],
+    tokenSince: (group, value) => own(own(tokens, group), value),
     propTokenGroup: (type, prop) => components.get(type)?.props.get(prop)?.token,
     propBreakpoints: (type, prop) => components.get(type)?.props.get(prop)?.breakpoints === true,
     breakpoints: json.breakpoints ?? Object.keys(tokens.breakpoint ?? {}),

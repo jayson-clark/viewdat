@@ -298,6 +298,8 @@ describe("text", () => {
         stackOf(
           { type: "Icon", id: "i", props: { name: "star", size: 24, tone: "primary" } },
           { type: "Icon", id: "j", props: { name: "nope" } },
+          { type: "Icon", id: "c", props: { name: "constructor" } },
+          { type: "Button", id: "b", props: { label: "Go", icon: "constructor" } },
           { type: "Icon", id: "k", props: { name: "star", a11yLabel: "Favorite" } },
         ),
       ),
@@ -308,7 +310,8 @@ describe("text", () => {
     expect(plain!.parentElement!.getAttribute("aria-hidden")).toBe("true");
     expect(labelled!.parentElement!.getAttribute("role")).toBe("img");
     expect(screen.getByRole("img", { name: "Favorite" })).toBeTruthy();
-    expect(top(container).children).toHaveLength(2);
+    expect(top(container).children).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Go" }).children).toHaveLength(0);
   });
 });
 

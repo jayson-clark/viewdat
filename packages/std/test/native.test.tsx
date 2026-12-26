@@ -543,10 +543,14 @@ describe("text", () => {
           { type: "Icon", id: "i", props: { name: "star", tone: "primary" } },
           { type: "Icon", id: "j", props: { name: "star", a11yLabel: "Fav" } },
           { type: "Icon", id: "k", props: { name: "nope" } },
+          { type: "Icon", id: "c", props: { name: "constructor" } },
+          { type: "Button", id: "b", props: { label: "Go", icon: "constructor" } },
         ),
       ),
     );
-    const [plain, labelled] = screen.getAllByTestId("star");
+    const [plain, labelled, ...others] = screen.getAllByTestId("star");
+    expect(others).toEqual([]);
+    expect(screen.getByText("Go")).toBeTruthy();
     expect(plain!.getAttribute("fill")).toBe("#2563eb");
     expect(plain!.parentElement!.getAttribute("data-hidden")).toBe("true");
     expect(labelled!.parentElement!.getAttribute("data-label")).toBe("Fav");

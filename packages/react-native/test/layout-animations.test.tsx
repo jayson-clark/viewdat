@@ -51,8 +51,10 @@ describe("layoutAnimations", () => {
     expect(rn.configureNext.mock.calls[1]![0]).toMatchObject({ duration: 99 });
     edit("D", true);
     edit("E", "never-heard-of-it");
-    expect(rn.configureNext).toHaveBeenCalledTimes(4);
-    expect(screen.getByText("E")).toBeTruthy();
+    edit("F", "constructor");
+    expect(rn.configureNext).toHaveBeenCalledTimes(5);
+    expect(rn.configureNext.mock.calls[4]![0]).toEqual(rn.configureNext.mock.calls[3]![0]); // the default, as for any unknown name
+    expect(screen.getByText("F")).toBeTruthy();
   });
 
   it("is skipped under reduce motion, and follows changes to the setting", async () => {

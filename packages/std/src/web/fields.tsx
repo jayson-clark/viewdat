@@ -2,7 +2,7 @@ import { useContext, useId, useRef, type CSSProperties, type ReactNode, type Ref
 import type { ThemeValues } from "@viewdat/catalog";
 import { a11yProps, useAppear, useHydratedInput } from "@viewdat/react-dom";
 import type { PartProps } from "../components.js";
-import { at, BASE, ParentContext, radiusOf, sizeStyle, spacing, surfaceOf, toneOf, useLook, type Level, type Props, type Style } from "../layout.js";
+import { at, glyphOf, BASE, ParentContext, radiusOf, sizeStyle, spacing, surfaceOf, toneOf, useLook, type Level, type Props, type Style } from "../layout.js";
 import { parseDate } from "../date.js";
 import { isBreakpointMap } from "@viewdat/catalog/runtime";
 import type { StdOptions } from "../types.js";
@@ -36,7 +36,7 @@ export function Button({ props, events = {}, links, icons }: PartProps<"Button">
   const box = useBox(props, parent, (l) => ({ ...paint(l), ...sizeStyle(props, parent, theme, l) }));
   // With colors that change with the breakpoint, the spinner and the glyph follow the element's CSS color.
   const fg = isBreakpointMap(props.tone) || isBreakpointMap(props.variant) ? "currentColor" : String(paint(BASE).color);
-  const Glyph = props.icon ? icons[props.icon] : undefined;
+  const Glyph = glyphOf(icons, props.icon);
   const style: CSSProperties = {
     // A button has its own font and alignment by default, and a link doesn't: the same for both.
     fontFamily: "inherit",

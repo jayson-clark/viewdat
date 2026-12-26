@@ -276,6 +276,32 @@ describe("provider props fixed for its lifetime", () => {
 });
 
 describe("refreshes keep the tree mounted (protocol §6.10)", () => {
+  it("renders a new slot named like something objects inherit", async () => {
+    let n = 0;
+    const item: Document["root"] = { type: "Text", id: "item", props: { text: "in a slot" } };
+    const version = (v: number): Document =>
+      doc(
+        {
+          type: "Stack",
+          id: "root",
+          slots: v === 1 ? { other: [item] } : { constructor: [item] },
+          children: [{ type: "Text", id: "t", props: { text: `v${v}` } }],
+        },
+        undefined,
+        "/page",
+      );
+    const { transport } = fakeTransport({ "/page": () => ({ kind: "document", document: version(++n), url: "/page" }) });
+    const client = createClient({ baseUrl: "https://x", catalog, platform: "web", transport });
+    render(
+      <ViewdatProvider client={client} registry={registry}>
+        <ViewdatView path="/page" />
+      </ViewdatProvider>,
+    );
+    await screen.findByText("v1");
+    act(() => client.refreshAll());
+    await screen.findByText("v2");
+  });
+
   it("keeps the elements of nodes the new document still has, by id or by position, and remounts what changed type", async () => {
     let n = 0;
     const version = (v: number): Document =>

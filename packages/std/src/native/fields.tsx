@@ -4,7 +4,7 @@ import type { ThemeValues } from "@viewdat/catalog";
 import { a11yProps, useAppear } from "@viewdat/react-native";
 import { ThemeContext } from "@viewdat/react/internal";
 import type { PartProps } from "../components.js";
-import { at, radiusOf, sizeStyle, spacing, surfaceOf, toneOf, useLook, type Props } from "../layout.js";
+import { at, glyphOf, radiusOf, sizeStyle, spacing, surfaceOf, toneOf, useLook, type Props } from "../layout.js";
 import { clampDate, formatDate, parseDate } from "../date.js";
 import { datePickerModule } from "../optional.js";
 import type { StdOptions } from "../types.js";
@@ -21,7 +21,7 @@ export function Button({ props, events = {}, icons }: PartProps<"Button"> & { ic
   const inert = props.disabled || props.busy;
   const fg = variant === "solid" ? tone.onColor : tone.color;
   const size = sizeStyle(props, parent, theme, level);
-  const Glyph = props.icon ? icons[props.icon] : undefined;
+  const Glyph = glyphOf(icons, props.icon);
   return (
     <Pressable
       ref={ref}

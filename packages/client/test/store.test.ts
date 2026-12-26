@@ -24,6 +24,19 @@ describe("listeners", () => {
   });
 });
 
+it("a slot may be named like something objects inherit", () => {
+  const store = new ViewStore({ viewdat: "1.0", path: "/p", root: { type: "Stack", id: "r" } });
+  const insert = (id: string) => store.apply([{ op: "insert", parent: "r", slot: "constructor", nodes: [{ type: "Text", id }] }]);
+  expect(insert("a").ok).toBe(true);
+  expect(insert("b").ok).toBe(true);
+  expect(store.getRoot()!.slots).toEqual({
+    constructor: [
+      { type: "Text", id: "a" },
+      { type: "Text", id: "b" },
+    ],
+  });
+});
+
 describe("__proto__ keys stay data", () => {
   it("in state, props, slots, setState, and refresh carry-over", async () => {
     const parsed = JSON.parse(

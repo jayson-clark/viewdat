@@ -2,8 +2,10 @@ import { createContext, useContext } from "react";
 import type { Responsive, ThemeValues } from "@viewdat/catalog";
 import { useTheme } from "@viewdat/react";
 import { ThemeContext } from "@viewdat/react/internal";
+import { own } from "@viewdat/catalog/internal";
 import { isBreakpointMap, levelsIn } from "@viewdat/catalog/runtime";
 import { HEX, positive, rawFont } from "./raw.js";
+import type { IconGlyph, StdOptions } from "./types.js";
 import { stdTheme, type TextStyleValue, type ToneValue } from "./theme.js";
 
 // Layout shared by the web and native registries: breakpoint maps resolve to one flat style object per level
@@ -78,8 +80,11 @@ export function levelsOf(props: Props, parent: FlexParent | null, order: readonl
 // ── Theme values (a theme without a group or value falls back to the default theme's) ──
 
 export function themeValue<T>(theme: ThemeValues, group: string, name: string): T {
-  return ((theme[group] as Props | undefined)?.[name] ?? (stdTheme as Props)[group]?.[name]) as T;
+  return (own(theme[group] as Props | undefined, name) ?? own((stdTheme as Props)[group], name)) as T;
 }
+
+/** The app's glyph for an `icon` name; undefined for one it doesn't have. */
+export const glyphOf = (icons: NonNullable<StdOptions["icons"]>, name: string | undefined): IconGlyph | undefined => own(icons, name ?? "");
 
 // Raw values (`defineStd({ raw })`): a number of px for a `space` or `radius` token, and a hex color, or one per
 // scheme, for a `surface` or `tone` token. Production clients don't validate props, so the resolvers check what they

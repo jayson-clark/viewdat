@@ -1,3 +1,4 @@
+import { own } from "@viewdat/catalog/internal";
 import {
   PROTOCOL_MAJOR,
   isThemeId,
@@ -857,7 +858,7 @@ export class ViewStore {
       d.owned.add(slots);
       p.slots = slots;
     }
-    const arr = slots[slot];
+    const arr = own(slots, slot);
     if (arr && d.owned.has(arr)) return arr;
     const copy = arr ? arr.slice() : [];
     d.owned.add(copy);
