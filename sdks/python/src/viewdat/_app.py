@@ -38,7 +38,7 @@ from ._plan import (
 from ._publish import resolve_defers, warn_inline
 from ._remote.forward import Forwarder
 from ._request import Context, Request, Response
-from ._routing import PARAM, Routes, path_keys
+from ._routing import PARAM, Routes, path_keys, shape
 from ._seal import SealKeys
 from ._sse import valid_channel
 from ._stream import StreamHub, StreamMetrics, StreamOptions
@@ -296,7 +296,11 @@ class App:
         #: The event loop serving requests, for ``publish_threadsafe``.
         self._loop: asyncio.AbstractEventLoop | None = None
         self._views: Routes[ViewDef] = Routes()
-        self._path_events: dict[str, Routes[EventDef]] = {}
+        #: The shapes of the patterns with a view or an event: the one that matches a path owns its
+        #: events (http.md §4).
+        self._owners: Routes[str] = Routes()
+        #: Per event name, its handlers by path, each with the shape of its pattern.
+        self._path_events: dict[str, Routes[tuple[str, EventDef]]] = {}
         self._global_events: dict[str, EventDef] = {}
         self._sections: dict[str, SectionDef] = {}
         self.defer_timeout = defer_timeout
@@ -365,6 +369,11 @@ class App:
             version_thread=version is not None and self._in_thread(version),
         )
         self._views.add(pattern, d)
+        self._own(pattern)
+
+    def _own(self, pattern: str) -> None:
+        if pattern not in self._owners:
+            self._owners.add(pattern, shape(pattern))
 
     def _plan(self, name: str, fn: Callable[..., Any], state: Any, sealed: bool) -> EventDef:
         if sealed and self._keys is None:
@@ -378,7 +387,8 @@ class App:
         routes = self._path_events.setdefault(name, Routes())
         if pattern in routes:
             raise ValueError(f'event "{name}" is registered twice for "{pattern}"')
-        routes.add(pattern, d)
+        routes.add(pattern, (shape(pattern), d))
+        self._own(pattern)
 
     def event[F: Callable[..., Any]](
         self, name: str, *, state: Any = UNSET, sealed: bool = False

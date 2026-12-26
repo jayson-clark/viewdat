@@ -709,6 +709,20 @@ def test_asyncio_run_cant_nest_the_helpers() -> None:
     asyncio.run(main())
 
 
+def test_an_events_pattern_may_name_its_parameters_otherwise_than_the_views() -> None:
+    app = shop_app(base_path="/ui")
+    app.route("/items/new").view(lambda ctx: doc())
+    app.route("/items/:id").view(lambda ctx: doc())
+
+    @app.route("/items/{slug}").event("item.save")
+    async def save(ctx: Any) -> list[Any]:
+        return [ops.set_state(ctx.params)]
+
+    ok = post(app, "/items/5", {"event": "item.save"})
+    assert js(ok)["ops"] == [{"op": "setState", "values": {"slug": "5"}}]
+    assert post(app, "/items/new", {"event": "item.save"}).status == 400
+
+
 class BulkArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     items: list[Literal["a", "b"]] = []

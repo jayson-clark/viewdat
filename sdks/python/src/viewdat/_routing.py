@@ -60,7 +60,7 @@ def _kind(seg: str) -> int:
     return 2 if REST.match(seg) else 1 if PARAM.match(seg) else 0
 
 
-def _shape(pattern: str) -> str:
+def shape(pattern: str) -> str:
     """A pattern with its parameter names erased: patterns of one shape match the same paths."""
     return "/".join((seg, ":", ":*")[_kind(seg)] for seg in _key(pattern).split("/"))
 
@@ -107,17 +107,16 @@ class Routes[T]:
         self._patterns: set[str] = set()
 
     def __contains__(self, pattern: str) -> bool:
-        return _shape(pattern) in self._patterns
+        return shape(pattern) in self._patterns
 
     def add(self, pattern: str, value: T) -> None:
         """Registers a pattern. It may be added once."""
         if not pattern.startswith("/"):
             raise ValueError(f'route "{pattern}" must start with "/"')
         regex, keys, rest = _compile(pattern)
-        shape = _shape(pattern)
-        if shape in self._patterns:
+        if pattern in self:
             raise ValueError(f'route "{pattern}" is registered twice')
-        self._patterns.add(shape)
+        self._patterns.add(shape(pattern))
         if keys:
             self._dynamic.append(_Dynamic(_rank(pattern), regex, keys, rest, value))
             self._dynamic.sort(key=lambda r: r.rank)  # stable; equal ranks can't both match

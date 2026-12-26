@@ -615,11 +615,15 @@ class Pipeline:
             raise _with_ops(e, encoder.ops(e.ops)) from e
 
     def _event_route(self, name: str, rel: str) -> tuple[EventDef, dict[str, str]]:
-        """The handler of an event at ``rel`` and its path parameters: one registered for the
-        path wins over a global one."""
+        """The handler of an event at ``rel`` and its path parameters: the one of the most specific
+        pattern that matches the path, else a global one. A less specific pattern with the event
+        doesn't answer for it (http.md §4)."""
         scoped = self.app._path_events.get(name)
         if scoped is not None and (route := scoped.match(rel)) is not None:
-            return route
+            (shape, d), params = route
+            owner = self.app._owners.match(rel)
+            if owner is not None and owner[0] == shape:
+                return d, params
         d = self.app._global_events.get(name)
         if d is None:
             raise ViewdatError(
