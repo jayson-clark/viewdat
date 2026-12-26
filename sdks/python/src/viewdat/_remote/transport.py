@@ -22,8 +22,10 @@ from .errors import failed
 #: Default seconds a request to the other server may take.
 DEFAULT_TIMEOUT = 10.0
 
-#: The largest answer the default transport reads: 16 MiB.
-MAX_ANSWER_BYTES = 16 * 1024 * 1024
+#: The largest answer of the other server that is read, as in the other SDKs: 4 MiB. Parsing holds
+#: up every other request, so it is only some times the 768 KiB of output a response may show
+#: (sections §8.2): enough for indentation, ``\\u`` escapes, and members that are dropped.
+MAX_ANSWER_BYTES = 4 * 1024 * 1024
 
 
 @dataclass(slots=True)
@@ -44,7 +46,7 @@ Transport = Callable[[str, str, Mapping[str, str], bytes | None], Awaitable[Remo
 def default_transport(timeout: float = DEFAULT_TIMEOUT) -> Transport:
     """The default ``Transport``: the standard library's ``urllib``, with ``timeout`` seconds per
     request. Redirects aren't followed (a ``3xx`` is the answer: the visitor's credentials stay
-    with the platform), and an answer over 16 MiB fails. It runs in a bounded pool of worker
+    with the platform), and an answer over 4 MiB fails. It runs in a bounded pool of worker
     threads per server (so a slow one can't hold up the others, or the rest of the app) and
     opens a connection per request: in production, pass a ``Transport`` with a connection pool."""
 

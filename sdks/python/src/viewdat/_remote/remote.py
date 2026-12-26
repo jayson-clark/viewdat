@@ -20,6 +20,7 @@ from .signature import RemoteKey, verify_signature
 from .sink import RemoteSink, note_caching
 from .transport import (
     DEFAULT_TIMEOUT,
+    MAX_ANSWER_BYTES,
     RemoteResponse,
     Transport,
     default_transport,
@@ -261,6 +262,8 @@ def _error_status(status: int) -> int:
 
 def _answer_json(res: RemoteResponse, what: str) -> Any:
     """A platform answer's JSON body, or ``remote_failed``."""
+    if len(res.body) > MAX_ANSWER_BYTES:  # an app's own transport may have no limit
+        raise failed(f"{what}: the answer is larger than {MAX_ANSWER_BYTES} bytes")
     try:
         return _json.loads(res.body)
     except ValueError:
