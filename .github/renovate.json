@@ -6,7 +6,8 @@
   "minimumReleaseAge": "3 days",
   "rangeStrategy": "bump",
   "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday"] },
-  "enabledManagers": ["npm", "github-actions", "cargo", "pep621", "custom.regex"],
+  "enabledManagers": ["npm", "github-actions", "cargo", "pep621", "pip-compile", "custom.regex"],
+  "pip-compile": { "managerFilePatterns": ["/^sdks/python/build-constraints\\.txt$/"] },
   "packageRules": [
     {
       "description": "One PR for all non-major updates per ecosystem.",

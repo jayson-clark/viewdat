@@ -186,6 +186,10 @@ jobs:
         if: matrix.python == '3.12'
         working-directory: sdks/python
         run: uv run --frozen pyright
+      - name: Build the package as a release does (hashed build dependencies)
+        if: matrix.python == '3.12'
+        working-directory: sdks/python
+        run: uv build --build-constraints build-constraints.txt --require-hashes --out-dir "$RUNNER_TEMP/dist"
       - name: Example server tests
         working-directory: examples/server-python
         run: uv run --frozen pytest -q
