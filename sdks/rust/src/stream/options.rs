@@ -100,7 +100,9 @@ impl StreamOptions {
         self
     }
     /// A connection whose client has this many bytes unread is closed at once,
-    /// its queued bytes dropped; it reconnects and replays. Default 1 MiB.
+    /// its queued bytes dropped; it reconnects and replays. Several batches queued behind the
+    /// connection's initial messages (a slow `authorize`, a long replay) count too, as published.
+    /// Default 1 MiB.
     pub fn max_buffered_bytes(mut self, n: usize) -> Self {
         self.max_buffered_bytes = n;
         self
@@ -216,7 +218,8 @@ pub struct StreamMetrics {
     pub renders: u64,
     /// Renders per delivered batch (`viewdat_channel_renders_per_publish`).
     pub renders_per_publish: RendersPerPublish,
-    /// Connections closed because their client stopped reading.
+    /// Connections closed at `max_buffered_bytes`: their client stopped reading, or too much was
+    /// queued behind their initial messages.
     pub slow_closed: u64,
     /// Connections closed at `max_connection_age`.
     pub age_closed: u64,

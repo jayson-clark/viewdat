@@ -295,6 +295,7 @@ impl Hub {
             ctx,
             variants: Mutex::default(),
             subs: Mutex::default(),
+            queued: Mutex::default(),
             out: Mutex::new(out),
             closed: AtomicBool::new(false),
             age_timer: Mutex::new(None),
@@ -553,7 +554,7 @@ impl Hub {
         ch: &str,
         gate: &tokio::sync::Semaphore,
     ) -> bool {
-        if !valid_channel(ch) || conn.is_closed() {
+        if !valid_channel(ch) {
             return false;
         }
         let Some(app) = self.app() else {
@@ -569,24 +570,21 @@ impl Hub {
         let Ok(_permit) = gate.acquire().await else {
             return false;
         };
-        match std::panic::AssertUnwindSafe((route.authorize)(conn.ctx.clone(), params))
-            .catch_unwind()
-            .await
-        {
-            Ok(Ok(ok)) => ok,
-            Ok(Err(e)) => {
-                self.error(&format!(
-                    "channel \"{ch}\": authorization failed ({e}); treated as forbidden"
-                ));
-                false
-            }
-            Err(_) => {
-                self.error(&format!(
-                    "channel \"{ch}\": authorization panicked; treated as forbidden"
-                ));
-                false
-            }
+        if conn.is_closed() {
+            return false;
         }
+        let authorize = std::panic::AssertUnwindSafe((route.authorize)(conn.ctx.clone(), params));
+        let limit = super::AUTHORIZE_TIMEOUT;
+        let why = match tokio::time::timeout(limit, authorize.catch_unwind()).await {
+            Ok(Ok(Ok(ok))) => return ok,
+            Ok(Ok(Err(e))) => e.to_string(),
+            Ok(Err(_)) => "it panicked".to_owned(),
+            Err(_) => format!("it took longer than {} s", limit.as_secs()),
+        };
+        self.error(&format!(
+            "channel \"{ch}\": authorization failed ({why}); treated as forbidden"
+        ));
+        false
     }
 
     /// Subscribes `conn` to `ch` (initial messages pending) and returns when
@@ -620,7 +618,7 @@ impl Hub {
             chan.name.clone(),
             Sub {
                 baseline: 0,
-                queue: Some(Vec::new()),
+                queue: Some(VecDeque::new()),
             },
         );
         Some((chan.name.clone(), chan.ready.clone()))
@@ -658,16 +656,17 @@ impl Hub {
                 let Some(sub) = subs.get_mut(ch) else {
                     return;
                 };
-                let baseline = sub.baseline;
-                let Some(q) = &mut sub.queue else {
-                    return;
-                };
-                q.retain(|b| b.seq > baseline);
-                if q.is_empty() {
+                let Some(next) = sub.queue.as_mut().and_then(VecDeque::pop_front) else {
                     sub.queue = None;
                     return;
+                };
+                let mut queued = lock(&conn.queued);
+                queued.batches -= 1;
+                queued.bytes -= next.ops.len();
+                if next.seq <= sub.baseline {
+                    continue;
                 }
-                q.remove(0)
+                next
             };
             let seq = next.seq;
             let msg = self.message_for(conn, next).await;
@@ -700,6 +699,7 @@ impl Hub {
         let started = Instant::now();
         let mut plan: Option<Arc<Plan>> = None;
         let mut groups: HashMap<Arc<str>, Vec<Arc<Conn>>> = HashMap::new();
+        let mut slow = Vec::new();
         {
             let subs = lock(&chan.subs);
             for conn in subs.values() {
@@ -708,7 +708,15 @@ impl Hub {
                     continue;
                 };
                 if let Some(q) = &mut sub.queue {
-                    q.push(batch.clone());
+                    q.push_back(batch.clone());
+                    {
+                        let mut queued = lock(&conn.queued);
+                        queued.batches += 1;
+                        queued.bytes += batch.ops.len();
+                    }
+                    if conn.waiting() > self.opts.max_buffered_bytes {
+                        slow.push(conn.clone());
+                    }
                     continue;
                 }
                 drop(cs);
@@ -718,6 +726,10 @@ impl Hub {
                     .or_default()
                     .push(conn.clone());
             }
+        }
+        // Not in the loop: closing one takes it out of `chan.subs`.
+        for conn in slow {
+            self.close_slow(&conn);
         }
         let Some(plan) = plan else {
             return;
@@ -1195,20 +1207,30 @@ impl Hub {
     /// Queues bytes for a connection; a client with too much unread is dropped.
     pub(super) fn write(self: &Arc<Self>, conn: &Arc<Conn>, bytes: &Bytes, light: bool) {
         // Checked before writing: one large message alone isn't a slow client.
-        let backlog = lock(&conn.out).backlog;
-        if backlog <= self.opts.max_buffered_bytes {
+        if conn.waiting() <= self.opts.max_buffered_bytes {
             conn.push(bytes, light);
         } else {
-            inc(&self.counters.slow_closed);
-            self.warn(&format!(
-                "stream {}: the client stopped reading ({backlog} bytes unread); dropping them and closing",
-                conn.id
-            ));
-            // The queued bytes are dropped and the body ends at once. What the socket already holds stays the HTTP
-            // server's (or a proxy's) to give up on: hyper has no write timeout.
-            lock(&conn.out).drop_queued();
-            self.close(conn);
+            self.close_slow(conn);
         }
+    }
+
+    /// Drops what waits for the client and closes; it reconnects and replays.
+    fn close_slow(&self, conn: &Conn) {
+        inc(&self.counters.slow_closed);
+        let batches = lock(&conn.queued).batches;
+        let why = match batches {
+            0 | 1 => "the client stopped reading".to_owned(),
+            n => format!("{n} batches are queued behind its initial messages"),
+        };
+        self.warn(&format!(
+            "stream {}: {why} ({} bytes); closing",
+            conn.id,
+            conn.waiting()
+        ));
+        // The queued bytes are dropped and the body ends at once. What the socket already holds stays the HTTP
+        // server's (or a proxy's) to give up on: hyper has no write timeout.
+        lock(&conn.out).drop_queued();
+        self.close(conn);
     }
 
     /// Closes a connection and releases its subscriptions.

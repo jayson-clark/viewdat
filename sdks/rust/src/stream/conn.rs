@@ -7,7 +7,14 @@ pub(super) struct Sub {
     /// Highest seq sent (or announced) for this channel on this connection.
     pub(super) baseline: u64,
     /// Batches that arrived before the channel's initial message was written; `None` once live.
-    pub(super) queue: Option<Vec<PublishedBatch>>,
+    pub(super) queue: Option<VecDeque<PublishedBatch>>,
+}
+
+/// What the queues of a connection's subscriptions hold together.
+#[derive(Default, Clone, Copy)]
+pub(super) struct Queued {
+    pub(super) batches: usize,
+    pub(super) bytes: usize,
 }
 
 /// The bytes waiting for the client, and the gzip state.
@@ -59,6 +66,8 @@ pub(crate) struct Conn {
     /// The connection's [`variant`](Conn::variant) per dimension set (bit set).
     pub(super) variants: Mutex<HashMap<u8, Arc<str>>>,
     pub(super) subs: Mutex<Subs>,
+    /// Changed only while `subs` is locked.
+    pub(super) queued: Mutex<Queued>,
     pub(super) out: Mutex<Out>,
     pub(super) closed: AtomicBool,
     /// The `max_connection_age` timer.
@@ -120,6 +129,13 @@ impl Conn {
         let v: Arc<str> = Arc::from(w.into_string());
         variants.insert(dims, v.clone());
         v
+    }
+
+    /// Bytes that wait for the client. A single queued batch isn't counted: one large message alone isn't a slow client.
+    pub(super) fn waiting(&self) -> usize {
+        let queued = *lock(&self.queued);
+        let behind = if queued.batches > 1 { queued.bytes } else { 0 };
+        lock(&self.out).backlog + behind
     }
 
     pub(super) fn is_closed(&self) -> bool {
