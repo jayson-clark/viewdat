@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { MEDIA_TYPE, NDJSON_MEDIA_TYPE, PROTOCOL_VERSION } from "@viewdat/protocol";
 import type { Logger } from "./errors.js";
 import { internals } from "./internal.js";
+import { quoted } from "./util.js";
 
 /** Options for `toNodeListener`, the `node:http` adapter. */
 export interface NodeListenerOptions {
@@ -110,7 +111,7 @@ export function toNodeListener(
     const onError =
       opts.onError ??
       ((e: unknown) => {
-        const what = `node-http: ${req.method ?? "?"} ${String(req.url ?? "").slice(0, 200)} failed`;
+        const what = `node-http: ${req.method ?? "?"} ${quoted(req.url ?? "")} failed`;
         if (logger) logger.error(what, e);
         else console.error(`[viewdat] ${what}`, e);
       });

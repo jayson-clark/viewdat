@@ -28,7 +28,7 @@ import { routedPath } from "./seal.js";
 import { parseChannels, parseLastEventId } from "./sse.js";
 import { StreamHub, type Connection, type VariantKey } from "./stream.js";
 import type { OpList, SectionRef, SourceOp } from "./types.js";
-import { isObject, issuesText } from "./util.js";
+import { isObject, issuesText, quoted } from "./util.js";
 import { ALL_DIMENSIONS, guardContext, type Dimension } from "./varies.js";
 import { Forwarder } from "./remote/forward.js";
 import { RemoteIds } from "./remote/ids.js";
@@ -154,7 +154,7 @@ export class Pipeline {
       } catch {
         /* keep the raw URL */
       }
-      const what = `${request.method} ${path}${event !== undefined ? ` event "${event}"` : ""}`;
+      const what = `${request.method} ${quoted(path)}${event !== undefined ? ` event ${quoted(event)}` : ""}`;
       this.app.logger.error(`${what}: ${err.status} ${err.code}: ${err.message}`, err.cause);
     }
     return err;
@@ -364,7 +364,7 @@ export class Pipeline {
         await dedupe.set(idempotencyKey, ctx as EventContext<any>, r.body);
       } catch (e) {
         // The event ran: failing it now would invite the user to run it again.
-        app.logger.error(`dedupe.set failed for event "${req.event}"`, e);
+        app.logger.error(`dedupe.set failed for event ${quoted(req.event)}`, e);
       }
       return r;
     })();

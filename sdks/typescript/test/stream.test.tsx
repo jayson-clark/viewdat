@@ -130,6 +130,27 @@ describe("GET /_viewdat/stream", () => {
     s.close();
   });
 
+  it("quotes a channel name and the client's headers in the log", async () => {
+    const { app, log } = makeApp();
+    app.channel("room/:name", (_ctx, { name }) => {
+      if (name.startsWith("bad")) throw new Error("authorizer bug");
+      return true;
+    });
+    app.section("broken", {
+      render: () => {
+        throw new Error("section bug");
+      },
+    });
+    const s = await testClient(app).stream({ channels: ["room/bad\nerror: forged", "room/ok"], ...user("u1"), client: { locale: "en\u0085error: forged" } });
+    await s.take(2);
+    await app.publish("room/ok", [ops.replace({ section: "broken", id: "b" })]);
+    await s.next();
+    expect(log.filter((l) => l.includes("forged")).length).toBeGreaterThan(1);
+    expect(log.filter((l) => /[\n\u0085]/.test(l))).toEqual([]);
+    expect(log).toContain('error: channel "room/bad\\nerror: forged": authorization failed; treated as forbidden');
+    s.close();
+  });
+
   it("delivers live batches with the channel seq, to every subscriber", async () => {
     const { app } = makeApp();
     const a = await testClient(app).stream({ channels: ["order/1"], ...user("u1") });

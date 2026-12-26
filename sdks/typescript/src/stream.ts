@@ -6,7 +6,7 @@ import { validChannel } from "./routes.js";
 import { ALL_DIMENSIONS, type Dimension } from "./varies.js";
 import { ViewdatError, type Logger } from "./errors.js";
 import { baselineAge, DEFAULT_RECOVERY_WINDOW, helloFrame, PING, sseFrame } from "./sse.js";
-import { limiter, within } from "./util.js";
+import { limiter, quoted, within } from "./util.js";
 import { StreamWriter } from "./writer.js";
 import { jcs } from "./jcs.js";
 import { isSectionRef, type Source, type SourceOp, type SourceNode } from "./types.js";
@@ -177,6 +177,11 @@ export class Connection<C = unknown> {
     const out: Record<string, string> = {};
     for (const d of dims) out[d] = this.part(d);
     return out;
+  }
+
+  /** This connection's variant for a log line. */
+  variantLabel(dims: readonly VariantKey[]): string {
+    return dims.map((d) => `${d}=${quoted(this.part(d))}`).join("&");
   }
 
   /** The key of this connection's variant for a batch varying on `dims`. */
@@ -457,7 +462,7 @@ export class StreamHub<C> {
     try {
       return await within(this.host.authorize(conn, ch), AUTHORIZE_MS, () => new Error(`took longer than ${AUTHORIZE_MS / 1000} s`));
     } catch (e) {
-      this.host.logger.error(`channel "${ch}": authorization failed; treated as forbidden`, e);
+      this.host.logger.error(`channel ${quoted(ch)}: authorization failed; treated as forbidden`, e);
       return false;
     }
   }
@@ -484,7 +489,7 @@ export class StreamHub<C> {
         else s.unlisten = un;
         return;
       } catch (e) {
-        this.host.logger.error(`channel "${ch}": the backend failed to listen; retrying`, e);
+        this.host.logger.error(`channel ${quoted(ch)}: the backend failed to listen; retrying`, e);
         await new Promise((r) => setTimeout(r, delay));
       }
     }
@@ -501,7 +506,7 @@ export class StreamHub<C> {
       try {
         st.unlisten?.();
       } catch (e) {
-        this.host.logger.error(`channel "${ch}": the backend failed to stop listening`, e);
+        this.host.logger.error(`channel ${quoted(ch)}: the backend failed to stop listening`, e);
       }
     }
   }
@@ -529,7 +534,7 @@ export class StreamHub<C> {
     try {
       this.fanOut(st, batch);
     } catch (e) {
-      this.host.logger.error(`channel "${batch?.channel}" seq ${batch?.seq}: delivery failed`, e);
+      this.host.logger.error(`channel ${quoted(String(batch?.channel))} seq ${batch?.seq}: delivery failed`, e);
     }
   }
 
@@ -576,7 +581,7 @@ export class StreamHub<C> {
         }
         this.delivered(p, parts.length, written, performance.now() - started);
       })
-      .catch((e) => this.host.logger.error(`channel "${batch.channel}" seq ${batch.seq}: delivery failed; later batches continue`, e));
+      .catch((e) => this.host.logger.error(`channel ${quoted(batch.channel)} seq ${batch.seq}: delivery failed; later batches continue`, e));
   }
 
   /**
@@ -609,13 +614,13 @@ export class StreamHub<C> {
     const { channel, seq } = plan.batch;
     if (this.host.dev && plan.renders > RENDER_WARNING) {
       this.host.logger.warn(
-        `channel "${channel}" seq ${seq} rendered ${plan.renders} variants (more than ${RENDER_WARNING}): declare \`varies\` on its sections precisely (sections §2.1)`,
+        `channel ${quoted(channel)} seq ${seq} rendered ${plan.renders} variants (more than ${RENDER_WARNING}): declare \`varies\` on its sections precisely (sections §2.1)`,
       );
     }
     try {
       this.opts.onDelivered?.({ channel, seq, renders: plan.renders, variants, subscribers: written, ms });
     } catch (e) {
-      this.host.logger.error(`onDelivered threw (channel "${channel}" seq ${seq})`, e);
+      this.host.logger.error(`onDelivered threw (channel ${quoted(channel)} seq ${seq})`, e);
     }
   }
 
@@ -629,7 +634,7 @@ export class StreamHub<C> {
       ops = parsed as SourceOp[];
     } catch (e) {
       // The seq is still sent, so clients' ordering stays intact (streaming §2.2.2).
-      this.host.logger.error(`channel "${batch.channel}" seq ${batch.seq}: the batch isn't a JSON array of ops; sending it empty`, e);
+      this.host.logger.error(`channel ${quoted(batch.channel)} seq ${batch.seq}: the batch isn't a JSON array of ops; sending it empty`, e);
     }
     const dims = new Set<VariantKey>(["catalog"]);
     const names = new Set<string>();
@@ -694,7 +699,7 @@ export class StreamHub<C> {
       })
       .catch((e) => {
         // The seq is still sent, so clients' ordering stays intact.
-        this.host.logger.error(`channel "${channel}" seq ${seq}: the expansion cache failed; sending an empty batch`, e);
+        this.host.logger.error(`channel ${quoted(channel)} seq ${seq}: the expansion cache failed; sending an empty batch`, e);
         return `M${JSON.stringify({ channel, seq, ops: [] })}`;
       })
       .then((v) => (v.startsWith("W") ? { widen: v.slice(1).split(",") as VariantKey[] } : { msg: sseFrame(v.slice(1)) }));
@@ -717,7 +722,7 @@ export class StreamHub<C> {
     const { channel, seq } = plan.batch;
     plan.renders++;
     this.counters.renders++;
-    const label = `channel "${channel}" seq ${seq} variant {${conn.variantKey(dims.join(","), dims)}}`;
+    const label = `channel ${quoted(channel)} seq ${seq} variant {${conn.variantLabel(dims)}}`;
     let ops: Op[] = [];
     let varies: ReadonlySet<VariantKey> = new Set();
     try {
@@ -783,7 +788,7 @@ export class StreamHub<C> {
       if (!extra.length) continue;
       this.warnedWidening.add(name);
       this.host.logger.warn(
-        `section "${name}" declares varies ${JSON.stringify(declared)}, but its output on channel "${plan.batch.channel}" also varies on ${JSON.stringify(extra)} (nested sections): each variant is now rendered separately; declare the full \`varies\` (sections §2)`,
+        `section "${name}" declares varies ${JSON.stringify(declared)}, but its output on channel ${quoted(plan.batch.channel)} also varies on ${JSON.stringify(extra)} (nested sections): each variant is now rendered separately; declare the full \`varies\` (sections §2)`,
       );
     }
   }

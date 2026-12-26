@@ -517,12 +517,12 @@ describe("5xx messages", () => {
     const s = await app.fetch(new Request("http://x/s"));
     expect(s.status).toBe(500);
     expect(await s.json()).toEqual({ error: { code: "render_failed" } });
-    expect(lines.some((l) => l.includes("GET /s: 500 render_failed"))).toBe(true);
+    expect(lines.some((l) => l.includes('GET "/s": 500 render_failed'))).toBe(true);
     expect(lines.some((l) => l.includes(`section "boom" threw: password=hunter2`))).toBe(true);
 
     const e = await app.fetch(post("cart.crash"));
     expect(await e.json()).toEqual({ error: { code: "internal" } });
-    expect(lines.some((l) => l.startsWith(`error: POST /cart?q=1 event "cart.crash": 500 internal: secret detail`))).toBe(true);
+    expect(lines.some((l) => l.startsWith(`error: POST "/cart?q=1" event "cart.crash": 500 internal: secret detail`))).toBe(true);
     expect(errors.some((x) => (x as Error)?.message === "secret detail")).toBe(true);
 
     const u = await app.fetch(post("cart.unavailable"));

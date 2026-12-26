@@ -13,7 +13,7 @@ import { createClient } from "redis";
 import type { ChannelBackend, PublishedBatch } from "./channel-backend.js";
 import { consoleLogger, type Logger } from "./errors.js";
 import { AGE_SCRIPT, PUBLISH_SCRIPT, READ_SCRIPT } from "./redis-scripts.js";
-import { within } from "./util.js";
+import { quoted, within } from "./util.js";
 
 /** The parts of a node-redis client the backend uses (so any client of that shape works, including a test double). */
 export interface RedisCommands {
@@ -285,7 +285,7 @@ export class RedisBackend implements ChannelBackend {
       if (mine.delivers.size > 0 || this.listening.get(channel) !== mine) return;
       this.listening.delete(channel);
       if (!this.closed)
-        this.sub.unsubscribe(mine.key, mine.onMessage).catch((e) => this.logger.error(`RedisBackend: unsubscribing from "${channel}" failed`, e));
+        this.sub.unsubscribe(mine.key, mine.onMessage).catch((e) => this.logger.error(`RedisBackend: unsubscribing from ${quoted(channel)} failed`, e));
     };
   }
 
@@ -299,7 +299,7 @@ export class RedisBackend implements ChannelBackend {
       try {
         d(batch);
       } catch (e) {
-        this.logger.error(`RedisBackend: a listener of channel "${channel}" threw on seq ${batch.seq}`, e);
+        this.logger.error(`RedisBackend: a listener of channel ${quoted(channel)} threw on seq ${batch.seq}`, e);
       }
     }
   }
@@ -330,7 +330,7 @@ export class RedisBackend implements ChannelBackend {
       cur = Number(r[0]);
       replay = l.last >= 0 ? this.batches(channel, l.last, r) : null;
     } catch (e) {
-      this.logger.error(`RedisBackend: reading channel "${channel}" after a reconnect failed`, e);
+      this.logger.error(`RedisBackend: reading channel ${quoted(channel)} after a reconnect failed`, e);
     }
     const held = l.held ?? [];
     l.held = null;

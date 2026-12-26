@@ -4,6 +4,7 @@ import type { Logger } from "../errors.js";
 import { checkKey } from "../keys.js";
 import type { SourceOp } from "../types.js";
 import { signBatch, type RemoteKey } from "./signature.js";
+import { quoted } from "../util.js";
 
 /** Options for `createApp({ forwardPublishes })` on the platform: where its channel batches go (sections §8.4). */
 export interface ForwardTarget {
@@ -52,7 +53,7 @@ export class Forwarder {
     const targets = this.targets.filter((t) => takesChannel(t, channel));
     if (!targets.length) return;
     const published = Date.now();
-    const encoded = this.encode(ops).catch((e) => this.logger.error(`forwarding a batch of "${channel}" failed`, e));
+    const encoded = this.encode(ops).catch((e) => this.logger.error(`forwarding a batch of ${quoted(channel)} failed`, e));
     await Promise.all(
       targets.map((t) => {
         const key = `${t.url} ${channel}`;
@@ -80,9 +81,9 @@ export class Forwarder {
         signal: AbortSignal.timeout(left),
       });
       await res.body?.cancel();
-      if (!res.ok) this.logger.error(`forwarding a batch of "${channel}" to ${t.url}: ${res.status}`);
+      if (!res.ok) this.logger.error(`forwarding a batch of ${quoted(channel)} to ${t.url}: ${res.status}`);
     } catch (e) {
-      this.logger.error(`forwarding a batch of "${channel}" to ${t.url} failed`, e);
+      this.logger.error(`forwarding a batch of ${quoted(channel)} to ${t.url} failed`, e);
     }
   }
 }

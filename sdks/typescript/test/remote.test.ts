@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createApp, event, ops, server, ViewdatError } from "@viewdat/server";
 import { signBatch, verifySignature, type RemoteKey } from "../src/remote/signature.js";
-import { quiet, sleep } from "./helpers.js";
+import { logs, quiet, sleep } from "./helpers.js";
 import { KEY, SECRET, get, hostWith, menuCatalog, post, publishRequest, shop } from "./remote-host.js";
 
 /** The platform: a view of a store's menu, with an event and a sealed one. */
@@ -449,6 +449,20 @@ describe("remote sections: what a platform can't make the host do", () => {
   it("refuses to run a sequence that sends an event, its own included", async () => {
     const { app } = guarded(() => Response.json({ ops: [{ op: "run", action: { do: "sequence", actions: [{ do: "server", event: "mine" }] } }] }));
     expect((await app.fetch(post({ event: "acme/x", sectionId: "/menu" }))).status).toBe(502);
+  });
+
+  it("keeps what the client sent on one line of the log, and short", async () => {
+    const { lines, logger } = logs();
+    const { app } = hostWith(() => new Response("no"), { logger });
+    const forged = "\n[viewdat] mode: development \u2028\u009b2J";
+    await app.fetch(post({ event: `acme/x${forged}`, sectionId: `/m?${"y".repeat(1000)}` }));
+    await app.fetch(post({ event: `acme/${"z".repeat(100_000)}`, sectionId: "/m\u2028x" }));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('POST "/home" event "acme/x\\n[viewdat] mode: development \\u2028\\u009b2J": 502');
+    for (const line of lines) {
+      expect(line.length).toBeLessThan(700);
+      expect(line).not.toMatch(/[\n\u0080-\u009f\u2028]/);
+    }
   });
 
   it("answers a redirect with a body as remote_failed", async () => {

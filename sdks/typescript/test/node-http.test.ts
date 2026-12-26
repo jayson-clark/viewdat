@@ -307,7 +307,7 @@ describe("toNodeListener request URL", () => {
     });
     const res = await fetch(`${base}/x`);
     expect(res.status).toBe(500);
-    expect(lines.some((l) => l.includes("GET /x failed"))).toBe(true);
+    expect(lines.some((l) => l.includes('GET "/x" failed'))).toBe(true);
   });
 });
 

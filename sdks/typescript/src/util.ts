@@ -13,6 +13,10 @@ export function cut(s: string, max: number): string {
   return `${s.slice(0, /[\ud800-\udbff]/.test(s[max - 1]!) ? max - 1 : max)}…`;
 }
 
+/** A string from a client in a log line: quoted, on one line, and cut, so it can't pass for another entry or fill the log. */
+export const quoted = (s: string): string =>
+  JSON.stringify(cut(s, 200)).replace(/[\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
 /** The most an error message says about what failed a schema: a small request can have an issue per item it sends. */
 const MAX_ISSUES = 20;
 const MAX_ISSUES_CHARS = 4096;

@@ -4,7 +4,7 @@ import { renderDefer } from "./expand.js";
 import type { Registry } from "./registry.js";
 import { opHoldsSeal } from "./section-actions.js";
 import { isDeferRef, isNode, isSectionRef, toOps, type DeferRef, type OpList, type Source, type SourceOp, type SourceNode } from "./types.js";
-import { isObject } from "./util.js";
+import { isObject, quoted } from "./util.js";
 import { mapChildrenAsync, walk } from "./walk.js";
 
 const isSource = (v: unknown) => isObject(v) && (typeof v.type === "string" || typeof v.section === "string" || typeof v.defer === "string");
@@ -14,15 +14,15 @@ const isSource = (v: unknown) => isObject(v) && (typeof v.type === "string" || t
  * (section references stay for the subscribers' expansion). Throws for a batch that can't be published.
  */
 export async function prepareBatch(app: Registry, channel: string, list: OpList): Promise<SourceOp[]> {
-  if (!Array.isArray(list)) throw new TypeError(`publish("${channel}"): expected an array of ops`);
+  if (!Array.isArray(list)) throw new TypeError(`publish(${quoted(channel)}): expected an array of ops`);
   const given = toOps(list);
-  if (app.dev) given.forEach((o, i) => checkOpShape(o, `publish("${channel}"): ops[${i}]`));
+  if (app.dev) given.forEach((o, i) => checkOpShape(o, `publish(${quoted(channel)}): ops[${i}]`));
   const ops = await resolveDefers(app, given);
   // A published batch has no view path, so an action that asks to be sealed can't be encoded (protocol §7.3.1).
   if (ops.some(opHoldsSeal)) {
     throw new ViewdatError("internal", {
       status: 500,
-      message: `publish("${channel}"): an action asks to be sealed (\`seal: true\`), but a published batch has no view path to bind`,
+      message: `publish(${quoted(channel)}): an action asks to be sealed (\`seal: true\`), but a published batch has no view path to bind`,
     });
   }
   if (app.dev) warnInline(app, channel, ops);
@@ -87,7 +87,7 @@ function warnInline(app: Registry, channel: string, ops: SourceOp[]) {
   }
   if (found.size) {
     app.logger.warn(
-      `publish("${channel}"): inline nodes go to every subscriber unchanged, but these carry string props (localized text?): ${[...found].join(", ")}. Publish a section reference instead (streaming §2.1.1).`,
+      `publish(${quoted(channel)}): inline nodes go to every subscriber unchanged, but these carry string props (localized text?): ${[...found].join(", ")}. Publish a section reference instead (streaming §2.1.1).`,
     );
   }
 }
