@@ -255,7 +255,7 @@ It takes the size props, and lays out its view in a column like a `Stack`'s.
 
 ## Inputs
 
-`TextField`, `Select`, and `DateField` (`value`), `Checkbox` and `Switch` (`checked`) are bindable: bind them to state with `{ "$state": "key" }` and they write back as the user edits. Their `change` event fires after each edit, and `TextField` fires `submit` on Enter. Each takes `disabled` and an `error` message, which is shown under the field and announced by screen readers. A field bound to a literal rather than a state key is read-only.
+`TextField`, `Select`, and `DateField` (`value`), `Checkbox` and `Switch` (`checked`) are bindable: bind them to state with `{ "$state": "key" }` and they write back as the user edits. Their `change` event fires after each edit, and `TextField` fires `submit` on Enter. Each takes `disabled` and an `error` message, which is shown under the field and announced by screen readers. A field bound to a literal rather than a state key is read-only. A `DateField`'s year typed on a keyboard passes through dates such as `0002-03-14` in browsers, each of them an edit: give an event sent on `change` a `debounce`, and check the range on the server.
 
 `Select` is one of its `options` (`{ value, label, disabled? }`), bound by `value`: the chosen option's value, or `""` for none, which shows the `placeholder`. Once something is chosen there is no going back to none. On the web it is a real `<select>`; on React Native, a field that opens a dialog listing the options (no extra dependency).
 
