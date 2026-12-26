@@ -102,13 +102,45 @@ function rustStr(s: string): string {
   return `${out}"`;
 }
 
+/** Labels of a code block that rustdoc reads as Rust: `cargo test` compiles such a block, and runs it. */
+const RUST_LABEL = /^(rust|ignore(-.*)?|should_panic|no_run|compile_fail|test_harness|standalone_crate|allow_fail|edition\d+|E\d{4})?$/;
+
+/**
+ * The lines of a description as markdown that holds no doctest. A fence without a label, or with a Rust one, is
+ * labelled `text`, and another keeps its label. A block that a description could open some other way (inside a quote,
+ * a list item or a footnote, or by indenting it) is made plain text. Every line comes trimmed.
+ */
+function noDoctests(lines: string[]): string[] {
+  let open: string | undefined; // the fence of the block we're in
+  const out = lines.map((line) => {
+    if (open) {
+      if (line.startsWith(open) && line === (open[0] as string).repeat(line.length)) open = undefined;
+      return line;
+    }
+    const fence = line.match(/^(`{3,}(?=[^`]*$)|~{3,})(.*)$/);
+    if (fence) {
+      open = fence[1]!;
+      const label = fence[2]!.trim().split(/[\s,{]/)[0]!;
+      return `${open}${!RUST_LABEL.test(label) && /^[\w+#.-]+$/.test(label) ? label : "text"}`;
+    }
+    const prefix = line.match(/^(?:(?:>|(?:[-+*]|\d{1,9}[.)])(?=\s)|\[\^[^\]]*\]:|\[[ xX]\](?=\s))\s*)*/)![0];
+    // `<` would open an HTML block, which hides the fences after it from rustdoc but not from us.
+    return prefix.replace(/\s+/g, " ") + line.slice(prefix.length).replace(/^(?=```|~~~|<)/, "\\");
+  });
+  return open ? [...out, open] : out;
+}
+
 function doc(text: string | undefined, indent: string): string[] {
   if (!text) return [];
-  return text
+  const lines = text
     .trim()
-    .split(/\r?\n/)
-    .map((l) => (l.trim() ? `${indent}/// ${l.trim()}` : `${indent}///`));
+    .split(/\r\n?|\n/)
+    .map((l) => l.trim());
+  return noDoctests(lines).map((l) => (l ? `${indent}/// ${l}` : `${indent}///`));
 }
+
+/** A catalog's name or value as inline code. Its own backticks would let it start a code block. */
+const code = (name: string) => `\`${name.replaceAll("`", "'")}\``;
 
 interface EnumDef {
   name: string;
@@ -165,7 +197,7 @@ class RustGen {
 
   private emit(...l: string[]) {
     // A name or value with a line break must not leave its doc comment.
-    this.lines.push(...l.map((s) => (/^\s*\/\/\//.test(s) ? s.replace(/[\r\n]+/g, " ") : s)));
+    this.lines.push(...l.map((s) => (/^\s*\/\/[/!]/.test(s) ? s.replace(/[\r\n]+/g, " ") : s)));
   }
 
   private fnHead(indent: string, head: string, params: string[], ret: string) {
@@ -273,8 +305,8 @@ class RustGen {
     } else {
       this.emit(`pub enum ${e.name} {`);
       for (const v of e.values) {
-        if (v.since !== undefined && v.since > 1) this.emit(`    /// \`${v.value}\`, since catalog version ${v.since}.`);
-        else if (v.variant.toLowerCase() !== v.value.toLowerCase()) this.emit(`    /// \`${v.value}\``);
+        if (v.since !== undefined && v.since > 1) this.emit(`    /// ${code(v.value)}, since catalog version ${v.since}.`);
+        else if (v.variant.toLowerCase() !== v.value.toLowerCase()) this.emit(`    /// ${code(v.value)}`);
         this.emit(`    ${v.variant},`);
       }
       this.emit("}");
@@ -379,7 +411,7 @@ class RustGen {
       const all = [...(f.since !== undefined ? [`since catalog version ${f.since}`] : []), ...notes(f)];
       this.emit(...d);
       if (d.length && all.length) this.emit("    ///");
-      if (all.length) this.emit(`    /// \`${f.name}\`: ${all.join("; ")}.`);
+      if (all.length) this.emit(`    /// ${code(f.name)}: ${all.join("; ")}.`);
       this.fnHead("    ", `pub fn ${f.method}`, ["mut self", `value: impl Into<viewdat::Prop<${f.type}>>`], "Self");
       this.emit(`        self.0.${set}(${rustStr(f.name)}, value.into().into_value());`, "        self", "    }");
     }
