@@ -114,7 +114,7 @@ def test_forbidden_for_raising_unmatched_and_too_long_channels() -> None:
         r = await connect(app, f"boom,nope,{long}")
         msgs = await r.take(4)
         assert [m.get("error") for m in msgs[1:]] == [{"code": "forbidden"}] * 3
-        assert any("authorization raised" in ln for ln in lines)
+        assert any("authorization failed" in ln for ln in lines)
         app.drain_streams()
 
     run(main())

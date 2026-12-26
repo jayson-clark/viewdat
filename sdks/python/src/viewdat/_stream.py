@@ -10,6 +10,7 @@ import itertools
 import random
 import time
 import weakref
+from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -68,7 +69,8 @@ class StreamOptions:
     #: A ``: ping`` comment is sent on connections idle this long.
     ping_interval: float = 20.0
     #: A connection whose client has this many bytes unread is closed; it reconnects and
-    #: replays.
+    #: replays. Several batches queued behind the connection's initial messages (a slow
+    #: ``authorize``, a long replay) count too, as published.
     max_buffered_bytes: int = 1 << 20
     #: Small-window gzip on connections whose client accepts gzip (streaming §2.6). Default:
     #: the app's ``compress``.
@@ -128,7 +130,8 @@ class StreamMetrics:
     renders: int = 0
     #: Renders per delivered batch (``viewdat_channel_renders_per_publish``).
     renders_per_publish: RendersPerPublish = field(default_factory=RendersPerPublish)
-    #: Connections closed because their client stopped reading.
+    #: Connections closed at ``max_buffered_bytes``: their client stopped reading, or too much was
+    #: queued behind their initial messages.
     slow_closed: int = 0
     #: Gzip connections currently holding compression history (idle ones forget it; streaming §2.6).
     histories: int = 0
@@ -162,8 +165,9 @@ class _Sub:
     def __init__(self) -> None:
         #: Highest seq sent (or announced) for this channel on this connection.
         self.baseline = 0
-        #: Batches that arrived before the channel's initial message was written; None once live.
-        self.queue: list[PublishedBatch] | None = []
+        #: Batches that arrived before the channel's initial message was written, with their
+        #: sizes; None once live.
+        self.queue: deque[tuple[PublishedBatch, int]] | None = deque()
 
 
 @dataclass(slots=True)
@@ -190,6 +194,8 @@ class Connection:
         "parts",
         "writer",
         "subs",
+        "queued",
+        "queued_bytes",
         "closed",
         "last_write",
         "_keys",
@@ -219,6 +225,9 @@ class Connection:
         self.parts = {**parts, "guest": "" if user else str(next(_ids))}
         self.writer = writer
         self.subs: dict[str, _Sub] = {}
+        #: The batches in the queues of ``subs``, and their size.
+        self.queued = 0
+        self.queued_bytes = 0
         self.closed = False
         self.last_write = time.monotonic()
         self._keys: dict[str, str] = {}
@@ -228,6 +237,12 @@ class Connection:
         #: The context variables of the request that opened the connection: what is rendered for it
         #: runs with these, whoever publishes.
         self.vars: contextvars.Context = contextvars.copy_context()
+
+    @property
+    def waiting(self) -> int:
+        """Bytes that wait for the client. A single queued batch isn't counted: one large message
+        alone isn't a slow client."""
+        return self.writer.backlog + (self.queued_bytes if self.queued > 1 else 0)
 
     def variant_key(self, sig: str, dims: Sequence[str]) -> str:
         """The key of this connection's variant for a batch varying on ``dims``. Values are
@@ -568,7 +583,7 @@ class StreamHub:
             await asyncio.shield(st.ready)
 
     async def _allowed(self, conn: Connection, ch: str, gate: asyncio.Semaphore | None) -> bool:
-        if not valid_channel(ch):
+        if conn.closed or not valid_channel(ch):
             return False
         try:
             if gate is None:
@@ -579,7 +594,7 @@ class StreamHub:
                 return bool(await self._authorize(conn, ch))
         except Exception as e:  # treated as forbidden
             self.logger.error(
-                f'channel "{ch}": authorization raised; treated as forbidden', exc_info=e
+                f'channel "{ch}": authorization failed; treated as forbidden', exc_info=e
             )
             return False
 
@@ -630,7 +645,9 @@ class StreamHub:
         live."""
         q = sub.queue
         while q:
-            b = q.pop(0)
+            b, size = q.popleft()
+            conn.queued -= 1
+            conn.queued_bytes -= size
             if b.seq <= sub.baseline:
                 continue
             msg = await self._message_for(conn, b)
@@ -648,6 +665,8 @@ class StreamHub:
             return
         started = time.perf_counter()
         plan: _Plan | None = None
+        size: int | None = None
+        slow: list[Connection] = []
         groups: dict[str, list[Member]] = {}
         channel = batch.channel
         for conn in st.subs:
@@ -655,7 +674,13 @@ class StreamHub:
             if sub is None:
                 continue
             if sub.queue is not None:
-                sub.queue.append(batch)
+                if size is None:
+                    size = len(batch.ops.encode())
+                sub.queue.append((batch, size))
+                conn.queued += 1
+                conn.queued_bytes += size
+                if conn.waiting > self.max_buffered:
+                    slow.append(conn)
                 continue
             if plan is None:
                 plan = self._plan(batch)
@@ -665,6 +690,8 @@ class StreamHub:
                 groups[key] = [(conn, sub)]
             else:
                 g.append((conn, sub))
+        for conn in slow:  # not in the loop: closing one takes it out of ``st.subs``
+            self._slow(conn)
         if plan is None:
             return
         # Render every variant now (splitting groups whose output turns out to vary more);
@@ -711,11 +738,10 @@ class StreamHub:
                     continue
                 sub.baseline = seq
                 # _write, inlined: this loop runs once per subscriber.
-                writer = conn.writer
-                if writer.backlog > max_buffered:
+                if conn.waiting > max_buffered:
                     self._slow(conn)
                     continue
-                writer.write(msg)
+                conn.writer.write(msg)
                 conn.last_write = now
                 written += 1
         self._delivered(plan, len(parts), written, time.perf_counter() - started)
@@ -937,19 +963,21 @@ class StreamHub:
     def _write(self, conn: Connection, msg: Frame) -> None:
         if conn.closed:
             return
-        writer = conn.writer
         # Checked before writing: one large message alone isn't a slow client.
-        if writer.backlog > self.max_buffered:
+        if conn.waiting > self.max_buffered:
             self._slow(conn)
             return
-        writer.write(msg)
+        conn.writer.write(msg)
         conn.last_write = time.monotonic()
 
     def _slow(self, conn: Connection) -> None:
         self.m.slow_closed += 1
-        self.logger.warning(
-            f"stream: the client stopped reading ({conn.writer.backlog} bytes unread); closing"
+        why = (
+            f"{conn.queued} batches are queued behind its initial messages"
+            if conn.queued > 1
+            else "the client stopped reading"
         )
+        self.logger.warning(f"stream: {why} ({conn.waiting} bytes); closing")
         self.close(conn, abort=True)
 
     def close(self, conn: Connection, *, abort: bool = False) -> None:
@@ -1008,10 +1036,10 @@ class StreamHub:
         for c in list(self._conns):
             if c.last_write > due or c.closed:
                 continue
-            writer = c.writer
-            if writer.backlog > self.max_buffered:
+            if c.waiting > self.max_buffered:
                 self._slow(c)
                 continue
+            writer = c.writer
             writer.release()
             writer.write_light(PING_FRAME)
             c.last_write = time.monotonic()

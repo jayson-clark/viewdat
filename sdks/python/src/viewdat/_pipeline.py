@@ -61,6 +61,8 @@ _JSON_CT = re.compile(r"^application/json\b", re.I)
 _EVENT_HEADERS = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
 #: The fields of an encoded empty document with nothing else: answered 204 (http.md §3.2).
 _EMPTY_KEYS = {"viewdat", "path", "root"}
+#: Seconds one ``authorize`` call may take, from when it starts (streaming §2.8).
+AUTHORIZE_TIMEOUT = 10.0
 _REMOTE_PUBLISH = re.compile(r"/_viewdat/remote/([^/]+)/publish")
 
 
@@ -672,7 +674,7 @@ class Pipeline:
             c = ctx._copy(ctx.section_id)
             c.params = {k: m.group(i + 1) for i, k in enumerate(r.keys)}
             try:
-                return bool(await call(r.authorize, c, thread=r.thread))
+                return bool(await call(r.authorize, c, thread=r.thread, timeout=AUTHORIZE_TIMEOUT))
             except ViewdatError as e:
                 if e.code == "not_found":  # a path parameter that didn't convert
                     return False

@@ -219,6 +219,100 @@ def test_connections_are_closed_after_max_connection_age() -> None:
     run(main())
 
 
+@pytest.mark.parametrize("mode", ["async", "thread"])
+def test_an_authorize_that_takes_too_long_is_forbidden_counted_from_when_it_starts(
+    mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("viewdat._pipeline.AUTHORIZE_TIMEOUT", 0.1)
+    release = threading.Event()
+
+    async def main() -> None:
+        lines = Lines()
+        app = App(SHOP_CATALOG, mode="production", logger=lines)
+        started = 0
+
+        async def stuck(ctx: Any) -> bool:
+            nonlocal started
+            started += 1
+            return await asyncio.Event().wait()
+
+        def stuck_thread(ctx: Any) -> bool:
+            nonlocal started
+            started += 1
+            return release.wait(10)
+
+        app.channel("stuck/:n")(stuck if mode == "async" else stuck_thread)
+        app.channel("ok")(lambda ctx: True)
+        stuck_ones = [f"stuck/{i}" for i in range(17)]  # the 17th waits for one of the first 16
+        began = time.monotonic()
+        r = await connect(app, ",".join([*stuck_ones, "ok"]))
+        try:
+            msgs = (await r.take(19, wait=5))[1:]
+        finally:
+            release.set()
+        assert msgs == [
+            *({"channel": ch, "error": {"code": "forbidden"}} for ch in stuck_ones),
+            {"channel": "ok", "seq": 0, "ops": []},
+        ]
+        assert started == 17 and time.monotonic() - began >= 0.2
+        assert 'error: channel "stuck/0": authorization failed; treated as forbidden' in lines
+        app.drain_streams()
+
+    run(main())
+
+
+def test_batches_queued_behind_the_initial_messages_count_toward_max_buffered_bytes() -> None:
+    async def main() -> None:
+        gate = asyncio.Event()
+
+        async def start(*channels: str) -> tuple[App, Lines, SseReader]:
+            lines = Lines()
+            stream = StreamOptions(max_buffered_bytes=1000)
+            app = App(SHOP_CATALOG, mode="production", logger=lines, stream=stream)
+
+            @app.channel("held")
+            async def held(ctx: Any) -> bool:
+                await gate.wait()
+                return True
+
+            app.channel("*")(lambda ctx: True)
+            r = await connect(app, ",".join(["held", *channels]))
+            await until(lambda: app.stream_metrics().channels == len(channels))
+            await asyncio.sleep(0.01)  # their seqs are read
+            return app, lines, r
+
+        async def publish(app: App, channel: str, size: int) -> None:
+            await app.publish(channel, [ops.set_state({"a": "x" * size})])
+
+        # Over the limit, summed over the channels.
+        over, lines, r = await start("a", "b")
+        await publish(over, "a", 600)
+        assert over.stream_metrics().connections == 1
+        await publish(over, "b", 600)
+        m = over.stream_metrics()
+        assert (m.connections, m.channels, m.slow_closed) == (0, 0, 1)
+        assert any("2 batches are queued behind its initial messages" in ln for ln in lines)
+        # One batch of any size, and several within the limit.
+        one, _, r1 = await start("a")
+        await publish(one, "a", 5000)
+        few, _, r2 = await start("a", "b")
+        for ch in ("a", "b", "a"):
+            await publish(few, ch, 250)
+        gate.set()
+        assert (await r1.take(4))[3]["seq"] == 1
+        got = [(m["channel"], m["seq"]) for m in (await r2.take(7))[4:]]
+        assert got == [("a", 1), ("a", 2), ("b", 1)]
+        # What was queued is no longer counted.
+        for app, r in ((one, r1), (few, r2)):
+            await publish(app, "a", 900)
+            assert len(await r.take(1)) == 1
+            m = app.stream_metrics()
+            assert (m.connections, m.slow_closed) == (1, 0)
+            app.drain_streams()
+
+    run(main())
+
+
 def channel_cap_app(max_channels: int, gate: asyncio.Event | None = None) -> App:
     app = App(
         SHOP_CATALOG,
