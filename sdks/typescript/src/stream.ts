@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Op } from "@viewdat/protocol";
 import type { ChannelBackend, PublishedBatch } from "./channel-backend.js";
 import type { SectionDef } from "./expand.js";
@@ -136,6 +137,8 @@ export class Connection<C = unknown> {
   private readonly keys = new Map<string, string>();
   onClose: () => void = () => {};
   ageTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Runs app code in the async context the connection opened in, whoever's publish or backend callback it is for. */
+  readonly run = AsyncLocalStorage.snapshot();
 
   constructor(
     /** The user's identity key (per-user connection cap). */
@@ -690,7 +693,8 @@ export class StreamHub<C> {
     let ops: Op[] = [];
     let varies: ReadonlySet<VariantKey> = new Set();
     try {
-      ({ ops, varies } = await this.host.render(conn, plan.ops, label));
+      // Not in the publisher's context: its AsyncLocalStorage values (a user, a tenant) aren't this subscriber's.
+      ({ ops, varies } = await conn.run(() => this.host.render(conn, plan.ops, label)));
     } catch (e) {
       this.host.logger.error(`${label}: expansion failed; sending an empty batch`, e);
     }

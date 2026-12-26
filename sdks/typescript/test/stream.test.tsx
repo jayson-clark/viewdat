@@ -1,4 +1,5 @@
 /** @jsxImportSource @viewdat/server */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { describe, expect, it, vi } from "vitest";
 import { createGunzip, gunzipSync, constants as zc } from "node:zlib";
 import { z } from "zod";
@@ -483,6 +484,37 @@ describe("per-subscriber expansion", () => {
     expect(got[1]!.ops![0]).toMatchObject({ node: { props: { text: "fr: shipped" } } });
     expect(app.streamMetrics()).toMatchObject({ renders: 3, deliveries: 1, rendersPerPublish: { count: 1, sum: 3, max: 3 } });
     streams.forEach((s) => s.close());
+  });
+
+  it("renders in the async context of the subscriber's connection, never the publisher's: live, queued, and replayed", async () => {
+    const als = new AsyncLocalStorage<string>();
+    const { app } = sectionApp("production");
+    app.section("who", { varies: ["user"], render: async (ctx) => (await sleep(), (<Text text={`${(ctx.user as User).id}/${als.getStore()}`} />)) });
+    let hold: Promise<unknown> | undefined;
+    app.channel("held", () => Promise.resolve(hold).then(() => true));
+    const publish = (channel: string) => als.run("bob", () => app.publish(channel, [ops.replace({ section: "who", id: "w" })]));
+    const open = (id: string, o: { channels: string[]; lastEventId?: Record<string, number> }) =>
+      als.run(id, () => testClient(app).stream({ ...o, ...user(id) }));
+    const text = (m: { ops?: unknown[] }) => (m.ops![0] as { node: { props: { text: string } } }).node.props.text;
+
+    const live = [await open("alice", { channels: ["order/1"] }), await open("carol", { channels: ["order/1"] })];
+    await Promise.all(live.map((s) => s.next()));
+    await publish("order/1");
+    expect((await Promise.all(live.map((s) => s.next()))).map(text)).toEqual(["alice/alice", "carol/carol"]);
+
+    const replayed = await open("dave", { channels: ["order/1"], lastEventId: { "order/1": 0 } });
+    expect(text(await replayed.next())).toBe("dave/dave");
+
+    // Published while the connection still waits for another channel's authorization.
+    let release!: () => void;
+    hold = new Promise<void>((r) => (release = r));
+    const queued = await open("erin", { channels: ["order/2", "held"] });
+    await until(() => app.streamMetrics().channels === 2);
+    await sleep();
+    await publish("order/2");
+    als.run("bob", release);
+    expect(text((await queued.take(3))[2]!)).toBe("erin/erin");
+    for (const s of [...live, replayed, queued]) s.close();
   });
 
   it("a hung section holds its channel up only so long, and the rest of its batch is sent", async () => {

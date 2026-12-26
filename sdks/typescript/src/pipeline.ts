@@ -2,6 +2,7 @@
  * Serving requests (spec/http.md): routing, the view and event pipelines, and the stream endpoint. `App` fills the
  * registry; the pipeline serves from it.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Document, EventRequest, Json, Op } from "@viewdat/protocol";
 import { PROTOCOL_VERSION } from "@viewdat/protocol";
 import type { z } from "zod";
@@ -76,6 +77,8 @@ export class Pipeline {
   /** Posts published batches to the hosts of `forwardPublishes`. */
   readonly forwarder: Forwarder | undefined;
   private readonly sealing: SealContext;
+  /** Runs a function in the async context the app was created in, which is no request's. */
+  private readonly outsideRequests = AsyncLocalStorage.snapshot();
   private hubInstance: StreamHub<SectionScope> | undefined;
   private backendInstance: ChannelBackend | undefined;
   /** Events running right now, by `identity\0idempotencyKey`: a retry waits for the first attempt (http.md §5). Only with a `dedupe` store. */
@@ -83,7 +86,8 @@ export class Pipeline {
 
   constructor(readonly app: Registry) {
     this.cors = app.opts.cors && new CorsPolicy(app.opts.cors);
-    this.forwarder = app.opts.forwardPublishes && new Forwarder(app.opts.forwardPublishes, (ops) => this.encodeForwarded(ops), app.logger);
+    this.forwarder =
+      app.opts.forwardPublishes && new Forwarder(app.opts.forwardPublishes, (ops) => this.outsideRequests(() => this.encodeForwarded(ops)), app.logger);
     this.sealing = app.sealer ? { mode: "seal", sealer: app.sealer } : { mode: "off" };
   }
 

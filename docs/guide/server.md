@@ -576,6 +576,8 @@ app.publish(format!("order/{id}"), ops![     // from a handler: ctx.app().publis
 
 **Keep published sections fast.** Pass the data as `params` so rendering needs no database, and declare a precise `varies`: the example renders once per language and time zone, however many people subscribe. A section that takes longer than 10 s has failed, and later batches on its channel wait for it.
 
+**Your own request context.** In TypeScript, a published section runs in the async context its subscriber's connection was opened in: an `AsyncLocalStorage` holds what it held for that request, never the publisher's values. It can be up to `maxConnectionAge` old, so keep nothing in it that ends with a request, such as a transaction.
+
 **Authorization.** A channel is refused as `forbidden` when no pattern matches it, when `authorize` returns false or throws, or when its name is longer than 256 characters. The first matching pattern decides. A pattern may end in `*`, which matches the rest of the name (`params["*"]`). `auth` and `authorize` run when the stream opens, not on every message ([what that means for revoked sessions](security.md#stream-limits)).
 
 Registering a channel turns on the `/_viewdat/stream` endpoint. The protocol is in [streaming](../../spec/streaming.md#2-live-channels).

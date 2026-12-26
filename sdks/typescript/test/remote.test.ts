@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createApp, event, ops, server, ViewdatError } from "@viewdat/server";
@@ -527,6 +528,23 @@ describe("remote sections: forwarding in order", () => {
     for (const open of gates) open();
     await vi.waitFor(() => expect(started).toContain("a 2"));
     gates.at(-1)!();
+  });
+
+  it("renders a forwarded batch outside the publisher's async context", async () => {
+    const als = new AsyncLocalStorage<string>();
+    const bodies: string[] = [];
+    const plat = createApp({
+      catalog: menuCatalog,
+      mode: "production",
+      logger: quiet,
+      forwardPublishes: [
+        { url: "https://shop.test/publish", key: KEY, fetch: async (_input, init) => (bodies.push(String(init!.body)), new Response(null, { status: 204 })) },
+      ],
+    });
+    plat.section("who", { render: () => ({ type: "MenuItem", props: { label: `user ${als.getStore()}` } }) });
+    await als.run("bob", () => plat.publish("a", [ops.replace("x", { section: "who" })]));
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toContain("user undefined");
   });
 
   it("gives up on a host after the target's timeout, waiting behind an earlier batch included", async () => {

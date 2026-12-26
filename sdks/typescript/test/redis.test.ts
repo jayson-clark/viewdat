@@ -1,4 +1,5 @@
 /** The Redis backend against a real Redis (`REDIS_URL`); skipped when it isn't set. Every test uses its own key prefix. */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -283,6 +284,22 @@ describe.skipIf(!URL)("RedisBackend", () => {
       const again = await testClient(one.app).stream({ channels: ["order/1"], lastEventId: { "order/1": base }, user: { id: "u1" } });
       expect(await again.next()).toEqual({ channel: "order/1", seq: base + 1, ops: [{ op: "setState", values: { a: 1 } }] });
       again.close();
+    });
+
+    it("renders in the async context of the subscriber's connection, whichever instance publishes", async () => {
+      const als = new AsyncLocalStorage<string>();
+      const { one, two } = tier(prefix());
+      for (const { app } of [one, two]) app.section("who", { varies: ["user"], render: () => ({ type: "Text", props: { text: `in ${als.getStore()}` } }) });
+      // Bob's connection is the first on the channel: it starts the Redis subscription.
+      const open = (id: string) => als.run(id, () => testClient(two.app).stream({ channels: ["g"], user: { id } }));
+      const streams = [await open("bob"), await open("ann")];
+      await Promise.all(streams.map((s) => s.next()));
+      for (const from of [one, two]) {
+        await als.run("eve", () => from.app.publish("g", [{ op: "replace", id: "x", node: { section: "who" } }]));
+        const got = await Promise.all(streams.map((s) => s.next()));
+        expect(got.map((m) => /in \w+/.exec(JSON.stringify(m))![0])).toEqual(["in bob", "in ann"]);
+      }
+      for (const s of streams) s.close();
     });
 
     it("renders a user's section on the instance that holds the subscriber, never through the shared cache", async () => {
