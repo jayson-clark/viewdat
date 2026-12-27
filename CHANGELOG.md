@@ -4,6 +4,8 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0-rc.6] - 2026-12-27
+
 ### Security
 
 - **Published sections no longer see the publisher's request context.** A section rendered for a subscriber ran in the async context of whoever published, so an app that keeps its user, tenant or database session in an `AsyncLocalStorage` (TypeScript), a `ContextVar` (Python) or a task-local (Rust, with the in-memory backend) rendered one user's content with another's. It now runs in the context the subscriber's stream was opened in. `ctx.user` was always right.
@@ -243,7 +245,8 @@ Included: protocol 1.0, clients for web and React Native, and server SDKs for Ty
 
 - The default channel backend is in memory, so more than one stream instance needs Redis (a single primary; Redis Cluster is not supported).
 
-[Unreleased]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.5...HEAD
+[Unreleased]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.6...HEAD
+[0.1.0-rc.6]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.5...v0.1.0-rc.6
 [0.1.0-rc.5]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.4...v0.1.0-rc.5
 [0.1.0-rc.4]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.3...v0.1.0-rc.4
 [0.1.0-rc.3]: https://github.com/jayson-clark/viewdat/compare/v0.1.0-rc.2...v0.1.0-rc.3
