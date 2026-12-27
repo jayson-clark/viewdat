@@ -142,7 +142,7 @@ if (cmd === "get") {
     t.write(arg);
     console.log(`  ${t.label} → ${arg}`);
   }
-  console.log(`VERSION → ${arg}. Add a CHANGELOG.md entry, then: git commit -am "Release v${arg}" && git tag v${arg}`);
+  console.log(`VERSION → ${arg}. To release it, run pnpm release:prepare ${arg} instead: main takes changes only through pull requests.`);
 } else {
   console.error("usage: node scripts/version.mjs <check | bump <x.y.z> | get>");
   process.exit(2);
