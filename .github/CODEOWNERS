@@ -1,7 +1,8 @@
-# Every change needs the owner's review.
+# The owner is asked to review every pull request. The main ruleset requires no approval: CI must be green, and
+# the owner merges.
 * @jayson-clark
 
-# The frozen spec and the release tooling are called out so reviews of them are never skipped.
+# The frozen spec and the release tooling, by name.
 /spec/ @jayson-clark
 /.github/workflows/release.yml @jayson-clark
 /scripts/version.mjs @jayson-clark
