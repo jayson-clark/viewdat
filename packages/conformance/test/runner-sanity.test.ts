@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { fixtures, run } from "@viewdat/conformance";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { CLIENT_KINDS, SERVER_KINDS, fixtures, run, specDir } from "@viewdat/conformance";
 
 // The runner must be able to fail: corrupt expectations and check they're caught.
 it("detects wrong expectations in every client kind", async () => {
@@ -45,7 +47,6 @@ it("detects wrong expectations in every client kind", async () => {
 });
 
 it("exports the server-side kinds as data, and leaves running them to the SDKs", async () => {
-  const { SERVER_KINDS } = await import("@viewdat/conformance");
   for (const kind of SERVER_KINDS) expect(fixtures(kind).length, kind).toBeGreaterThan(0);
   const [stream] = fixtures("stream");
   expect(stream!.data.kind).toBe("stream");
@@ -62,4 +63,10 @@ it("exposes the shared catalogs that encode and http fixtures name", async () =>
     }
   }
   expect(() => conformanceCatalog("../secrets")).toThrow(/invalid catalog name/);
+});
+
+it("lists every fixture kind the spec has", () => {
+  // `catalog-compat` is run by @viewdat/catalog, not by a client core or a server SDK.
+  const listed = [...CLIENT_KINDS, ...SERVER_KINDS, "catalog-compat"];
+  expect([...listed].sort()).toEqual(readdirSync(join(specDir(), "conformance/fixtures")).sort());
 });

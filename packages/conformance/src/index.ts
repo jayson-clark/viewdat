@@ -23,7 +23,8 @@ export type FixtureKind =
   | "stream"
   | "encode"
   | "http"
-  | "diff";
+  | "diff"
+  | "remote";
 
 export interface LoadedFixture {
   kind: FixtureKind;
@@ -394,4 +395,4 @@ export async function run(f: LoadedFixture): Promise<RunResult> {
 export const CLIENT_KINDS: FixtureKind[] = ["apply", "refresh", "resolve", "breakpoint", "validate", "dispatch"];
 
 /** Kinds each server SDK runs in its own test framework (spec/conformance/README.md). */
-export const SERVER_KINDS: FixtureKind[] = ["serialize", "expand", "args", "progressive", "stream", "encode", "http", "diff"];
+export const SERVER_KINDS: FixtureKind[] = ["serialize", "expand", "args", "progressive", "stream", "encode", "http", "diff", "remote"];
