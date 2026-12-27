@@ -98,6 +98,9 @@ _WAIT = 5.0
 #: How long learned widenings are kept in memory before they are read again (A.6).
 _WIDEN_TTL = 5.0
 
+#: How long Redis may take to confirm a subscription.
+_CONFIRM = 5.0
+
 _log = logging.getLogger("viewdat")
 
 
@@ -306,12 +309,15 @@ class RedisBackend:
                 # to those that wait for it here (they fail too) or to the next ``listen``.
                 if self._chans.get(channel) is st:
                     del self._chans[channel]
+                    if not self._closed:
+                        self._spawn(self._unsubscribe(channel))  # it may be confirmed later
                 raise
         else:
             st.delivers[deliver] = None
             pending = self._confirm.get(self._ch(channel))
             if pending is not None:
-                await asyncio.shield(pending)
+                await asyncio.wait((pending,))
+                pending.result()
         mine = st
 
         def unlisten() -> None:
@@ -327,12 +333,17 @@ class RedisBackend:
         name = self._ch(channel)
         fut = self._confirm[name] = asyncio.get_running_loop().create_future()
         try:
-            if self._ps is None:
-                self._ps = self._client.pubsub()
-            await self._ps.subscribe(name)
-            if self._reader is None or self._reader.done():
-                self._reader = task_in(self._read_loop(), self._vars)
-            await fut
+            try:
+                async with asyncio.timeout(_CONFIRM):
+                    if self._ps is None:
+                        self._ps = self._client.pubsub()
+                    await self._ps.subscribe(name)
+                    if self._reader is None or self._reader.done():
+                        self._reader = task_in(self._read_loop(), self._vars)
+                    await asyncio.wait((fut,))  # others wait for it too: it isn't cancelled
+                    fut.result()
+            except TimeoutError as e:
+                raise TimeoutError(f"no answer from Redis after {_CONFIRM:g} s") from e
         except BaseException as e:
             if self._confirm.get(name) is fut:
                 del self._confirm[name]

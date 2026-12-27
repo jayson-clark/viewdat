@@ -526,6 +526,29 @@ def test_a_listen_cancelled_while_subscribing_leaves_no_channel() -> None:
     run(main())
 
 
+def test_a_listen_cancelled_while_subscribing_does_not_cancel_the_others() -> None:
+    async def main() -> None:
+        async with stallable() as (url, flowing):
+            prefix = "t" + secrets.token_hex(6)
+            b = RedisBackend(url, prefix=prefix)
+            try:
+                await b.start()
+                flowing.clear()
+                listens = [asyncio.ensure_future(b.listen("c", lambda _: None)) for _ in range(2)]
+                await asyncio.sleep(0.05)
+                listens[0].cancel()
+                async with asyncio.timeout(5):
+                    first, second = await asyncio.gather(*listens, return_exceptions=True)
+                assert isinstance(first, asyncio.CancelledError)
+                assert isinstance(second, ConnectionError)  # the hub tries again
+                flowing.set()
+            finally:
+                await b.aclose()
+                await wipe(prefix)
+
+    run(main())
+
+
 def test_a_failed_subscribe_fails_everyone_who_waits_for_it() -> None:
     async def main() -> None:
         async with tier() as (b,):
@@ -556,6 +579,79 @@ def test_a_failed_subscribe_fails_everyone_who_waits_for_it() -> None:
                 while not got:
                     await asyncio.sleep(0.005)
             assert got == [seq]
+
+    run(main())
+
+
+@contextlib.asynccontextmanager
+async def stallable() -> AsyncIterator[tuple[str, asyncio.Event]]:
+    """The URL of a proxy to Redis, and an event that lets data through: cleared, Redis takes
+    connections and never answers."""
+    from urllib.parse import urlsplit
+
+    to = urlsplit(URL or "")
+    flowing = asyncio.Event()
+    flowing.set()
+    tasks: set[asyncio.Task[None]] = set()
+
+    async def pipe(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+        try:
+            while data := await r.read(65536):
+                await flowing.wait()
+                w.write(data)
+                await w.drain()
+        except OSError:
+            pass
+        finally:
+            w.close()
+
+    async def accept(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+        up_r, up_w = await asyncio.open_connection(to.hostname, to.port or 6379)
+        for t in (asyncio.ensure_future(pipe(r, up_w)), asyncio.ensure_future(pipe(up_r, w))):
+            tasks.add(t)
+
+    server = await asyncio.start_server(accept, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        yield to._replace(netloc=f"127.0.0.1:{port}").geturl(), flowing
+    finally:
+        server.close()
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def test_a_listen_that_redis_does_not_confirm_fails_and_works_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("viewdat.redis._CONFIRM", 0.3)
+
+    async def main() -> None:
+        async with stallable() as (url, flowing):
+            prefix = "t" + secrets.token_hex(6)
+            b = RedisBackend(url, prefix=prefix)
+            try:
+                await b.listen("a", lambda _: None)
+                flowing.clear()
+                async with asyncio.timeout(5):
+                    results = await asyncio.gather(
+                        *(b.listen("b", lambda _: None) for _ in range(2)), return_exceptions=True
+                    )
+                assert [isinstance(r, OSError) for r in results] == [True, True], results
+                assert "no answer from Redis" in str(results[0])
+                assert "b" not in b._chans and not b._confirm
+                flowing.set()
+                got: list[int] = []
+                async with asyncio.timeout(5):
+                    await b.listen("b", lambda x: got.append(x.seq))
+                    await b.seq("b")
+                    seq = await b.publish("b", "[]")
+                    while not got:
+                        await asyncio.sleep(0.005)
+                assert got == [seq]
+            finally:
+                await b.aclose()
+                await wipe(prefix)
 
     run(main())
 

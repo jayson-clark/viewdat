@@ -260,6 +260,89 @@ async fn a_listener_that_panics_doesnt_end_the_subscriber() {
     rig.clean().await;
 }
 
+/// A proxy to the Redis at `to`, and a switch: while it is false, Redis takes connections and never answers.
+async fn stallable(to: &str) -> (String, tokio::sync::watch::Sender<bool>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let addr = to
+        .trim_start_matches("redis://")
+        .trim_end_matches('/')
+        .to_owned();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("redis://{}", listener.local_addr().unwrap());
+    let (flow, flowing) = tokio::sync::watch::channel(true);
+    tokio::spawn(async move {
+        while let Ok((a, _)) = listener.accept().await {
+            let b = tokio::net::TcpStream::connect(&addr).await.unwrap();
+            let ((ar, aw), (br, bw)) = (a.into_split(), b.into_split());
+            for (mut r, mut w) in [(ar, bw), (br, aw)] {
+                let mut flowing = flowing.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0; 65536];
+                    while let Ok(n @ 1..) = r.read(&mut buf).await {
+                        if flowing.wait_for(|f| *f).await.is_err()
+                            || w.write_all(&buf[..n]).await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+        }
+    });
+    (url, flow)
+}
+
+#[tokio::test]
+async fn a_listen_that_redis_doesnt_confirm_fails_and_works_later() {
+    let Some(rig) = Rig::new() else { return };
+    let (url, flow) = stallable(&rig.url).await;
+    let b = RedisBackend::builder(&url, &rig.prefix)
+        .logger(Lines::default())
+        .connect()
+        .await
+        .unwrap();
+    let (old, missed) = collector();
+    let _old = b.listen("old", old).await.unwrap();
+    b.seq("old").await.unwrap();
+    flow.send(false).unwrap();
+    let (deliver, _) = collector();
+    let (deliver2, _) = collector();
+    let both = async { tokio::join!(b.listen("new", deliver), b.listen("other", deliver2)) };
+    let (x, y) = tokio::time::timeout(Duration::from_secs(8), both)
+        .await
+        .expect("listen gives up");
+    for r in [x.err(), y.err()] {
+        let e = r.expect("an error").to_string();
+        assert!(e.contains("no answer from Redis"), "{e}");
+    }
+    // Published by another instance meanwhile.
+    rig.backend()
+        .await
+        .publish("old", "[]".into())
+        .await
+        .unwrap();
+    flow.send(true).unwrap();
+    let (deliver, seen) = collector();
+    let _new = eventually_ok(|| b.listen("new", deliver.clone())).await;
+    b.publish("new", "[]".into()).await.unwrap();
+    eventually("both channels", move || {
+        let ok = seen.lock().unwrap().len() == 1 && missed.lock().unwrap().len() == 1;
+        async move { ok }
+    })
+    .await;
+    rig.clean().await;
+}
+
+/// The first success of `f`, tried for a while.
+async fn eventually_ok<T, F: Future<Output = viewdat::Result<T>>>(f: impl Fn() -> F) -> T {
+    for _ in 0..3 {
+        if let Ok(v) = f().await {
+            return v;
+        }
+    }
+    f().await.unwrap()
+}
+
 fn app_on(backend: RedisBackend) -> AppHandle {
     builder_on(backend).build()
 }

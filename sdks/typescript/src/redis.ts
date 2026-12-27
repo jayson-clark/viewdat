@@ -105,6 +105,8 @@ const LOCK_MS = 5000;
 const CACHE_MS = 30_000;
 /** How long a call waits for the backend to start: as long as node-redis gives a command. */
 const START_WAIT_MS = 5000;
+/** How long a command may take: node-redis has no limit for one it has sent. */
+const ANSWER_MS = 5000;
 /** How long `close()` waits for Redis to answer before it drops the connections. */
 const QUIT_MS = 1000;
 /** Channels read at once when resynchronizing after a reconnect. */
@@ -183,14 +185,19 @@ export class RedisBackend implements ChannelBackend {
     return `${this.prefix}:${kind}:${name}`;
   }
 
+  /** A command's reply, or a failure when Redis takes the connection but doesn't answer. It may still run the command later. */
+  private answer<T>(reply: Promise<T>): Promise<T> {
+    return within(reply, ANSWER_MS, () => new Error(`RedisBackend: no answer from Redis after ${ANSWER_MS / 1000} s`));
+  }
+
   /** Runs a registered script: `EVALSHA`, and `EVAL` when Redis doesn't know it (a restart, `SCRIPT FLUSH`). */
   private async script(src: string, keys: string[], args: string[]): Promise<unknown> {
     const opts = { keys, arguments: args };
     try {
-      return await this.cmd.evalSha(this.shas.get(src)!, opts);
+      return await this.answer(this.cmd.evalSha(this.shas.get(src)!, opts));
     } catch (e) {
       if (!/NOSCRIPT/.test((e as Error)?.message ?? "")) throw e;
-      return this.cmd.eval(src, opts);
+      return this.answer(this.cmd.eval(src, opts));
     }
   }
 
@@ -271,10 +278,17 @@ export class RedisBackend implements ChannelBackend {
         },
       };
       // The subscription is confirmed before listen resolves: nothing published after it is missed.
-      made.ready = this.sub.subscribe(key, made.onMessage).then(() => undefined);
+      const subscribed = this.sub.subscribe(key, made.onMessage);
+      made.ready = this.answer(subscribed).then(() => undefined);
       this.listening.set(channel, (l = made));
       made.ready.catch(() => {
         if (this.listening.get(channel) === made) this.listening.delete(channel);
+        // Confirmed after all, when nobody waits for it any more. A new subscription to the channel goes first: while it
+        // isn't confirmed, node-redis would unsubscribe the channel for both.
+        subscribed
+          .then(() => this.listening.get(channel)?.ready.catch(() => {}))
+          .then(() => this.closed || this.sub.unsubscribe(key, made.onMessage))
+          .catch(() => {});
       });
     }
     l.delivers.add(deliver);
@@ -315,7 +329,7 @@ export class RedisBackend implements ChannelBackend {
    * replayed becomes a gap, which clients recover from (A.4).
    */
   private async resync(): Promise<void> {
-    await this.sub.ping().catch(() => {}); // replies come in order: the library's resubscribe has completed
+    await this.answer(this.sub.ping()).catch(() => {}); // replies come in order: the library's resubscribe has completed
     // Channels are read concurrently, in chunks; each one's replay, then held messages, then live stay in order.
     const all = [...this.listening];
     for (let i = 0; i < all.length; i += RESYNC_CHUNK) await Promise.all(all.slice(i, i + RESYNC_CHUNK).map(([channel, l]) => this.resyncChannel(channel, l)));
@@ -361,26 +375,26 @@ export class RedisBackend implements ChannelBackend {
     const lock = this.key("lock", h);
     const give = Date.now() + LOCK_MS;
     for (;;) {
-      const hit = await this.cmd.get(exp);
+      const hit = await this.answer(this.cmd.get(exp));
       if (hit !== null) return hit;
-      if ((await this.cmd.set(lock, "1", { condition: "NX", expiration: { type: "PX", value: LOCK_MS } })) !== null) {
+      if ((await this.answer(this.cmd.set(lock, "1", { condition: "NX", expiration: { type: "PX", value: LOCK_MS } }))) !== null) {
         try {
           // The winner may have stored its value and released the lock between our GET and our SET NX.
-          const done = await this.cmd.get(exp);
+          const done = await this.answer(this.cmd.get(exp));
           if (done !== null) return done;
           const value = await compute();
-          if ((await this.cmd.set(exp, value, { condition: "NX", expiration: { type: "PX", value: CACHE_MS } })) !== null) return value;
-          return (await this.cmd.get(exp)) ?? value; // another writer was first: every instance sends the same bytes
+          if ((await this.answer(this.cmd.set(exp, value, { condition: "NX", expiration: { type: "PX", value: CACHE_MS } }))) !== null) return value;
+          return (await this.answer(this.cmd.get(exp))) ?? value; // another writer was first: every instance sends the same bytes
         } finally {
-          await this.cmd.del(lock).catch(() => {});
+          await this.answer(this.cmd.del(lock)).catch(() => {});
         }
       }
       // Another instance is rendering: poll for its result until the lock is gone (then start again).
       while (Date.now() < give) {
         await sleep(POLL_MS);
-        const v = await this.cmd.get(exp);
+        const v = await this.answer(this.cmd.get(exp));
         if (v !== null) return v;
-        if ((await this.cmd.exists(lock)) === 0) break;
+        if ((await this.answer(this.cmd.exists(lock))) === 0) break;
       }
       if (Date.now() >= give) return compute(); // after 5 s of waiting: render locally, without storing
     }
@@ -390,14 +404,14 @@ export class RedisBackend implements ChannelBackend {
 
   async widenings(sectionsKey: string): Promise<string[]> {
     await this.ready();
-    return this.cmd.sMembers(this.key("widen", sha256(sectionsKey)));
+    return this.answer(this.cmd.sMembers(this.key("widen", sha256(sectionsKey))));
   }
 
   async widen(sectionsKey: string, dims: readonly string[]): Promise<void> {
     await this.ready();
     const key = this.key("widen", sha256(sectionsKey));
-    await this.cmd.sAdd(key, [...dims]);
-    await this.cmd.pExpire(key, 86_400_000);
+    await this.answer(this.cmd.sAdd(key, [...dims]));
+    await this.answer(this.cmd.pExpire(key, 86_400_000));
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
