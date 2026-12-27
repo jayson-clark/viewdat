@@ -9,7 +9,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Viewdat contributors" }]
 keywords = ["server-driven-ui", "sdui", "viewdat", "asgi", "fastapi", "ui"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Framework :: AsyncIO",
     "Framework :: FastAPI",
     "Intended Audience :: Developers",
