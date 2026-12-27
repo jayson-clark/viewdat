@@ -1,6 +1,6 @@
 # Example server (Rust)
 
-[examples/server](../server/) ported to the [Rust SDK](../../sdks/rust/): the same views, events, ids, state keys, and texts, so the unchanged web and native clients work against it.
+[examples/server](../server/) ported to the [Rust SDK](../../sdks/rust/): the same views (all but `/std`, the tour of every std feature), events, ids, state keys, and texts, so the unchanged web and native clients work against it.
 
 ```sh
 cargo run                                   # http://localhost:8789
@@ -13,7 +13,7 @@ cd ../web && VITE_VIEWDAT_URL=http://localhost:8789 npx vite
 viewdat gen examples/catalog/catalog.json --out examples/server-rust/src/components.rs
 ```
 
-The catalog is `@viewdat/std` plus the app's own components, so `components.rs` has std's `Stack`, `Text`, `Button`, `TextField`, `Checkbox`, `Image` next to `Screen`, `Card`, `ProductCard`, and the rest. Besides the TypeScript server's cart, sign-up, and feed views, it serves:
+The catalog is `@viewdat/std` plus the app's own components, so `components.rs` has std's `Stack`, `Text`, `Button`, `TextField`, `Checkbox`, `Image` next to `Screen`, `Card`, `ProductCard`, and the rest. Besides the cart, sign-up, and feed views, it serves:
 
 - `/product/:sku` (a path parameter; an unknown sku is a 404) and a Home with `ProductCard`s.
 - `/regions/promo`, a view the clients embed in a screen of their own: it returns `Document::empty()` (`204`) once the user has applied a promo code, and the client renders nothing.

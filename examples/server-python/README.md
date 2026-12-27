@@ -1,7 +1,7 @@
 # Viewdat example server (Python)
 
-The example server ([examples/server](../server)) ported to Python: the same views, events,
-texts, ids, and state keys, served by FastAPI on port **8788**. The unchanged web client works
+The example server ([examples/server](../server)) ported to Python: the same views (all but `/std`, the tour of every std
+feature), events, texts, ids, and state keys, served by FastAPI on port **8788**. The unchanged web client works
 against it.
 
 Like the TypeScript example, Home is a progressive document (the "Recommended for you" card is
