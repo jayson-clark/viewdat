@@ -9,7 +9,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **Published sections no longer see the publisher's request context.** A section rendered for a subscriber ran in the async context of whoever published, so an app that keeps its user, tenant or database session in an `AsyncLocalStorage` (TypeScript), a `ContextVar` (Python) or a task-local (Rust, with the in-memory backend) rendered one user's content with another's. It now runs in the context the subscriber's stream was opened in. `ctx.user` was always right.
 - **Rust: schema validation** accepted anything nested past a depth of 32, about 11 levels of a recursive type, without checking it: ranges, lengths, patterns and formats could be passed by. What nests too deep is now an error.
 - **Remote section caching:** a `304` answered from a view's `version` function repeated the view's own `Cache-Control`, which could make a platform's private answer shareable. In an app with remote sections it now has none (http §3.1).
-- **Logs:** event names, paths, channel names and headers that clients send are quoted and cut, so a client can't forge or flood log lines. Request paths in error logs are now in quotes.
+- **Logs:** event names, paths, channel names and headers that clients send, and the errors a platform answers events with, are quoted and cut, so nobody can forge or flood log lines with them. Request paths in error logs are now in quotes.
 - **Validation errors** list at most 20 issues and about 4 KB. A small request could get a response many times its size.
 - **Remote sections:** at most 4 MiB of a platform's answer is read (was 16), and Python and Rust stop rewriting one as soon as it is past a limit. In Python a huge answer blocked the server for seconds.
 - **Slow `authorize`:** a call that takes over 10 seconds counts as forbidden. Updates queued behind a stream's first messages count toward `maxBufferedBytes`; they had no limit.
@@ -35,6 +35,8 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 - **std on the web:** a date can be typed into a `DateField`. It went blank at the first digit of the year.
 - **Redis (TypeScript):** a start that failed, such as while Redis was loading, is tried again instead of failing every call until a restart, and calls fail after 5 seconds without a connection instead of hanging. `app.serve()` stops within `shutdownTimeout` when Redis is down.
+- **A Redis that takes connections but doesn't answer** no longer hangs callers: `publish` (TypeScript) and subscribing to a channel (all three SDKs) fail after 5 seconds, and work again once it answers. In Rust, subscribing while Redis is down fails after 5 seconds too; it waited.
+- **Redis (Python):** a connection that closed while it subscribed to a channel cancelled the others waiting for that channel.
 - **Redis (Python):** a channel could go silent on an instance when a subscribe failed while another waited for it.
 - **Redis (Rust):** a panic in `on_delivered` stopped all live updates on the instance. It is caught and logged.
 - **Python:** a published section that waited more than 10 seconds for a thread was removed, and its subscribers got an empty batch.
