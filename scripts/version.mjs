@@ -10,9 +10,10 @@
 // Rust SDK (Cargo.toml and the `viewdat` entries in Cargo.lock files). `workspace:` ranges between
 // npm packages need no change: pnpm rewrites them to the exact version when publishing.
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { publicPackages } from "./packages.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const rel = (p) => relative(root, p);
@@ -42,18 +43,10 @@ function regexTarget(file, pattern, { label = rel(file), spell = (v) => v } = {}
 }
 
 function npmTargets() {
-  const dirs = [
-    ...readdirSync(join(root, "packages"), { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .map((d) => join(root, "packages", d.name)),
-    join(root, "sdks/typescript"),
-  ];
   const out = [];
-  for (const dir of dirs) {
+  for (const dir of publicPackages()) {
     const file = join(dir, "package.json");
-    if (!existsSync(file)) continue;
     const pkg = JSON.parse(readFileSync(file, "utf8"));
-    if (pkg.private) continue;
     out.push({
       label: `${rel(file)} (${pkg.name})`,
       spell: (v) => v,

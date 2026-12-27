@@ -58,8 +58,13 @@ jobs:
             fi
             echo "tagged=true" >> "$GITHUB_OUTPUT"
           fi
-          grep -q "^## \[${tag#v}\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no entry for ${tag#v}"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # This step runs repository code, so it is given no token.
+      - name: The CHANGELOG has an entry for this version
+        if: steps.check.outputs.tag
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        run: node scripts/changelog.mjs notes "${TAG#v}"
       - name: Tag the commit and dispatch the release
         if: steps.check.outputs.tag
         env:

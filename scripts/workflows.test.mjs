@@ -12,8 +12,9 @@ const root = join(import.meta.dirname, "..");
 function step(workflow, name) {
   const lines = readFileSync(join(root, ".github/workflows", workflow), "utf8").split("\n");
   const at = lines.findIndex((l) => l.trim() === `- name: ${name}`);
-  const run = lines.findIndex((l, i) => i > at && l.trim() === "run: |");
+  const run = lines.findIndex((l, i) => i > at && l.trim().startsWith("run: "));
   if (at === -1 || run === -1) throw new Error(`${workflow} has no step "${name}" with a script`);
+  if (lines[run].trim() !== "run: |") return lines[run].trim().slice("run: ".length);
   const indent = lines[run].indexOf("run:") + 2;
   const body = [];
   for (const line of lines.slice(run + 1)) {
@@ -78,7 +79,10 @@ describe("cut-release", () => {
   *releases/tags/*) exit ${released ? 0 : 1} ;;
 esac`;
 
-  /** Both steps, as the workflow chains them. */
+  // A version the repository's own changelog has, for the step that reads it.
+  const version = readFileSync(join(root, "VERSION"), "utf8").trim();
+
+  /** The workflow's steps, chained as it chains them. */
   function cut(state) {
     const cwd = releaseCommit();
     const env = { GITHUB_REPOSITORY: "o/r", SHA };
@@ -91,6 +95,8 @@ esac`;
         .map((l) => l.split("=")),
     );
     if (!outputs.tag) return { out: check.out, did: [] };
+    const entry = sh(step("cut-release.yml", "The CHANGELOG has an entry for this version"), { cwd: root, env: { TAG: `v${version}` } });
+    expect(entry.status, entry.out).toBe(0);
     const run = sh(step("cut-release.yml", "Tag the commit and dispatch the release"), {
       cwd,
       env: { ...env, TAG: outputs.tag, TAGGED: outputs.tagged ?? "" },

@@ -111,7 +111,7 @@ jobs:
         with:
           name: ts-dist
       - name: Pack
-        run: pnpm -r --filter './packages/*' --filter '!./packages/bench' --filter '!./packages/conformance' --filter ./sdks/typescript pack --pack-destination "$RUNNER_TEMP/packs"
+        run: node scripts/packages.mjs pack "$RUNNER_TEMP/packs"
       - name: publint and Are the Types Wrong
         run: |
           for t in "$RUNNER_TEMP"/packs/*.tgz; do

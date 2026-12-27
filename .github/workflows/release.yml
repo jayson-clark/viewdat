@@ -58,7 +58,7 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/version.mjs check
       - name: The CHANGELOG has an entry for this version
-        run: grep -q "^## \[$(node scripts/version.mjs get)\]" CHANGELOG.md
+        run: node scripts/changelog.mjs notes "$(node scripts/version.mjs get)"
       - run: pnpm install --frozen-lockfile
       - run: pnpm spec:check
       - run: pnpm build
@@ -84,8 +84,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      # `pnpm pack` rewrites `workspace:` ranges to versions and runs `prepack`, as `pnpm publish` does.
-      - run: pnpm -r --filter './packages/*' --filter '!./packages/bench' --filter '!./packages/conformance' --filter ./sdks/typescript pack --pack-destination "$RUNNER_TEMP/npm"
+      - run: node scripts/packages.mjs pack "$RUNNER_TEMP/npm"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-npm
@@ -242,15 +241,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # This step runs repository code, so it is given no token.
       - name: Release notes from CHANGELOG.md
-        run: |
-          version="$(node scripts/version.mjs get)"
-          awk -v v="$version" '
-            $0 ~ "^## \\[" v "\\]" { on = 1; next }
-            on && /^## \[/ { exit }
-            on && /^\[[^]]+\]: / { next }
-            on { print }
-          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+        run: node scripts/changelog.mjs notes "$(node scripts/version.mjs get)" > "$RUNNER_TEMP/notes.md"
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
