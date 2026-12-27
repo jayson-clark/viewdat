@@ -1,20 +1,150 @@
-/** The Redis backend against a real Redis (`REDIS_URL`); skipped when it isn't set. Every test uses its own key prefix. */
+/** The Redis backend against a real Redis (`REDIS_URL`; those tests are skipped when it isn't set). Every test uses its own key prefix. */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { createClient } from "redis";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "@viewdat/server";
 import { jcs } from "../src/jcs.js";
 import type { ChannelBackend } from "../src/channel-backend.js";
 import { testClient } from "@viewdat/server/testing";
-import { RedisBackend } from "@viewdat/server/redis";
+import { RedisBackend, type RedisCommands } from "@viewdat/server/redis";
 import { AGE_SCRIPT, PUBLISH_SCRIPT, READ_SCRIPT } from "../src/redis-scripts.js";
-import { quiet, sleep, until } from "./helpers.js";
+import { quiet, settle, sleep, until } from "./helpers.js";
 import { runStream } from "./streaming-fixtures.js";
 import { shop } from "./shop.js";
 
 const URL = process.env.REDIS_URL;
+
+/** A node-redis client's shape without a server: `connect`, `scriptLoad`, `quit`, `evalSha`, and `subscribe` do what the test says. */
+function stubClient(
+  o: {
+    connect?: () => Promise<unknown>;
+    scriptLoad?: () => Promise<string>;
+    quit?: () => Promise<unknown>;
+    evalSha?: () => Promise<unknown>;
+    subscribe?: () => Promise<unknown>;
+  } = {},
+) {
+  const calls: string[] = [];
+  const make = (name: string) => ({
+    isOpen: false,
+    async connect() {
+      calls.push(`${name}.connect`);
+      if (this.isOpen) throw new Error("Socket already opened");
+      this.isOpen = true;
+      await o.connect?.();
+    },
+    quit: async () => (calls.push(`${name}.quit`), o.quit?.()),
+    destroy: () => void calls.push(`${name}.destroy`),
+    on: () => {},
+    scriptLoad: async () => o.scriptLoad?.() ?? "sha",
+    evalSha: async () => (o.evalSha ? o.evalSha() : 7),
+    subscribe: async () => o.subscribe?.(),
+    unsubscribe: async (key: string) => void calls.push(`${name}.unsubscribe ${key}`),
+    duplicate: () => make("sub"),
+  });
+  return { client: make("cmd") as unknown as RedisCommands, calls };
+}
+const never = () => new Promise<never>(() => {});
+
+describe("RedisBackend without a working Redis", () => {
+  it("starts again after a start that failed", async () => {
+    let loading = true;
+    const { client, calls } = stubClient({
+      scriptLoad: async () => {
+        if (loading) throw new Error("LOADING Redis is loading the dataset in memory");
+        return "sha";
+      },
+    });
+    const b = new RedisBackend({ client, logger: quiet });
+    await expect(b.publish("c", "[]")).rejects.toThrow("LOADING");
+    await expect(b.listen("c", () => {})).rejects.toThrow("LOADING");
+    loading = false;
+    expect(await b.publish("c", "[]")).toBe(7);
+    await b.listen("c", () => {});
+    expect(calls).toEqual(["cmd.connect", "sub.connect"]);
+    await b.close();
+    await expect(b.publish("c", "[]")).rejects.toThrow("closed");
+  });
+
+  it("fails calls after 5 s without a connection, and serves them once there is one", async () => {
+    let up!: () => void;
+    const { client } = stubClient({ connect: () => new Promise<void>((r) => (up = r)) });
+    const b = new RedisBackend({ client, logger: quiet });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const failed = expect(b.publish("c", "[]")).rejects.toThrow("no connection to Redis after 5 s");
+      await vi.advanceTimersByTimeAsync(5000);
+      await failed;
+    } finally {
+      vi.useRealTimers();
+    }
+    const later = b.publish("c", "[]");
+    up(); // the command connection, then the subscriber's
+    await settle(1);
+    up();
+    expect(await later).toBe(7);
+  });
+
+  it("fails a publish and a listen that Redis doesn't answer within 5 s, and works once it does", async () => {
+    let frozen = true;
+    let confirm!: () => void;
+    const { client, calls } = stubClient({
+      evalSha: async () => (frozen ? never() : 7),
+      subscribe: () => (frozen ? new Promise<void>((r) => (confirm = r)) : Promise.resolve()),
+    });
+    const b = new RedisBackend({ client, logger: quiet });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const failed = Promise.all([
+        expect(b.publish("c", "[]")).rejects.toThrow("no answer from Redis after 5 s"),
+        expect(b.listen("c", () => {})).rejects.toThrow("no answer from Redis after 5 s"),
+        expect(b.listen("c", () => {})).rejects.toThrow("no answer from Redis after 5 s"), // waits for the same subscription
+      ]);
+      await vi.advanceTimersByTimeAsync(5000);
+      await failed;
+    } finally {
+      vi.useRealTimers();
+    }
+    frozen = false;
+    confirm(); // the old subscription, which nobody wants any more
+    await settle(1);
+    expect(calls.at(-1)).toBe("sub.unsubscribe viewdat:ch:c");
+    expect(await b.publish("c", "[]")).toBe(7);
+    await b.listen("c", () => {});
+    await b.close();
+  });
+
+  it("closes while Redis never answers: at once before it started, and after a moment afterwards", async () => {
+    const unstarted = stubClient({ connect: never });
+    await new RedisBackend({ client: unstarted.client, logger: quiet }).close();
+    expect(unstarted.calls).toEqual(["cmd.connect", "sub.destroy"]); // a client that was passed in stays the app's
+
+    const gone = stubClient({ quit: never });
+    const b = new RedisBackend({ client: gone.client, logger: quiet });
+    await b.publish("c", "[]");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const closed = b.close();
+      await vi.advanceTimersByTimeAsync(1000);
+      await closed;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(gone.calls.slice(-2)).toEqual(["sub.quit", "sub.destroy"]);
+  });
+
+  it("closes its own clients while nothing listens at the URL", async () => {
+    const b = new RedisBackend({ url: "redis://127.0.0.1:1", logger: quiet });
+    await sleep(20);
+    await b.close();
+    const { cmd, sub } = b as unknown as Record<"cmd" | "sub", { isOpen: boolean }>;
+    expect([cmd.isOpen, sub.isOpen]).toEqual([false, false]);
+  });
+});
 
 describe.skipIf(!URL)("RedisBackend", () => {
   const admin = createClient({ url: URL });
@@ -164,6 +294,41 @@ describe.skipIf(!URL)("RedisBackend", () => {
     expect(got).toEqual([1, 2, 3, 4]);
   });
 
+  it("a channel listened to again after Redis didn't confirm it gets its batches", async () => {
+    const to = new globalThis.URL(URL!);
+    let held: (() => void)[] | null = null;
+    const proxy = createServer((a) => {
+      const b = connect(Number(to.port || 6379), to.hostname);
+      for (const [from, dest] of [
+        [a, b],
+        [b, a],
+      ] as const) {
+        from.on("data", (d) => (held ? held.push(() => dest.write(d)) : dest.write(d)));
+        from.on("close", () => dest.destroy());
+        from.on("error", () => {});
+      }
+    });
+    await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
+    const b = backend(prefix(), { url: `redis://127.0.0.1:${(proxy.address() as AddressInfo).port}` });
+    await b.publish("c", "[]");
+    held = [];
+    await expect(b.listen("c", () => {})).rejects.toThrow("no answer from Redis after 5 s");
+    const got: number[] = [];
+    const listening = b.listen("c", (x) => got.push(x.seq));
+    await settle(1);
+    const release = held;
+    held = null;
+    for (const send of release) send();
+    await listening;
+    await b.seq("c");
+    await sleep(50); // the old subscription is cleaned up
+    const seq = await b.publish("c", "[]");
+    await until(() => got.length > 0);
+    expect(got).toEqual([seq]);
+    await b.close();
+    proxy.close();
+  }, 10_000);
+
   it("a batch published during the outage is replayed for a channel whose baseline came from seq()", async () => {
     const p = prefix();
     const a = backend(p);
@@ -283,6 +448,22 @@ describe.skipIf(!URL)("RedisBackend", () => {
       const again = await testClient(one.app).stream({ channels: ["order/1"], lastEventId: { "order/1": base }, user: { id: "u1" } });
       expect(await again.next()).toEqual({ channel: "order/1", seq: base + 1, ops: [{ op: "setState", values: { a: 1 } }] });
       again.close();
+    });
+
+    it("renders in the async context of the subscriber's connection, whichever instance publishes", async () => {
+      const als = new AsyncLocalStorage<string>();
+      const { one, two } = tier(prefix());
+      for (const { app } of [one, two]) app.section("who", { varies: ["user"], render: () => ({ type: "Text", props: { text: `in ${als.getStore()}` } }) });
+      // Bob's connection is the first on the channel: it starts the Redis subscription.
+      const open = (id: string) => als.run(id, () => testClient(two.app).stream({ channels: ["g"], user: { id } }));
+      const streams = [await open("bob"), await open("ann")];
+      await Promise.all(streams.map((s) => s.next()));
+      for (const from of [one, two]) {
+        await als.run("eve", () => from.app.publish("g", [{ op: "replace", id: "x", node: { section: "who" } }]));
+        const got = await Promise.all(streams.map((s) => s.next()));
+        expect(got.map((m) => /in \w+/.exec(JSON.stringify(m))![0])).toEqual(["in bob", "in ann"]);
+      }
+      for (const s of streams) s.close();
     });
 
     it("renders a user's section on the instance that holds the subscriber, never through the shared cache", async () => {

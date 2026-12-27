@@ -2,6 +2,7 @@ import type { Logger } from "../errors.js";
 import { isNode, type Source, type SourceNode, type SourceOp } from "../types.js";
 import { mapChildren } from "../walk.js";
 import { failed } from "./rewrite.js";
+import { quoted } from "../util.js";
 
 /**
  * The remote ids (`ns/...`) one response shows (sections §8.2): a client refuses a whole page, or an answer's ops, that
@@ -97,7 +98,7 @@ export class RemoteIds {
     if (as !== undefined && n.id !== as && this.isRemote(n.id ?? as)) n = { ...n, id: as };
     if (this.isRemote(n.id)) {
       if (this.isTaken(n.id)) {
-        this.logger.error(`two nodes of one response have the remote id "${n.id}": the second is sent without it`);
+        this.logger.error(`two nodes of one response have the remote id ${quoted(String(n.id))}: the second is sent without it`);
         n = { ...n };
         delete n.id;
       } else this.take(n.id);

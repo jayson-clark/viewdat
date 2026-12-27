@@ -7,12 +7,12 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from .. import _json
-from .._errors import ViewdatError
+from .._errors import PlatformError, ViewdatError, quoted
 from .._http import CONTENT_TYPE, decode_component, dumps
 from .._keys import check_keys
 from .._probe import unguarded
 from .._sse import valid_channel
-from .._tasks import maybe
+from .._tasks import HANDLERS, RENDERS, call
 from .._types import Op
 from .errors import failed, invalid
 from .rewrite import Rewriter, Size
@@ -20,9 +20,9 @@ from .signature import RemoteKey, verify_signature
 from .sink import RemoteSink, note_caching
 from .transport import (
     DEFAULT_TIMEOUT,
+    MAX_ANSWER_BYTES,
     RemoteResponse,
     Transport,
-    default_transport,
     send_request,
     shared_transport,
 )
@@ -45,7 +45,17 @@ class Remote:
     """A platform registered with ``app.remote(ns, ...)`` (sections §8). Show one of its views
     from a section's render with ``await remote.view(ctx, path)``."""
 
-    __slots__ = ("ns", "base_url", "part", "timeout", "_headers", "_keys", "_transport", "_info")
+    __slots__ = (
+        "ns",
+        "base_url",
+        "part",
+        "timeout",
+        "_headers",
+        "_thread",
+        "_keys",
+        "_transport",
+        "_info",
+    )
 
     def __init__(
         self,
@@ -58,6 +68,7 @@ class Remote:
         timeout: float = DEFAULT_TIMEOUT,
         transport: Transport | None = None,
         info: CatalogInfo,
+        thread: bool,
     ) -> None:
         if not isinstance(ns, str) or not _NAMESPACE.fullmatch(ns):
             raise ValueError(f'remote "{ns}": a namespace is a lowercase name (a-z, 0-9, -)')
@@ -72,13 +83,11 @@ class Remote:
         #: Seconds a request to the platform may take.
         self.timeout: float = timeout
         self._headers = headers
+        #: Whether ``headers`` runs in a worker thread.
+        self._thread = thread
         self._keys = tuple(publish_keys)
         check_keys("publish key", self._keys)
-        if transport is None:
-            transport = (
-                shared_transport() if timeout == DEFAULT_TIMEOUT else default_transport(timeout)
-            )
-        self._transport = transport
+        self._transport: Transport = transport or shared_transport(timeout)
         self._info = info
 
     async def view(self, ctx: Context, path: str) -> dict[str, Any] | None:
@@ -90,7 +99,9 @@ class Remote:
         # not from what is forwarded.
         ctx = unguarded(ctx)
         if not is_platform_path(path):
-            raise ValueError(f'remote "{self.ns}": "{path}" isn\'t a platform path (sections §8)')
+            raise ValueError(
+                f'remote "{self.ns}": {quoted(str(path))} isn\'t a platform path (sections §8)'
+            )
         headers = await self._request_headers(ctx)
         sink: RemoteSink | None = ctx._remote_sink
         if headers is None:
@@ -99,24 +110,27 @@ class Remote:
             return None
         res = await self._send("GET", path, {**headers, "Accept": CONTENT_TYPE}, None)
         if res.status != 200 and res.status != 204:
-            raise failed(f"GET {path} answered {res.status}")
+            raise failed(f"GET {quoted(path)} answered {res.status}")
         # Only an answer that is shown counts: a failure's fallback is the host's own.
         if res.status == 204:
             if sink is not None:
                 note_caching(sink, res.headers, headers)
             return None
-        doc = _answer_json(res, f"GET {path}")
+        doc = _answer_json(res, f"GET {quoted(path)}")
         if not isinstance(doc, dict) or "root" not in doc:
-            raise failed(f"GET {path} answered something that isn't a document")
+            raise failed(f"GET {quoted(path)} answered something that isn't a document")
         # Events post to the path the platform says the view is at, which must be a platform
         # path too.
         at = doc["path"] if isinstance(doc.get("path"), str) else path
         if not is_platform_path(at):
-            raise failed(f'GET {path} answered a document whose path "{at}" isn\'t a platform path')
+            raise failed(
+                f"GET {quoted(path)} answered a document whose path {quoted(at)} isn't a "
+                "platform path"
+            )
         size = Size()
         rewritten = Rewriter(self.ns, at).document(doc, size)
         if doc["root"] is not None and rewritten["root"] is None:
-            raise failed(f"GET {path} answered a document whose root isn't a node")
+            raise failed(f"GET {quoted(path)} answered a document whose root isn't a node")
         if sink is not None:
             sink.add_document(rewritten, size)
             note_caching(sink, res.headers, headers)
@@ -139,7 +153,8 @@ class Remote:
         if client.timezone is not None:
             out["Viewdat-Timezone"] = client.timezone
         if self._headers is not None:
-            extra = await maybe(self._headers(ctx))
+            pool = RENDERS if ctx._env.lenient else HANDLERS
+            extra = await call(self._headers, ctx, thread=self._thread, pool=pool)
             if extra:
                 out.update(extra)
         return out
@@ -149,7 +164,13 @@ class Remote:
     ) -> RemoteResponse:
         """A request to platform path ``path``."""
         return await send_request(
-            self._transport, self.timeout, method, self.base_url + path, headers, body, path
+            self._transport,
+            self.timeout,
+            method,
+            self.base_url + path,
+            headers,
+            body,
+            quoted(path),
         )
 
     async def _forward(
@@ -174,16 +195,18 @@ class Remote:
             headers["Viewdat-Idempotency-Key"] = idempotency_key
         res = await self._send("POST", path, headers, dumps(self._event_body(req, sid)))
         if res.status == 401:
-            raise failed(f"POST {path}: the platform refused the host's credentials (401)")
+            raise failed(f"POST {quoted(path)}: the platform refused the host's credentials (401)")
         if res.status < 200 or 300 <= res.status < 400:
-            raise failed(f"POST {path} answered a redirect ({res.status}), which isn't followed")
-        answer = _answer_json(res, f"POST {path} ({res.status})")
+            raise failed(
+                f"POST {quoted(path)} answered a redirect ({res.status}), which isn't followed"
+            )
+        answer = _answer_json(res, f"POST {quoted(path)} ({res.status})")
         rewriter = Rewriter(self.ns, path)
         if not 200 <= res.status < 300:
             raise _event_error(res.status, answer, rewriter)
         ops = answer.get("ops") if isinstance(answer, dict) else None
         if not isinstance(ops, list):
-            raise failed(f"POST {path} answered without ops")
+            raise failed(f"POST {quoted(path)} answered without ops")
         return rewriter.batch(ops)
 
     def _event_body(self, req: Mapping[str, Any], section_id: str | None) -> dict[str, Any]:
@@ -242,7 +265,7 @@ def _event_error(status: int, answer: Any, rewriter: Rewriter) -> ViewdatError:
     error = answer.get("error")
     error = error if isinstance(error, dict) else {}
     code, message, ops = error.get("code"), error.get("message"), answer.get("ops")
-    return ViewdatError(
+    return PlatformError(
         code if isinstance(code, str) else f"http_{status}",
         message if isinstance(message, str) else f"the platform answered {status}",
         status=_error_status(status),
@@ -261,6 +284,8 @@ def _error_status(status: int) -> int:
 
 def _answer_json(res: RemoteResponse, what: str) -> Any:
     """A platform answer's JSON body, or ``remote_failed``."""
+    if len(res.body) > MAX_ANSWER_BYTES:  # an app's own transport may have no limit
+        raise failed(f"{what}: the answer is larger than {MAX_ANSWER_BYTES} bytes")
     try:
         return _json.loads(res.body)
     except ValueError:

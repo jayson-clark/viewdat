@@ -37,23 +37,42 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           if git diff --quiet HEAD^ HEAD -- VERSION; then
             echo "VERSION unchanged: not a release commit"; exit 0
           fi
           tag="v$(tr -d '[:space:]' < VERSION)"
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then
-            echo "$tag already exists"; exit 0
+          # A rerun after a failed dispatch finds the tag already on this commit: it is released again unless a run
+          # or a GitHub release shows that it got through.
+          if tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$tag" --jq .sha 2>/dev/null); then
+            if [ "$tagged" != "$SHA" ]; then
+              echo "::notice::$tag already exists on $tagged, not this commit: nothing to release"; exit 0
+            fi
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=$tag&head_sha=$SHA" --jq .total_count)
+            if [ "$runs" != 0 ]; then
+              echo "$tag already has a release run: re-run its failed jobs if it failed"; exit 0
+            fi
+            if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --silent 2>/dev/null; then
+              echo "$tag is already released"; exit 0
+            fi
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
           fi
-          grep -q "^## \[${tag#v}\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no entry for ${tag#v}"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # This step runs repository code, so it is given no token.
+      - name: The CHANGELOG has an entry for this version
+        if: steps.check.outputs.tag
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        run: node scripts/changelog.mjs notes "${TAG#v}"
       - name: Tag the commit and dispatch the release
         if: steps.check.outputs.tag
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.check.outputs.tag }}
           SHA: ${{ github.event.workflow_run.head_sha }}
+          TAGGED: ${{ steps.check.outputs.tagged }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" --silent
+          [ "$TAGGED" = true ] || gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" --silent
           gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
-          echo "Tagged $SHA as $TAG and dispatched the release" >> "$GITHUB_STEP_SUMMARY"
+          echo "Dispatched the release of $TAG ($SHA)" >> "$GITHUB_STEP_SUMMARY"

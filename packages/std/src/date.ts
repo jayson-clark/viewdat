@@ -7,7 +7,9 @@ export function parseDate(value: unknown): Date | null {
   const m = typeof value === "string" ? ISO.exec(value) : null;
   if (!m) return null;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const date = new Date(y, mo - 1, d);
+  // Not `new Date(y, ...)`, which takes the years 0 to 99 for 19xx: a browser reports a year being typed as 0002, 0020, 0202.
+  const date = new Date(2000, 0, 1);
+  date.setFullYear(y, mo - 1, d);
   return date.getFullYear() === y && date.getMonth() === mo - 1 && date.getDate() === d ? date : null;
 }
 

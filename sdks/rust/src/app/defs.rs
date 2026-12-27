@@ -33,7 +33,8 @@ pub struct Route {
 #[derive(Clone)]
 pub(crate) struct ViewHeaders {
     pub(crate) vary: HeaderValue,
-    pub(crate) cache_control: HeaderValue,
+    /// `None` for a `304` that can't say: a cache then keeps the one it has.
+    pub(crate) cache_control: Option<HeaderValue>,
 }
 
 impl std::fmt::Debug for Route {

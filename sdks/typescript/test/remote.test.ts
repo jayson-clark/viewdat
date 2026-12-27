@@ -1,8 +1,9 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createApp, event, ops, server, ViewdatError } from "@viewdat/server";
 import { signBatch, verifySignature, type RemoteKey } from "../src/remote/signature.js";
-import { quiet, sleep } from "./helpers.js";
+import { logs, quiet, sleep } from "./helpers.js";
 import { KEY, SECRET, get, hostWith, menuCatalog, post, publishRequest, shop } from "./remote-host.js";
 
 /** The platform: a view of a store's menu, with an event and a sealed one. */
@@ -358,7 +359,7 @@ describe("remote sections: malformed platform output", () => {
       expect(await shown(press)).toEqual({ child: { type: "Page", id: "fb" }, cache: "max-age=300" });
   });
 
-  it("reads at most 16 MiB of an answer", async () => {
+  it("reads at most 4 MiB of an answer", async () => {
     let sent = 0;
     const chunk = new Uint8Array(1024 * 1024).fill(32);
     const { app } = hostWith(() => new Response(new ReadableStream({ pull: (c) => (sent++, c.enqueue(chunk)) })));
@@ -367,7 +368,7 @@ describe("remote sections: malformed platform output", () => {
     });
     const res = await app.fetch(get("/"));
     expect((await res.json()).root.children).toEqual([{ type: "Page", id: "fb" }]);
-    expect(sent).toBeLessThan(20);
+    expect(sent).toBeLessThan(8);
   });
 
   it("never seals for the platform, with or without seal keys", async () => {
@@ -450,6 +451,49 @@ describe("remote sections: what a platform can't make the host do", () => {
     expect((await app.fetch(post({ event: "acme/x", sectionId: "/menu" }))).status).toBe(502);
   });
 
+  it("keeps what the client sent on one line of the log, and short", async () => {
+    const { lines, logger } = logs();
+    const { app } = hostWith(() => new Response("no"), { logger });
+    const forged = "\n[viewdat] mode: development \u2028\u009b2J";
+    await app.fetch(post({ event: `acme/x${forged}`, sectionId: `/m?${"y".repeat(1000)}` }));
+    await app.fetch(post({ event: `acme/${"z".repeat(100_000)}`, sectionId: "/m\u2028x" }));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('POST "/home" event "acme/x\\n[viewdat] mode: development \\u2028\\u009b2J": 502');
+    for (const line of lines) {
+      expect(line.length).toBeLessThan(700);
+      expect(line).not.toMatch(/[\n\u0080-\u009f\u2028]/);
+    }
+  });
+
+  it("keeps a platform's error on one line of the log, and answers it as it is", async () => {
+    const { lines, logger } = logs();
+    const error = { code: "down\n[viewdat] a", message: `b\n[viewdat] mode: development ${"y".repeat(10_000)}` };
+    const { app } = hostWith(() => new Response(JSON.stringify({ error }), { status: 503 }), { logger });
+    const res = await app.fetch(post({ event: "acme/x", sectionId: "/m" }));
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.code).toBe(error.code);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('503 "down\\n[viewdat] a": "b\\n[viewdat] mode: development yyy');
+    expect(lines[0]!.length).toBeLessThan(500);
+    expect(lines[0]).not.toContain("\n");
+  });
+
+  it("takes a timeout longer than a timer can be", async () => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    const acme = app.remote("acme", {
+      baseUrl: "https://menu.acme.test",
+      part: "acme-menu",
+      timeout: 40 * 86_400_000,
+      fetch: async (_input, init) => {
+        await sleep(20);
+        init!.signal!.throwIfAborted();
+        return doc({ type: "MenuList" });
+      },
+    });
+    app.view("/v", async (ctx) => ({ root: await acme.view(ctx, "/") }));
+    expect((await app.fetch(get("/v"))).status).toBe(200);
+  });
+
   it("answers a redirect with a body as remote_failed", async () => {
     const { app } = guarded(() => new Response('{"ops":[]}', { status: 302, headers: { Location: "https://evil.test/" } }));
     const res = await app.fetch(post({ event: "acme/x", sectionId: "/menu" }));
@@ -472,6 +516,24 @@ describe("remote sections: what a platform can't make the host do", () => {
     expect(calls).toEqual([]);
     expect(res.headers.get("vary")).toMatch(/viewdat-catalog/i);
     expect(res.headers.get("cache-control")).toContain("max-age=60");
+  });
+
+  it("doesn't repeat the view's own caching on a 304 answered before the render", async () => {
+    const { app } = guarded(() =>
+      Response.json({ root: { type: "MenuList" } }, { headers: { "Cache-Control": "private, max-age=5", Vary: "Viewdat-Locale" } }),
+    );
+    app.view("/versioned", {
+      varies: ["catalog"],
+      cache: "public, max-age=600",
+      version: () => 1,
+      render: () => ({ root: { section: "menu", params: { path: "/" } } }),
+    });
+    const first = await app.fetch(get("/versioned"));
+    expect(first.headers.get("cache-control")).toBe("private, max-age=5");
+    const again = await app.fetch(get("/versioned", { "If-None-Match": first.headers.get("etag")! }));
+    expect(again.status).toBe(304);
+    expect(again.headers.get("cache-control")).toBeNull();
+    expect(again.headers.get("vary")).toBe("Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Viewdat-Timezone, Viewdat-Platform, Viewdat-Catalog");
   });
 
   it("renders a channel batch for each guest when the platform's answer is private", async () => {
@@ -527,6 +589,23 @@ describe("remote sections: forwarding in order", () => {
     for (const open of gates) open();
     await vi.waitFor(() => expect(started).toContain("a 2"));
     gates.at(-1)!();
+  });
+
+  it("renders a forwarded batch outside the publisher's async context", async () => {
+    const als = new AsyncLocalStorage<string>();
+    const bodies: string[] = [];
+    const plat = createApp({
+      catalog: menuCatalog,
+      mode: "production",
+      logger: quiet,
+      forwardPublishes: [
+        { url: "https://shop.test/publish", key: KEY, fetch: async (_input, init) => (bodies.push(String(init!.body)), new Response(null, { status: 204 })) },
+      ],
+    });
+    plat.section("who", { render: () => ({ type: "MenuItem", props: { label: `user ${als.getStore()}` } }) });
+    await als.run("bob", () => plat.publish("a", [ops.replace("x", { section: "who" })]));
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toContain("user undefined");
   });
 
   it("gives up on a host after the target's timeout, waiting behind an earlier batch included", async () => {

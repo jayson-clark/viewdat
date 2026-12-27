@@ -276,6 +276,16 @@ pub fn host_varying(p: &Platform, mode: Mode) -> AppHandle {
 
 /// A host whose platform answers every request with `status` and `body` (and `headers`).
 pub fn host_answered(status: u16, headers: &[(&str, &str)], body: Value) -> AppHandle {
+    host_answering(status, headers, body, Lines::default())
+}
+
+/// [`host_answered`], logging to `lines`.
+pub fn host_answering(
+    status: u16,
+    headers: &[(&str, &str)],
+    body: Value,
+    lines: Lines,
+) -> AppHandle {
     let headers: Vec<(String, String)> = headers
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -296,7 +306,7 @@ pub fn host_answered(status: u16, headers: &[(&str, &str)], body: Value) -> AppH
     let menu = acme.clone();
     App::new(shop_catalog())
         .mode(Mode::Production)
-        .logger(Lines::default())
+        .logger(lines)
         .max_body_bytes(4096)
         .remote(acme)
         .section(

@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp, ops, type StreamOptions } from "@viewdat/server";
 import { MemoryBackend } from "../src/memory-backend.js";
 import { testClient } from "@viewdat/server/testing";
-import { logs, settle, until } from "./helpers.js";
+import { logs, quiet, settle, sleep, until } from "./helpers.js";
 import { shop } from "./shop.js";
 
 function streamApp(stream: StreamOptions = {}, extra: Partial<Parameters<typeof createApp>[0]> = {}) {
@@ -104,6 +104,131 @@ describe("stream limits", () => {
     s.close();
   });
 
+  it("treats a channel whose authorize takes over 10 s as forbidden, and counts from when it starts", async () => {
+    const { lines, logger } = logs();
+    const app = createApp({ catalog: shop, mode: "production", logger });
+    let started = 0;
+    app.channel("stuck/:n", () => (started++, new Promise<never>(() => {})));
+    app.channel("ok", () => true);
+    const channels = [...Array.from({ length: 17 }, (_, i) => `stuck/${i}`), "ok"]; // the 17th waits for one of the first 16
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let s: Awaited<ReturnType<ReturnType<typeof testClient>["stream"]>>;
+    try {
+      s = await testClient(app).stream({ channels });
+      await settle(2);
+      expect(started).toBe(16);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(started).toBe(17);
+      expect(s.drain()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await settle(2);
+    } finally {
+      vi.useRealTimers();
+    }
+    const got = await s.take(18);
+    expect(got.slice(0, 17)).toEqual(channels.slice(0, 17).map((channel) => ({ channel, error: { code: "forbidden" } })));
+    expect(got[17]).toEqual({ channel: "ok", seq: 0, ops: [] });
+    expect(lines).toContain('error: channel "stuck/0": authorization failed; treated as forbidden');
+    s.close();
+  });
+
+  it("counts the batches queued behind the initial messages toward maxBufferedBytes, unless there is only one", async () => {
+    let release!: () => void;
+    const held = new Promise<boolean>((r) => (release = () => r(true)));
+    const start = async (channels: string[]) => {
+      const app = createApp({ catalog: shop, mode: "production", logger: quiet, stream: { maxBufferedBytes: 1000 } });
+      app.channel("held", () => held);
+      app.channel("*", () => true);
+      const s = await testClient(app).stream({ channels: ["held", ...channels] });
+      await until(() => app.streamMetrics().channels === channels.length);
+      await settle(2);
+      const publish = (channel: string, size: number) => app.publish(channel, [ops.setState({ a: "x".repeat(size) })]);
+      return { app, s, publish };
+    };
+    // Over the limit, summed over the channels.
+    const over = await start(["a", "b"]);
+    await over.publish("a", 600);
+    expect(over.app.streamMetrics().connections).toBe(1);
+    await over.publish("b", 600);
+    expect(over.app.streamMetrics()).toMatchObject({ connections: 0, channels: 0, slowClosed: 1 });
+    // One batch of any size, and several within the limit.
+    const one = await start(["a"]);
+    await one.publish("a", 5000);
+    const few = await start(["a", "b"]);
+    for (const ch of ["a", "b", "a"]) await few.publish(ch, 250);
+    release();
+    expect((await one.s.take(3))[2]).toMatchObject({ channel: "a", seq: 1 });
+    expect((await few.s.take(6)).slice(3).map((m) => `${m.channel} ${m.seq}`)).toEqual(["a 1", "a 2", "b 1"]);
+    // What was queued is no longer counted.
+    for (const { app, s, publish } of [one, few]) {
+      await publish("a", 900);
+      await s.next();
+      expect(app.streamMetrics()).toMatchObject({ connections: 1, slowClosed: 0 });
+      s.close();
+    }
+  });
+
+  it("renders at most maxConcurrentRenders batches at once, first come, first served, nested and shared renders included", async () => {
+    const { app } = streamApp({ maxConcurrentRenders: 2, maxConnectionsPerUser: 100 });
+    let active = 0;
+    let peak = 0;
+    const order: string[] = [];
+    app.section("inner", { varies: ["user"], render: () => ({ type: "Text", props: { text: "in" } }) });
+    // Declares less than its nested section varies on, so the first render stores its message under a wider key too.
+    app.section("outer", {
+      varies: ["locale"],
+      render: async (ctx) => {
+        order.push((ctx.user as { id: string }).id);
+        peak = Math.max(peak, ++active);
+        await settle(2);
+        const node = await ctx.section("inner");
+        active--;
+        return node;
+      },
+    });
+    const users = Array.from({ length: 12 }, (_, i) => `u${i}`);
+    const streams = await Promise.all(users.map((id) => testClient(app).stream({ channels: ["a"], user: { id } })));
+    await Promise.all(streams.map((s) => s.next()));
+    const publish = () => app.publish("a", [ops.replace("x", { section: "outer" })]);
+    await Promise.all([publish(), publish()]);
+    for (const s of streams) expect((await s.take(2)).map((m) => m.seq)).toEqual([1, 2]);
+    // By now it is known to vary on the user: a render for each, all wanted at once.
+    order.length = 0;
+    await publish();
+    await Promise.all(streams.map((s) => s.next()));
+    expect(order).toEqual(users);
+    expect(peak).toBe(2);
+    for (const s of streams) s.close();
+  });
+
+  it("doesn't count the wait for a render slot toward a section's 10 s", async () => {
+    const { app } = streamApp({ maxConcurrentRenders: 1 });
+    const done: (() => void)[] = [];
+    app.section("slow", {
+      varies: ["user"],
+      render: () => new Promise((r) => done.push(() => r({ type: "Text", props: { text: "done" } }))),
+    });
+    const streams = await Promise.all(["u1", "u2"].map((id) => testClient(app).stream({ channels: ["a"], user: { id } })));
+    await Promise.all(streams.map((s) => s.next()));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await app.publish("a", [ops.replace("x", { section: "slow" })]);
+      for (let i = 0; i < 2; i++) {
+        await settle(2);
+        expect(done).toHaveLength(i + 1);
+        await vi.advanceTimersByTimeAsync(8000);
+        done[i]!();
+      }
+      await settle(2);
+    } finally {
+      vi.useRealTimers();
+    }
+    for (const s of streams) {
+      expect(JSON.stringify((await s.next()).ops)).toContain("done");
+      s.close();
+    }
+  });
+
   it("closes connections at maxConnectionAge (jittered down by up to 10%)", async () => {
     const { app } = streamApp({ maxConnectionAge: 40 });
     const s = await testClient(app).stream({ channels: ["a"] });
@@ -112,6 +237,14 @@ describe("stream limits", () => {
     await expect(s.next(2000)).rejects.toThrow(/ended/);
     expect(Date.now() - t0).toBeLessThan(1000);
     expect(app.streamMetrics()).toMatchObject({ connections: 0, ageClosed: 1 });
+  });
+
+  it("takes a maxConnectionAge and a pingInterval longer than a timer can be", async () => {
+    const { app } = streamApp({ maxConnectionAge: 60 * 86_400_000, pingInterval: Infinity });
+    const s = await testClient(app).stream({ channels: ["a"] });
+    await sleep(20);
+    expect(app.streamMetrics()).toMatchObject({ connections: 1, ageClosed: 0 });
+    s.close();
   });
 
   it("treats no auth hook (or a null user) as anonymous: not counted against the per-user cap", async () => {

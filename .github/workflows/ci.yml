@@ -111,7 +111,7 @@ jobs:
         with:
           name: ts-dist
       - name: Pack
-        run: pnpm -r --filter './packages/*' --filter '!./packages/bench' --filter '!./packages/conformance' --filter ./sdks/typescript pack --pack-destination "$RUNNER_TEMP/packs"
+        run: node scripts/packages.mjs pack "$RUNNER_TEMP/packs"
       - name: publint and Are the Types Wrong
         run: |
           for t in "$RUNNER_TEMP"/packs/*.tgz; do
@@ -186,6 +186,10 @@ jobs:
         if: matrix.python == '3.12'
         working-directory: sdks/python
         run: uv run --frozen pyright
+      - name: Build the package as a release does (hashed build dependencies)
+        if: matrix.python == '3.12'
+        working-directory: sdks/python
+        run: uv build --build-constraints build-constraints.txt --require-hashes --out-dir "$RUNNER_TEMP/dist"
       - name: Example server tests
         working-directory: examples/server-python
         run: uv run --frozen pytest -q
@@ -216,6 +220,7 @@ jobs:
           workspaces: |
             sdks/rust
             examples/server-rust
+            packages/bench/servers/rust
       - name: SDK tests (unit + conformance, with the Redis backend against a real Redis)
         working-directory: sdks/rust
         run: cargo test --all-features --locked
@@ -231,6 +236,9 @@ jobs:
           cargo test --locked
           cargo clippy --all-targets --locked -- -D warnings
           cargo fmt --check
+      - name: Bench server compiles
+        working-directory: packages/bench/servers/rust
+        run: cargo check --locked
 
   rust-minimal:
     name: Rust (no default features)
@@ -445,6 +453,12 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: examples/server-rust/Cargo.toml
+          command: check
+          command-arguments: advisories bans sources
+      - name: Rust bench server (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: packages/bench/servers/rust/Cargo.toml
           command: check
           command-arguments: advisories bans sources
 

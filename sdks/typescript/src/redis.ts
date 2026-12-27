@@ -7,11 +7,13 @@
  *
  *     const app = createApp({ catalog, stream: { backend: new RedisBackend({ url: process.env.REDIS_URL }) } });
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { createClient } from "redis";
 import type { ChannelBackend, PublishedBatch } from "./channel-backend.js";
 import { consoleLogger, type Logger } from "./errors.js";
 import { AGE_SCRIPT, PUBLISH_SCRIPT, READ_SCRIPT } from "./redis-scripts.js";
+import { quoted, within } from "./util.js";
 
 /** The parts of a node-redis client the backend uses (so any client of that shape works, including a test double). */
 export interface RedisCommands {
@@ -20,6 +22,8 @@ export interface RedisCommands {
   connect(): Promise<unknown>;
   /** Closes the connection gracefully. */
   quit(): Promise<unknown>;
+  /** Closes the connection at once, or gives up on opening it. */
+  destroy(): void;
   /** Listens for connection events (`"error"`). */
   on(event: string, listener: (...args: any[]) => void): unknown;
   /** A new client with the same options, which the backend uses as its subscriber connection. */
@@ -50,10 +54,13 @@ export interface RedisCommands {
 
 /** The parts of a node-redis client the backend uses as its subscriber connection (what `RedisCommands.duplicate()` returns). */
 export interface RedisSubscriber {
+  readonly isOpen: boolean;
   /** Opens the connection. */
   connect(): Promise<unknown>;
   /** Closes the connection gracefully. */
   quit(): Promise<unknown>;
+  /** Closes the connection at once, or gives up on opening it. */
+  destroy(): void;
   /** Listens for connection events (`"error"`, `"reconnecting"`, `"ready"`). */
   on(event: string, listener: (...args: any[]) => void): unknown;
   /** `SUBSCRIBE`: calls `listener` with each message published to `channel`. */
@@ -89,12 +96,19 @@ interface Listening {
   onMessage: (message: string) => void;
 }
 
+const closedError = () => new Error("RedisBackend: the backend is closed");
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** What waiting for another instance's render, and the render itself, are allowed to take (A.5). */
 const LOCK_MS = 5000;
 const CACHE_MS = 30_000;
+/** How long a call waits for the backend to start: as long as node-redis gives a command. */
+const START_WAIT_MS = 5000;
+/** How long a command may take: node-redis has no limit for one it has sent. */
+const ANSWER_MS = 5000;
+/** How long `close()` waits for Redis to answer before it drops the connections. */
+const QUIT_MS = 1000;
 /** Channels read at once when resynchronizing after a reconnect. */
 const RESYNC_CHUNK = 100;
 const POLL_MS = 25;
@@ -116,7 +130,10 @@ export class RedisBackend implements ChannelBackend {
   private readonly ownLogger: boolean;
   private readonly replayMs: number;
   private readonly replayBatches: number;
-  private readonly started: Promise<void>;
+  /** The start under way. A failed one is forgotten, so the next call tries again. */
+  private starting: Promise<void> | undefined;
+  /** Starts outside any request: the connections outlive the one whose call starts them. */
+  private readonly outsideRequests = AsyncLocalStorage.snapshot();
   private readonly shas = new Map<string, string>();
   private readonly listening = new Map<string, Listening>();
   private readonly flights = new Map<string, Promise<string>>();
@@ -140,36 +157,54 @@ export class RedisBackend implements ChannelBackend {
     this.sub.on("ready", () => {
       if (this.connected && !this.closed) void this.resync().catch((e) => this.logger.error("RedisBackend: resubscribing after a reconnect failed", e));
     });
-    this.started = this.start();
-    this.started.catch(() => {}); // surfaced by the first call that awaits it
+    this.start().catch(() => {}); // surfaced by the calls that wait for it
   }
 
-  private async start(): Promise<void> {
+  private start(): Promise<void> {
+    return (this.starting ??= this.outsideRequests(() => this.connect()).catch((e) => {
+      this.starting = undefined;
+      throw e;
+    }));
+  }
+
+  private async connect(): Promise<void> {
     if (!this.cmd.isOpen) await this.cmd.connect();
-    await this.sub.connect();
+    if (this.closed) throw closedError();
+    if (!this.sub.isOpen) await this.sub.connect();
     for (const src of [PUBLISH_SCRIPT, READ_SCRIPT, AGE_SCRIPT]) this.shas.set(src, await this.cmd.scriptLoad(src));
     this.connected = true;
+  }
+
+  /** Resolves once the backend has started. Fails when Redis can't be reached for a while: node-redis itself retries forever. */
+  private async ready(): Promise<void> {
+    if (this.closed) throw closedError();
+    if (!this.connected) await within(this.start(), START_WAIT_MS, () => new Error(`RedisBackend: no connection to Redis after ${START_WAIT_MS / 1000} s`));
   }
 
   private key(kind: string, name: string): string {
     return `${this.prefix}:${kind}:${name}`;
   }
 
+  /** A command's reply, or a failure when Redis takes the connection but doesn't answer. It may still run the command later. */
+  private answer<T>(reply: Promise<T>): Promise<T> {
+    return within(reply, ANSWER_MS, () => new Error(`RedisBackend: no answer from Redis after ${ANSWER_MS / 1000} s`));
+  }
+
   /** Runs a registered script: `EVALSHA`, and `EVAL` when Redis doesn't know it (a restart, `SCRIPT FLUSH`). */
   private async script(src: string, keys: string[], args: string[]): Promise<unknown> {
     const opts = { keys, arguments: args };
     try {
-      return await this.cmd.evalSha(this.shas.get(src)!, opts);
+      return await this.answer(this.cmd.evalSha(this.shas.get(src)!, opts));
     } catch (e) {
       if (!/NOSCRIPT/.test((e as Error)?.message ?? "")) throw e;
-      return this.cmd.eval(src, opts);
+      return this.answer(this.cmd.eval(src, opts));
     }
   }
 
   // ── Publishing and reading (A.3, A.4) ─────────────────────────────────────
 
   async publish(channel: string, ops: string): Promise<number> {
-    await this.started;
+    await this.ready();
     const seq = await this.script(
       PUBLISH_SCRIPT,
       [this.key("seq", channel), this.key("log", channel)],
@@ -179,7 +214,7 @@ export class RedisBackend implements ChannelBackend {
   }
 
   private async read(channel: string, last: number, max: number): Promise<unknown[]> {
-    await this.started;
+    await this.ready();
     return (await this.script(READ_SCRIPT, [this.key("seq", channel), this.key("log", channel)], [String(last), String(max)])) as unknown[];
   }
 
@@ -190,7 +225,7 @@ export class RedisBackend implements ChannelBackend {
   }
 
   async age(channel: string): Promise<number | null> {
-    await this.started;
+    await this.ready();
     const age = Number(await this.script(AGE_SCRIPT, [this.key("log", channel)], []));
     return age < 0 ? null : age;
   }
@@ -222,7 +257,7 @@ export class RedisBackend implements ChannelBackend {
   // ── Listening (A.4) ───────────────────────────────────────────────────────
 
   async listen(channel: string, deliver: (batch: PublishedBatch) => void): Promise<() => void> {
-    await this.started;
+    await this.ready();
     let l = this.listening.get(channel);
     if (!l) {
       const delivers = new Set<(batch: PublishedBatch) => void>();
@@ -243,10 +278,17 @@ export class RedisBackend implements ChannelBackend {
         },
       };
       // The subscription is confirmed before listen resolves: nothing published after it is missed.
-      made.ready = this.sub.subscribe(key, made.onMessage).then(() => undefined);
+      const subscribed = this.sub.subscribe(key, made.onMessage);
+      made.ready = this.answer(subscribed).then(() => undefined);
       this.listening.set(channel, (l = made));
       made.ready.catch(() => {
         if (this.listening.get(channel) === made) this.listening.delete(channel);
+        // Confirmed after all, when nobody waits for it any more. A new subscription to the channel goes first: while it
+        // isn't confirmed, node-redis would unsubscribe the channel for both.
+        subscribed
+          .then(() => this.listening.get(channel)?.ready.catch(() => {}))
+          .then(() => this.closed || this.sub.unsubscribe(key, made.onMessage))
+          .catch(() => {});
       });
     }
     l.delivers.add(deliver);
@@ -257,7 +299,7 @@ export class RedisBackend implements ChannelBackend {
       if (mine.delivers.size > 0 || this.listening.get(channel) !== mine) return;
       this.listening.delete(channel);
       if (!this.closed)
-        this.sub.unsubscribe(mine.key, mine.onMessage).catch((e) => this.logger.error(`RedisBackend: unsubscribing from "${channel}" failed`, e));
+        this.sub.unsubscribe(mine.key, mine.onMessage).catch((e) => this.logger.error(`RedisBackend: unsubscribing from ${quoted(channel)} failed`, e));
     };
   }
 
@@ -271,7 +313,7 @@ export class RedisBackend implements ChannelBackend {
       try {
         d(batch);
       } catch (e) {
-        this.logger.error(`RedisBackend: a listener of channel "${channel}" threw on seq ${batch.seq}`, e);
+        this.logger.error(`RedisBackend: a listener of channel ${quoted(channel)} threw on seq ${batch.seq}`, e);
       }
     }
   }
@@ -287,7 +329,7 @@ export class RedisBackend implements ChannelBackend {
    * replayed becomes a gap, which clients recover from (A.4).
    */
   private async resync(): Promise<void> {
-    await this.sub.ping().catch(() => {}); // replies come in order: the library's resubscribe has completed
+    await this.answer(this.sub.ping()).catch(() => {}); // replies come in order: the library's resubscribe has completed
     // Channels are read concurrently, in chunks; each one's replay, then held messages, then live stay in order.
     const all = [...this.listening];
     for (let i = 0; i < all.length; i += RESYNC_CHUNK) await Promise.all(all.slice(i, i + RESYNC_CHUNK).map(([channel, l]) => this.resyncChannel(channel, l)));
@@ -302,7 +344,7 @@ export class RedisBackend implements ChannelBackend {
       cur = Number(r[0]);
       replay = l.last >= 0 ? this.batches(channel, l.last, r) : null;
     } catch (e) {
-      this.logger.error(`RedisBackend: reading channel "${channel}" after a reconnect failed`, e);
+      this.logger.error(`RedisBackend: reading channel ${quoted(channel)} after a reconnect failed`, e);
     }
     const held = l.held ?? [];
     l.held = null;
@@ -327,32 +369,32 @@ export class RedisBackend implements ChannelBackend {
   }
 
   private async shared(key: string, compute: () => Promise<string>): Promise<string> {
-    await this.started;
+    await this.ready();
     const h = sha256(key);
     const exp = this.key("exp", h);
     const lock = this.key("lock", h);
     const give = Date.now() + LOCK_MS;
     for (;;) {
-      const hit = await this.cmd.get(exp);
+      const hit = await this.answer(this.cmd.get(exp));
       if (hit !== null) return hit;
-      if ((await this.cmd.set(lock, "1", { condition: "NX", expiration: { type: "PX", value: LOCK_MS } })) !== null) {
+      if ((await this.answer(this.cmd.set(lock, "1", { condition: "NX", expiration: { type: "PX", value: LOCK_MS } }))) !== null) {
         try {
           // The winner may have stored its value and released the lock between our GET and our SET NX.
-          const done = await this.cmd.get(exp);
+          const done = await this.answer(this.cmd.get(exp));
           if (done !== null) return done;
           const value = await compute();
-          if ((await this.cmd.set(exp, value, { condition: "NX", expiration: { type: "PX", value: CACHE_MS } })) !== null) return value;
-          return (await this.cmd.get(exp)) ?? value; // another writer was first: every instance sends the same bytes
+          if ((await this.answer(this.cmd.set(exp, value, { condition: "NX", expiration: { type: "PX", value: CACHE_MS } }))) !== null) return value;
+          return (await this.answer(this.cmd.get(exp))) ?? value; // another writer was first: every instance sends the same bytes
         } finally {
-          await this.cmd.del(lock).catch(() => {});
+          await this.answer(this.cmd.del(lock)).catch(() => {});
         }
       }
       // Another instance is rendering: poll for its result until the lock is gone (then start again).
       while (Date.now() < give) {
         await sleep(POLL_MS);
-        const v = await this.cmd.get(exp);
+        const v = await this.answer(this.cmd.get(exp));
         if (v !== null) return v;
-        if ((await this.cmd.exists(lock)) === 0) break;
+        if ((await this.answer(this.cmd.exists(lock))) === 0) break;
       }
       if (Date.now() >= give) return compute(); // after 5 s of waiting: render locally, without storing
     }
@@ -361,15 +403,15 @@ export class RedisBackend implements ChannelBackend {
   // ── Learned widenings (A.6) ───────────────────────────────────────────────
 
   async widenings(sectionsKey: string): Promise<string[]> {
-    await this.started;
-    return this.cmd.sMembers(this.key("widen", sha256(sectionsKey)));
+    await this.ready();
+    return this.answer(this.cmd.sMembers(this.key("widen", sha256(sectionsKey))));
   }
 
   async widen(sectionsKey: string, dims: readonly string[]): Promise<void> {
-    await this.started;
+    await this.ready();
     const key = this.key("widen", sha256(sectionsKey));
-    await this.cmd.sAdd(key, [...dims]);
-    await this.cmd.pExpire(key, 86_400_000);
+    await this.answer(this.cmd.sAdd(key, [...dims]));
+    await this.answer(this.cmd.pExpire(key, 86_400_000));
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -378,12 +420,16 @@ export class RedisBackend implements ChannelBackend {
     if (!this.ownLogger) this.logger = logger;
   }
 
-  /** Stops listening and closes the subscriber connection (and the command connection, when the backend created it). */
+  /** Stops listening and closes the subscriber connection (and the command connection, when the backend created it). It doesn't wait for a Redis that is down. */
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    await this.started.catch(() => {});
-    await this.sub.quit().catch(() => {});
-    if (this.owned) await this.cmd.quit().catch(() => {});
+    await Promise.all((this.owned ? [this.sub, this.cmd] : [this.sub]).map((c) => this.quit(c)));
+  }
+
+  /** Lets a started connection finish what it was sent, for a moment. Without Redis `quit()` may never settle. */
+  private async quit(c: RedisSubscriber | RedisCommands): Promise<void> {
+    if (this.connected) await within(c.quit(), QUIT_MS, () => new Error("no answer")).catch(() => {});
+    c.destroy();
   }
 }

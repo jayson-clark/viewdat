@@ -1,0 +1,2 @@
+# What the release build runs (release.yml). Renovate keeps the pin and build-constraints.txt current.
+hatchling==1.33.0

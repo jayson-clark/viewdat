@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from viewdat._remote.transport import _pool
+from viewdat._remote.transport import _pool, encoded
 from viewdat.remote import default_transport
 
 
@@ -110,3 +110,34 @@ async def test_the_default_transport_doesnt_follow_redirects() -> None:
     finally:
         server_.shutdown()
         server_.server_close()
+
+
+@pytest.mark.parametrize(
+    ("url", "sent"),
+    [
+        ("http://h/a%20b/%zz?q=%C3%A9&r=a+b", "http://h/a%20b/%zz?q=%C3%A9&r=a+b"),
+        ("http://h/café x?q=é 🍵", "http://h/caf%C3%A9%20x?q=%C3%A9%20%F0%9F%8D%B5"),
+        ("http://h:80/a\"'<>^`{}|[]~", "http://h:80/a%22'%3C%3E%5E%60%7B%7D|[]~"),
+        ("http://h?a\"'<>^`{}|[]~?", "http://h?a%22%27%3C%3E^`{}|[]~?"),
+        ("https://café.test/ é", "https://café.test/%20%C3%A9"),
+    ],
+)
+def test_encodes_a_url_as_fetch_does(url: str, sent: str) -> None:
+    assert encoded(url) == sent
+
+
+@pytest.mark.anyio
+async def test_the_default_transport_sends_paths_with_spaces_and_non_ascii_characters() -> None:
+    lines: list[bytes] = []
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        lines.append(await reader.readline())
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+        writer.close()
+
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        url = f"http://127.0.0.1:{port}/café/a b%2Fc?q=ü"
+        assert (await default_transport(5)("GET", url, {}, None)).status == 204
+    assert lines == [b"GET /caf%C3%A9/a%20b%2Fc?q=%C3%BC HTTP/1.1\r\n"]

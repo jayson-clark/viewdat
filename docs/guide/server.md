@@ -181,7 +181,7 @@ App::new(catalog())
 
 ## Views and events
 
-- **A view's events answer only at that view's path.** A global event (`app.event("recs.dismiss", ...)`) answers on every path, and its name must contain a dot. A view's own event wins over a global one of the same name.
+- **A view's events answer only at that view's path.** A global event (`app.event("recs.dismiss", ...)`) answers on every path, and its name must contain a dot. A view's own event wins over a global one of the same name. Where several patterns match a path, only the [most specific](#paths) one's events answer there.
 - **A view returns** its `root`, and optionally `state`, `meta`, `channels`, a `theme`, and `options`: `refreshOnFocus` reloads it when the user comes back, and `offline` keeps a copy on the device. `offline: "first"` also opens that copy at once next time, online too, and then reloads it ([client](client.md#offline)): use it for views that are the same for everyone or change slowly. In Python, the options are arguments of `Document` (`offline="first"`); in Rust, `.with_refresh_on_focus()`, `.with_offline()`, and `.with_offline_first()`.
 - **An event handler returns a list** of ops, and actions for the client to run after them. Any action works except `server`. `publish` and an error's `ops` take the same list.
 - **Input is validated first.** Args and state are checked against their schemas, with no type coercion. A mismatch is `400 invalid_args` or `400 invalid_state`.
@@ -507,7 +507,7 @@ What your server does with it ([sections §8](../../spec/sections.md#8-remote-se
 - **Its names go under the namespace.** The platform's node ids, state keys, events, and channels become `acme/...`, so they can't collide with yours. Target them that way from your own code (`ops.update("acme/list", ...)`). The platform's own ops are rewritten for you. Since ids are namespaced per platform, not per placement, the same platform view can't be shown twice in one page: the second one shows its fallback (or, when a view or handler puts what `ctx.section()` returned in its own nodes, goes without the ids that were there already). Register the platform a second time, under another namespace, for it. To replace a remote section later by an id of your own, give that id to a node of yours around it.
 - **Its events go back to it.** Events named `acme/...` are forwarded to the platform, after your `auth` runs, with the visitor's idempotency key. Sealed args pass through unopened, because the seal is the platform's. The answer comes back rewritten, errors included.
 - **Its state and channels join yours.** The view's initial state and channels are merged into your document, or added as `setState` and `subscribe` ops when the section is rendered by an event.
-- **Caching is no more shareable than the platform's.** A platform answer that is `private` makes your response vary on the user, `no-store` makes it `no-store`, and your `max-age` is capped at the platform's. A view with a `version` function must include the platform's content in it.
+- **Caching is no more shareable than the platform's.** A platform answer that is `private` makes your response vary on the user, `no-store` makes it `no-store`, and your `max-age` is capped at the platform's. A view with a `version` function must include the platform's content in it. In an app with remotes, the `304` such a view answers carries no `Cache-Control`, so a cache keeps the one it stored.
 - **Its `meta`, `theme`, and `root` ops are dropped,** because the view is yours. Give the platform view's root an `id` and target that instead.
 - **Its output has limits,** so that it can't make the app refuse your page: 7,500 nodes, 768 KB of JSON, and 50 channels for all the platform views of one response together, and 32 levels of nodes for each. A view past them shows its fallback. The room is shared, so a page that shows views of several platforms depends on none of them being huge.
 - **Its links are yours too.** A `navigate` goes to a path of your app, so a platform composed this way links to paths you serve, or uses `openUrl`.
@@ -574,9 +574,11 @@ app.publish(format!("order/{id}"), ops![     // from a handler: ctx.app().publis
 
 **Publish section references, not rendered nodes.** Subscribers differ in language, time zone, app version, and user. A reference is rendered for each of them, once per distinct combination. Inline nodes go to everyone unchanged, so keep them free of text and user data. Development warns about inline text.
 
-**Keep published sections fast.** Pass the data as `params` so rendering needs no database, and declare a precise `varies`: the example renders once per language and time zone, however many people subscribe. A section that takes longer than 10 s has failed, and later batches on its channel wait for it.
+**Keep published sections fast.** Pass the data as `params` so rendering needs no database, and declare a precise `varies`: the example renders once per language and time zone, however many people subscribe. A section that takes longer than 10 s has failed, and later batches on its channel wait for it. An instance renders at most 100 batches at once ([`maxConcurrentRenders`](deployment.md#limits)); the wait for a turn isn't part of the 10 s.
 
-**Authorization.** A channel is refused as `forbidden` when no pattern matches it, when `authorize` returns false or throws, or when its name is longer than 256 characters. The first matching pattern decides. A pattern may end in `*`, which matches the rest of the name (`params["*"]`). `auth` and `authorize` run when the stream opens, not on every message ([what that means for revoked sessions](security.md#stream-limits)).
+**Your own request context.** A published section runs in the context its subscriber's connection was opened in: an `AsyncLocalStorage` (TypeScript) or a `ContextVar` (Python) holds what it held for that request, never the publisher's values. It can be up to `maxConnectionAge` old, so keep nothing in it that ends with a request, such as a transaction. In Rust it runs on a task of its own, with no `tokio` task-local or `tracing` span set: read what it needs from `ctx` (the user, or a request extension).
+
+**Authorization.** A channel is refused as `forbidden` when no pattern matches it, when `authorize` returns false, throws, or takes longer than 10 s, or when its name is longer than 256 characters. The first matching pattern decides. A pattern may end in `*`, which matches the rest of the name (`params["*"]`). `auth` and `authorize` run when the stream opens, not on every message ([what that means for revoked sessions](security.md#stream-limits)).
 
 Registering a channel turns on the `/_viewdat/stream` endpoint. The protocol is in [streaming](../../spec/streaming.md#2-live-channels).
 
@@ -633,7 +635,7 @@ To use another store, implement `ChannelBackend` (in `@viewdat/server/channels`,
 | `replayHits`, `replayMisses` | Reconnecting channels that could, or couldn't, be caught up from the replay buffer |
 | `deliveries`, `renders` | Batches delivered, and sections rendered for them |
 | `rendersPerPublish` | `{ count, sum, max }` of renders per batch |
-| `slowClosed`, `ageClosed` | Connections closed because the client stopped reading, or at the age limit |
+| `slowClosed`, `ageClosed` | Connections closed at `maxBufferedBytes` (usually a client that stopped reading), or at the age limit |
 | `refused` | Connections refused by a limit or shutdown |
 | `histories` | Gzip connections holding compression history |
 
@@ -667,7 +669,7 @@ defer("recs", Skeleton::new(), async move { Ok(recommendations(recs::for_user(&u
 ```
 
 - Deferred parts render concurrently and arrive in the order they finish. A client that doesn't support streaming gets the complete document in one response.
-- A part that throws or takes longer than `deferTimeout` (30 s, or the part's own `timeout`) becomes its fallback. Without one, the placeholder stays.
+- A part that throws or takes longer than `deferTimeout` (30 s, or the part's own `timeout`) becomes its fallback. Without one, the placeholder stays. The web and native clients give up on a response that is silent for 60 s, so for slower parts raise their [`timeout`](client.md#progressive-documents) too.
 - A part is cancelled when it times out or the client disconnects.
 - Each id must be unique in the view.
 - In an event response or a published batch, `defer` is awaited.

@@ -1,4 +1,5 @@
 /** @jsxImportSource @viewdat/server */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { describe, expect, it, vi } from "vitest";
 import { createGunzip, gunzipSync, constants as zc } from "node:zlib";
 import { z } from "zod";
@@ -125,7 +126,28 @@ describe("GET /_viewdat/stream", () => {
       { channel: "x".repeat(257), error: { code: "forbidden" } },
       { channel: "throws", error: { code: "forbidden" } },
     ]);
-    expect(log.some((l) => l.includes(`channel "throws": authorization threw`))).toBe(true);
+    expect(log.some((l) => l.includes(`channel "throws": authorization failed`))).toBe(true);
+    s.close();
+  });
+
+  it("quotes a channel name and the client's headers in the log", async () => {
+    const { app, log } = makeApp();
+    app.channel("room/:name", (_ctx, { name }) => {
+      if (name.startsWith("bad")) throw new Error("authorizer bug");
+      return true;
+    });
+    app.section("broken", {
+      render: () => {
+        throw new Error("section bug");
+      },
+    });
+    const s = await testClient(app).stream({ channels: ["room/bad\nerror: forged", "room/ok"], ...user("u1"), client: { locale: "en\u0085error: forged" } });
+    await s.take(2);
+    await app.publish("room/ok", [ops.replace({ section: "broken", id: "b" })]);
+    await s.next();
+    expect(log.filter((l) => l.includes("forged")).length).toBeGreaterThan(1);
+    expect(log.filter((l) => /[\n\u0085]/.test(l))).toEqual([]);
+    expect(log).toContain('error: channel "room/bad\\nerror: forged": authorization failed; treated as forbidden');
     s.close();
   });
 
@@ -274,6 +296,7 @@ describe("GET /_viewdat/stream", () => {
         chunks.push(value);
       }
     })();
+    await until(() => chunks.length >= 3); // header, hello, initial message
     await app.publish("order/1", [ops.update("s", { props: { n: 1 } })]);
     await until(() => app.streamMetrics().renders === 1);
     // The text received so far (each segment is sync-flushed, so a prefix of the stream decompresses).
@@ -483,6 +506,37 @@ describe("per-subscriber expansion", () => {
     expect(got[1]!.ops![0]).toMatchObject({ node: { props: { text: "fr: shipped" } } });
     expect(app.streamMetrics()).toMatchObject({ renders: 3, deliveries: 1, rendersPerPublish: { count: 1, sum: 3, max: 3 } });
     streams.forEach((s) => s.close());
+  });
+
+  it("renders in the async context of the subscriber's connection, never the publisher's: live, queued, and replayed", async () => {
+    const als = new AsyncLocalStorage<string>();
+    const { app } = sectionApp("production");
+    app.section("who", { varies: ["user"], render: async (ctx) => (await sleep(), (<Text text={`${(ctx.user as User).id}/${als.getStore()}`} />)) });
+    let hold: Promise<unknown> | undefined;
+    app.channel("held", () => Promise.resolve(hold).then(() => true));
+    const publish = (channel: string) => als.run("bob", () => app.publish(channel, [ops.replace({ section: "who", id: "w" })]));
+    const open = (id: string, o: { channels: string[]; lastEventId?: Record<string, number> }) =>
+      als.run(id, () => testClient(app).stream({ ...o, ...user(id) }));
+    const text = (m: { ops?: unknown[] }) => (m.ops![0] as { node: { props: { text: string } } }).node.props.text;
+
+    const live = [await open("alice", { channels: ["order/1"] }), await open("carol", { channels: ["order/1"] })];
+    await Promise.all(live.map((s) => s.next()));
+    await publish("order/1");
+    expect((await Promise.all(live.map((s) => s.next()))).map(text)).toEqual(["alice/alice", "carol/carol"]);
+
+    const replayed = await open("dave", { channels: ["order/1"], lastEventId: { "order/1": 0 } });
+    expect(text(await replayed.next())).toBe("dave/dave");
+
+    // Published while the connection still waits for another channel's authorization.
+    let release!: () => void;
+    hold = new Promise<void>((r) => (release = r));
+    const queued = await open("erin", { channels: ["order/2", "held"] });
+    await until(() => app.streamMetrics().channels === 2);
+    await sleep();
+    await publish("order/2");
+    als.run("bob", release);
+    expect(text((await queued.take(3))[2]!)).toBe("erin/erin");
+    for (const s of [...live, replayed, queued]) s.close();
   });
 
   it("a hung section holds its channel up only so long, and the rest of its batch is sent", async () => {

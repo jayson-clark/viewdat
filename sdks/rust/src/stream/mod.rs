@@ -11,7 +11,7 @@ use crate::error::Logger;
 use crate::expand::{ALL_BITS, GUEST_BIT, dimension_bit, expand_ops, varies_bits};
 use crate::node::Node;
 use crate::ops::Op;
-use crate::util::{lock, percent_decode_strict, random_unit};
+use crate::util::{lock, percent_decode_strict, quoted, random_unit};
 use bytes::Bytes;
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared, join_all};
@@ -26,6 +26,7 @@ use tokio::time::Instant;
 mod conn;
 mod hub;
 mod options;
+mod plans;
 mod publish;
 
 use conn::*;
@@ -55,6 +56,8 @@ fn inc(c: &AtomicU64) {
 
 /// Concurrent `authorize` calls per connect request; the rest wait (streaming §2.8).
 const AUTHORIZE_CONCURRENCY: usize = 16;
+/// How long one `authorize` call may take (streaming §2.8).
+const AUTHORIZE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How many batches of a replay render at once for one connection.
 const REPLAY_CONCURRENCY: usize = 8;
 /// In development, one publish rendering more variants than this on an instance is warned about (sections §2.1).

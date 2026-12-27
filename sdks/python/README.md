@@ -100,7 +100,7 @@ app.serve(asgi=api)                      # or run your own ASGI server
 
 Pass `app.lifespan` yourself, because mounted apps don't get lifespan events. In your own lifespan, use `async with app.lifespan():`.
 
-uvicorn waits for open streams before it runs the lifespan shutdown. `app.serve()` handles that by closing them when the signal arrives, then giving other responses 10 s (`shutdown_timeout`). If you run uvicorn yourself, call `app.drain_streams()` from the signal handler, or set `timeout_graceful_shutdown`.
+uvicorn waits for open streams before it runs the lifespan shutdown. `app.serve()` handles that by closing them when the signal arrives, then giving other responses 10 s (`shutdown_timeout`). If you run uvicorn yourself, call `app.drain_streams()` from the signal handler, or set `timeout_graceful_shutdown`. The lifespan shutdown then waits up to as long again (10 s without `app.serve()`) for published batches that are still being forwarded to other hosts, and logs how many it dropped.
 
 Without ASGI, `await app.handle(Request(...))` serves one request.
 
@@ -109,7 +109,7 @@ Without ASGI, `await app.handle(Request(...))` serves one request.
 - **Path parameters** arrive by name: `app.route("/p/:slug")` with `def page(ctx, slug: str)`. Annotated ones are converted, and a value that doesn't convert is a `404`.
 - **Event args** are typed by the annotation of the second parameter: a pydantic model, or any type pydantic validates. For the view's state, pass `@route.event(name, state=Model)` and read `ctx.state`. Validation is strict, so `"3"` is not an `int`.
 - **Type hints must resolve** when the function is registered. A `TypeError` names the one that doesn't.
-- **Plain `def` functions run in a worker thread**, so blocking code (a synchronous database driver, `requests`) doesn't stall other requests. The switch costs a small handler up to a fifth more time, so write `async def` for functions that await or only compute, `auth` above all: it runs on every request. `App(sync_handlers="inline")` runs plain functions on the event loop too, for an app where none of them block.
+- **Plain `def` functions run in a worker thread**, so blocking code (a synchronous database driver, `requests`) doesn't stall other requests. The switch costs a small handler up to a fifth more time, so write `async def` for functions that await or only compute, `auth` above all: it runs on every request. `App(sync_handlers="inline")` runs plain functions on the event loop too, for an app where none of them block. Requests and published sections have 40 threads each, so they don't wait for one another. A thread can't be stopped, so give blocking calls a timeout of their own.
 - **Publishing from a sync handler** uses `app.publish_threadsafe(channel, ops)`, which returns a `concurrent.futures.Future`. Async handlers use `await app.publish(...)`.
 
 ## Redis

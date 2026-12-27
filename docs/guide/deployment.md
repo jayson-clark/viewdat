@@ -47,7 +47,7 @@ let app = App::new(catalog()).stream(StreamOptions::new().backend(backend.clone(
 - **`maxmemory` with headroom.** A full Redis rejects writes, so publishes fail. Alert well before the limit.
 - **`min-replicas-to-write 1`** when you run replicas. It limits how many updates a failover can lose.
 
-**Failover.** Point every instance at the address of the current primary, never at a reader endpoint. Publishes fail during a failover, so a handler should log a failed publish rather than fail the event. Instances reconnect by themselves, and clients that missed something refresh. If Redis loses its data, every connected client refreshes, spread over `recoveryWindow` (3 s).
+**Failover.** Point every instance at the address of the current primary, never at a reader endpoint. Publishes fail during a failover (in TypeScript, after at most 5 seconds without a connection), so a handler should log a failed publish rather than fail the event. Instances reconnect by themselves, and clients that missed something refresh. If Redis loses its data, every connected client refreshes, spread over `recoveryWindow` (3 s).
 
 **Memory.** Replay logs take most of it. A channel with listeners keeps its last 1,000 batches, or the last 2 minutes if that is more, until 24 hours after its last publish. Without listeners it keeps 2 minutes. To estimate the worst case, multiply busy channels × 1,000 × the average batch size. Publishing [section references](server.md#live-updates) keeps batches small, and the backend's `replay` option lowers the count. Rendered messages are also cached, for 30 s.
 
@@ -122,9 +122,10 @@ These stream options apply to each instance:
 | `maxConnections` | 10,000 | `503 overloaded` | Keep the open-file limit (`ulimit -n`) above it |
 | `maxConnectionsPerUser` | 10 | `429 too_many_connections` | The tabs and devices one account has open. Anonymous connections aren't counted |
 | `maxChannelsPerConnection` | 100 | Extra channels get `too_many_channels` | The channels of all the views open at once |
+| `maxConcurrentRenders` | 100 | Later renders wait their turn | How many published batches may render at once, one per subscriber variant. Lower it if they overload your database |
 | `maxReplay` | 1,000 batches | The client refreshes | The longest outage to replay through, per channel |
 | `maxConnectionAge` | 1 h | The client reconnects, and is authorized again | How soon a revoked session must stop streaming |
-| `maxBufferedBytes` | 1 MiB | A client that stopped reading is disconnected | Rarely changed |
+| `maxBufferedBytes` | 1 MiB | A client that stopped reading is disconnected | Rarely changed. In a stream that is still opening, updates that wait for its first messages count too |
 | `max_pending_deliveries` | 1,000 | `publish` waits | Rust only |
 
 Connections close at a random point in the last tenth of `maxConnectionAge`, so they don't all reconnect together. `0` turns the age limit off.

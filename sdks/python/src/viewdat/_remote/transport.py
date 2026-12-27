@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import functools
 import http.client
+import re
 import socket
 import urllib.error
 import urllib.request
@@ -15,15 +16,17 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http.client import HTTPResponse
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from .errors import failed
 
 #: Default seconds a request to the other server may take.
 DEFAULT_TIMEOUT = 10.0
 
-#: The largest answer the default transport reads: 16 MiB.
-MAX_ANSWER_BYTES = 16 * 1024 * 1024
+#: The largest answer of the other server that is read, as in the other SDKs: 4 MiB. Parsing holds
+#: up every other request, so it is only some times the 768 KiB of output a response may show
+#: (sections §8.2): enough for indentation, ``\\u`` escapes, and members that are dropped.
+MAX_ANSWER_BYTES = 4 * 1024 * 1024
 
 
 @dataclass(slots=True)
@@ -44,7 +47,7 @@ Transport = Callable[[str, str, Mapping[str, str], bytes | None], Awaitable[Remo
 def default_transport(timeout: float = DEFAULT_TIMEOUT) -> Transport:
     """The default ``Transport``: the standard library's ``urllib``, with ``timeout`` seconds per
     request. Redirects aren't followed (a ``3xx`` is the answer: the visitor's credentials stay
-    with the platform), and an answer over 16 MiB fails. It runs in a bounded pool of worker
+    with the platform), and an answer over 4 MiB fails. It runs in a bounded pool of worker
     threads per server (so a slow one can't hold up the others, or the rest of the app) and
     opens a connection per request: in production, pass a ``Transport`` with a connection pool."""
 
@@ -70,9 +73,24 @@ def _pool(server: str) -> ThreadPoolExecutor:
 
 
 @functools.cache
-def shared_transport() -> Transport:
-    """The one default transport of targets and remotes that don't name their own."""
-    return default_transport()
+def shared_transport(timeout: float) -> Transport:
+    """The default transport of the targets and remotes with this timeout that don't name their
+    own."""
+    return default_transport(timeout)
+
+
+_AUTHORITY = re.compile(r"[a-z]+://[^/?#]*", re.I)
+
+
+def encoded(url: str) -> str:
+    """``url`` with what its path and query can't hold percent-encoded, as JavaScript's ``fetch``
+    sends it: spaces, non-ASCII characters (urllib refuses both), and a few more. Escapes it has
+    are left alone."""
+    m = _AUTHORITY.match(url)
+    start = m.end() if m else 0
+    path, mark, query = url[start:].partition("?")
+    safe = "%!$&()*+,/:;=@[]|#"
+    return url[:start] + quote(path, safe=safe + "'") + mark + quote(query, safe=safe + "?^`{}")
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -111,7 +129,7 @@ class _Call:
     def run(
         self, method: str, url: str, headers: dict[str, str], body: bytes | None
     ) -> RemoteResponse:
-        req = _Request(url, data=body, headers=headers, method=method)
+        req = _Request(encoded(url), data=body, headers=headers, method=method)
         req.call = self
         try:
             with _OPENER.open(req, timeout=self.timeout) as r:

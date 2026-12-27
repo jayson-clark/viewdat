@@ -179,8 +179,10 @@ fn parse_document_body(body: &[u8]) -> Result<Document> {
             format!("expected {{ document }}: {what}"),
         )
     };
-    let Ok(Value::Object(mut m)) = serde_json::from_slice::<Value>(body) else {
-        return Err(bad("the body is not a JSON object"));
+    let mut m = match crate::json::parse::<Value>(body) {
+        Ok(Value::Object(m)) => m,
+        Ok(_) => return Err(bad("the body is not a JSON object")),
+        Err(e) => return Err(bad(&format!("the body is not JSON ({e})"))),
     };
     let doc = m.remove("document").filter(Value::is_object);
     let (true, Some(doc)) = (m.is_empty(), doc) else {

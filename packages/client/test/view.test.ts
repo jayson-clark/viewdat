@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Document } from "@viewdat/protocol";
+import type { Action, Document } from "@viewdat/protocol";
 import type { Diagnostic, LoadResult, Transport } from "@viewdat/client";
 import { createRuntime, type RuntimeOptions } from "@viewdat/client/internal";
 import { memoryPersistence } from "@viewdat/client/persistence";
-import { cart, catalog, clock, doc, fakeFetch, flush, host, json, setup } from "./fixtures.js";
+import { cart, catalog, clock, doc, fakeFetch, flush, host, json, keyOf, setup } from "./fixtures.js";
 
 type Answer = LoadResult | Promise<LoadResult>;
 /** A transport whose loads are answered by `answer` (in call order); events answer with `event`. */
@@ -141,7 +141,7 @@ describe("empty views", () => {
     await first.client.persister;
     await first.advance(600);
     await first.client.flushPersisted();
-    expect(JSON.parse((await persistence.get("viewdat:default:en:/v"))!)).toEqual({
+    expect(JSON.parse((await persistence.get(keyOf("/v")))!)).toEqual({
       path: "/v",
       document: null,
       etag: '"e1"',
@@ -170,6 +170,66 @@ describe("refresh", () => {
     await s.dispatch({ do: "server", event: "x.y" }); // invalid batch → recovery refresh
     await flush();
     expect(store.getStateObject()).toEqual({ promo: "SAVE1", count: 2 });
+  });
+
+  describe("while an event is outstanding", () => {
+    const send: Action = {
+      do: "server",
+      event: "chat.send",
+      send: ["promo"],
+      pending: "sending",
+      optimistic: [{ op: "setState", values: { promo: "" } }],
+    };
+    async function sending() {
+      let answer!: (r: unknown) => void;
+      const { t } = transport(
+        () => ok(cart({ promo: "", count: 0, sending: false })),
+        () => new Promise((r) => (answer = r)),
+      );
+      const { client } = make(t);
+      const v = client.openView("/cart", host());
+      await v.load();
+      const store = v.getSnapshot().store!;
+      store.writeState("promo", "Hello");
+      const sent = v.dispatch(send);
+      expect(store.getStateObject()).toEqual({ promo: "", count: 0, sending: true });
+      const finish = async (r: unknown) => {
+        answer(r);
+        await sent;
+      };
+      return { v, store, finish };
+    }
+    const failed = { ok: false, status: 500 };
+
+    it("a refresh carries the confirmed value under its preview, and its pending key until it settles", async () => {
+      const { v, store, finish } = await sending();
+      v.refresh({ kind: "recovery", cause: "test" });
+      await flush();
+      expect(store.getStateObject()).toEqual({ promo: "Hello", count: 0, sending: true });
+      await finish(failed);
+      expect(store.getStateObject()).toEqual({ promo: "Hello", count: 0, sending: false });
+    });
+
+    it("a refresh keeps what was typed over its preview", async () => {
+      const { v, store, finish } = await sending();
+      store.writeState("promo", "Next");
+      v.refresh({ kind: "recovery", cause: "test" });
+      await flush();
+      expect(store.getState("promo")).toBe("Next");
+      await finish(failed);
+      expect(store.getState("promo")).toBe("Next");
+    });
+
+    it("an explicit refresh leaves its pending key true, and one after it settled doesn't", async () => {
+      const { v, store, finish } = await sending();
+      v.refresh({ kind: "explicit" });
+      await flush();
+      expect(store.getStateObject()).toEqual({ promo: "", count: 0, sending: true });
+      await finish({ ok: true, ops: [] });
+      v.refresh({ kind: "explicit" });
+      await flush();
+      expect(store.getState("sending")).toBe(false);
+    });
   });
 
   it("explicit refresh keeps only `keep`", async () => {

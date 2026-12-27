@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import os
 import re
 import secrets
@@ -275,6 +276,29 @@ def test_a_dropped_subscriber_connection_comes_back_without_losing_order() -> No
     run(main())
 
 
+def test_a_message_that_a_reread_covered_is_not_delivered_again() -> None:
+    async def main() -> None:
+        async with tier() as (b,):
+            got: list[int] = []
+            await b.listen("c", lambda x: got.append(x.seq))
+            await b.seq("c")
+            seq = await b.publish("c", "[]")
+            async with asyncio.timeout(5):
+                while not got:
+                    await asyncio.sleep(0.005)
+            # A re-read ends before the subscriber gets to the message of the batch it read.
+            st = b._chans["c"]
+            got.clear()
+            st.last, st.reading = seq - 1, True
+            await b._reread("c", st)
+            late = {"type": "message", "channel": b._ch("c"), "data": f"{seq}\n[]"}
+            b._on_message(late)
+            b._on_message(late | {"data": f"{seq + 1}\n[]"})
+            assert got == [seq, seq + 1]
+
+    run(main())
+
+
 def test_reconnects_under_load_lose_nothing_and_keep_order() -> None:
     async def main() -> None:
         async with tier(2) as (a, b):
@@ -456,6 +480,35 @@ def test_a_published_batch_reaches_connections_of_both_instances_with_their_own_
     run(main())
 
 
+def test_renders_with_the_context_variables_of_each_connection() -> None:
+    current: contextvars.ContextVar[str | None] = contextvars.ContextVar("current", default=None)
+
+    async def main() -> None:
+        async with tier(2) as (b1, b2):
+            a, b = stream_app(backend=b1), stream_app(backend=b2)
+            for app in (a, b):
+
+                @app.section("who", varies=["user"])
+                async def who(ctx: Any) -> Any:
+                    return Text(text=f"{ctx.user}/{current.get()}")
+
+            # Bob's connection is the first on the channel: it starts the Redis subscription.
+            readers = []
+            for user in ("bob", "ann"):
+                current.set(user)
+                readers.append(await connect(b, "order%2F1", Authorization=user))
+                await readers[-1].take(2)
+            current.set("eve")
+            for app in (a, b):
+                await app.publish("order/1", [ops.replace(section("who", id="w"))])
+                got = [(await r.take(1))[0]["ops"][0]["node"]["props"]["text"] for r in readers]
+                assert got == ["bob/bob", "ann/ann"]
+            a.drain_streams()
+            b.drain_streams()
+
+    run(main())
+
+
 def test_closing_cancels_flights_and_releases_their_locks() -> None:
     async def main() -> None:
         async with tier() as (b,):
@@ -492,6 +545,136 @@ def test_a_listen_cancelled_while_subscribing_leaves_no_channel() -> None:
             t.cancel()
             await asyncio.gather(t, return_exceptions=True)
             assert "c" not in b._chans
+
+    run(main())
+
+
+def test_a_listen_cancelled_while_subscribing_does_not_cancel_the_others() -> None:
+    async def main() -> None:
+        async with stallable() as (url, flowing):
+            prefix = "t" + secrets.token_hex(6)
+            b = RedisBackend(url, prefix=prefix)
+            try:
+                await b.start()
+                flowing.clear()
+                listens = [asyncio.ensure_future(b.listen("c", lambda _: None)) for _ in range(2)]
+                await asyncio.sleep(0.05)
+                listens[0].cancel()
+                async with asyncio.timeout(5):
+                    first, second = await asyncio.gather(*listens, return_exceptions=True)
+                assert isinstance(first, asyncio.CancelledError)
+                assert isinstance(second, ConnectionError)  # the hub tries again
+                flowing.set()
+            finally:
+                await b.aclose()
+                await wipe(prefix)
+
+    run(main())
+
+
+def test_a_failed_subscribe_fails_everyone_who_waits_for_it() -> None:
+    async def main() -> None:
+        async with tier() as (b,):
+            await b.start()
+            real = b._client.pubsub()
+            gate = asyncio.Event()
+
+            class Failing:
+                async def subscribe(self, *_: str) -> None:
+                    await gate.wait()
+                    b._ps = real
+                    raise ConnectionError("down")
+
+            b._ps = Failing()
+            got: list[int] = []
+            listens = [
+                asyncio.ensure_future(b.listen("c", lambda x: got.append(x.seq))) for _ in range(2)
+            ]
+            await asyncio.sleep(0.01)
+            gate.set()
+            async with asyncio.timeout(5):
+                results = await asyncio.gather(*listens, return_exceptions=True)
+                assert [type(r) for r in results] == [ConnectionError] * 2
+                assert not b._chans and not b._confirm
+                # Tried again, as the hub does.
+                await b.listen("c", lambda x: got.append(x.seq))
+                seq = await b.publish("c", "[]")
+                while not got:
+                    await asyncio.sleep(0.005)
+            assert got == [seq]
+
+    run(main())
+
+
+@contextlib.asynccontextmanager
+async def stallable() -> AsyncIterator[tuple[str, asyncio.Event]]:
+    """The URL of a proxy to Redis, and an event that lets data through: cleared, Redis takes
+    connections and never answers."""
+    from urllib.parse import urlsplit
+
+    to = urlsplit(URL or "")
+    flowing = asyncio.Event()
+    flowing.set()
+    tasks: set[asyncio.Task[None]] = set()
+
+    async def pipe(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+        try:
+            while data := await r.read(65536):
+                await flowing.wait()
+                w.write(data)
+                await w.drain()
+        except OSError:
+            pass
+        finally:
+            w.close()
+
+    async def accept(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+        up_r, up_w = await asyncio.open_connection(to.hostname, to.port or 6379)
+        for t in (asyncio.ensure_future(pipe(r, up_w)), asyncio.ensure_future(pipe(up_r, w))):
+            tasks.add(t)
+
+    server = await asyncio.start_server(accept, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        yield to._replace(netloc=f"127.0.0.1:{port}").geturl(), flowing
+    finally:
+        server.close()
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def test_a_listen_that_redis_does_not_confirm_fails_and_works_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("viewdat.redis._CONFIRM", 0.3)
+
+    async def main() -> None:
+        async with stallable() as (url, flowing):
+            prefix = "t" + secrets.token_hex(6)
+            b = RedisBackend(url, prefix=prefix)
+            try:
+                await b.listen("a", lambda _: None)
+                flowing.clear()
+                async with asyncio.timeout(5):
+                    results = await asyncio.gather(
+                        *(b.listen("b", lambda _: None) for _ in range(2)), return_exceptions=True
+                    )
+                assert [isinstance(r, OSError) for r in results] == [True, True], results
+                assert "no answer from Redis" in str(results[0])
+                assert "b" not in b._chans and not b._confirm
+                flowing.set()
+                got: list[int] = []
+                async with asyncio.timeout(5):
+                    await b.listen("b", lambda x: got.append(x.seq))
+                    await b.seq("b")
+                    seq = await b.publish("b", "[]")
+                    while not got:
+                        await asyncio.sleep(0.005)
+                assert got == [seq]
+            finally:
+                await b.aclose()
+                await wipe(prefix)
 
     run(main())
 

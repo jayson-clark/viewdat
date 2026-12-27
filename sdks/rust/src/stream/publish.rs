@@ -9,7 +9,8 @@ impl crate::AppHandle {
     /// them with that subscriber's context, once per variant. Defers are
     /// awaited here, since a published batch travels as JSON. Inline nodes go
     /// to every subscriber unchanged: in development the SDK warns about
-    /// string props on them.
+    /// string props on them. Ops whose JSON nests more than 256 deep are an
+    /// error (`invalid_output`).
     pub fn publish(
         &self,
         channel: impl Into<String>,
@@ -33,6 +34,14 @@ impl crate::AppHandle {
                 warn_inline(&app, &channel, &ops);
             }
             let json = crate::Encoder::new().source().ops(&ops)?;
+            // Every instance would send it empty.
+            if crate::json::nests_too_deep(json.as_bytes()) {
+                return Err(crate::Error::new("invalid_output").with_message(format!(
+                    "publish({}): the ops nest more than {} objects and lists deep",
+                    quoted(&channel),
+                    crate::json::MAX_NESTING
+                )));
+            }
             // Hosts that show this app's views as remote sections get the batch too (sections §8.4).
             #[cfg(feature = "remote")]
             let targets = app.forward_targets(&channel);
@@ -260,7 +269,8 @@ fn warn_inline(app: &crate::AppHandle, channel: &str, ops: &[Op]) {
     }
     if !found.is_empty() {
         app.inner.logger.warn(&format!(
-            "publish(\"{channel}\"): inline nodes go to every subscriber unchanged, but these carry string props (localized text?): {}. Publish a section reference instead (streaming §2.1.1).",
+            "publish({}): inline nodes go to every subscriber unchanged, but these carry string props (localized text?): {}. Publish a section reference instead (streaming §2.1.1).",
+            quoted(channel),
             found.join(", ")
         ));
     }

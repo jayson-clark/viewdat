@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Op } from "@viewdat/protocol";
 import type { ChannelBackend, PublishedBatch } from "./channel-backend.js";
 import type { SectionDef } from "./expand.js";
@@ -5,7 +6,7 @@ import { validChannel } from "./routes.js";
 import { ALL_DIMENSIONS, type Dimension } from "./varies.js";
 import { ViewdatError, type Logger } from "./errors.js";
 import { baselineAge, DEFAULT_RECOVERY_WINDOW, helloFrame, PING, sseFrame } from "./sse.js";
-import { limiter } from "./util.js";
+import { limiter, quoted, timerMs, within } from "./util.js";
 import { StreamWriter } from "./writer.js";
 import { jcs } from "./jcs.js";
 import { isSectionRef, type Source, type SourceOp, type SourceNode } from "./types.js";
@@ -14,6 +15,8 @@ import { isSectionRef, type Source, type SourceOp, type SourceNode } from "./typ
 
 /** Concurrent `authorize` calls per connect request; the rest wait (streaming §2.8). */
 const AUTHORIZE_CONCURRENCY = 16;
+/** How long one `authorize` call may take (streaming §2.8). */
+const AUTHORIZE_MS = 10_000;
 /** How long a client has to read the rest of a stream the server ended. */
 const CLOSE_GRACE_MS = 10_000;
 /** How many batches of a replay render at once for one connection. */
@@ -31,7 +34,10 @@ export interface StreamOptions {
   recoveryWindow?: number;
   /** A `: ping` comment is sent on connections idle this long, in ms. Default 20,000. */
   pingInterval?: number;
-  /** A connection whose client has this many bytes unread is closed; it reconnects and replays. Default 1 MiB. */
+  /**
+   * A connection whose client has this many bytes unread is closed; it reconnects and replays. Several batches queued
+   * behind the connection's initial messages (a slow `authorize`, a long replay) count too, as published. Default 1 MiB.
+   */
   maxBufferedBytes?: number;
   /** Small-window gzip on connections whose client accepts gzip (streaming §2.6). Default: the app's `compress`. */
   compress?: boolean;
@@ -48,6 +54,11 @@ export interface StreamOptions {
   maxConnectionsPerUser?: number;
   /** Open connections on this instance; a new one gets `503 overloaded` with `Retry-After: 5`. Default 10,000. */
   maxConnections?: number;
+  /**
+   * Published batches rendering at once on this instance; later renders wait their turn, in order, which doesn't count
+   * toward the 10 s a section may take. Default 100.
+   */
+  maxConcurrentRenders?: number;
   /** Most batches replayed per channel on a reconnect; a client that missed more gets the baseline and recovers. Default 1,000. */
   maxReplay?: number;
   /**
@@ -93,7 +104,7 @@ export interface StreamMetrics {
   renders: number;
   /** Renders per delivered batch: count, sum, and max (`viewdat_channel_renders_per_publish`). */
   rendersPerPublish: { count: number; sum: number; max: number };
-  /** Connections closed because their client stopped reading. */
+  /** Connections closed at `maxBufferedBytes`: their client stopped reading, or too much was queued behind their initial messages. */
   slowClosed: number;
   /** Connections closed at `maxConnectionAge`. */
   ageClosed: number;
@@ -110,13 +121,14 @@ interface Sub {
   /** Highest seq sent (or announced) for this channel on this connection. */
   baseline: number;
   /** Batches that arrived before the channel's initial message was written; null once live. */
-  queue: PublishedBatch[] | null;
+  queue: { batch: PublishedBatch; bytes: number }[] | null;
 }
 
 /** How long a read of shared widenings is trusted. */
 const WIDEN_REFRESH_MS = 5000;
 
 let connectionSeq = 0;
+const utf8 = new TextEncoder();
 
 /**
  * What a rendered batch may be keyed by: the dimensions, and `guest`, which tells connections without a user apart. It is
@@ -130,12 +142,16 @@ export class Connection<C = unknown> {
   /** For logs only: the protocol has no connection ids. */
   readonly id = ++connectionSeq;
   readonly subs = new Map<string, Sub>();
+  /** What the queues of `subs` hold together. */
+  readonly queued = { batches: 0, bytes: 0 };
   closed = false;
   lastWrite = Date.now();
   /** Variant key per dimension set. */
   private readonly keys = new Map<string, string>();
   onClose: () => void = () => {};
   ageTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Runs app code in the async context the connection opened in, whoever's publish or backend callback it is for. */
+  readonly run = AsyncLocalStorage.snapshot();
 
   constructor(
     /** The user's identity key (per-user connection cap). */
@@ -145,6 +161,11 @@ export class Connection<C = unknown> {
     private readonly parts: Record<Dimension, string>,
     readonly writer: StreamWriter,
   ) {}
+
+  /** Bytes that wait for the client. A single queued batch isn't counted: one large message alone isn't a slow client. */
+  get waiting(): number {
+    return this.writer.backlog + (this.queued.batches > 1 ? this.queued.bytes : 0);
+  }
 
   private part(d: VariantKey): string {
     if (d !== "guest") return this.parts[d];
@@ -156,6 +177,11 @@ export class Connection<C = unknown> {
     const out: Record<string, string> = {};
     for (const d of dims) out[d] = this.part(d);
     return out;
+  }
+
+  /** This connection's variant for a log line. */
+  variantLabel(dims: readonly VariantKey[]): string {
+    return dims.map((d) => `${d}=${quoted(this.part(d))}`).join("&");
   }
 
   /** The key of this connection's variant for a batch varying on `dims`. */
@@ -246,6 +272,8 @@ export class StreamHub<C> {
   private readonly maxConnections: number;
   private readonly maxReplay: number;
   private readonly maxAge: number;
+  /** Runs a render when there is room. Only the render: waiting on the cache in there would have renders wait for each other. */
+  private readonly renderSlot: ReturnType<typeof limiter>;
   private readonly counters: Omit<StreamMetrics, "connections" | "channels" | "histories"> = {
     connects: 0,
     reconnects: 0,
@@ -271,6 +299,7 @@ export class StreamHub<C> {
     this.maxConnections = opts.maxConnections ?? 10_000;
     this.maxReplay = opts.maxReplay ?? 1000;
     this.maxAge = opts.maxConnectionAge ?? 60 * 60 * 1000;
+    this.renderSlot = limiter(Math.max(1, opts.maxConcurrentRenders ?? 100));
   }
 
   /**
@@ -344,7 +373,7 @@ export class StreamHub<C> {
             this.counters.ageClosed++;
             this.close(conn);
           },
-          this.maxAge * (0.9 + 0.1 * Math.random()),
+          timerMs(this.maxAge * (0.9 + 0.1 * Math.random())),
         );
         (conn.ageTimer as { unref?: () => void }).unref?.();
       }
@@ -429,11 +458,11 @@ export class StreamHub<C> {
   }
 
   private async allowed(conn: Connection<C>, ch: string): Promise<boolean> {
-    if (!validChannel(ch)) return false;
+    if (conn.closed || !validChannel(ch)) return false;
     try {
-      return await this.host.authorize(conn, ch);
+      return await within(this.host.authorize(conn, ch), AUTHORIZE_MS, () => new Error(`took longer than ${AUTHORIZE_MS / 1000} s`));
     } catch (e) {
-      this.host.logger.error(`channel "${ch}": authorization threw; treated as forbidden`, e);
+      this.host.logger.error(`channel ${quoted(ch)}: authorization failed; treated as forbidden`, e);
       return false;
     }
   }
@@ -460,7 +489,7 @@ export class StreamHub<C> {
         else s.unlisten = un;
         return;
       } catch (e) {
-        this.host.logger.error(`channel "${ch}": the backend failed to listen; retrying`, e);
+        this.host.logger.error(`channel ${quoted(ch)}: the backend failed to listen; retrying`, e);
         await new Promise((r) => setTimeout(r, delay));
       }
     }
@@ -477,7 +506,7 @@ export class StreamHub<C> {
       try {
         st.unlisten?.();
       } catch (e) {
-        this.host.logger.error(`channel "${ch}": the backend failed to stop listening`, e);
+        this.host.logger.error(`channel ${quoted(ch)}: the backend failed to stop listening`, e);
       }
     }
   }
@@ -485,7 +514,9 @@ export class StreamHub<C> {
   /** Writes the batches queued while the channel's initial message was pending, then goes live. */
   private async drain(conn: Connection<C>, ch: string, sub: Sub) {
     while (sub.queue?.length) {
-      const b = sub.queue.shift()!;
+      const { batch: b, bytes } = sub.queue.shift()!;
+      conn.queued.batches--;
+      conn.queued.bytes -= bytes;
       if (b.seq <= sub.baseline) continue;
       const msg = await this.messageFor(conn, b);
       if (conn.closed || conn.subs.get(ch) !== sub) return;
@@ -503,7 +534,7 @@ export class StreamHub<C> {
     try {
       this.fanOut(st, batch);
     } catch (e) {
-      this.host.logger.error(`channel "${batch?.channel}" seq ${batch?.seq}: delivery failed`, e);
+      this.host.logger.error(`channel ${quoted(String(batch?.channel))} seq ${batch?.seq}: delivery failed`, e);
     }
   }
 
@@ -511,12 +542,17 @@ export class StreamHub<C> {
     if (st.closed) return;
     const started = performance.now();
     let plan: Plan | undefined;
+    let bytes: number | undefined;
     const groups = new Map<string, Member<C>[]>();
     for (const conn of st.subs) {
       const sub = conn.subs.get(batch.channel);
       if (!sub) continue;
       if (sub.queue) {
-        sub.queue.push(batch);
+        bytes ??= utf8.encode(batch.ops).byteLength;
+        sub.queue.push({ batch, bytes });
+        conn.queued.batches++;
+        conn.queued.bytes += bytes;
+        if (conn.waiting > this.maxBuffered) this.closeSlow(conn);
         continue;
       }
       plan ??= this.plan(batch);
@@ -545,7 +581,7 @@ export class StreamHub<C> {
         }
         this.delivered(p, parts.length, written, performance.now() - started);
       })
-      .catch((e) => this.host.logger.error(`channel "${batch.channel}" seq ${batch.seq}: delivery failed; later batches continue`, e));
+      .catch((e) => this.host.logger.error(`channel ${quoted(batch.channel)} seq ${batch.seq}: delivery failed; later batches continue`, e));
   }
 
   /**
@@ -578,13 +614,13 @@ export class StreamHub<C> {
     const { channel, seq } = plan.batch;
     if (this.host.dev && plan.renders > RENDER_WARNING) {
       this.host.logger.warn(
-        `channel "${channel}" seq ${seq} rendered ${plan.renders} variants (more than ${RENDER_WARNING}): declare \`varies\` on its sections precisely (sections §2.1)`,
+        `channel ${quoted(channel)} seq ${seq} rendered ${plan.renders} variants (more than ${RENDER_WARNING}): declare \`varies\` on its sections precisely (sections §2.1)`,
       );
     }
     try {
       this.opts.onDelivered?.({ channel, seq, renders: plan.renders, variants, subscribers: written, ms });
     } catch (e) {
-      this.host.logger.error(`onDelivered threw (channel "${channel}" seq ${seq})`, e);
+      this.host.logger.error(`onDelivered threw (channel ${quoted(channel)} seq ${seq})`, e);
     }
   }
 
@@ -598,7 +634,7 @@ export class StreamHub<C> {
       ops = parsed as SourceOp[];
     } catch (e) {
       // The seq is still sent, so clients' ordering stays intact (streaming §2.2.2).
-      this.host.logger.error(`channel "${batch.channel}" seq ${batch.seq}: the batch isn't a JSON array of ops; sending it empty`, e);
+      this.host.logger.error(`channel ${quoted(batch.channel)} seq ${batch.seq}: the batch isn't a JSON array of ops; sending it empty`, e);
     }
     const dims = new Set<VariantKey>(["catalog"]);
     const names = new Set<string>();
@@ -663,7 +699,7 @@ export class StreamHub<C> {
       })
       .catch((e) => {
         // The seq is still sent, so clients' ordering stays intact.
-        this.host.logger.error(`channel "${channel}" seq ${seq}: the expansion cache failed; sending an empty batch`, e);
+        this.host.logger.error(`channel ${quoted(channel)} seq ${seq}: the expansion cache failed; sending an empty batch`, e);
         return `M${JSON.stringify({ channel, seq, ops: [] })}`;
       })
       .then((v) => (v.startsWith("W") ? { widen: v.slice(1).split(",") as VariantKey[] } : { msg: sseFrame(v.slice(1)) }));
@@ -686,11 +722,12 @@ export class StreamHub<C> {
     const { channel, seq } = plan.batch;
     plan.renders++;
     this.counters.renders++;
-    const label = `channel "${channel}" seq ${seq} variant {${conn.variantKey(dims.join(","), dims)}}`;
+    const label = `channel ${quoted(channel)} seq ${seq} variant {${conn.variantLabel(dims)}}`;
     let ops: Op[] = [];
     let varies: ReadonlySet<VariantKey> = new Set();
     try {
-      ({ ops, varies } = await this.host.render(conn, plan.ops, label));
+      // Not in the publisher's context: its AsyncLocalStorage values (a user, a tenant) aren't this subscriber's.
+      ({ ops, varies } = await this.renderSlot(() => conn.run(() => this.host.render(conn, plan.ops, label))));
     } catch (e) {
       this.host.logger.error(`${label}: expansion failed; sending an empty batch`, e);
     }
@@ -751,7 +788,7 @@ export class StreamHub<C> {
       if (!extra.length) continue;
       this.warnedWidening.add(name);
       this.host.logger.warn(
-        `section "${name}" declares varies ${JSON.stringify(declared)}, but its output on channel "${plan.batch.channel}" also varies on ${JSON.stringify(extra)} (nested sections): each variant is now rendered separately; declare the full \`varies\` (sections §2)`,
+        `section "${name}" declares varies ${JSON.stringify(declared)}, but its output on channel ${quoted(plan.batch.channel)} also varies on ${JSON.stringify(extra)} (nested sections): each variant is now rendered separately; declare the full \`varies\` (sections §2)`,
       );
     }
   }
@@ -762,16 +799,19 @@ export class StreamHub<C> {
   private write(conn: Connection<C>, msg: Uint8Array | null) {
     if (conn.closed) return;
     // Checked before writing: one large message alone isn't a slow client.
-    if (conn.writer.backlog > this.maxBuffered) {
-      this.counters.slowClosed++;
-      this.host.logger.warn(`stream ${conn.id}: the client stopped reading (${conn.writer.backlog} bytes unread); closing`);
-      // Drop the unread bytes and close at once, freeing the socket; the client reconnects and replays.
-      this.close(conn, true);
-      return;
-    }
+    if (conn.waiting > this.maxBuffered) return this.closeSlow(conn);
     if (msg) conn.writer.write(msg);
     else conn.writer.writeLight(PING);
     conn.lastWrite = Date.now();
+  }
+
+  /** Drops what waits for the client and closes at once, freeing the socket; the client reconnects and replays. */
+  private closeSlow(conn: Connection<C>) {
+    this.counters.slowClosed++;
+    const { batches } = conn.queued;
+    const why = batches > 1 ? `${batches} batches are queued behind its initial messages` : "the client stopped reading";
+    this.host.logger.warn(`stream ${conn.id}: ${why} (${conn.waiting} bytes); closing`);
+    this.close(conn, true);
   }
 
   /** Closes a connection and releases its subscriptions. `abort` drops unsent bytes and fails the body (slow clients). */
@@ -819,7 +859,7 @@ export class StreamHub<C> {
         c.writer.release();
         this.write(c, null);
       }
-    }, this.pingInterval);
+    }, timerMs(this.pingInterval));
     (this.pinger as { unref?: () => void }).unref?.();
   }
 

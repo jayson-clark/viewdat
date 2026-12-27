@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { MEDIA_TYPE, NDJSON_MEDIA_TYPE, PROTOCOL_VERSION } from "@viewdat/protocol";
 import type { Logger } from "./errors.js";
 import { internals } from "./internal.js";
+import { quoted, timerMs } from "./util.js";
 
 /** Options for `toNodeListener`, the `node:http` adapter. */
 export interface NodeListenerOptions {
@@ -110,7 +111,7 @@ export function toNodeListener(
     const onError =
       opts.onError ??
       ((e: unknown) => {
-        const what = `node-http: ${req.method ?? "?"} ${String(req.url ?? "").slice(0, 200)} failed`;
+        const what = `node-http: ${req.method ?? "?"} ${quoted(req.url ?? "")} failed`;
         if (logger) logger.error(what, e);
         else console.error(`[viewdat] ${what}`, e);
       });
@@ -159,6 +160,7 @@ export function toNodeListener(
         return await pipe(response.body, res, !response.headers.get("content-type")!.startsWith(NDJSON_MEDIA_TYPE));
       // One write for headers and body: the app's responses are complete in memory.
       res.end(response.body ? new Uint8Array(await response.arrayBuffer()) : undefined);
+      if (res.writableLength) stallLimit(res).start();
     } catch (e) {
       onError(e);
       if (res.writableEnded || res.destroyed) return;
@@ -171,8 +173,20 @@ export function toNodeListener(
   };
 }
 
-/** How long a client has to take the end of an event stream, or may read nothing of the end of a document. */
+/** How long a client has to take the end of an event stream, or may read nothing of a document that waits for it. */
 const CLOSE_GRACE_MS = 10_000;
+
+/**
+ * Cuts off a client that reads nothing while a document waits for it. A slow one is fine: the socket's timeout sees it
+ * read. `stop` while there is nothing for it to read.
+ */
+function stallLimit(res: ServerResponse): { start(): void; stop(): void } {
+  const before = res.socket?.timeout ?? 0;
+  const stop = () => void res.setTimeout(before);
+  res.on("timeout", () => res.destroy());
+  res.prependOnceListener("finish", stop); // first: Node then sets the timeout of an idle keep-alive connection
+  return { start: () => void res.setTimeout(CLOSE_GRACE_MS), stop };
+}
 
 const isStreamed = (ct: string | null) => !!ct && (ct.startsWith("text/event-stream") || ct.startsWith(NDJSON_MEDIA_TYPE));
 
@@ -191,10 +205,11 @@ async function pipe(body: ReadableStream<Uint8Array>, res: ServerResponse, event
     failed = true;
     res.destroy();
   };
-  // Ended with the last chunks still in the socket: a client that doesn't read them can't hold it for long. A document's
-  // last part may be large, and the client slow: it only has to keep reading (the socket's timeout sees it do so).
+  // An event stream's client that stops reading is dropped by the app, for its backlog; a document has no such limit.
+  const stall = events ? undefined : stallLimit(res);
+  // A stream that ended with its last chunks still in the socket: a client that doesn't read them can't hold it for long.
   const ended = () => {
-    if (!events) return void res.setTimeout(CLOSE_GRACE_MS, () => res.destroy());
+    if (stall) return;
     const t = setTimeout(() => res.destroy(), CLOSE_GRACE_MS);
     t.unref();
     res.once("close", () => clearTimeout(t));
@@ -212,6 +227,7 @@ async function pipe(body: ReadableStream<Uint8Array>, res: ServerResponse, event
       const { done, value } = chunk;
       if (done || gone()) break;
       if (!res.write(value) && !gone()) {
+        stall?.start();
         await new Promise<void>((resolve) => {
           const go = () => {
             res.off("drain", go);
@@ -221,13 +237,17 @@ async function pipe(body: ReadableStream<Uint8Array>, res: ServerResponse, event
           res.on("drain", go);
           res.on("close", go);
         });
+        stall?.stop();
       }
     }
   } finally {
     res.off("close", cancel);
     if (failed) res.destroy();
     else if (gone()) cancel();
-    else res.end();
+    else {
+      res.end();
+      if (res.writableLength) stall?.start();
+    }
   }
 }
 
@@ -290,7 +310,7 @@ export interface ServeOptions {
    * Android emulator (10.0.2.2, the host's 127.0.0.1) can't reach. Use `0.0.0.0` for a phone on the LAN.
    */
   host?: string;
-  /** How long a graceful shutdown waits for open requests before cutting them off, in ms. Default 10,000. */
+  /** How long a graceful shutdown may take, in ms: open requests are then cut off, and the channel backend is no longer waited for. Default 10,000. */
   shutdownTimeout?: number;
   /** Options of the Node adapter (`publicUrl`, `trustProxy`, ...). */
   listener?: NodeListenerOptions;
@@ -336,11 +356,19 @@ export async function serve(app: Servable, opts: ServeOptions = {}): Promise<Ser
       app.drainStreams(); // new streams now get 503 shutting_down; their clients reconnect elsewhere and replay
       const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeIdleConnections();
-      // Requests still running at the deadline are cut off.
-      const backstop = setTimeout(() => server.closeAllConnections(), opts.shutdownTimeout ?? 10_000);
+      // At the deadline, requests still running are cut off, and a backend still closing isn't waited for.
+      let timer: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<void>((resolve) => {
+        timer = setTimeout(
+          () => {
+            server.closeAllConnections();
+            resolve();
+          },
+          timerMs(opts.shutdownTimeout ?? 10_000),
+        );
+      });
       await stopped;
-      clearTimeout(backstop);
-      await app.backend.close?.();
+      await Promise.race([app.backend.close?.(), deadline]).finally(() => clearTimeout(timer));
     })());
   const onSignal = (signal: string) => {
     app.logger.info?.(`${signal}: closing streams, then the server`);

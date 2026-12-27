@@ -1,4 +1,5 @@
 import type { Node as RNode } from "@viewdat/protocol";
+import { own } from "@viewdat/catalog/internal";
 import type { PreviousTree, ViewStore } from "@viewdat/client/internal";
 
 const instanceKeys = new WeakMap<object, number>();
@@ -39,7 +40,7 @@ function pairTrees(prev: PreviousTree, b: RNode, newInstance: (n: RNode) => obje
       if (k !== undefined && y) instanceKeys.set(y, k);
     }
     list(matched?.children, next.children);
-    for (const k in next.slots) list(matched?.slots?.[k], next.slots[k]);
+    for (const k in next.slots) list(own(matched?.slots, k), next.slots[k]);
     if (next.fallback) pair(matched?.fallback, next.fallback);
   };
   const list = (old: RNode[] | undefined, next: RNode[] | undefined) => {

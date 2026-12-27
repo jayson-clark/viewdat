@@ -57,6 +57,42 @@ describe("URL allowlist", () => {
     expect(h.opened).toEqual(["mailto:x@y.z"]);
   });
 
+  it("hands the host a relative URL resolved against baseUrl, as it was checked, and an absolute one as given", async () => {
+    const { s, h } = open({ baseUrl: "https://api.test/v1/ui" });
+    await s.load();
+    const urls = ["/help?q=1#a", "help", "?q=1", "//cdn.example.com/a", " /help ", "https://Example.com", "https:example.com/a", "MAILTO:x@y.z"];
+    const opened = async () => {
+      h.opened.length = 0;
+      for (const url of urls) expect(await s.dispatch({ do: "openUrl", url }), url).toBe("ok");
+      return [...h.opened];
+    };
+    const expected = [
+      "https://api.test/help?q=1#a",
+      "https://api.test/v1/help",
+      "https://api.test/v1/ui?q=1",
+      "https://cdn.example.com/a",
+      "https://api.test/help",
+      ...urls.slice(5),
+    ];
+    expect(await opened()).toEqual(expected);
+    /** React Native's own `URL`: it keeps the string as it is, and appends any URL to the whole base. */
+    class NativeURL {
+      readonly href: string;
+      constructor(url: string, base?: string | NativeURL) {
+        this.href = base ? `${typeof base === "string" ? base : base.href}/${url}` : url;
+      }
+      get protocol() {
+        return `${/^([a-zA-Z][a-zA-Z\d+\-.]*):/.exec(this.href)?.[1] ?? ""}:`;
+      }
+    }
+    vi.stubGlobal("URL", NativeURL);
+    try {
+      expect(await opened()).toEqual(expected);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("rejects navigate to an external URL, dispatched here and run by a server (in-app only)", async () => {
     const { h, s, diagnostics } = open({}, [{ op: "run", action: { do: "navigate", to: "javascript:alert(1)" } }]);
     await s.load();

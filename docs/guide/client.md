@@ -67,7 +67,7 @@ The registry implements the catalog's components ([catalogs](catalogs.md#impleme
 | `breakpoints` | none | Minimum widths. See [Environment](#environment). |
 | `theme` | none | The default server theme id. See [Server themes](#server-themes). |
 | `allowUrls` | `https:`, `mailto:`, `tel:` | What `openUrl` may open. See [Security](#security-which-urls-can-be-opened). |
-| `timeout` | 60,000 ms | For a page load or an event. `0` turns it off. |
+| `timeout` | 60,000 ms | For a page load or an event. `0` turns it off. See also [progressive documents](#progressive-documents). |
 | `limits` | `payloadBytes` 1 MiB | Payload and tree limits. See [protocol §11](../../spec/protocol.md#11-limits-recommended-defaults). |
 | `validate` | `"dev"` | Catalog and schema validation: `"dev"`, `"always"`, or `"never"`. |
 | `streaming` | off | See [Streaming](#streaming). |
@@ -399,6 +399,8 @@ Skeleton: ({ node }) => {
 
 If the response ends early, the view keeps what it has, its status has `incomplete: true`, and `onIncomplete({ path, deferred, retry })` is called.
 
+A response that goes silent ends the same way: when nothing arrives for as long as `timeout` (60 s), or for 45 s if `timeout` is shorter. The server sends nothing while a part renders, so if its [`deferTimeout`](server.md#progressive-documents) (30 s) or a part's own `timeout` is longer than that, set the client's `timeout` above it.
+
 ### Live channels
 
 A document lists the channels it wants, and the client keeps one connection open for all mounted views. It reconnects by itself and catches up on what it missed ([streaming §2](../../spec/streaming.md#2-live-channels)).
@@ -435,12 +437,12 @@ createClient({
 });
 ```
 
-- **An app with users must set `identity`** to the user's id, even without `persistence`. Saved views are separated by it, and a view on screen starts over when it changes, so without it the next person to log in can see the previous user's views and what they typed. On logout, change the user first, then call `client.clearPersisted()`, which deletes every saved view, and `client.refreshAll("logout")`. A view on screen is saved again only once it has loaded for the new user.
+- **An app with users must set `identity`** to the user's id, even without `persistence`. Saved views are separated by it, and a view on screen starts over when it changes, so without it the next person to log in can see the previous user's views and what they typed. On logout, change the user first, then call `client.clearPersisted()`, which deletes every view saved by this client (every user's), and `client.refreshAll("logout")`. A view on screen is saved again only once it has loaded for the new user.
 - **A view opened offline** is `ready` with `stale: true`, so you can show a banner.
 - **`offline: "first"`** opens the saved copy whenever there is one, online too, so the view shows with no wait. It then loads again at once (a `304` when nothing changed: a copy keeps the ETag it was served with until local state changes it), and a changed document replaces the copy the way a refresh does (bound input and scroll positions are kept). The server chooses it per view (below): it suits views that are the same for everyone or change slowly, such as a home screen or a menu.
 - **Reconnecting** refreshes the view. React Native has no `online` event, so call `client.refreshAll("online")` from your connectivity listener.
 - **Writes** are delayed by half a second. On React Native, call `client.flushPersisted()` when `AppState` changes to `background`. The web does this by itself. Views saved with another catalog version are ignored.
-- **Saved views are snapshots** ([protocol §10.1](../../spec/protocol.md#101-snapshots)): `{ path, document, etag?, catalog, locale }`, one JSON string per view under a `viewdat:` key. A server-rendered page carries the same shape (`readDocumentScript()` returns one), and so do documents bundled with an app. The `Snapshot` type and `isSnapshot` come from `@viewdat/client`.
+- **Saved views are snapshots** ([protocol §10.1](../../spec/protocol.md#101-snapshots)): `{ path, document, etag?, catalog, locale }`, one JSON string per view under a key that starts with `viewdat:` and names the server (`baseUrl`), catalog, user, and locale. So clients of different servers or catalogs, such as a [nested vendor's](#views-from-another-server), can share one storage: each finds, and `clearPersisted()` deletes, only its own. A server-rendered page carries the same shape (`readDocumentScript()` returns one), and so do documents bundled with an app. The `Snapshot` type and `isSnapshot` come from `@viewdat/client`.
 - **Images and other files** a saved view shows aren't saved with it. `onPersist(snapshot)` is called after each copy is written, so the app can keep them itself, with the service worker cache or the platform's image cache. The app knows which of its props hold images, so it walks the document for them. Copies are written after every change, so the same view comes again: skip what you already have.
 
   ```ts
@@ -475,7 +477,7 @@ The client sends its locale and time zone with every request, and the server doe
 
 **When the language, time zone, or signed-in user changes, call `client.refreshAll(cause)`**, for example `client.refreshAll("locale")`. It refreshes every mounted view, reconnects the live channels, and empties the prefetch cache.
 
-When the user changed, `client.refreshAll` needs [`identity`](#offline-and-persistence) to know it: every view then loads from scratch, so nothing the previous user saw or typed stays. For any other change, and when a visitor signs in (`identity` returned `""` before), input is kept.
+When the user changed, `client.refreshAll` needs [`identity`](#offline) to know it: every view then loads from scratch, so nothing the previous user saw or typed stays. For any other change, and when a visitor signs in (`identity` returned `""` before), input is kept.
 
 ## Security: which URLs can be opened
 
@@ -487,7 +489,7 @@ allowUrls: ["https://docs.example.com/help"]       // this host, at or under thi
 allowUrls: (url) => url.hostname === "example.com" // decide yourself
 ```
 
-Setting `allowUrls` replaces the default list. Relative URLs resolve against `baseUrl`. `navigate` is in-app only and refuses absolute URLs. See [security](security.md) for the rest.
+Setting `allowUrls` replaces the default list. Relative URLs resolve against `baseUrl`, and your `openUrl` gets the absolute URL. `navigate` is in-app only and refuses absolute URLs. See [security](security.md) for the rest.
 
 ## Server rendering
 

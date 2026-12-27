@@ -262,6 +262,14 @@ pub fn find_node<'a>(n: &'a Value, id: &str) -> Option<&'a Value> {
     n.get("fallback").and_then(|f| find_node(f, id))
 }
 
+fn caching(h: &crate::app::ViewHeaders) -> Vec<(String, String)> {
+    let mut out = vec![("Vary".into(), hv(Some(&h.vary)))];
+    if let Some(c) = &h.cache_control {
+        out.push(("Cache-Control".into(), hv(Some(c))));
+    }
+    out
+}
+
 impl IntoFuture for TestViewRequest {
     type Output = Result<TestView>;
     type IntoFuture = Pin<Box<dyn Future<Output = Result<TestView>> + Send>>;
@@ -274,14 +282,11 @@ impl IntoFuture for TestViewRequest {
                 .await?;
             let document = out
                 .body
-                .map(|b| serde_json::from_str(&b).expect("the encoder writes valid JSON"));
+                .map(|b| crate::json::parse(b.as_bytes()).expect("the encoder writes valid JSON"));
             Ok(TestView {
                 status: out.status,
                 etag: hv(out.etag.as_ref()),
-                headers: vec![
-                    ("Vary".into(), hv(Some(&out.headers.vary))),
-                    ("Cache-Control".into(), hv(Some(&out.headers.cache_control))),
-                ],
+                headers: caching(&out.headers),
                 document,
             })
         })
@@ -351,7 +356,8 @@ impl IntoFuture for TestEventRequest {
                 .app
                 .run_event(parts, req, self.o.user.clone(), self.idempotency_key, true)
                 .await?;
-            let v: Value = serde_json::from_str(&body).expect("the encoder writes valid JSON");
+            let v: Value =
+                crate::json::parse(body.as_bytes()).expect("the encoder writes valid JSON");
             Ok(match v {
                 Value::Object(mut m) => match m.remove("ops") {
                     Some(Value::Array(a)) => a,
@@ -407,15 +413,13 @@ impl IntoFuture for TestProgressiveRequest {
             );
             let parts = request_parts(&self.app, "GET", &self.path, &o);
             let out = self.app.run_view(parts, o.user.clone(), true, true).await?;
-            let mut headers = vec![
-                ("Vary".into(), hv(Some(&out.headers.vary))),
-                ("Cache-Control".into(), hv(Some(&out.headers.cache_control))),
-            ];
+            let mut headers = caching(&out.headers);
             if let Some(etag) = &out.etag {
                 headers.push(("ETag".into(), hv(Some(etag))));
             }
-            let parse =
-                |l: &str| serde_json::from_str::<Value>(l).expect("the encoder writes valid JSON");
+            let parse = |l: &str| {
+                crate::json::parse::<Value>(l.as_bytes()).expect("the encoder writes valid JSON")
+            };
             let status = out.status;
             let (content_type, lines) = match (out.body, out.parts) {
                 (None, _) => (crate::http::CONTENT_TYPE, Vec::new()),
@@ -523,7 +527,7 @@ impl IntoFuture for TestStreamRequest {
                         for line in buf[..at].lines() {
                             if let Some(json) = line.strip_prefix("data: ") {
                                 s.messages.push_back(
-                                    serde_json::from_str(json).expect("SSE data is JSON"),
+                                    crate::json::parse(json.as_bytes()).expect("SSE data is JSON"),
                                 );
                             }
                         }

@@ -15,7 +15,13 @@ const REDUCED = "(prefers-reduced-motion: reduce)";
 const cssCache = new WeakMap<readonly number[], string>();
 
 /**
- * Hides `.viewdat-hide-{i}` while the viewport width is in breakpoint i's range (it starts at its minimum width and ends
+ * The class that hides an element in breakpoint i's range. It names the range, not the breakpoint: providers in one page
+ * may have other widths, and all their stylesheets apply to all of it.
+ */
+const hideClass = (widths: readonly number[], i: number) => `viewdat-hide-${i && widths[i]}-${widths[i + 1] ?? "up"}`.replaceAll(".", "_");
+
+/**
+ * Hides each `hideClass` while the viewport width is in breakpoint i's range (it starts at its minimum width and ends
  * before the next one's; the first reaches down to 0, the last up). `!important` beats the wrapper's inline `display: contents`.
  */
 function breakpointCss(widths: readonly number[]): string {
@@ -25,7 +31,7 @@ function breakpointCss(widths: readonly number[]): string {
       .map((min, i) => {
         const next = widths[i + 1];
         const conditions = [i > 0 ? `(min-width:${min}px)` : "", next !== undefined ? `(max-width:${next - 0.02}px)` : ""].filter(Boolean);
-        const rule = `.viewdat-hide-${i}{display:none!important}`;
+        const rule = `.${hideClass(widths, i)}{display:none!important}`;
         return conditions.length ? `@media ${conditions.join(" and ")}{${rule}}` : rule;
       })
       .join("");
@@ -42,7 +48,7 @@ function breakpointCss(widths: readonly number[]): string {
  */
 function hideByBreakpoint(element: ReactNode, hidden: readonly number[], widths: readonly number[]): ReactNode {
   return (
-    <div style={{ display: "contents" }} className={hidden.map((i) => `viewdat-hide-${i}`).join(" ")}>
+    <div style={{ display: "contents" }} className={hidden.map((i) => hideClass(widths, i)).join(" ")}>
       <style href={`viewdat-breakpoints-${widths.join("-")}`} precedence="viewdat">
         {breakpointCss(widths)}
       </style>

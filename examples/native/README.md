@@ -21,7 +21,7 @@ npx expo start          # press i (iOS simulator) or a (Android emulator)
 
 The app needs a development build or Expo Go matching SDK 58 (`npx expo run:ios` / `npx expo run:android` builds one).
 
-It installs std's optional native modules, which Expo Go includes: `expo-video` (std's `Video`), `react-native-webview` (`Embed`), and `@react-native-community/datetimepicker` (`DateField`). The server's `/std` view (from the home list) shows every std feature, for checking them on a device.
+It installs std's optional native modules, which Expo Go includes: `expo-video` (std's `Video`), `react-native-webview` (`Embed`), and `@react-native-community/datetimepicker` (`DateField`). The TypeScript server's `/std` view (from the home list) shows every std feature, for checking them on a device; the Python and Rust example servers don't have it.
 
 ### Server URL
 

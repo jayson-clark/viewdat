@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cut } from "./changelog.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -35,26 +36,18 @@ if (run("git", ["tag", "--list", `v${version}`])) die(`tag v${version} already e
 
 // The changelog: Unreleased → ## [version] - date, and the compare links.
 const file = join(root, "CHANGELOG.md");
-const text = readFileSync(file, "utf8");
-const head = "## [Unreleased]\n";
-const at = text.indexOf(head);
-if (at === -1) die('CHANGELOG.md has no "## [Unreleased]" heading');
-const bodyStart = at + head.length;
-const next = text.slice(bodyStart).search(/^## \[|^\[[^\]]+\]: /m);
-const bodyEnd = next === -1 ? text.length : bodyStart + next;
-const notes = text.slice(bodyStart, bodyEnd).trim();
-if (!notes) die('"Unreleased" in CHANGELOG.md is empty: nothing to release');
-
-const link = text.match(/^\[Unreleased\]: (\S+)\/compare\/\S+$/m);
-if (!link) die("CHANGELOG.md has no [Unreleased]: <repo>/compare/... link");
-const repo = link[1];
 const date = new Date().toISOString().slice(0, 10);
-let out = `${text.slice(0, bodyStart)}\n## [${version}] - ${date}\n\n${notes}\n\n${text.slice(bodyEnd)}`;
-out = out.replace(link[0], `[Unreleased]: ${repo}/compare/v${version}...HEAD\n[${version}]: ${repo}/compare/v${current}...v${version}`);
+let changelog;
+try {
+  changelog = cut(readFileSync(file, "utf8"), version, current, date);
+} catch (e) {
+  die(e.message);
+}
+const { text, notes } = changelog;
 
 const branch = `release/v${version}`;
 run("git", ["switch", "-c", branch]);
-writeFileSync(file, out);
+writeFileSync(file, text);
 run("node", ["scripts/version.mjs", "bump", version]);
 console.log(run("node", ["scripts/version.mjs", "check"]));
 run("git", ["commit", "-aqm", `Release v${version}`]);

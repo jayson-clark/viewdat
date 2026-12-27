@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .._errors import Logger
+from .._errors import Logger, quoted
 from .._http import dumps
 from .._keys import check_key
+from .._tasks import task_in
 from .._types import Op
 from .signature import RemoteKey, sign_batch
 from .transport import DEFAULT_TIMEOUT, Transport, send_request, shared_transport
@@ -50,20 +52,25 @@ class ForwardTarget:
 class Forwarder:
     """Posts published batches, signed, to an app's forward targets."""
 
-    __slots__ = ("_targets", "_encode", "_logger", "_last")
+    __slots__ = ("_targets", "_encode", "_logger", "_vars", "_last", "_posts")
 
     def __init__(
         self,
         targets: Sequence[ForwardTarget],
         encode: Callable[[Sequence[Any]], Coroutine[Any, Any, list[Op]]],
         logger: Logger,
+        context: contextvars.Context,
     ) -> None:
         self._targets = tuple(targets)
         #: Expands and encodes a source batch for the hosts.
         self._encode = encode
         self._logger = logger
+        #: The context variables posts are made with, which aren't the publisher's: a batch is
+        #: rendered for the hosts as for no user.
+        self._vars = context
         #: The last post to each host and channel, while it runs: the next one waits for it.
         self._last: dict[tuple[str, str], asyncio.Task[None]] = {}
+        self._posts: set[asyncio.Task[None]] = set()
 
     def forward(self, channel: str, ops: Sequence[Any]) -> None:
         """Posts a batch, in the background, to each target that takes its channel, encoded once.
@@ -73,26 +80,44 @@ class Forwarder:
         targets = [t for t in self._targets if t.takes(channel)]
         if not targets:
             return
-        encoded = asyncio.ensure_future(self._encoded(channel, ops))
+        encoded = task_in(self._encoded(channel, ops), self._vars)
         now = asyncio.get_running_loop().time()
         for t in targets:
             key = (t.url, channel)
-            post = asyncio.ensure_future(
-                self._post(channel, encoded, t, now + t.timeout, self._last.get(key))
+            post = task_in(
+                self._post(channel, encoded, t, now + t.timeout, self._last.get(key)), self._vars
             )
             self._last[key] = post
+            self._posts.add(post)
 
             def done(post: asyncio.Task[None], key: tuple[str, str] = key) -> None:
+                self._posts.discard(post)
                 if self._last.get(key) is post:
                     del self._last[key]
 
             post.add_done_callback(done)
 
+    async def finish(self, seconds: float) -> None:
+        """Waits up to ``seconds`` for the posts still running, which end at their own deadlines,
+        and drops the rest: the server is stopping."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + seconds
+        while self._posts and (left := end - loop.time()) > 0:
+            await asyncio.wait(self._posts, timeout=left)
+        if late := list(self._posts):
+            for post in late:
+                post.cancel()
+            await asyncio.wait(late)
+            self._logger.error(
+                f"shutting down: {len(late)} forwarded batches weren't delivered within "
+                f"{seconds:g} s and were dropped"
+            )
+
     async def _encoded(self, channel: str, ops: Sequence[Any]) -> list[Op] | None:
         try:
             return await self._encode(ops)
         except Exception as e:  # logged: publish() has already returned
-            self._logger.error(f'forwarding a batch of "{channel}" failed', exc_info=e)
+            self._logger.error(f"forwarding a batch of {quoted(channel)} failed", exc_info=e)
             return None
 
     async def _post(
@@ -119,9 +144,13 @@ class Forwarder:
                 "Content-Type": "application/json",
                 "Viewdat-Signature": sign_batch(body, t.key),
             }
-            transport = t.transport or shared_transport()
+            transport = t.transport or shared_transport(t.timeout)
             res = await send_request(transport, left, "POST", t.url, headers, body)
             if not 200 <= res.status < 300:
-                self._logger.error(f'forwarding a batch of "{channel}" to {t.url}: {res.status}')
+                self._logger.error(
+                    f"forwarding a batch of {quoted(channel)} to {t.url}: {res.status}"
+                )
         except Exception as e:  # one host failing doesn't fail the others
-            self._logger.error(f'forwarding a batch of "{channel}" to {t.url} failed', exc_info=e)
+            self._logger.error(
+                f"forwarding a batch of {quoted(channel)} to {t.url} failed", exc_info=e
+            )

@@ -5,6 +5,48 @@
 use serde_json::Value;
 use std::io::Write as _;
 
+/// How many objects and lists nodes and ops may nest: a tree may have 64 levels of nodes (protocol §11), each up to
+/// three levels of JSON. What recurses over them needs a limit, for the end of the stack.
+pub(crate) const MAX_NESTING: usize = 256;
+
+/// Whether JSON text nests more than `MAX_NESTING` objects and lists.
+pub(crate) fn nests_too_deep(text: &[u8]) -> bool {
+    let (mut depth, mut i) = (0, 0);
+    while let Some(b) = text.get(i) {
+        match b {
+            b'{' | b'[' => {
+                depth += 1;
+                if depth > MAX_NESTING {
+                    return true;
+                }
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b'"' => {
+                i += 1;
+                while text.get(i).is_some_and(|b| *b != b'"') {
+                    i += if text[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Parses JSON of nodes and ops, up to `MAX_NESTING` deep: serde_json stops at 128 by itself.
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(text: &[u8]) -> serde_json::Result<T> {
+    if nests_too_deep(text) {
+        let e = format!("nested more than {MAX_NESTING} deep");
+        return Err(serde::de::Error::custom(e));
+    }
+    let mut de = serde_json::Deserializer::from_slice(text);
+    de.disable_recursion_limit();
+    let v = T::deserialize(&mut de)?;
+    de.end()?;
+    Ok(v)
+}
+
 /// Appends JSON text to a byte buffer. The encoder writes canonical output
 /// straight into it, without building an intermediate tree.
 #[derive(Default)]
@@ -299,6 +341,19 @@ pub(crate) fn write_jcs_map(out: &mut Vec<u8>, m: &serde_json::Map<String, Value
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn parses_up_to_256_levels() {
+        let nested = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        assert!(parse::<Value>(nested(256).as_bytes()).is_ok());
+        assert!(parse::<Value>(nested(257).as_bytes()).is_err());
+        // Brackets in a string, after an escaped quote too, and lists side by side don't nest.
+        let flat = format!(r#"["{0}\"{0}",{1}[]]"#, "[".repeat(300), "[],".repeat(300));
+        assert!(parse::<Value>(flat.as_bytes()).is_ok());
+        for bad in ["[] []", "[\"", "[\"\\", "]", ""] {
+            assert!(parse::<Value>(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn numbers_match_ecmascript() {

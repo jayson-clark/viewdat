@@ -643,6 +643,183 @@ async fn a_section_render_may_publish() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_panic_in_on_delivered_is_logged() {
+    let options = StreamOptions::new().on_delivered(|d| panic!("seq {}", d.seq));
+    let (app, lines, _) = stream_app(options);
+    let app = app.build();
+    let s = app.test().stream().channels(["order/1"]).await.unwrap();
+    s.next().await;
+    for n in 1..=2 {
+        app.publish("order/1", vec![ops::update("s").prop("n", n)])
+            .await
+            .unwrap();
+        assert_eq!(s.next().await["seq"], n);
+    }
+    assert_eq!(lines.joined().matches("on_delivered panicked").count(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn renders_wait_their_turn_and_the_wait_isnt_the_sections() {
+    let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (r, m) = (running.clone(), most.clone());
+    let (app, _, _) = stream_app(StreamOptions::new().max_concurrent_renders(2));
+    let app = app
+        .section(
+            "slow",
+            SectionDef::new(move |ctx: Ctx| {
+                let (r, m) = (r.clone(), m.clone());
+                async move {
+                    m.fetch_max(r.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_secs(6)).await;
+                    r.fetch_sub(1, Ordering::SeqCst);
+                    Ok::<_, Error>(text(ctx.identity()?))
+                }
+            })
+            .varies([Dimension::User]),
+        )
+        .build();
+    let mut streams = Vec::new();
+    for n in 0..6 {
+        let user = format!("u{n}");
+        let headers = [("Authorization", user.as_str())];
+        let mut body = connect(&app, "?channels=order%2F1", &headers)
+            .await
+            .into_body();
+        let mut out = String::new();
+        read_blocks(&mut body, &mut out, 2).await;
+        streams.push((user, body, out));
+    }
+    let slow = ops::replace(section("slow", ()).with_id("s"));
+    app.publish("order/1", vec![slow]).await.unwrap();
+    // Two at a time: the last ones start after 12 s, longer than a section may take.
+    tokio::time::sleep(Duration::from_secs(19)).await;
+    for (user, mut body, mut out) in streams {
+        read_blocks(&mut body, &mut out, 3).await;
+        assert!(out.contains(&format!(r#""text":"{user}""#)), "{out}");
+    }
+    assert_eq!(most.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_channel_name_and_the_clients_headers_are_quoted_in_the_log() {
+    let (app, lines) = base(Mode::Production);
+    let app = app
+        .channel("room/:name", |_ctx: Ctx, p: ChannelParams| async move {
+            match p["name"].starts_with("bad") {
+                true => Err(Error::internal("authorizer bug")),
+                false => Ok(true),
+            }
+        })
+        .section(
+            "broken",
+            SectionDef::new(|_ctx: Ctx| async {
+                Err::<viewdat::Node, _>(Error::internal("section bug"))
+            }),
+        )
+        .build();
+    let query = "?channels=room%2Fbad%0Aerror%3A%20forged,room%2Fok";
+    let user = [("Authorization", "u\" forged")];
+    let mut body = connect(&app, query, &user).await.into_body();
+    read_blocks(&mut body, &mut String::new(), 4).await;
+    let broken = ops::replace(section("broken", ()).with_id("b"));
+    app.publish("room/ok", vec![broken]).await.unwrap();
+    read_blocks(&mut body, &mut String::new(), 1).await;
+    let log = lines.all();
+    let log: Vec<_> = log.iter().filter(|l| l.contains("forged")).collect();
+    assert!(log.len() > 1, "{log:?}");
+    assert!(log.iter().all(|l| !l.contains('\n')), "{log:?}");
+    let refused = r#"error: channel "room/bad\nerror: forged": authorization failed"#;
+    assert!(log.iter().any(|l| l.starts_with(refused)), "{log:?}");
+    let user = r#"user="u\" forged""#;
+    assert!(log.iter().any(|l| l.contains(user)), "{log:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_batch_replayed_to_many_connections_is_parsed_once() {
+    let (app, lines, _) = stream_app(StreamOptions::new());
+    let app = app.build();
+    let good = vec![ops::update("s").prop("n", 1)];
+    app.publish("order/1", good).await.unwrap();
+    // Parsing this one is logged.
+    app.backend()
+        .publish("order/1", "nonsense".to_owned())
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        let replay = [("Last-Event-ID", "order%2F1:0")];
+        let res = connect(&app, "?channels=order%2F1", &replay).await;
+        let mut out = String::new();
+        read_blocks(&mut res.into_body(), &mut out, 3).await;
+        assert!(out.contains(r#""seq":1,"ops":[{"#), "{out}");
+        assert!(out.contains(r#""seq":2,"ops":[]"#), "{out}");
+    }
+    assert_eq!(lines.joined().matches("isn't a JSON array").count(), 1);
+}
+
+/// A tree of 64 levels in slots (protocol §11) takes about 195 levels of JSON.
+#[tokio::test(start_paused = true)]
+async fn delivers_the_deepest_tree_the_protocol_allows_and_refuses_what_it_cant() {
+    let (app, lines, _) = stream_app(StreamOptions::new());
+    let app = app
+        .section(
+            "leaf",
+            SectionDef::new(|_ctx: Ctx| async { Ok::<_, Error>(text("leaf")) }),
+        )
+        .build();
+    let mut body = connect(&app, "?channels=order%2F1", &[]).await.into_body();
+    let mut out = String::new();
+    read_blocks(&mut body, &mut out, 2).await;
+    let deep = |levels: usize| {
+        let leaf = viewdat::Node::from(section("leaf", ()));
+        (1..levels).fold(leaf, |inner, _| {
+            node("List").with_slot("header", inner).into()
+        })
+    };
+    let replace = |n: viewdat::Node| ops::replace(node("Stack").with_id("s").with_child(n));
+    app.publish("order/1", vec![replace(deep(63))])
+        .await
+        .unwrap();
+    read_blocks(&mut body, &mut out, 3).await;
+    assert_eq!(out.matches("header").count(), 62, "{}", lines.joined());
+    assert!(out.contains("leaf"));
+    // The deepest value: the batch, its op, and `state` are three levels.
+    let value = (0..253).fold(json!("x"), |inner, _| json!([inner]));
+    let set = vec![ops::set_state(json!({ "v": value }))];
+    app.publish("order/1", set).await.unwrap();
+    read_blocks(&mut body, &mut out, 4).await;
+    assert!(out.contains(&"[".repeat(253)));
+    let refused = app.publish("order/1", vec![replace(deep(100))]).await;
+    let e = refused.unwrap_err();
+    assert_eq!(e.code(), "invalid_output");
+    assert!(e.message().contains("more than 256"), "{e}");
+}
+
+tokio::task_local! {
+    static TENANT: &'static str;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_published_section_doesnt_see_the_publishers_task_locals() {
+    let (app, _, _) = stream_app(StreamOptions::new());
+    let app = app
+        .section(
+            "tenant",
+            SectionDef::new(|_ctx: Ctx| async {
+                Ok::<_, Error>(text(TENANT.try_with(|t| *t).unwrap_or("none")))
+            })
+            .varies([]),
+        )
+        .build();
+    let s = app.test().stream().channels(["order/1"]).await.unwrap();
+    s.next().await;
+    let batch = vec![ops::replace(section("tenant", ()).with_id("t"))];
+    let publish = app.publish("order/1", batch);
+    TENANT.scope("the publisher's", publish).await.unwrap();
+    let m = s.next().await;
+    assert_eq!(m["ops"][0]["node"]["props"]["text"], "none");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_hung_section_holds_its_channel_up_only_so_long() {
     let (app, _, _) = stream_app(StreamOptions::new());
     let app = app

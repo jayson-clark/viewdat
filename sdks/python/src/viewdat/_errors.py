@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import logging
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
@@ -37,6 +39,27 @@ class ViewdatError(Exception):
 
     def __repr__(self) -> str:
         return f"ViewdatError({self.code!r}, {self.message!r}, status={self.status})"
+
+
+class PlatformError(ViewdatError):
+    """An error a platform answered an event with (sections §8.3): its code and message are
+    quoted in the log."""
+
+
+def cut(s: str, most: int) -> str:
+    """``s``, cut off after ``most`` characters."""
+    return s if len(s) <= most else f"{s[:most]}…"
+
+
+#: Line breaks and control characters JSON leaves as they are, and halves of characters.
+_CONTROL = re.compile("[\x7f-\x9f\u2028\u2029\ud800-\udfff]")
+
+
+def quoted(s: str) -> str:
+    """A string from a client in a log line: quoted, on one line, and cut, so it can't pass for
+    another entry or fill the log."""
+    text = json.dumps(cut(s, 200), ensure_ascii=False)
+    return _CONTROL.sub(lambda m: f"\\u{ord(m.group()):04x}", text)
 
 
 class Logger(Protocol):

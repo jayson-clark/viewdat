@@ -10,3 +10,10 @@ allowBuilds:
 overrides:
   # Expo's build tools (xcode > simple-plist) ask for plist 3, which has GHSA-rwwr-mcmf-whxp. Remove once simple-plist takes 5.
   "simple-plist>plist": "^5.2.2"
+  # minimatch 10, which Expo's fingerprint and TypeDoc ask for, has GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4. Remove
+  # each once it takes 11.
+  "@expo/fingerprint>minimatch": "^11.0.8"
+  "typedoc>minimatch": "^11.0.8"
+# TypeDoc calls `matchOne`, which minimatch 11 dropped: the patch calls `match`. Remove it with the override.
+patchedDependencies:
+  typedoc@0.28.20: patches/typedoc@0.28.20.patch

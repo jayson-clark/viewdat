@@ -22,6 +22,7 @@ pub struct StreamOptions {
     pub(crate) max_channels_per_connection: usize,
     pub(crate) max_connections_per_user: usize,
     pub(crate) max_connections: usize,
+    pub(crate) max_concurrent_renders: usize,
     pub(crate) max_replay: usize,
     pub(crate) max_connection_age: Duration,
     pub(crate) max_pending_deliveries: usize,
@@ -43,6 +44,7 @@ impl std::fmt::Debug for StreamOptions {
             )
             .field("max_connections_per_user", &self.max_connections_per_user)
             .field("max_connections", &self.max_connections)
+            .field("max_concurrent_renders", &self.max_concurrent_renders)
             .field("max_replay", &self.max_replay)
             .field("max_connection_age", &self.max_connection_age)
             .field("max_pending_deliveries", &self.max_pending_deliveries)
@@ -63,6 +65,7 @@ impl Default for StreamOptions {
             max_channels_per_connection: 100,
             max_connections_per_user: 10,
             max_connections: 10_000,
+            max_concurrent_renders: 100,
             max_replay: 1000,
             max_connection_age: Duration::from_secs(60 * 60),
             max_pending_deliveries: 1000,
@@ -97,7 +100,9 @@ impl StreamOptions {
         self
     }
     /// A connection whose client has this many bytes unread is closed at once,
-    /// its queued bytes dropped; it reconnects and replays. Default 1 MiB.
+    /// its queued bytes dropped; it reconnects and replays. Several batches queued behind the
+    /// connection's initial messages (a slow `authorize`, a long replay) count too, as published.
+    /// Default 1 MiB.
     pub fn max_buffered_bytes(mut self, n: usize) -> Self {
         self.max_buffered_bytes = n;
         self
@@ -128,6 +133,12 @@ impl StreamOptions {
     /// with `Retry-After: 5`. Default 10,000.
     pub fn max_connections(mut self, n: usize) -> Self {
         self.max_connections = n;
+        self
+    }
+    /// Published batches with sections rendering at once on this instance; later renders wait their turn,
+    /// in order, which doesn't count toward the 10 s a section may take. Default 100.
+    pub fn max_concurrent_renders(mut self, n: usize) -> Self {
+        self.max_concurrent_renders = n.clamp(1, tokio::sync::Semaphore::MAX_PERMITS);
         self
     }
     /// Most batches replayed per channel on a reconnect; a client that missed
@@ -207,7 +218,8 @@ pub struct StreamMetrics {
     pub renders: u64,
     /// Renders per delivered batch (`viewdat_channel_renders_per_publish`).
     pub renders_per_publish: RendersPerPublish,
-    /// Connections closed because their client stopped reading.
+    /// Connections closed at `max_buffered_bytes`: their client stopped reading, or too much was
+    /// queued behind their initial messages.
     pub slow_closed: u64,
     /// Connections closed at `max_connection_age`.
     pub age_closed: u64,

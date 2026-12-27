@@ -2,6 +2,7 @@
  * Serving requests (spec/http.md): routing, the view and event pipelines, and the stream endpoint. `App` fills the
  * registry; the pipeline serves from it.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Document, EventRequest, Json, Op } from "@viewdat/protocol";
 import { PROTOCOL_VERSION } from "@viewdat/protocol";
 import type { z } from "zod";
@@ -14,7 +15,7 @@ import { parseClient, type ClientInfo } from "./client.js";
 import { identityOf } from "./config.js";
 import { CorsPolicy } from "./cors.js";
 import { Encoder, type EncoderOptions, type SealContext } from "./encode.js";
-import { ViewdatError, type Logger } from "./errors.js";
+import { PlatformError, ViewdatError, type Logger } from "./errors.js";
 import { expandDocument, expandOne, expandOps, type ExpandEnv } from "./expand.js";
 import { cacheHeaders, methodNotAllowed, respond } from "./http.js";
 import { etagOf, matchesEtag } from "./etag.js";
@@ -27,7 +28,7 @@ import { routedPath } from "./seal.js";
 import { parseChannels, parseLastEventId } from "./sse.js";
 import { StreamHub, type Connection, type VariantKey } from "./stream.js";
 import type { OpList, SectionRef, SourceOp } from "./types.js";
-import { isObject, issuesText } from "./util.js";
+import { isObject, issuesText, quoted } from "./util.js";
 import { ALL_DIMENSIONS, guardContext, type Dimension } from "./varies.js";
 import { Forwarder } from "./remote/forward.js";
 import { RemoteIds } from "./remote/ids.js";
@@ -76,6 +77,8 @@ export class Pipeline {
   /** Posts published batches to the hosts of `forwardPublishes`. */
   readonly forwarder: Forwarder | undefined;
   private readonly sealing: SealContext;
+  /** Runs a function in the async context the app was created in, which is no request's. */
+  private readonly outsideRequests = AsyncLocalStorage.snapshot();
   private hubInstance: StreamHub<SectionScope> | undefined;
   private backendInstance: ChannelBackend | undefined;
   /** Events running right now, by `identity\0idempotencyKey`: a retry waits for the first attempt (http.md §5). Only with a `dedupe` store. */
@@ -83,7 +86,8 @@ export class Pipeline {
 
   constructor(readonly app: Registry) {
     this.cors = app.opts.cors && new CorsPolicy(app.opts.cors);
-    this.forwarder = app.opts.forwardPublishes && new Forwarder(app.opts.forwardPublishes, (ops) => this.encodeForwarded(ops), app.logger);
+    this.forwarder =
+      app.opts.forwardPublishes && new Forwarder(app.opts.forwardPublishes, (ops) => this.outsideRequests(() => this.encodeForwarded(ops)), app.logger);
     this.sealing = app.sealer ? { mode: "seal", sealer: app.sealer } : { mode: "off" };
   }
 
@@ -150,8 +154,9 @@ export class Pipeline {
       } catch {
         /* keep the raw URL */
       }
-      const what = `${request.method} ${path}${event !== undefined ? ` event "${event}"` : ""}`;
-      this.app.logger.error(`${what}: ${err.status} ${err.code}: ${err.message}`, err.cause);
+      const what = `${request.method} ${quoted(path)}${event !== undefined ? ` event ${quoted(event)}` : ""}`;
+      const said = err instanceof PlatformError ? quoted : String;
+      this.app.logger.error(`${what}: ${err.status} ${said(err.code)}: ${said(err.message)}`, err.cause);
     }
     return err;
   }
@@ -262,7 +267,11 @@ export class Pipeline {
     if (version !== null && version !== undefined) {
       const variant = (def.varies ?? ALL_DIMENSIONS).map((d) => variantValue(d, scope));
       versionTag = etagOf(JSON.stringify([app.opts.buildId ?? "", String(version), scope.ctx.client.protocol, scope.ctx.path, variant]));
-      if (isFresh(versionTag)) return { status: 304, etag: versionTag, headers: cacheHeaders(def.varies, def.cache) };
+      if (isFresh(versionTag)) {
+        // The limits of remote sections aren't known without the render: a cache keeps the `Cache-Control` it has (http.md §3.1).
+        const headers = app.remotes.size ? { Vary: cacheHeaders(undefined, undefined).Vary } : cacheHeaders(def.varies, def.cache);
+        return { status: 304, etag: versionTag, headers };
+      }
     }
 
     const result = await def.render(ctx, m.params);
@@ -356,7 +365,7 @@ export class Pipeline {
         await dedupe.set(idempotencyKey, ctx as EventContext<any>, r.body);
       } catch (e) {
         // The event ran: failing it now would invite the user to run it again.
-        app.logger.error(`dedupe.set failed for event "${req.event}"`, e);
+        app.logger.error(`dedupe.set failed for event ${quoted(req.event)}`, e);
       }
       return r;
     })();

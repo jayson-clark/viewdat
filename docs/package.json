@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/reference.mjs --if-missing && vitepress dev",
-    "build": "node scripts/reference.mjs --check && vitepress build",
+    "build": "node scripts/reference.mjs --check && node ../scripts/check-links.mjs && vitepress build",
     "reference": "node scripts/reference.mjs",
     "preview": "vitepress preview"
   },

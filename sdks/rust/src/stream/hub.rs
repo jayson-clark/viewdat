@@ -90,7 +90,8 @@ async fn listen(
         };
         if let Some(hub) = hub.upgrade() {
             hub.error(&format!(
-                "channel \"{name}\": the backend failed to listen; retrying: {e}"
+                "channel {}: the backend failed to listen; retrying: {e}",
+                quoted(&name)
             ));
         }
         tokio::time::sleep(delay).await;
@@ -129,6 +130,7 @@ pub(crate) struct Hub {
     pub(super) inflight: Mutex<HashMap<String, Shared<BoxFuture<'static, Lookup>>>>,
     /// Dimensions learned per set of directly referenced section names (see `learn`).
     pub(super) learned: Mutex<HashMap<String, u8>>,
+    pub(super) plans: Mutex<super::plans::Plans>,
     pub(super) warned_widening: Mutex<HashSet<String>>,
     pub(super) pinging: AtomicBool,
     /// Set by `close_all`: new connections get `503 shutting_down`.
@@ -138,6 +140,8 @@ pub(crate) struct Hub {
     /// Published batches rendering or waiting to be written (fan-out backpressure).
     pub(super) pending: AtomicUsize,
     pub(super) drained: tokio::sync::Notify,
+    /// The renders that may still start (`max_concurrent_renders`).
+    pub(super) turns: tokio::sync::Semaphore,
     /// The SSE hello's bytes, the same buffer for every connection so its compressed segment is shared too (streaming §2.6).
     pub(super) hello: std::sync::OnceLock<Bytes>,
 }
@@ -167,6 +171,7 @@ impl Hub {
         backend: Arc<dyn ChannelBackend>,
         opts: StreamOptions,
     ) -> Hub {
+        let turns = tokio::sync::Semaphore::new(opts.max_concurrent_renders);
         Hub {
             app,
             backend,
@@ -175,6 +180,7 @@ impl Hub {
             channels: Mutex::default(),
             inflight: Mutex::default(),
             learned: Mutex::default(),
+            plans: Mutex::default(),
             warned_widening: Mutex::default(),
             pinging: AtomicBool::new(false),
             closing: AtomicBool::new(false),
@@ -182,6 +188,7 @@ impl Hub {
             counters: Counters::default(),
             pending: AtomicUsize::new(0),
             drained: tokio::sync::Notify::new(),
+            turns,
             hello: std::sync::OnceLock::new(),
         }
     }
@@ -244,6 +251,10 @@ impl Hub {
 
     /// Refuses a new connection while shutting down (`503 shutting_down`) or at
     /// `max_connections` (`503 overloaded`).
+    pub(crate) fn check_open(&self) -> crate::Result<()> {
+        self.check_capacity(&lock(&self.conns))
+    }
+
     fn check_capacity(&self, conns: &Conns) -> crate::Result<()> {
         if self.is_closing() {
             return Err(self
@@ -291,6 +302,7 @@ impl Hub {
             ctx,
             variants: Mutex::default(),
             subs: Mutex::default(),
+            queued: Mutex::default(),
             out: Mutex::new(out),
             closed: AtomicBool::new(false),
             age_timer: Mutex::new(None),
@@ -435,7 +447,8 @@ impl Hub {
                         Err(e) => {
                             inc(&self.counters.replay_misses);
                             self.error(&format!(
-                                "channel \"{ch}\": the backend's replay failed: {e}"
+                                "channel {}: the backend's replay failed: {e}",
+                                quoted(&ch)
                             ));
                         }
                     }
@@ -444,7 +457,10 @@ impl Hub {
                 // Read after the seq: a batch published in between makes the channel look fresher, never older.
                 let age = match after {
                     None => baseline_age(self.backend.age(&ch).await.unwrap_or_else(|e| {
-                        self.error(&format!("channel \"{ch}\": the backend's age failed: {e}"));
+                        self.error(&format!(
+                            "channel {}: the backend's age failed: {e}",
+                            quoted(&ch)
+                        ));
                         Some(0)
                     })),
                     Some(_) => None,
@@ -529,7 +545,10 @@ impl Hub {
         match self.backend.seq(ch).await {
             Ok(s) => s,
             Err(e) => {
-                self.error(&format!("channel \"{ch}\": the backend's seq failed: {e}"));
+                self.error(&format!(
+                    "channel {}: the backend's seq failed: {e}",
+                    quoted(ch)
+                ));
                 0
             }
         }
@@ -549,7 +568,7 @@ impl Hub {
         ch: &str,
         gate: &tokio::sync::Semaphore,
     ) -> bool {
-        if !valid_channel(ch) || conn.is_closed() {
+        if !valid_channel(ch) {
             return false;
         }
         let Some(app) = self.app() else {
@@ -565,24 +584,22 @@ impl Hub {
         let Ok(_permit) = gate.acquire().await else {
             return false;
         };
-        match std::panic::AssertUnwindSafe((route.authorize)(conn.ctx.clone(), params))
-            .catch_unwind()
-            .await
-        {
-            Ok(Ok(ok)) => ok,
-            Ok(Err(e)) => {
-                self.error(&format!(
-                    "channel \"{ch}\": authorization failed ({e}); treated as forbidden"
-                ));
-                false
-            }
-            Err(_) => {
-                self.error(&format!(
-                    "channel \"{ch}\": authorization panicked; treated as forbidden"
-                ));
-                false
-            }
+        if conn.is_closed() {
+            return false;
         }
+        let authorize = std::panic::AssertUnwindSafe((route.authorize)(conn.ctx.clone(), params));
+        let limit = super::AUTHORIZE_TIMEOUT;
+        let why = match tokio::time::timeout(limit, authorize.catch_unwind()).await {
+            Ok(Ok(Ok(ok))) => return ok,
+            Ok(Ok(Err(e))) => e.to_string(),
+            Ok(Err(_)) => "it panicked".to_owned(),
+            Err(_) => format!("it took longer than {} s", limit.as_secs()),
+        };
+        self.error(&format!(
+            "channel {}: authorization failed ({why}); treated as forbidden",
+            quoted(ch)
+        ));
+        false
     }
 
     /// Subscribes `conn` to `ch` (initial messages pending) and returns when
@@ -616,7 +633,7 @@ impl Hub {
             chan.name.clone(),
             Sub {
                 baseline: 0,
-                queue: Some(Vec::new()),
+                queue: Some(VecDeque::new()),
             },
         );
         Some((chan.name.clone(), chan.ready.clone()))
@@ -654,16 +671,17 @@ impl Hub {
                 let Some(sub) = subs.get_mut(ch) else {
                     return;
                 };
-                let baseline = sub.baseline;
-                let Some(q) = &mut sub.queue else {
-                    return;
-                };
-                q.retain(|b| b.seq > baseline);
-                if q.is_empty() {
+                let Some(next) = sub.queue.as_mut().and_then(VecDeque::pop_front) else {
                     sub.queue = None;
                     return;
+                };
+                let mut queued = lock(&conn.queued);
+                queued.batches -= 1;
+                queued.bytes -= next.ops.len();
+                if next.seq <= sub.baseline {
+                    continue;
                 }
-                q.remove(0)
+                next
             };
             let seq = next.seq;
             let msg = self.message_for(conn, next).await;
@@ -696,6 +714,7 @@ impl Hub {
         let started = Instant::now();
         let mut plan: Option<Arc<Plan>> = None;
         let mut groups: HashMap<Arc<str>, Vec<Arc<Conn>>> = HashMap::new();
+        let mut slow = Vec::new();
         {
             let subs = lock(&chan.subs);
             for conn in subs.values() {
@@ -704,7 +723,15 @@ impl Hub {
                     continue;
                 };
                 if let Some(q) = &mut sub.queue {
-                    q.push(batch.clone());
+                    q.push_back(batch.clone());
+                    {
+                        let mut queued = lock(&conn.queued);
+                        queued.batches += 1;
+                        queued.bytes += batch.ops.len();
+                    }
+                    if conn.waiting() > self.opts.max_buffered_bytes {
+                        slow.push(conn.clone());
+                    }
                     continue;
                 }
                 drop(cs);
@@ -714,6 +741,10 @@ impl Hub {
                     .or_default()
                     .push(conn.clone());
             }
+        }
+        // Not in the loop: closing one takes it out of `chan.subs`.
+        for conn in slow {
+            self.close_slow(&conn);
         }
         let Some(plan) = plan else {
             return;
@@ -753,8 +784,9 @@ impl Hub {
         }
         .boxed();
         // Writes of successive batches happen in seq order. When nothing is in flight on the
-        // channel and the renders complete at once (inline nodes, cached or synchronous
-        // sections), write now: no task, and batches go out in publish order.
+        // channel and there is no section to render, write now: no task, and batches go out in publish
+        // order. A section renders on a task of its own, since this may be the publisher's: its
+        // task-locals and tracing span (a user, a tenant) aren't the subscribers'.
         let mut last = lock(&chan.last_write);
         if last
             .as_mut()
@@ -764,7 +796,7 @@ impl Hub {
         }
         // Renders run with IN_DELIVERY set: a section that publishes from here is spawned (no re-entrant deadlock).
         let mut work = Box::pin(IN_DELIVERY.scope((), work));
-        if last.is_none() {
+        if last.is_none() && plan.sections.is_empty() {
             let waker = futures::task::noop_waker();
             if let Poll::Ready(parts) = work.as_mut().poll(&mut Context::from_waker(&waker)) {
                 drop(last);
@@ -886,30 +918,38 @@ impl Hub {
         let (channel, seq) = (&plan.batch.channel, plan.batch.seq);
         if self.dev() && renders > super::RENDER_WARNING {
             self.warn(&format!(
-                "channel \"{channel}\" seq {seq} rendered {renders} variants (more than {}): declare `varies` on its sections precisely (sections §2.1)",
+                "channel {} seq {seq} rendered {renders} variants (more than {}): declare `varies` on its sections precisely (sections §2.1)",
+                quoted(channel),
                 super::RENDER_WARNING
             ));
         }
         if let Some(f) = &self.opts.on_delivered {
-            f(&DeliveryInfo {
+            let info = DeliveryInfo {
                 channel: channel.to_string(),
                 seq,
                 renders,
                 variants,
                 subscribers: written,
                 elapsed,
-            });
+            };
+            // This may be the publisher's task, or the backend's own.
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&info))).is_err() {
+                self.error(&format!(
+                    "on_delivered panicked (channel {} seq {seq})",
+                    quoted(channel)
+                ));
+            }
         }
     }
 
     pub(super) fn plan(&self, batch: PublishedBatch) -> Arc<Plan> {
-        let ops: Vec<Op> = match serde_json::from_str(&batch.ops) {
+        let ops: Vec<Op> = match crate::json::parse(batch.ops.as_bytes()) {
             Ok(ops) => ops,
             Err(e) => {
                 // The seq is still sent, so clients' ordering stays intact (streaming §2.2.2).
                 self.error(&format!(
-                    "channel \"{}\" seq {}: the batch isn't a JSON array of ops ({e}); sending it empty",
-                    batch.channel, batch.seq
+                    "channel {} seq {}: the batch isn't a JSON array of ops ({e}); sending it empty",
+                    quoted(&batch.channel), batch.seq
                 ));
                 Vec::new()
             }
@@ -952,8 +992,15 @@ impl Hub {
         conn: &Arc<Conn>,
         batch: PublishedBatch,
     ) -> Bytes {
-        let plan = self.plan(batch);
-        self.resolve(&plan, conn, plan.dims).await.0
+        let kept = lock(&self.plans).get(&batch);
+        let plan = kept.unwrap_or_else(|| {
+            let plan = self.plan(batch);
+            lock(&self.plans).keep(&plan);
+            plan
+        });
+        let learned = lock(&self.learned).get(&plan.names_key).copied();
+        let dims = plan.dims | learned.unwrap_or(0);
+        self.resolve(&plan, conn, dims).await.0
     }
 
     /// The message for `conn`'s variant, keyed by `dims` (widened as needed
@@ -1006,8 +1053,9 @@ impl Hub {
                 Ok(v) => v,
                 Err(e) => {
                     hub.error(&format!(
-                        "channel \"{}\" seq {}: the expansion cache failed: {e}",
-                        plan2.batch.channel, plan2.batch.seq
+                        "channel {} seq {}: the expansion cache failed: {e}",
+                        quoted(&plan2.batch.channel),
+                        plan2.batch.seq
                     ));
                     Arc::from(format!(
                         "M{}",
@@ -1044,16 +1092,23 @@ impl Hub {
             return format!("M{}", baseline_message(channel, seq, None));
         };
         let label: Arc<str> = Arc::from(format!(
-            "channel \"{channel}\" seq {seq} variant {}",
-            conn.variant(dims)
+            "channel {} seq {seq} variant {{{}}}",
+            quoted(channel),
+            conn.variant_label(dims)
         ));
         // Every section this render expands (nested ones and ctx.section() calls included) reports its `varies`.
         let track = Arc::new(AtomicU8::new(0));
         let ctx = conn.ctx.for_batch(label.clone(), Some(track.clone()));
-        let ops = match std::panic::AssertUnwindSafe(expand_ops(plan.ops.clone(), &ctx))
+        // Only the app's own code takes a turn: waiting for the cache in here would have renders wait for each other.
+        let turn = match plan.sections.is_empty() {
+            true => None,
+            false => self.turns.acquire().await.ok(),
+        };
+        let expanded = std::panic::AssertUnwindSafe(expand_ops(plan.ops.clone(), &ctx))
             .catch_unwind()
-            .await
-        {
+            .await;
+        drop(turn);
+        let ops = match expanded {
             Ok(Ok(ops)) => {
                 // What the platform answers vary on is this render's too; a no-store one makes it per
                 // subscriber (sections §8.1).
@@ -1165,9 +1220,9 @@ impl Hub {
                     .join(",")
             };
             app.logger.warn(&format!(
-                "section \"{name}\" declares varies [{}], but its output on channel \"{}\" also varies on [{}] (nested sections): each variant is now rendered separately; declare the full `varies` (sections §2)",
+                "section \"{name}\" declares varies [{}], but its output on channel {} also varies on [{}] (nested sections): each variant is now rendered separately; declare the full `varies` (sections §2)",
                 list(declared),
-                plan.batch.channel,
+                quoted(&plan.batch.channel),
                 list(extra)
             ));
         }
@@ -1178,20 +1233,30 @@ impl Hub {
     /// Queues bytes for a connection; a client with too much unread is dropped.
     pub(super) fn write(self: &Arc<Self>, conn: &Arc<Conn>, bytes: &Bytes, light: bool) {
         // Checked before writing: one large message alone isn't a slow client.
-        let backlog = lock(&conn.out).backlog;
-        if backlog <= self.opts.max_buffered_bytes {
+        if conn.waiting() <= self.opts.max_buffered_bytes {
             conn.push(bytes, light);
         } else {
-            inc(&self.counters.slow_closed);
-            self.warn(&format!(
-                "stream {}: the client stopped reading ({backlog} bytes unread); dropping them and closing",
-                conn.id
-            ));
-            // The queued bytes are dropped and the body ends at once. What the socket already holds stays the HTTP
-            // server's (or a proxy's) to give up on: hyper has no write timeout.
-            lock(&conn.out).drop_queued();
-            self.close(conn);
+            self.close_slow(conn);
         }
+    }
+
+    /// Drops what waits for the client and closes; it reconnects and replays.
+    fn close_slow(&self, conn: &Conn) {
+        inc(&self.counters.slow_closed);
+        let batches = lock(&conn.queued).batches;
+        let why = match batches {
+            0 | 1 => "the client stopped reading".to_owned(),
+            n => format!("{n} batches are queued behind its initial messages"),
+        };
+        self.warn(&format!(
+            "stream {}: {why} ({} bytes); closing",
+            conn.id,
+            conn.waiting()
+        ));
+        // The queued bytes are dropped and the body ends at once. What the socket already holds stays the HTTP
+        // server's (or a proxy's) to give up on: hyper has no write timeout.
+        lock(&conn.out).drop_queued();
+        self.close(conn);
     }
 
     /// Closes a connection and releases its subscriptions.

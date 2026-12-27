@@ -1,5 +1,6 @@
 import { AccessibilityInfo, LayoutAnimation, Platform, UIManager, type LayoutAnimationConfig } from "react-native";
 import type { Animator } from "@viewdat/react";
+import { own } from "@viewdat/catalog/internal";
 import { createAnimator } from "@viewdat/react/internal";
 
 /** Options for `layoutAnimations`. */
@@ -69,7 +70,7 @@ export function layoutAnimations(options: LayoutAnimationsOptions = {}): Animato
   });
   return createAnimator((hint, render) => {
     if (!reduceMotion) {
-      const name = hint.names.find((n) => presets[n] !== undefined);
+      const name = hint.names.find((n) => own(presets, n) !== undefined);
       LayoutAnimation.configureNext(name === undefined ? fallback : presets[name]!);
     }
     render();

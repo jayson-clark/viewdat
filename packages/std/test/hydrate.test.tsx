@@ -100,7 +100,7 @@ it("theme fonts the allowlist refuses aren't in the markup", () => {
   expect(html).not.toContain("b.woff2");
 });
 
-it("the second-pass components hydrate without a mismatch: layers, order, maps, Video, Embed, Select, DateField, a blurhash", async () => {
+it("the second-pass components hydrate without a mismatch: layers, order, maps, Video, Embed, Select, DateField, a blurhash, and a busy Button's and a Switch's motion", async () => {
   const photo = { src: "https://cdn.test/p.jpg", width: 1200, height: 800, alt: "A river", placeholder: { blurhash: "LuDwzS%JV@R.Y8NLkCs.xvR.S6ad" } };
   const video = {
     sources: [{ src: "https://cdn.test/v.mp4", type: "video/mp4" }],
@@ -126,6 +126,8 @@ it("the second-pass components hydrate without a mismatch: layers, order, maps, 
       { type: "Embed", id: "blocked", props: { url: "https://evil.test/", title: "Nope" } },
       { type: "Select", id: "s", props: { label: "Size", placeholder: "Choose", value: { $state: "size" }, options: [{ value: "m", label: "Medium" }] } },
       { type: "DateField", id: "d", props: { label: "Date", value: { $state: "date" }, min: "2026-01-01" } },
+      { type: "Button", id: "b", props: { label: "Save", busy: true } },
+      { type: "Switch", id: "w", props: { label: "On", checked: true } },
     ),
     state: { name: "", size: "", date: "2026-03-14" },
   };

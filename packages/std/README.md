@@ -255,13 +255,13 @@ It takes the size props, and lays out its view in a column like a `Stack`'s.
 
 ## Inputs
 
-`TextField`, `Select`, and `DateField` (`value`), `Checkbox` and `Switch` (`checked`) are bindable: bind them to state with `{ "$state": "key" }` and they write back as the user edits. Their `change` event fires after each edit, and `TextField` fires `submit` on Enter. Each takes `disabled` and an `error` message, which is shown under the field and announced by screen readers. A field bound to a literal rather than a state key is read-only.
+`TextField`, `Select`, and `DateField` (`value`), `Checkbox` and `Switch` (`checked`) are bindable: bind them to state with `{ "$state": "key" }` and they write back as the user edits. Their `change` event fires after each edit, and `TextField` fires `submit` on Enter. Each takes `disabled` and an `error` message, which is shown under the field and announced by screen readers. A field bound to a literal rather than a state key is read-only. A `DateField`'s year typed on a keyboard passes through dates such as `0002-03-14` in browsers, each of them an edit: give an event sent on `change` a `debounce`, and check the range on the server.
 
 `Select` is one of its `options` (`{ value, label, disabled? }`), bound by `value`: the chosen option's value, or `""` for none, which shows the `placeholder`. Once something is chosen there is no going back to none. On the web it is a real `<select>`; on React Native, a field that opens a dialog listing the options (no extra dependency).
 
 `DateField` is a calendar date, bound by `value` as `YYYY-MM-DD` (`""` for none), between `min` and `max`. A date has no time or time zone, so it never shifts a day: read it as one. On the web it is `<input type="date">`. On React Native it uses `@react-native-community/datetimepicker` when the app has it (an optional peer, in Expo Go too): Android's date dialog, and on iOS a calendar in a dialog, where choosing a day is the answer. Without it, the date is typed as `YYYY-MM-DD`.
 
-`Button` takes `label`, `tone`, `variant` (`solid`, `outline`, `text`), `icon`, `busy` (shows a spinner and ignores presses), and `disabled`; its `press` event fires on click, tap, or keyboard. On the web, a button that goes to a URL or path is a real link. Every component takes the standard `a11yLabel`, `a11yHint`, `a11yRole`, and `a11yHidden` props.
+`Button` takes `label`, `tone`, `variant` (`solid`, `outline`, `text`), `icon`, `busy` (shows a spinner, which on the web fades instead of turning for users who reduce motion, and ignores presses), and `disabled`; its `press` event fires on click, tap, or keyboard. On the web, a button that goes to a URL or path is a real link. Every component takes the standard `a11yLabel`, `a11yHint`, `a11yRole`, and `a11yHidden` props.
 
 ## Server output
 

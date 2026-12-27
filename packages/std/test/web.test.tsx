@@ -298,6 +298,8 @@ describe("text", () => {
         stackOf(
           { type: "Icon", id: "i", props: { name: "star", size: 24, tone: "primary" } },
           { type: "Icon", id: "j", props: { name: "nope" } },
+          { type: "Icon", id: "c", props: { name: "constructor" } },
+          { type: "Button", id: "b", props: { label: "Go", icon: "constructor" } },
           { type: "Icon", id: "k", props: { name: "star", a11yLabel: "Favorite" } },
         ),
       ),
@@ -308,7 +310,8 @@ describe("text", () => {
     expect(plain!.parentElement!.getAttribute("aria-hidden")).toBe("true");
     expect(labelled!.parentElement!.getAttribute("role")).toBe("img");
     expect(screen.getByRole("img", { name: "Favorite" })).toBeTruthy();
-    expect(top(container).children).toHaveLength(2);
+    expect(top(container).children).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Go" }).children).toHaveLength(0);
   });
 });
 
@@ -662,7 +665,7 @@ describe("inputs", () => {
     expect(busy.getAttribute("aria-busy")).toBe("true");
     expect(busy.getAttribute("aria-disabled")).toBe("true");
     expect(busy.hasAttribute("disabled")).toBe(false); // stays focusable
-    expect(busy.querySelector("svg animateTransform")).not.toBeNull();
+    expect(busy.querySelector("svg.viewdat-std-spinner")).not.toBeNull();
     rerender(tree({ disabled: true, variant: "outline", tone: "danger" }));
     const off = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
     expect(off.disabled).toBe(true);
@@ -793,6 +796,18 @@ describe("inputs", () => {
     expect(fixed.min).toBe("");
     expect(fixed.readOnly).toBe(true);
     diagnostics.length = 0; // the invalid value is reported in development
+  });
+
+  it("DateField keeps a date whose year is being typed", () => {
+    render(
+      view({ type: "DateField", id: "d", props: json({ value: { $state: "day" }, label: "Day", min: "2020-01-01", max: "2030-12-31" }) as never }, { day: "" }),
+    );
+    const input = screen.getByLabelText("Day") as HTMLInputElement;
+    // What a browser reports after each digit of the year.
+    for (const value of ["0002-03-14", "0020-03-14", "0202-03-14", "2026-03-14"]) {
+      fireEvent.change(input, { target: { value } });
+      expect(input.value).toBe(value);
+    }
   });
 
   it("Checkbox and Switch bind `checked` and expose their state", () => {
@@ -1149,6 +1164,8 @@ describe("links", () => {
     expect(href({ do: "navigate", to: "/docs" }, { navigation })).toBe("/app/docs");
 
     expect(href({ do: "openUrl", url: "javascript:alert(1)" })).toBeNull();
+    // What it opens depends on `baseUrl`, so it is a button that opens the resolved URL.
+    expect(href({ do: "openUrl", url: "/help" })).toBeNull();
     expect(href({ do: "openUrl", url: "https://x.test/a" }, { allowUrls: ["https://y.test"] })).toBeNull();
     expect(href({ do: "navigate", to: "//evil.test" })).toBeNull();
     expect(href({ do: "navigate", to: "/\\evil.test" })).toBeNull();

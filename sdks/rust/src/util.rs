@@ -1,6 +1,7 @@
 //! Small helpers shared by the modules: a poison-tolerant lock, a random number,
 //! unpadded base64url, and percent-decoding.
 
+use std::borrow::Cow;
 use std::sync::{Mutex, MutexGuard};
 
 /// Locks `m`, ignoring poisoning: the data these locks guard stays consistent
@@ -14,6 +15,29 @@ pub(crate) fn random_unit() -> f64 {
     let mut b = [0u8; 4];
     let n = getrandom::fill(&mut b).map_or(0, |_| u32::from_le_bytes(b));
     n as f64 / (u32::MAX as f64 + 1.0)
+}
+
+/// `s`, cut off after `most` characters.
+pub(crate) fn cut(s: &str, most: usize) -> Cow<'_, str> {
+    match s.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &s[..end]).into(),
+        None => s.into(),
+    }
+}
+
+/// A string from a client in a log line: quoted, on one line, and cut, so it can't pass for another entry or fill the
+/// log.
+pub(crate) fn quoted(s: &str) -> String {
+    let mut out = String::new();
+    for c in crate::stream::json_str(&cut(s, 200)).chars() {
+        // Line breaks and control characters that JSON leaves as they are.
+        if matches!(c, '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}') {
+            out.push_str(&format!("\\u{:04x}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 // ── base64url (RFC 4648 §5, no padding) ─────────────────────────────────────
@@ -149,6 +173,16 @@ mod tests {
             assert_eq!(b64_decode(&s).unwrap(), bytes);
         }
         assert!(b64_decode("a").is_none() && b64_decode("a+").is_none());
+    }
+
+    #[test]
+    fn quotes_what_clients_send() {
+        assert_eq!(quoted("a \"b\" é"), r#""a \"b\" é""#);
+        assert_eq!(quoted("a\nb\u{9b}\u{2028}"), r#""a\nb\u009b\u2028""#);
+        assert_eq!(
+            quoted(&"é".repeat(201)),
+            format!("\"{}…\"", "é".repeat(200))
+        );
     }
 
     #[test]

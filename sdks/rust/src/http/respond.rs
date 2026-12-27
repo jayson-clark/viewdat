@@ -144,11 +144,18 @@ impl AppHandle {
                     .map(|s| format!(" ({s})"))
                     .unwrap_or_default();
             let at = what.map(|w| format!("{w}: ")).unwrap_or_default();
+            let said = |s: &str| {
+                if e.0.from_platform {
+                    crate::util::quoted(s)
+                } else {
+                    s.to_owned()
+                }
+            };
             self.inner.logger.error(&format!(
                 "{at}{} {}: {}{src}",
                 e.0.status,
-                e.0.code,
-                e.message()
+                said(&e.0.code),
+                said(e.message())
             ));
         }
         error_body(e, self.inner.mode == Mode::Development)

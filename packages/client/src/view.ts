@@ -16,7 +16,7 @@ export interface ViewHost {
   navigate(req: NavigateRequest): void | Promise<void>;
   /** Goes back (a `back` action). */
   back(): void | Promise<void>;
-  /** Opens an external URL. Only URLs the allowlist accepts reach it. */
+  /** Opens an external URL. Only absolute URLs that the allowlist accepts reach it. */
   openUrl(url: string): void | Promise<void>;
   /** True if the app implements this app action. */
   hasAppAction(name: string): boolean;
@@ -403,7 +403,7 @@ export class View {
       transport: { sendEvent: (path, req, o) => this.client.transport.sendEvent(path, req, o) },
       scheduler: this.client.scheduler,
       host: this.dispatchHost(),
-      allowsUrl: (u) => this.client.allowsUrl(u),
+      urlToOpen: (u) => this.client.urlToOpen(u),
       onApply: (ops, source, result) => {
         if (result.ok && (source === "channel" || source === "event")) this.appliedDuringRefresh?.push(ops);
         this.client.obs?.ops(this, ops, source, result);
@@ -480,6 +480,7 @@ export class View {
         this.path,
         () => this.shownScope,
         () => (this.snapshot.store === store && this.pristine(store) ? this.etag : undefined),
+        () => this.dispatcher?.pendingKeys() ?? [],
       );
       if (!this.disposed) this.persistOff = off;
       else off(); // closed before the chunk loaded: writes what it had
@@ -875,15 +876,19 @@ export class View {
     if (next) void this.performRefresh(next);
   }
 
-  /** The state a refresh carries over (protocol §6.10): the keys in `keep`, and for a recovery those bound in both trees. */
+  /**
+   * The state a refresh carries over (protocol §6.10): the keys in `keep`, and for a recovery those bound in both trees,
+   * without the previews it discards; and `true` for the `pending` keys of events still outstanding.
+   */
   private carried(req: PendingRefresh, store: ViewStore, next: Document): Record<string, Json> {
     const keys = new Set(req.keep);
     if (req.recovery) for (const k of boundInBoth(store.getRoot(), next.root, this.client.info.bindable)) keys.add(k);
     const out: Record<string, Json> = {};
     for (const k of keys) {
-      const v = store.getState(k);
+      const v = store.getConfirmedState(k);
       if (v !== undefined) setKey(out, k, v);
     }
+    if (this.dispatcher) for (const k of this.dispatcher.pendingKeys()) setKey(out, k, true);
     return out;
   }
 

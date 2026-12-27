@@ -7,6 +7,7 @@ import dataclasses
 import inspect
 import math
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from types import CoroutineType
 from typing import TYPE_CHECKING, Any
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from ._errors import Logger, ViewdatError
 from ._nodes import to_ops
 from ._probe import check, probe
-from ._tasks import call, gather, is_async, maybe
+from ._tasks import HANDLERS, RENDERS, TookTooLong, call, gather, is_async, maybe
 from ._types import DIMENSIONS, Dimension, Node, Op, SrcMark, is_defer, is_node
 from ._walk import map_children, map_same, walk
 
@@ -26,8 +27,8 @@ MAX_SECTION_DEPTH = 8
 #: Default timeout of a deferred render, in seconds (streaming §1.3).
 DEFAULT_DEFER_TIMEOUT = 30.0
 
-#: Seconds a section of a published batch may take: later batches of the channel wait for it
-#: (streaming §2.2.2).
+#: Seconds a section of a published batch may take once it runs: later batches of the channel wait
+#: for it (streaming §2.2.2).
 CHANNEL_SECTION_TIMEOUT = 10.0
 
 
@@ -297,8 +298,14 @@ def _defer_error(
     return e
 
 
-async def run_defer(d: Mapping[str, Any], default_timeout: float, threaded: bool = False) -> Any:
-    """Runs a defer's render with its timeout; raises ``render_failed`` if it raises or times
+async def run_defer(
+    d: Mapping[str, Any],
+    default_timeout: float,
+    threaded: bool = False,
+    pool: ThreadPoolExecutor = HANDLERS,
+) -> Any:
+    """Runs a defer's render with its timeout (in a thread of ``pool``, if ``threaded`` and it isn't
+    async); raises ``render_failed`` if it raises or times
     out. Cancelling the calling task cancels the render."""
     r = d["render"]
     t = d.get("timeout")
@@ -308,7 +315,7 @@ async def run_defer(d: Mapping[str, Any], default_timeout: float, threaded: bool
     try:
         async with cm:
             if callable(r):
-                return await call(r, thread=threaded and not is_async(r))
+                return await call(r, thread=threaded and not is_async(r), pool=pool)
             return await maybe(r)  # a coroutine object, awaited once
     except TimeoutError as e:
         if cm.expired():
@@ -336,7 +343,8 @@ async def resolve_defer(
     release: Callable[[], None] | None = None
     try:
         timeout = inline.defer.timeout if inline.defer is not None else DEFAULT_DEFER_TIMEOUT
-        out = await run_defer(d, timeout, env.threaded)
+        pool = RENDERS if env.lenient else HANDLERS
+        out = await run_defer(d, timeout, env.threaded, pool)
         if not isinstance(out, Mapping):
             raise _defer_error(d, "returned no node")
         if env.no_seal and (ev := sealed_event(out)) is not None:
@@ -528,14 +536,18 @@ async def _expand_ref(
         probed = d.varies is not None and env.dev
         if probed:
             ctx = probe(ctx)
-        limit = asyncio.timeout(CHANNEL_SECTION_TIMEOUT if env.lenient else None)
         try:
-            async with limit:
-                out = await call(d.render, ctx, params, thread=d.thread)
+            out = await call(
+                d.render,
+                ctx,
+                params,
+                thread=d.thread,
+                pool=RENDERS if env.lenient else HANDLERS,
+                timeout=CHANNEL_SECTION_TIMEOUT if env.lenient else None,
+            )
+        except TookTooLong as e:
+            raise _section_error("render_failed", ref, str(e)) from None
         except Exception as e:
-            if limit.expired():
-                what = f"took longer than {CHANNEL_SECTION_TIMEOUT:g} s"
-                raise _section_error("render_failed", ref, what) from None
             raise _section_error("render_failed", ref, f"raised: {e}") from e
         if probed:
             check(ctx, d.varies, f'section "{ref["section"]}"')  # type: ignore[arg-type]

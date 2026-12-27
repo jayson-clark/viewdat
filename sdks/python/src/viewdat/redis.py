@@ -13,16 +13,18 @@ Redis Cluster."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import logging
 import time
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
 from typing import Any
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from ._jcs import jcs
+from ._tasks import task_in
 from .channels import PublishedBatch
 
 # The scripts of streaming A.3 and A.4, verbatim.
@@ -96,6 +98,9 @@ _WAIT = 5.0
 #: How long learned widenings are kept in memory before they are read again (A.6).
 _WIDEN_TTL = 5.0
 
+#: How long Redis may take to confirm a subscription.
+_CONFIRM = 5.0
+
 _log = logging.getLogger("viewdat")
 
 
@@ -110,13 +115,15 @@ def _hash(s: str) -> str:
 class _Channel:
     """A channel this instance listens to."""
 
-    __slots__ = ("delivers", "last", "reading", "held")
+    __slots__ = ("delivers", "last", "covered", "reading", "held")
 
     def __init__(self) -> None:
         self.delivers: dict[Callable[[PublishedBatch], None], None] = {}
         #: The highest seq delivered, at first the first one read (the ``last`` of a re-read after
         #: a reconnect).
         self.last = -1
+        #: The seq the last re-read went up to: a message up to it that arrives later was delivered.
+        self.covered = -1
         #: While a re-read is pending, the messages that arrive are held (A.4).
         self.reading = False
         self.held: list[PublishedBatch] = []
@@ -170,6 +177,9 @@ class RedisBackend:
         self._flights: dict[str, asyncio.Future[str]] = {}
         self._widen: dict[str, tuple[float, frozenset[str]]] = {}
         self._tasks: set[asyncio.Future[Any]] = set()
+        #: The context variables where the backend was made. Its tasks run with these, not with
+        #: those of the request that happened to start one.
+        self._vars = contextvars.copy_context()
 
     # ── Lifecycle ─────────────────────────────────────────────────────────
 
@@ -219,8 +229,8 @@ class RedisBackend:
         if self._owns:
             await self._client.aclose()
 
-    def _spawn(self, coro: Awaitable[Any]) -> asyncio.Future[Any]:
-        t = asyncio.ensure_future(coro)
+    def _spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Future[Any]:
+        t = task_in(coro, self._vars)
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
         return t
@@ -296,16 +306,20 @@ class RedisBackend:
             st.delivers[deliver] = None
             try:
                 await self._subscribe(channel)
-            except BaseException:  # cancelled or failed: don't leave a channel nobody listens to
-                st.delivers.pop(deliver, None)
-                if not st.delivers and self._chans.get(channel) is st:
+            except BaseException:
+                # Cancelled or failed: a channel that isn't subscribed mustn't look as if it were,
+                # to those that wait for it here (they fail too) or to the next ``listen``.
+                if self._chans.get(channel) is st:
                     del self._chans[channel]
+                    if not self._closed:
+                        self._spawn(self._unsubscribe(channel))  # it may be confirmed later
                 raise
         else:
             st.delivers[deliver] = None
             pending = self._confirm.get(self._ch(channel))
             if pending is not None:
-                await asyncio.shield(pending)
+                await asyncio.wait((pending,))
+                pending.result()
         mine = st
 
         def unlisten() -> None:
@@ -321,14 +335,23 @@ class RedisBackend:
         name = self._ch(channel)
         fut = self._confirm[name] = asyncio.get_running_loop().create_future()
         try:
-            if self._ps is None:
-                self._ps = self._client.pubsub()
-            await self._ps.subscribe(name)
-            if self._reader is None or self._reader.done():
-                self._reader = asyncio.ensure_future(self._read_loop())
-            await fut
-        except BaseException:
-            self._confirm.pop(name, None)
+            try:
+                async with asyncio.timeout(_CONFIRM):
+                    if self._ps is None:
+                        self._ps = self._client.pubsub()
+                    await self._ps.subscribe(name)
+                    if self._reader is None or self._reader.done():
+                        self._reader = task_in(self._read_loop(), self._vars)
+                    await asyncio.wait((fut,))  # others wait for it too: it isn't cancelled
+                    fut.result()
+            except TimeoutError as e:
+                raise TimeoutError(f"no answer from Redis after {_CONFIRM:g} s") from e
+        except BaseException as e:
+            if self._confirm.get(name) is fut:
+                del self._confirm[name]
+            if not fut.done():
+                fut.set_exception(ConnectionError(f"subscribing to {name!r} failed: {e!r}"))
+                fut.exception()  # retrieved: there may be nobody else waiting for it
             raise
 
     async def _unsubscribe(self, channel: str) -> None:
@@ -502,7 +525,7 @@ class RedisBackend:
             batch = PublishedBatch(channel, int(seq), ops)
             if st.reading:
                 st.held.append(batch)
-            else:
+            elif batch.seq > st.covered:
                 self._emit(st, batch)
         elif kind == "subscribe":
             pending = self._confirm.pop(name, None)
@@ -557,6 +580,7 @@ class RedisBackend:
                 if batch.seq > st.last:
                     self._emit(st, batch)
             st.last = max(st.last, cur)
+            st.covered = cur
         finally:
             held, st.held = st.held, []
             st.reading = False

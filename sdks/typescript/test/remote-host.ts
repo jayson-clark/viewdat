@@ -1,7 +1,7 @@
 /** A host app that shows views of a platform, `acme`, for the remote section tests. */
 import { z } from "zod";
 import { component, defineCatalog } from "@viewdat/catalog";
-import { createApp, type Dimension } from "@viewdat/server";
+import { createApp, type Dimension, type Logger } from "@viewdat/server";
 import { quiet } from "./helpers.js";
 
 const label = z.object({ label: z.string().optional() });
@@ -24,12 +24,16 @@ interface HostOptions {
   sealKeys?: { kid: string; secret: string }[];
   /** What the `menu` section declares it varies on. */
   varies?: Dimension[];
+  logger?: Logger;
   remote?: { baseUrl?: string; headers?: () => Record<string, string> };
 }
 
 /** The host, whose platform answers each request with `answer`. Its section `menu` shows the platform's view at `path`. */
-export function hostWith(answer: (req: Request) => Response | Promise<Response>, { mode = "production", sealKeys, varies, remote }: HostOptions = {}) {
-  const app = createApp({ catalog: shop, mode, logger: quiet, ...(sealKeys ? { sealKeys } : {}) });
+export function hostWith(
+  answer: (req: Request) => Response | Promise<Response>,
+  { mode = "production", sealKeys, varies, logger = quiet, remote }: HostOptions = {},
+) {
+  const app = createApp({ catalog: shop, mode, logger, ...(sealKeys ? { sealKeys } : {}) });
   /** The URLs the platform was asked for. */
   const calls: string[] = [];
   const acme = app.remote("acme", {

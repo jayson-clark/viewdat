@@ -117,6 +117,7 @@ describe("defineCatalog + export", () => {
     expect(info.propSince("Text", "text")).toBe(1);
     expect(info.eventSince("Button", "longPress")).toBe(9);
     expect(info.tokenSince("tone", "info")).toBe(12);
+    expect(info.tokenSince("tone", "constructor")).toBeUndefined();
     expect(info.propTokenGroup("Text", "tone")).toBe("tone");
     expect(info.paramTokenGroup("toast.show", "tone")).toBe("tone");
     expect(info.bindable("TextField")).toEqual(["value"]);

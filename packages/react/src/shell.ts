@@ -1,6 +1,7 @@
 // When a node's snapshot may stay the previous object: ops copy a node's ancestors, which then render the same.
 import { useRef } from "react";
 import type { Node as RNode } from "@viewdat/protocol";
+import { own } from "@viewdat/catalog/internal";
 import type { ViewStore } from "@viewdat/client/internal";
 
 const NO_SLOTS: Readonly<Record<string, never>> = Object.freeze({});
@@ -34,7 +35,7 @@ function sameShell(a: RNode, b: RNode): boolean {
   let n = 0;
   for (const k in as) {
     n++;
-    if (!sameList(as[k], bs[k])) return false;
+    if (!sameList(as[k], own(bs, k))) return false;
   }
   for (const _ in bs) n--;
   return n === 0;

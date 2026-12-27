@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import contextvars
 import inspect
 import os
 import re
@@ -17,7 +18,7 @@ import pydantic
 
 from ._catalog import CatalogInfo, load_catalog
 from ._cors import Cors, _Rules
-from ._errors import Logger, ViewdatError, default_logger
+from ._errors import Logger, ViewdatError, default_logger, quoted
 from ._expand import DEFAULT_DEFER_TIMEOUT, SectionDef, sealed_event
 from ._http import dumps
 from ._identity import IdentityError, default_identity
@@ -37,7 +38,7 @@ from ._plan import (
 from ._publish import resolve_defers, warn_inline
 from ._remote.forward import Forwarder
 from ._request import Context, Request, Response
-from ._routing import PARAM, Routes, path_keys
+from ._routing import PARAM, Routes, path_keys, shape
 from ._seal import SealKeys
 from ._sse import valid_channel
 from ._stream import StreamHub, StreamMetrics, StreamOptions
@@ -194,9 +195,9 @@ class App:
     one of those needs it, which answers ``500 internal`` and logs a configuration error.
 
     ``sync_handlers`` says where non-async handlers, views, sections, version functions,
-    channel authorizers, the ``auth`` hook, and a sync ``DedupeStore`` run: ``"thread"``
-    (default) in a worker thread so blocking work doesn't stall the
-    event loop, or ``"inline"`` on the event loop (fastest for functions that never block).
+    channel authorizers, the ``auth`` hook, a remote's ``headers``, and a sync ``DedupeStore``
+    run: ``"thread"`` (default) in a worker thread so blocking work doesn't stall the event loop,
+    or ``"inline"`` on the event loop (fastest for functions that never block).
     Async functions always run on the loop.
 
     ``seal_keys`` (``[(kid, secret), ...]``): the first key seals ``seal=True``
@@ -292,23 +293,31 @@ class App:
         self._identity = identity
         #: Set by ``drain_streams()``: new stream connections are refused (503 shutting_down).
         self._closing = False
+        #: Seconds the shutdown waits for batches that are being forwarded.
+        self._shutdown_timeout = 10.0
         #: The event loop serving requests, for ``publish_threadsafe``.
         self._loop: asyncio.AbstractEventLoop | None = None
         self._views: Routes[ViewDef] = Routes()
-        self._path_events: dict[str, Routes[EventDef]] = {}
+        #: The shapes of the patterns with a view or an event: the one that matches a path owns its
+        #: events (http.md §4).
+        self._owners: Routes[str] = Routes()
+        #: Per event name, its handlers by path, each with the shape of its pattern.
+        self._path_events: dict[str, Routes[tuple[str, EventDef]]] = {}
         self._global_events: dict[str, EventDef] = {}
         self._sections: dict[str, SectionDef] = {}
         self.defer_timeout = defer_timeout
         self.stream_options = stream if stream is not None else StreamOptions()
         self._channel_routes: list[_ChannelRoute] = []
         self._hub_instance: StreamHub | None = None
+        #: The context variables where the app was made, which are no request's.
+        self._vars = contextvars.copy_context()
         self._backend_instance: ChannelBackend | None = None
         self._backend_started = False
         #: Platforms whose views this app shows as remote sections (sections §8), by namespace.
         self._remotes: dict[str, Remote] = {}
         self._pipeline = Pipeline(self)
         self._forwarder = Forwarder(
-            forward_publishes or (), self._pipeline.encode_for_hosts, self.logger
+            forward_publishes or (), self._pipeline.encode_for_hosts, self.logger, self._vars
         )
 
     def identity_of(self, user: Any) -> str:
@@ -362,6 +371,11 @@ class App:
             version_thread=version is not None and self._in_thread(version),
         )
         self._views.add(pattern, d)
+        self._own(pattern)
+
+    def _own(self, pattern: str) -> None:
+        if pattern not in self._owners:
+            self._owners.add(pattern, shape(pattern))
 
     def _plan(self, name: str, fn: Callable[..., Any], state: Any, sealed: bool) -> EventDef:
         if sealed and self._keys is None:
@@ -375,7 +389,8 @@ class App:
         routes = self._path_events.setdefault(name, Routes())
         if pattern in routes:
             raise ValueError(f'event "{name}" is registered twice for "{pattern}"')
-        routes.add(pattern, d)
+        routes.add(pattern, (shape(pattern), d))
+        self._own(pattern)
 
     def event[F: Callable[..., Any]](
         self, name: str, *, state: Any = UNSET, sealed: bool = False
@@ -434,6 +449,7 @@ class App:
             timeout=timeout,
             transport=transport,
             info=self.info,
+            thread=headers is not None and self._in_thread(headers),
         )
         self._remotes[ns] = r
         return r
@@ -600,13 +616,13 @@ class App:
         if not valid_channel(channel):
             raise TypeError("publish: the channel must be a string of 1 to 256 characters")
         if not isinstance(ops, (list, tuple)):
-            raise TypeError(f'publish("{channel}"): expected a list of ops')
+            raise TypeError(f"publish({quoted(channel)}): expected a list of ops")
         lst = await resolve_defers(self, to_ops(ops))
         for o in lst:
             if (ev := sealed_event(o)) is not None:
                 raise ViewdatError(
                     "internal",
-                    f'publish("{channel}"): the action for event "{ev}" is sealed, but a '
+                    f'publish({quoted(channel)}): the action for event "{ev}" is sealed, but a '
                     "published batch has no view path to seal for (protocol §7.3.1)",
                     status=500,
                 )
@@ -675,8 +691,9 @@ class App:
     def lifespan(self, _app: object = None) -> contextlib.AbstractAsyncContextManager[None]:
         """An async context manager for the server's lifespan: it records the event loop (for
         ``publish_threadsafe``) and starts the channel backend on entry, and closes streams
-        and the backend on exit (also when the start failed). Pass it to FastAPI or Starlette,
-        whose lifespan events don't reach mounted apps::
+        and the backend on exit (also when the start failed), once the batches being forwarded to
+        other hosts have been posted (at most 10 s, or ``serve``'s ``shutdown_timeout``). Pass it
+        to FastAPI or Starlette, whose lifespan events don't reach mounted apps::
 
             api = FastAPI(lifespan=viewdat_app.lifespan)
 
@@ -708,9 +725,12 @@ class App:
             self._closing = True
             if self._hub_instance is not None:
                 self._hub_instance.close_all()  # already on the loop
-            aclose = getattr(backend, "aclose", None)
-            if aclose is not None:
-                await aclose()
+            try:
+                await self._forwarder.finish(self._shutdown_timeout)
+            finally:
+                aclose = getattr(backend, "aclose", None)
+                if aclose is not None:
+                    await aclose()
 
     def serve(
         self,
@@ -727,7 +747,8 @@ class App:
         The host and port are the arguments, else the ``HOST`` and ``PORT`` environment
         variables, else ``127.0.0.1:8787``. On a signal, stream connections are
         closed first (clients reconnect elsewhere and replay), then the server stops, with
-        ``shutdown_timeout`` seconds (default 10) as a backstop for responses still open.
+        ``shutdown_timeout`` seconds (default 10) as a backstop for responses still open, and as
+        long again for batches still being forwarded.
         ``asgi`` is the application to serve when this app is mounted in a bigger one (the FastAPI
         app whose ``lifespan`` is ``app.lifespan``); by default, ``app.asgi()``."""
         try:
@@ -735,6 +756,7 @@ class App:
         except ImportError:
             raise RuntimeError("app.serve() needs uvicorn: pip install 'viewdat[serve]'") from None
         viewdat = self
+        self._shutdown_timeout = shutdown_timeout
 
         class Server(uvicorn.Server):
             def handle_exit(self, sig: int, frame: Any) -> None:
@@ -762,6 +784,7 @@ class App:
                 render=self._pipeline.render_for_connection,
                 authorize=lambda conn, ch: self._pipeline.authorize_channel(conn.context[0], ch),
                 options=self.stream_options,
+                context=self._vars,
             )
         return h
 

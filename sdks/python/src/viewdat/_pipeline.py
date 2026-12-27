@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from . import _json
 from ._client import ClientInfo, parse_client
 from ._encode import PROTOCOL_VERSION, Encoder
-from ._errors import Logger, PrefixedLogger, ViewdatError
+from ._errors import Logger, PlatformError, PrefixedLogger, ViewdatError, quoted
 from ._expand import (
     DeferEnv,
     ExpandEnv,
@@ -61,6 +61,10 @@ _JSON_CT = re.compile(r"^application/json\b", re.I)
 _EVENT_HEADERS = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
 #: The fields of an encoded empty document with nothing else: answered 204 (http.md §3.2).
 _EMPTY_KEYS = {"viewdat", "path", "root"}
+#: Seconds one ``authorize`` call may take, from when it starts (streaming §2.8).
+AUTHORIZE_TIMEOUT = 10.0
+#: How deep an event request may nest, as in the Rust SDK.
+_MAX_DEPTH = 128
 _REMOTE_PUBLISH = re.compile(r"/_viewdat/remote/([^/]+)/publish")
 
 
@@ -166,9 +170,10 @@ class Pipeline:
         await self.app.publish(channel, ops)
         return Response(204, [("Viewdat-Protocol", PROTOCOL_VERSION)])
 
-    async def read_json(self, request: Request, what: str) -> Any:
+    async def read_json(self, request: Request, what: str, max_depth: int = _MAX_DEPTH) -> Any:
         """The JSON body of an event request or a preview: ``Viewdat-Protocol`` present (CSRF
-        protection), ``application/json``, within ``max_body_bytes``."""
+        protection), ``application/json``, within ``max_body_bytes``, and nested at most
+        ``max_depth`` deep."""
         if not request.headers.get("viewdat-protocol"):
             raise ViewdatError(
                 "missing_protocol",
@@ -184,11 +189,16 @@ class Pipeline:
             raise too_large(self.app.max_body_bytes)
         raw = await request.body(self.app.max_body_bytes)
         try:
-            return _json.loads(raw)
+            body = _json.loads(raw)
         except _json.JSONDecodeError:
             raise ViewdatError(
                 "invalid_request", "the request body is not JSON", status=400
             ) from None
+        if _json.deeper_than(body, max_depth):
+            raise ViewdatError(
+                "invalid_request", f"the request body nests more than {max_depth} deep", status=400
+            )
+        return body
 
     # ── Stream endpoint (streaming §2.2) ──────────────────────────────────
 
@@ -311,9 +321,10 @@ class Pipeline:
         """The ``ViewdatError`` for a failure of any kind, logged when it is a 5xx."""
         err = e if isinstance(e, ViewdatError) else ViewdatError("internal", str(e), status=500)
         if err.status >= 500:
-            where = f"{request.method} {request.path}" + (f" ({label})" if label else "")
+            where = f"{request.method} {quoted(request.path)}" + (f" ({label})" if label else "")
+            said = quoted if isinstance(err, PlatformError) else str
             self.app.logger.error(
-                f"{where}: {err.code}: {err.message}",
+                f"{where}: {said(err.code)}: {said(err.message)}",
                 exc_info=e if err is not e else (e.__cause__ or None),
             )
         return err
@@ -474,6 +485,10 @@ class Pipeline:
                     )
                 )
                 if matches_etag(inm, version_tag):
+                    if self.app._remotes:
+                        # The limits of remote sections aren't known without the render: a cache
+                        # keeps the ``Cache-Control`` it has (http.md §3.1).
+                        headers = {"Vary": cache_headers(None, None)[0]}
                     return ViewOut(304, version_tag, headers)
 
         sink = ctx._remote_sink
@@ -609,11 +624,15 @@ class Pipeline:
             raise _with_ops(e, encoder.ops(e.ops)) from e
 
     def _event_route(self, name: str, rel: str) -> tuple[EventDef, dict[str, str]]:
-        """The handler of an event at ``rel`` and its path parameters: one registered for the
-        path wins over a global one."""
+        """The handler of an event at ``rel`` and its path parameters: the one of the most specific
+        pattern that matches the path, else a global one. A less specific pattern with the event
+        doesn't answer for it (http.md §4)."""
         scoped = self.app._path_events.get(name)
         if scoped is not None and (route := scoped.match(rel)) is not None:
-            return route
+            (shape, d), params = route
+            owner = self.app._owners.match(rel)
+            if owner is not None and owner[0] == shape:
+                return d, params
         d = self.app._global_events.get(name)
         if d is None:
             raise ViewdatError(
@@ -656,7 +675,9 @@ class Pipeline:
             await call(dedupe.set, key, ctx, answer, thread=self.app._in_thread(dedupe.set))
         except Exception as e:
             # The event ran: failing it now would invite the user to run it again.
-            self.app.logger.error(f'dedupe.set failed for event "{ctx.event}"', exc_info=e)
+            self.app.logger.error(
+                f"dedupe.set failed for event {quoted(ctx.event or '')}", exc_info=e
+            )
 
     # ── Channels (called by the stream hub) ────────────────────────────────
 
@@ -668,7 +689,7 @@ class Pipeline:
             c = ctx._copy(ctx.section_id)
             c.params = {k: m.group(i + 1) for i, k in enumerate(r.keys)}
             try:
-                return bool(await call(r.authorize, c, thread=r.thread))
+                return bool(await call(r.authorize, c, thread=r.thread, timeout=AUTHORIZE_TIMEOUT))
             except ViewdatError as e:
                 if e.code == "not_found":  # a path parameter that didn't convert
                     return False
@@ -706,9 +727,9 @@ def _with_ops(e: ViewdatError, ops: Sequence[Any]) -> ViewdatError:
 
 
 def _event_label(body: Mapping[str, Any]) -> str:
-    label = f'event "{body["event"]}"'
+    label = f"event {quoted(body['event'])}"
     if "sectionId" in body:
-        label += f' section "{body["sectionId"]}"'
+        label += f" section {quoted(body['sectionId'])}"
     return label
 
 

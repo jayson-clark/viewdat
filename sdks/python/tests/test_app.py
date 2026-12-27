@@ -6,13 +6,13 @@ import asyncio
 import gzip
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, assert_type
+from typing import TYPE_CHECKING, Any, Literal, assert_type
 
 import brotli
 import pytest
 from conftest import SHOP_CATALOG, Lines
-from helpers import doc, js, req, run, stream_app
-from pydantic import BaseModel, Field
+from helpers import doc, js, req, run, shop_app, stream_app
+from pydantic import BaseModel, ConfigDict, Field
 from shop_components import Button, Carousel, Stack, Text
 
 from viewdat import App, Document, Request, ViewdatError, back, ops, refresh, section, server, state
@@ -707,3 +707,69 @@ def test_asyncio_run_cant_nest_the_helpers() -> None:
         assert res.status == 200
 
     asyncio.run(main())
+
+
+def test_an_events_pattern_may_name_its_parameters_otherwise_than_the_views() -> None:
+    app = shop_app(base_path="/ui")
+    app.route("/items/new").view(lambda ctx: doc())
+    app.route("/items/:id").view(lambda ctx: doc())
+
+    @app.route("/items/{slug}").event("item.save")
+    async def save(ctx: Any) -> list[Any]:
+        return [ops.set_state(ctx.params)]
+
+    ok = post(app, "/items/5", {"event": "item.save"})
+    assert js(ok)["ops"] == [{"op": "setState", "values": {"slug": "5"}}]
+    assert post(app, "/items/new", {"event": "item.save"}).status == 400
+
+
+class AnyArgs(BaseModel):
+    x: Any
+
+
+@pytest.mark.parametrize("part", ["args", "state"])
+def test_an_event_that_nests_too_deep_is_a_400(part: str) -> None:
+    app = shop_app()
+
+    @app.event("x.args")
+    async def with_args(ctx: Any, args: AnyArgs) -> list[Any]:
+        return []
+
+    @app.event("x.state", state=AnyArgs)
+    async def with_state(ctx: Any) -> list[Any]:
+        return []
+
+    def send(levels: int) -> Response:
+        n = levels - 2  # the body and its args are two
+        body = f'{{"event":"x.{part}","{part}":{{"x":{"[" * n + "1.0" + "]" * n}}}}}'
+        return run(app.handle(req("POST", "/", body=body)))
+
+    assert send(128).status == 200
+    for levels in (129, 2000, 100_000):
+        r = send(levels)
+        assert (r.status, js(r)["error"]["code"]) == (400, "invalid_request")
+
+
+class BulkArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[Literal["a", "b"]] = []
+
+
+def test_a_validation_message_lists_20_issues_and_has_a_limit() -> None:
+    app = shop_app()
+
+    @app.event("bulk.add")
+    async def add(ctx: Any, args: BulkArgs) -> list[Any]:
+        return []
+
+    def error_for(args: dict[str, Any]) -> str:
+        r = run(app.handle(req("POST", "/", body={"event": "bulk.add", "args": args})))
+        assert r.status == 400
+        return js(r)["error"]["message"]
+
+    everything = error_for({"items": ["x"] * 20})
+    assert everything.count("items.") == 20 and "more" not in everything
+    some = error_for({"items": ["x"] * 5000})
+    assert some.count("items.") == 20 and some.endswith("; and 4980 more")
+    long = error_for({"k" * 5000: 1})
+    assert len(long) < 4200 and long.endswith("…")

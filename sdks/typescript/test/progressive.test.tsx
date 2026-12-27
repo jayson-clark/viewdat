@@ -208,6 +208,13 @@ describe("progressive documents (NDJSON)", () => {
     expect(log.some((l) => l.includes(`defer "slower" timed out after 5 ms; the id stays deferred`))).toBe(true);
   });
 
+  it("takes a timeout longer than a timer can be", async () => {
+    const { app } = makeApp("development", { deferTimeout: 30 * 86_400_000 });
+    app.view("/", () => ({ root: <Stack>{defer("a", <Text text="." />, async () => (await sleep(20), (<Text text="A" />)))}</Stack> }));
+    const r = await testClient(app).progressive("/");
+    expect(r.lines.slice(1)).toEqual([{ ops: [{ op: "replace", id: "a", node: { type: "Text", id: "a", props: { text: "A" } } }] }]);
+  });
+
   it("awaits defers nested in a deferred render inline, expands its sections, and stamps the enclosing section id", async () => {
     const { app } = makeApp();
     app.section("recs", {

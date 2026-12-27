@@ -276,6 +276,26 @@ describe("provider props fixed for its lifetime", () => {
 });
 
 describe("refreshes keep the tree mounted (protocol §6.10)", () => {
+  it("keeps them when a new slot is named like something objects inherit", async () => {
+    let n = 0;
+    const item: NonNullable<Document["root"]> = { type: "Text", id: "item", props: { text: "in a slot" } };
+    const version = (v: number): Document => {
+      const box = { type: "Stack", id: "box", slots: { [v === 1 ? "other" : "constructor"]: [item] } };
+      return doc({ type: "Stack", id: "root", children: [box, { type: "Text", id: "t", props: { text: `v${v}` } }] }, undefined, "/page");
+    };
+    const { transport } = fakeTransport({ "/page": () => ({ kind: "document", document: version(++n), url: "/page" }) });
+    const client = createClient({ baseUrl: "https://x", catalog, platform: "web", transport });
+    render(
+      <ViewdatProvider client={client} registry={registry}>
+        <ViewdatView path="/page" />
+      </ViewdatProvider>,
+    );
+    const text = await screen.findByText("v1");
+    act(() => client.refreshAll());
+    // The same element: React renders again after an error, which would hide one but remount the tree.
+    expect(await screen.findByText("v2")).toBe(text);
+  });
+
   it("keeps the elements of nodes the new document still has, by id or by position, and remounts what changed type", async () => {
     let n = 0;
     const version = (v: number): Document =>

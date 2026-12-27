@@ -119,7 +119,7 @@ curl -H 'Viewdat-Protocol: 1.0' localhost:8787/
 
 ## Serving
 
-`.serve()` reads `HOST` and `PORT`, and `.serve_at(":3000")` takes an address. Both shut down on ctrl-c and `SIGTERM`, and give running requests 10 seconds (`App::shutdown_timeout`).
+`.serve()` reads `HOST` and `PORT`, and `.serve_at(":3000")` takes an address. Both shut down on ctrl-c and `SIGTERM`, and give running requests 10 seconds (`App::shutdown_timeout`). They don't time out clients that send a request slowly, so on the internet put them behind a proxy or load balancer.
 
 To mount the app in an axum router:
 

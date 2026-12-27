@@ -48,13 +48,14 @@ The error codes are those of [protocol §6.1](../protocol.md#61-batch-semantics)
   "catalog": { "bindable": { "TextField": ["value"] } },   // mini catalog: bindable props per type
   "trigger": "recovery",                                  // or "explicit", with "keep": [...]
   "before": { /* Document as originally loaded */ },
-  "currentState": { /* client state at the moment of refresh */ },
+  "currentState": { /* client state at the moment of refresh, before "outstanding" is dispatched */ },
+  "outstanding": [ /* server actions dispatched just before the refresh, whose responses haven't arrived (optional) */ ],
   "after": { /* Document returned by the refresh */ },
   "expect": { "state": { /* resulting state map */ } }
 }
 ```
 
-Checks the carry-over rules of [protocol §6.10](../protocol.md#610-refresh): a recovery refresh keeps keys bound in both `before.root` and `after.root` (plain references in bindable props, anywhere in the tree including slots and fallbacks), and an explicit refresh keeps only `keep`.
+Checks the carry-over rules of [protocol §6.10](../protocol.md#610-refresh): a recovery refresh keeps keys bound in both `before.root` and `after.root` (plain references in bindable props, anywhere in the tree including slots and fallbacks), and an explicit refresh keeps only `keep`. With `outstanding`, the actions are dispatched on `currentState`, showing their `optimistic` previews and setting their `pending` keys, and none is answered before the check: the previews aren't carried, and the `pending` keys stay `true`.
 
 ### `resolve`: client reference resolution
 
@@ -125,7 +126,7 @@ Rules every shape follows:
 }
 ```
 
-Each SDK registers stub sections that return the given `output` (`null` being nothing to show, [sections §2](../sections.md#2-sections)) or throw, expands `source` in the given mode, and compares the result with `expect.document`. Development mode adds `$src` to the root of each expansion ([sections §3.1](../sections.md#31-source-mapping)), so expected documents of development fixtures contain it and production ones don't. The stubs' outputs and the source may carry stale `$src` members, which the SDK drops. A section name not in `sections` is unregistered. The comparison includes the `sectionId` field stamped on `server` actions ([sections §5](../sections.md#5-global-events)). In development mode a failing reference without a fallback fails the whole expansion, and `expect.error` is its code: `unknown_section`, `invalid_params`, `render_failed`, or `section_depth_exceeded` ([sections §3](../sections.md#3-expansion-rules)).
+Each SDK registers stub sections that return the given `output` (`null` being nothing to show, [sections §2](../sections.md#2-registering-sections)) or throw, expands `source` in the given mode, and compares the result with `expect.document`. Development mode adds `$src` to the root of each expansion ([sections §3.1](../sections.md#31-source-mapping)), so expected documents of development fixtures contain it and production ones don't. The stubs' outputs and the source may carry stale `$src` members, which the SDK drops. A section name not in `sections` is unregistered. The comparison includes the `sectionId` field stamped on `server` actions ([sections §5](../sections.md#5-global-events)). In development mode a failing reference without a fallback fails the whole expansion, and `expect.error` is its code: `unknown_section`, `invalid_params`, `render_failed`, or `section_depth_exceeded` ([sections §3](../sections.md#3-expansion-rules)).
 
 ### `progressive`: server SDK progressive documents
 

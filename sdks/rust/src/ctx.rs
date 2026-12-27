@@ -405,11 +405,13 @@ fn integral(v: &Value) -> std::borrow::Cow<'_, Value> {
 pub(crate) fn from_json<T: DeserializeOwned>(v: &Value) -> std::result::Result<T, String> {
     serde_path_to_error::deserialize(&*integral(v)).map_err(|e| {
         let path = e.path().to_string();
-        if path == "." {
+        let detail = if path == "." {
             e.inner().to_string()
         } else {
             format!("{path}: {}", e.inner())
-        }
+        };
+        // It repeats what was sent.
+        crate::util::cut(&detail, crate::schema::MAX_ISSUES_CHARS).into_owned()
     })
 }
 

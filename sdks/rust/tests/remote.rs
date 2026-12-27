@@ -8,7 +8,8 @@ use bytes::Bytes;
 use serde_json::{Value, json};
 use std::convert::Infallible;
 use support::remote::{
-    get, get_home, host, host_answered, host_varying, platform, post, shop_catalog, shown,
+    get, get_home, host, host_answered, host_varying, platform, post, remote_views, shop_catalog,
+    shown,
 };
 use support::{HandleBytes, Lines, header, json_of};
 use viewdat::{App, Ctx, Document, Mode, Remote, Route, SectionDef, node, section};
@@ -106,6 +107,23 @@ async fn falls_back_when_the_platform_document_isnt_one_the_host_can_show() {
     let h = host_answered(200, &[], json!({ "root": item }));
     assert_eq!(shown(&h, "/home?at=/menu/%2e%2e/x").await, fallback);
     assert_eq!(shown(&h, "/home").await["id"], "acme/i1");
+}
+
+#[tokio::test]
+async fn refuses_an_answer_over_4_mib() {
+    let doc = r#"{"root":{"type":"MenuItem","id":"i1"}}"#;
+    for (padding, id) in [(0, "acme/i1"), (1, "fb5")] {
+        let spaces = " ".repeat((4 << 20) - doc.len() + padding);
+        let body = Bytes::from(format!("{doc}{spaces}"));
+        let platform = Remote::new("acme", "https://menu.acme.test", "acme-menu").transport(
+            move |_req: http::Request<Bytes>| {
+                let res = http::Response::new(body.clone());
+                async move { Ok::<_, Infallible>(res) }
+            },
+        );
+        let host = remote_views(platform, |app| app);
+        assert_eq!(shown(&host, "/one").await["id"], id);
+    }
 }
 
 #[tokio::test]

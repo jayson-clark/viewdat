@@ -48,6 +48,10 @@ impl AppHandle {
     /// Listens on the `HOST` and `PORT` environment variables, else `127.0.0.1:8787`. To
     /// listen on every interface, set `HOST=0.0.0.0`. See [`serve_at`](Self::serve_at) for
     /// an explicit address.
+    ///
+    /// It doesn't time out slow clients: one that sends its request a byte at a time keeps its
+    /// connection. On the internet, put it behind a proxy or load balancer that reads the
+    /// whole request first.
     pub async fn serve(&self) -> std::io::Result<()> {
         self.serve_at("").await
     }

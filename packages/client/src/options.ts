@@ -71,7 +71,8 @@ export interface ClientOptions {
   fetch?: typeof fetch;
   /**
    * How long a page load or event may take, in ms, before it fails like a lost connection (`network`). Default 60,000;
-   * 0 turns the limit off. A progressive load only needs its first part by then.
+   * 0 turns the limit off. A progressive load only needs its first part by then; after that it ends (`onIncomplete`)
+   * when nothing arrives for this long, or for 45,000 if that is longer. Set it above your server's `deferTimeout`.
    */
   timeout?: number;
   streaming?: StreamingOptions;
@@ -87,7 +88,8 @@ export interface ClientOptions {
   /**
    * Where documents with `options.offline: true` are persisted, with their latest state (protocol §10).
    * Adapters: `memoryPersistence`/`webStoragePersistence` (`@viewdat/client/persistence`),
-   * `asyncStoragePersistence` (`@viewdat/react-native`). Off when unset.
+   * `asyncStoragePersistence` (`@viewdat/react-native`). Clients of different servers or catalogs can share one store.
+   * Off when unset.
    */
   persistence?: Persistence;
   /**

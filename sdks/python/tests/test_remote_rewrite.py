@@ -137,3 +137,49 @@ async def test_refuses_an_op_that_isnt_named_and_a_batch_with_an_odd_path() -> N
     for path in (5, None, ["/"]):
         batch = {"channel": "c", "ops": [], "path": path}
         assert (await deliver(host_of([]), batch)).status == 400, path
+
+
+@pytest.mark.anyio
+async def test_refuses_an_answer_over_4_mib_before_parsing_it() -> None:
+    event = {"event": "acme/x", "sectionId": "/menu/5"}
+    body = b'{"ops":[]}'
+    fits = body + b" " * ((4 << 20) - len(body))
+    assert (await post(answered(200, fits), event)).status == 200
+    assert (await post(answered(200, fits + b" "), event)).status == 502
+
+
+@pytest.mark.parametrize(
+    "root",
+    [
+        {"type": "A", "props": {"x": [0] * 500_000}},
+        {"type": "A", "props": {"x": [{}] * 500_000}},
+        {"type": "A", "props": {str(i): 0 for i in range(500_000)}},
+        {"type": "A", "children": [{"type": "A", "visible": True}] * 500_000},
+        {"type": "A", "on": {str(i): {"do": "back", "x": 0} for i in range(500_000)}},
+    ],
+    ids=["values", "objects", "props", "nodes", "actions"],
+)
+def test_stops_soon_after_a_limit_in_a_huge_output(root: Any) -> None:
+    walked = 0
+
+    class Counting(Rewriter):
+        def value(self, v: Any) -> Any:
+            nonlocal walked
+            walked += 1
+            return super().value(v)
+
+        def _walk(self, v: Any, literal: bool, actions: bool) -> Any:
+            nonlocal walked
+            walked += 1
+            return super()._walk(v, literal, actions)
+
+    with pytest.raises(ViewdatError, match="more than 786432 bytes"):
+        Counting("acme", "/p").document({"root": root})
+    assert walked < 330_000
+
+
+@pytest.mark.anyio
+async def test_a_malformed_op_that_nests_too_deep_is_the_platforms_failure() -> None:
+    body = b'{"ops":[{"x":' + b"[" * 50_000 + b"]" * 50_000 + b"}]}"
+    res = await post(answered(200, body), {"event": "acme/x", "sectionId": "/menu/5"})
+    assert (res.status, _json.loads(res.body)["error"]["code"]) == (502, "remote_failed")

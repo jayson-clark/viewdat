@@ -5,19 +5,21 @@ to every subscriber of that variant."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import itertools
 import random
 import time
 import weakref
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections import deque
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
 from . import _json
-from ._errors import Logger, ViewdatError
+from ._errors import Logger, ViewdatError, quoted
 from ._sse import PING_FRAME, Frame, StreamWriter, sse_frame, valid_channel
-from ._tasks import gather
+from ._tasks import gather, task_in
 from ._types import DIMENSIONS, VARIANT_KEYS, VariantKey, is_ref
 from ._walk import below
 from .channels import ChannelBackend, PublishedBatch
@@ -67,7 +69,8 @@ class StreamOptions:
     #: A ``: ping`` comment is sent on connections idle this long.
     ping_interval: float = 20.0
     #: A connection whose client has this many bytes unread is closed; it reconnects and
-    #: replays.
+    #: replays. Several batches queued behind the connection's initial messages (a slow
+    #: ``authorize``, a long replay) count too, as published.
     max_buffered_bytes: int = 1 << 20
     #: Small-window gzip on connections whose client accepts gzip (streaming §2.6). Default:
     #: the app's ``compress``.
@@ -85,6 +88,9 @@ class StreamOptions:
     #: Open connections on this instance; a new one answers ``503 overloaded`` with
     #: ``Retry-After: 5``.
     max_connections: int = 10_000
+    #: Published batches rendering at once on this instance; later renders wait their turn, in
+    #: order, which doesn't count toward the 10 s a section may take.
+    max_concurrent_renders: int = 100
     #: Batches replayed per channel on a reconnect; a client further behind gets a baseline
     #: (and recovers).
     max_replay: int = 1000
@@ -124,7 +130,8 @@ class StreamMetrics:
     renders: int = 0
     #: Renders per delivered batch (``viewdat_channel_renders_per_publish``).
     renders_per_publish: RendersPerPublish = field(default_factory=RendersPerPublish)
-    #: Connections closed because their client stopped reading.
+    #: Connections closed at ``max_buffered_bytes``: their client stopped reading, or too much was
+    #: queued behind their initial messages.
     slow_closed: int = 0
     #: Gzip connections currently holding compression history (idle ones forget it; streaming §2.6).
     histories: int = 0
@@ -158,8 +165,9 @@ class _Sub:
     def __init__(self) -> None:
         #: Highest seq sent (or announced) for this channel on this connection.
         self.baseline = 0
-        #: Batches that arrived before the channel's initial message was written; None once live.
-        self.queue: list[PublishedBatch] | None = []
+        #: Batches that arrived before the channel's initial message was written, with their
+        #: sizes; None once live.
+        self.queue: deque[tuple[PublishedBatch, int]] | None = deque()
 
 
 @dataclass(slots=True)
@@ -186,11 +194,14 @@ class Connection:
         "parts",
         "writer",
         "subs",
+        "queued",
+        "queued_bytes",
         "closed",
         "last_write",
         "_keys",
         "tasks",
         "age_timer",
+        "vars",
         "__weakref__",
     )
 
@@ -214,12 +225,24 @@ class Connection:
         self.parts = {**parts, "guest": "" if user else str(next(_ids))}
         self.writer = writer
         self.subs: dict[str, _Sub] = {}
+        #: The batches in the queues of ``subs``, and their size.
+        self.queued = 0
+        self.queued_bytes = 0
         self.closed = False
         self.last_write = time.monotonic()
         self._keys: dict[str, str] = {}
         #: The tasks writing initial messages, cancelled by ``close``.
         self.tasks: set[asyncio.Future[None]] = set()
         self.age_timer: asyncio.TimerHandle | None = None
+        #: The context variables of the request that opened the connection: what is rendered for it
+        #: runs with these, whoever publishes.
+        self.vars: contextvars.Context = contextvars.copy_context()
+
+    @property
+    def waiting(self) -> int:
+        """Bytes that wait for the client. A single queued batch isn't counted: one large message
+        alone isn't a slow client."""
+        return self.writer.backlog + (self.queued_bytes if self.queued > 1 else 0)
 
     def variant_key(self, sig: str, dims: Sequence[str]) -> str:
         """The key of this connection's variant for a batch varying on ``dims``. Values are
@@ -229,6 +252,10 @@ class Connection:
             parts = self.parts
             k = self._keys[sig] = "&".join(f"{d}={quote(parts[d], safe='')}" for d in dims)
         return k
+
+    def variant_label(self, dims: Sequence[str]) -> str:
+        """This connection's variant for a log line."""
+        return "&".join(f"{d}={quoted(self.parts[d])}" for d in dims)
 
 
 def _ordered(dims: set[VariantKey]) -> tuple[VariantKey, ...]:
@@ -292,7 +319,9 @@ class _ChannelState:
 
 
 Member = tuple[Connection, _Sub]
-RenderFn = Callable[[Connection, list[Any], str], Awaitable[tuple[list[Any], set[VariantKey]]]]
+RenderFn = Callable[
+    [Connection, list[Any], str], Coroutine[Any, Any, tuple[list[Any], set[VariantKey]]]
+]
 AuthorizeFn = Callable[[Connection, str], Awaitable[bool]]
 
 
@@ -309,8 +338,12 @@ class StreamHub:
         render: RenderFn,
         authorize: AuthorizeFn,
         options: StreamOptions,
+        context: contextvars.Context,
     ) -> None:
         self.backend = backend
+        #: What the hub does for all its connections runs with these context variables, which are
+        #: no request's.
+        self._vars = context
         self.logger = logger
         self.dev = dev
         self.sections = sections
@@ -333,6 +366,9 @@ class StreamHub:
         self._shared_widen: Any = (
             backend if hasattr(backend, "widenings") and hasattr(backend, "learn") else None
         )
+        #: Held by each render. Only by the render: with the wait on the cache inside, renders
+        #: would wait for each other.
+        self._render_slots = asyncio.Semaphore(max(1, options.max_concurrent_renders))
         self._pinger: asyncio.TimerHandle | None = None
         self._tasks: set[asyncio.Future[Any]] = set()
         #: Open connections per user identity (anonymous ones aren't counted).
@@ -361,9 +397,10 @@ class StreamHub:
     def __len__(self) -> int:
         return len(self._conns)
 
-    def _spawn(self, coro: Awaitable[Any]) -> asyncio.Future[Any]:
-        """A task kept alive until it finishes (the loop only holds weak references)."""
-        t = asyncio.ensure_future(coro)
+    def _spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Future[Any]:
+        """A task of the hub's own, kept alive until it finishes (the loop only holds weak
+        references)."""
+        t = task_in(coro, self._vars)
         self._tasks.add(t)
         t.add_done_callback(self._tasks.discard)
         return t
@@ -550,7 +587,7 @@ class StreamHub:
             await asyncio.shield(st.ready)
 
     async def _allowed(self, conn: Connection, ch: str, gate: asyncio.Semaphore | None) -> bool:
-        if not valid_channel(ch):
+        if conn.closed or not valid_channel(ch):
             return False
         try:
             if gate is None:
@@ -561,7 +598,7 @@ class StreamHub:
                 return bool(await self._authorize(conn, ch))
         except Exception as e:  # treated as forbidden
             self.logger.error(
-                f'channel "{ch}": authorization raised; treated as forbidden', exc_info=e
+                f"channel {quoted(ch)}: authorization failed; treated as forbidden", exc_info=e
             )
             return False
 
@@ -584,7 +621,7 @@ class StreamHub:
                 un = await self.backend.listen(ch, lambda b: self._deliver(st, b))
             except Exception as e:
                 self.logger.error(
-                    f'channel "{ch}": the backend failed to listen; retrying', exc_info=e
+                    f"channel {quoted(ch)}: the backend failed to listen; retrying", exc_info=e
                 )
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 5.0)
@@ -612,7 +649,9 @@ class StreamHub:
         live."""
         q = sub.queue
         while q:
-            b = q.pop(0)
+            b, size = q.popleft()
+            conn.queued -= 1
+            conn.queued_bytes -= size
             if b.seq <= sub.baseline:
                 continue
             msg = await self._message_for(conn, b)
@@ -630,6 +669,8 @@ class StreamHub:
             return
         started = time.perf_counter()
         plan: _Plan | None = None
+        size: int | None = None
+        slow: list[Connection] = []
         groups: dict[str, list[Member]] = {}
         channel = batch.channel
         for conn in st.subs:
@@ -637,7 +678,13 @@ class StreamHub:
             if sub is None:
                 continue
             if sub.queue is not None:
-                sub.queue.append(batch)
+                if size is None:
+                    size = len(batch.ops.encode())
+                sub.queue.append((batch, size))
+                conn.queued += 1
+                conn.queued_bytes += size
+                if conn.waiting > self.max_buffered:
+                    slow.append(conn)
                 continue
             if plan is None:
                 plan = self._plan(batch)
@@ -647,6 +694,8 @@ class StreamHub:
                 groups[key] = [(conn, sub)]
             else:
                 g.append((conn, sub))
+        for conn in slow:  # not in the loop: closing one takes it out of ``st.subs``
+            self._slow(conn)
         if plan is None:
             return
         # Render every variant now (splitting groups whose output turns out to vary more);
@@ -678,7 +727,7 @@ class StreamHub:
             parts = await asyncio.shield(assigned)
         except Exception as e:
             self.logger.error(
-                f'channel "{plan.channel}" seq {plan.seq}: delivery failed',
+                f"channel {quoted(plan.channel)} seq {plan.seq}: delivery failed",
                 exc_info=e,
             )
             return
@@ -693,11 +742,10 @@ class StreamHub:
                     continue
                 sub.baseline = seq
                 # _write, inlined: this loop runs once per subscriber.
-                writer = conn.writer
-                if writer.backlog > max_buffered:
+                if conn.waiting > max_buffered:
                     self._slow(conn)
                     continue
-                writer.write(msg)
+                conn.writer.write(msg)
                 conn.last_write = now
                 written += 1
         self._delivered(plan, len(parts), written, time.perf_counter() - started)
@@ -731,7 +779,7 @@ class StreamHub:
         channel, seq = plan.channel, plan.seq
         if self.dev and plan.renders > RENDER_WARNING:
             self.logger.warning(
-                f'channel "{channel}" seq {seq} rendered {plan.renders} variants (more than '
+                f"channel {quoted(channel)} seq {seq} rendered {plan.renders} variants (more than "
                 f"{RENDER_WARNING}): declare `varies` on its sections precisely (sections §2.1)"
             )
         cb = self.opts.on_delivered
@@ -754,7 +802,7 @@ class StreamHub:
         except ValueError as e:
             # The seq is still sent, so clients' ordering stays intact (streaming §2.2.2).
             self.logger.error(
-                f'channel "{batch.channel}" seq {batch.seq}: the batch isn\'t a JSON array of '
+                f"channel {quoted(batch.channel)} seq {batch.seq}: the batch isn't a JSON array of "
                 "ops; sending it empty",
                 exc_info=e,
             )
@@ -839,7 +887,7 @@ class StreamHub:
                 v = await self.backend.expansion(key, lambda: self._render(plan, conn, dims))
         except Exception as e:
             self.logger.error(
-                f'channel "{channel}" seq {seq}: the expansion cache failed', exc_info=e
+                f"channel {quoted(channel)} seq {seq}: the expansion cache failed", exc_info=e
             )
             v = "M" + _json.dumps({"channel": channel, "seq": seq, "ops": []}).decode()
         if v.startswith("W"):
@@ -860,13 +908,12 @@ class StreamHub:
         channel, seq = plan.channel, plan.seq
         plan.renders += 1
         self.m.renders += 1
-        label = (
-            f'channel "{channel}" seq {seq} variant {{{conn.variant_key(",".join(dims), dims)}}}'
-        )
+        label = f"channel {quoted(channel)} seq {seq} variant {{{conn.variant_label(dims)}}}"
         ops: list[Any] = []
         varies: set[VariantKey] = set()
         try:
-            ops, varies = await self._render_fn(conn, plan.ops, label)
+            async with self._render_slots:
+                ops, varies = await task_in(self._render_fn(conn, plan.ops, label), conn.vars)
         except Exception as e:
             self.logger.error(f"{label}: expansion failed; sending an empty batch", exc_info=e)
         msg = "M" + _json.dumps({"channel": channel, "seq": seq, "ops": ops}).decode()
@@ -909,7 +956,7 @@ class StreamHub:
             self._warned_widening.add(name)
             self.logger.warning(
                 f'section "{name}" declares varies {list(declared)}, but its output on channel '
-                f'"{plan.channel}" also varies on {extra} (nested sections): each variant '
+                f"{quoted(plan.channel)} also varies on {extra} (nested sections): each variant "
                 "is now rendered separately; declare the full `varies` (sections §2)"
             )
 
@@ -918,19 +965,21 @@ class StreamHub:
     def _write(self, conn: Connection, msg: Frame) -> None:
         if conn.closed:
             return
-        writer = conn.writer
         # Checked before writing: one large message alone isn't a slow client.
-        if writer.backlog > self.max_buffered:
+        if conn.waiting > self.max_buffered:
             self._slow(conn)
             return
-        writer.write(msg)
+        conn.writer.write(msg)
         conn.last_write = time.monotonic()
 
     def _slow(self, conn: Connection) -> None:
         self.m.slow_closed += 1
-        self.logger.warning(
-            f"stream: the client stopped reading ({conn.writer.backlog} bytes unread); closing"
+        why = (
+            f"{conn.queued} batches are queued behind its initial messages"
+            if conn.queued > 1
+            else "the client stopped reading"
         )
+        self.logger.warning(f"stream: {why} ({conn.waiting} bytes); closing")
         self.close(conn, abort=True)
 
     def close(self, conn: Connection, *, abort: bool = False) -> None:
@@ -971,7 +1020,9 @@ class StreamHub:
     def _start_pinger(self) -> None:
         if self._pinger is not None or not self.ping_interval > 0:
             return
-        self._pinger = asyncio.get_running_loop().call_later(self.ping_interval, self._ping)
+        self._pinger = asyncio.get_running_loop().call_later(
+            self.ping_interval, self._ping, context=self._vars
+        )
 
     def _stop_pinger(self) -> None:
         if self._pinger is not None:
@@ -987,10 +1038,10 @@ class StreamHub:
         for c in list(self._conns):
             if c.last_write > due or c.closed:
                 continue
-            writer = c.writer
-            if writer.backlog > self.max_buffered:
+            if c.waiting > self.max_buffered:
                 self._slow(c)
                 continue
+            writer = c.writer
             writer.release()
             writer.write_light(PING_FRAME)
             c.last_write = time.monotonic()

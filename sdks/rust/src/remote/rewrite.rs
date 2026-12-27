@@ -2,6 +2,7 @@
 
 use super::failed;
 use crate::error::{Error, Result};
+use crate::util::quoted;
 use crate::value::Object;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -15,6 +16,8 @@ const MAX_DEPTH: usize = 120;
 // all the remote sections of a response together.
 const MAX_NODES: usize = 7500;
 const MAX_BYTES: usize = 768 * 1024;
+/// The least a member of an object takes: its quotes, colon, value, and a comma.
+const MEMBER: usize = 5;
 const MAX_TREE_DEPTH: usize = 32;
 pub(super) const MAX_OPS: usize = 1000;
 /// Channels, and their length percent-encoded: a page has one stream, whose URL names the host's too.
@@ -101,8 +104,9 @@ const OPTIMISTIC: [&str; 7] = [
 pub struct Rewriter {
     ns: String,
     path: String,
-    /// What the path has added so far, so that a small answer can't be made into a huge one.
-    added: std::sync::atomic::AtomicUsize,
+    /// The least the output so far comes to, so that the walk stops soon after a limit: a huge answer mustn't hold up
+    /// a worker, nor a small one be made into a huge one (every action gets the path).
+    spent: std::sync::atomic::AtomicUsize,
 }
 
 /// The parts of a platform document the host keeps (sections §8.1): its root, state, and channels, rewritten.
@@ -123,8 +127,19 @@ impl Rewriter {
         Rewriter {
             ns: ns.into(),
             path: path.into(),
-            added: Default::default(),
+            spent: Default::default(),
         }
+    }
+
+    /// Counts `bytes` more of output, and fails past the limit.
+    pub(super) fn spend(&self, bytes: usize) -> Result<()> {
+        let before = self
+            .spent
+            .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+        if before + bytes > MAX_BYTES {
+            return Err(too_large(format_args!("{MAX_BYTES} bytes")));
+        }
+        Ok(())
     }
 
     fn key(&self, k: &str) -> String {
@@ -146,11 +161,33 @@ impl Rewriter {
     /// A list, each of its items through `f`. Anything else is refused.
     fn each(&self, v: Value, what: &str, f: impl Fn(Value) -> Result<Value>) -> Result<Value> {
         match v {
-            Value::Array(a) => a
-                .into_iter()
-                .map(f)
-                .collect::<Result<_>>()
-                .map(Value::Array),
+            Value::Array(a) => {
+                self.spend(2 * a.len())?; // an item is a character and a comma at least
+                a.into_iter()
+                    .map(f)
+                    .collect::<Result<_>>()
+                    .map(Value::Array)
+            }
+            other => Err(malformed(what, &other)),
+        }
+    }
+
+    /// The members of an object that are named (props, handlers, slots, an action), each through `f`: a `$` key would
+    /// make it a reference.
+    fn fields(
+        &self,
+        v: Value,
+        what: &str,
+        f: impl Fn(&str, Value) -> Result<Value>,
+    ) -> Result<Value> {
+        match v {
+            Value::Object(mut m) if !m.keys().any(|k| k.starts_with('$')) => {
+                self.spend(MEMBER * m.len())?;
+                for (k, x) in m.iter_mut() {
+                    *x = f(k, x.take())?;
+                }
+                Ok(Value::Object(m))
+            }
             other => Err(malformed(what, &other)),
         }
     }
@@ -171,6 +208,7 @@ impl Rewriter {
             Value::Object(m) => m,
             other => return Ok(other),
         };
+        self.spend(1 + MEMBER * m.len())?;
         let reference = !literal && m.keys().any(|k| k.starts_with('$'));
         if reference {
             if !is_reference(&m) {
@@ -205,10 +243,12 @@ impl Rewriter {
     /// A state map: each key in the namespace, each value rewritten as a Value.
     fn values(&self, v: Value) -> Result<Object> {
         match v {
-            Value::Object(m) => m
-                .into_iter()
-                .map(|(k, x)| Ok((self.key(&k), self.value(x)?)))
-                .collect(),
+            Value::Object(m) => {
+                self.spend(MEMBER * m.len())?;
+                m.into_iter()
+                    .map(|(k, x)| Ok((self.key(&k), self.value(x)?)))
+                    .collect()
+            }
             other => Err(malformed("values", &other)),
         }
     }
@@ -226,7 +266,7 @@ impl Rewriter {
     }
 
     fn props(&self, v: Value) -> Result<Value> {
-        fields(v, "props", |_, x| self.value(x))
+        self.fields(v, "props", |_, x| self.value(x))
     }
 
     /// A node: its id, props, `visible`, handlers, children, slots, and fallback; only these fields are kept. `None`
@@ -239,6 +279,7 @@ impl Rewriter {
         if !m.get("type").is_some_and(Value::is_string) {
             return Ok(None);
         }
+        self.spend(r#"{"type":""}"#.len())?;
         let mut out = Map::new();
         for k in [
             "type", "id", "props", "visible", "on", "children", "slots", "fallback",
@@ -251,7 +292,7 @@ impl Rewriter {
                 "visible" => self.value(v)?,
                 "on" => self.handlers(v, false)?,
                 "children" => self.nodes(v)?,
-                "slots" => fields(v, k, |_, list| self.nodes(list))?,
+                "slots" => self.fields(v, k, |_, list| self.nodes(list))?,
                 _ => match self.node(v)? {
                     Some(f) => f,
                     None => continue,
@@ -264,7 +305,7 @@ impl Rewriter {
 
     /// `cleared`: whether `null` is allowed, which removes a handler in an `update`.
     fn handlers(&self, on: Value, cleared: bool) -> Result<Value> {
-        fields(on, "on", |_, a| {
+        self.fields(on, "on", |_, a| {
             if cleared && a.is_null() {
                 Ok(a)
             } else {
@@ -289,19 +330,14 @@ impl Rewriter {
             // would be the host's key.
             m.remove("seal");
         }
-        let mut out = fields(a, "an action", |k, v| self.action_field(&kind, k, v))?;
+        let mut out = self.fields(a, "an action", |k, v| self.action_field(&kind, k, v))?;
         if kind == "server" {
             let sid = match &out["sectionId"] {
                 Value::String(s) => format!("{}#{s}", self.path),
                 _ => self.path.clone(),
             };
             out["sectionId"] = Value::String(sid);
-            let added = self
-                .added
-                .fetch_add(self.path.len(), std::sync::atomic::Ordering::Relaxed);
-            if added + self.path.len() > MAX_BYTES {
-                return Err(too_large(format_args!("{MAX_BYTES} bytes")));
-            }
+            self.spend(self.path.len())?;
         }
         Ok(out)
     }
@@ -374,6 +410,7 @@ impl Rewriter {
         let Value::Object(mut m) = o else {
             return Ok(None); // it has an `op`, so it is an object
         };
+        self.spend(r#"{"op":""}"#.len())?;
         let mut out = Map::new();
         for &k in own {
             let v = match (k, m.remove(k)) {
@@ -475,6 +512,9 @@ impl Rewriter {
                     let c = self.channel(c)?;
                     if seen.insert(c.clone()) {
                         channels.push(c);
+                        if channels.len() > MAX_CHANNELS {
+                            break; // refused below
+                        }
                     }
                 }
             }
@@ -526,20 +566,6 @@ fn is_reference(m: &Object) -> bool {
     };
     (kind == "$literal" || m.get(kind).is_some_and(Value::is_string))
         && m.keys().all(|k| k == kind || others.contains(&k.as_str()))
-}
-
-/// The members of an object that are named (props, handlers, slots, an action), each through `f`: a `$` key would make
-/// it a reference.
-fn fields(v: Value, what: &str, f: impl Fn(&str, Value) -> Result<Value>) -> Result<Value> {
-    match v {
-        Value::Object(mut m) if !m.keys().any(|k| k.starts_with('$')) => {
-            for (k, x) in m.iter_mut() {
-                *x = f(k, x.take())?;
-            }
-            Ok(Value::Object(m))
-        }
-        other => Err(malformed(what, &other)),
-    }
 }
 
 fn typed(v: Value, is: fn(&Value) -> bool, what: &str) -> Result<Value> {
@@ -696,7 +722,10 @@ pub fn split_section_id(section_id: Option<&str>) -> Result<Envelope> {
 }
 
 pub(super) fn not_a_platform_path(path: &str) -> Error {
-    invalid(&format!("{path:?} isn't a platform path (sections §8)"))
+    invalid(&format!(
+        "{} isn't a platform path (sections §8)",
+        quoted(path)
+    ))
 }
 
 pub(super) fn invalid(message: &str) -> Error {
@@ -730,6 +759,24 @@ mod tests {
             "/a/..?x",
         ] {
             assert!(!is_platform_path(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn stops_soon_after_a_limit_in_a_huge_output() {
+        let many = |item: Value| Value::Array(vec![item; 300_000]);
+        for root in [
+            json!({ "type": "A", "props": { "x": many(json!({})) } }),
+            json!({ "type": "A", "children": many(json!({ "type": "A", "visible": true })) }),
+            json!({ "type": "A", "on": { "x": {
+                "do": "sequence", "actions": many(json!({ "do": "back" }))
+            } } }),
+        ] {
+            let rw = Rewriter::new("acme", "/p");
+            let e = rw.document(json!({ "root": root })).unwrap_err();
+            assert!(e.message().ends_with("more than 786432 bytes"), "{e}");
+            let spent = rw.spent.into_inner();
+            assert!(spent < MAX_BYTES + 100, "{spent}");
         }
     }
 

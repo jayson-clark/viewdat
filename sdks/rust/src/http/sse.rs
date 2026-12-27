@@ -14,13 +14,8 @@ impl AppHandle {
         user: User,
     ) -> Result<Response<Body>> {
         let hub = &self.inner.hub;
-        // Refuse during shutdown before running auth.
-        if hub.is_closing() {
-            return Err(Error::new("shutting_down")
-                .with_status(503)
-                .with_message("the server is shutting down")
-                .with_header("Retry-After", "1"));
-        }
+        // Before auth runs: a full server mustn't also load the app's database.
+        hub.check_open()?;
         // A query parser would decode %2C into a separator: read the raw parameter.
         let raw = parts
             .uri

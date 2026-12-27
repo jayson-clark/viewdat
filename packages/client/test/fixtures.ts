@@ -155,5 +155,8 @@ export function setup(respond: Parameters<typeof fakeFetch>[0], options: Partial
   return { client, calls, advance, diagnostics };
 }
 
+/** Where that client persists `path`. */
+export const keyOf = (path: string, user = "default") => `viewdat:@https%3A%2F%2Fapi.test:shop:${user}:en:${path}`;
+
 /** `client.observe` loads its chunk lazily: waits until it is attached. */
 export const observed = (client: { obs: unknown }) => vi.waitFor(() => expect(client.obs).not.toBeNull());

@@ -6,7 +6,7 @@ import { View, type ViewHost } from "./view.js";
 import { DEFAULT_LIMITS, type Diagnostic, type Limits } from "./store.js";
 import { devBuild } from "./dev-build.js";
 import { EnvStore } from "./environment.js";
-import { defaultAllowedUrls, urlAllowed } from "./url.js";
+import { defaultAllowedUrls, urlToOpen } from "./url.js";
 import { HttpTransport, type Transport } from "./transport.js";
 import { PrefetchCache } from "./cache.js";
 import type { ClientOptions } from "./options.js";
@@ -82,7 +82,7 @@ export interface ViewdatClient {
    */
   prefetch(path: string): Promise<void>;
   /**
-   * Removes every persisted document (all identities). Call it on logout. Views on screen are saved again only once
+   * Removes every document persisted for this client's server and catalog (all identities). Call it on logout. Views on screen are saved again only once
    * they load a document requested after the call. A no-op without `persistence`.
    */
   clearPersisted(): Promise<void>;
@@ -138,6 +138,8 @@ export interface ClientRuntime extends ViewdatClient {
   isOnline(): boolean;
   /** Whether `allowUrls` lets `openUrl` open `url` (relative URLs resolve against `baseUrl`). */
   allowsUrl(url: string): boolean;
+  /** What to hand the platform for an `openUrl` of `url`: a relative one is resolved. Null when `allowUrls` doesn't let it be opened. */
+  urlToOpen(url: string): string | null;
   diagnostic(d: Diagnostic, path?: string): void;
   /**
    * Development only: checks an incoming payload against protocol.schema.json and reports a
@@ -304,7 +306,8 @@ export function createRuntime(options: RuntimeOptions): ClientRuntime {
     },
     inspect: () => hooks?.inspect() ?? { views: [] },
     isOnline: () => (options.online ? options.online() : (nav()?.onLine ?? true)),
-    allowsUrl: (url) => urlAllowed(url, options.baseUrl, allowUrls),
+    allowsUrl: (url) => client.urlToOpen(url) !== null,
+    urlToOpen: (url) => urlToOpen(url, options.baseUrl, allowUrls),
     schemaCheck(kind, value, path) {
       if (!devLoad) return;
       const run = (m: typeof import("./dev/validator.js")) => {

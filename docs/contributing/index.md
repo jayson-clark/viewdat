@@ -29,7 +29,7 @@ Thanks for helping. Viewdat is a protocol with several implementations, so most 
 - User-visible changes get a line under "Unreleased" in [CHANGELOG.md](../../CHANGELOG.md). A required check enforces it; a maintainer adds the `no-changelog` label to a PR with nothing user-visible.
 - PRs are squash-merged, so the PR title becomes the commit message on `main`.
 - Dependencies stay on their newest versions; Renovate opens the updates.
-- CI must be green, and the code owner reviews every PR.
+- CI must be green, and the owner merges.
 
 Next: [set up your environment](development.md), then read [Testing](testing.md).
 

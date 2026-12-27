@@ -435,6 +435,7 @@ const kinds = {
   refresh(f, file) {
     check(file, "before", def("Document"), f.before);
     check(file, "after", def("Document"), f.after);
+    (f.outstanding ?? []).forEach((a, i) => check(file, `outstanding[${i}]`, def("Action"), a));
   },
   resolve(f, file) {
     if (!f.invalid) check(file, "value", def("Value"), f.value);

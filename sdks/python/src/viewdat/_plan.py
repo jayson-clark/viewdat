@@ -10,7 +10,7 @@ from typing import Any
 
 import pydantic
 
-from ._errors import ViewdatError
+from ._errors import ViewdatError, cut
 from ._http import dumps
 from ._request import Context
 from ._types import Dimension
@@ -115,10 +115,21 @@ def _integral_floats(v: Any) -> Any:
     return v
 
 
+#: The most an error message says about what failed validation: a small request can have an issue
+#: per item it sends.
+_MAX_ISSUES = 20
+_MAX_ISSUES_CHARS = 4096
+
+
 def validation_message(e: pydantic.ValidationError) -> str:
-    return "; ".join(
-        f"{'.'.join(str(p) for p in err['loc']) or '(root)'}: {err['msg']}" for err in e.errors()
+    """What failed: ``items.0.qty: Input should be ...; (root): ...; and 3 more``."""
+    issues = e.errors(include_url=False, include_context=False, include_input=False)
+    text = "; ".join(
+        f"{'.'.join(str(p) for p in err['loc']) or '(root)'}: {err['msg']}"
+        for err in issues[:_MAX_ISSUES]
     )
+    more = len(issues) - _MAX_ISSUES
+    return cut(text, _MAX_ISSUES_CHARS) + (f"; and {more} more" if more > 0 else "")
 
 
 def parser(ad: pydantic.TypeAdapter[Any] | None, code: str, what: str) -> Callable[[Any], Any]:

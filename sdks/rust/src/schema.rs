@@ -12,9 +12,10 @@
 //! formats are ignored, as JSON Schema says.
 
 use crate::json::json_eq;
-use crate::util::lock;
+use crate::util::{cut, lock};
 use fancy_regex::Regex;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -36,12 +37,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// assert!(validate_schema(&schema, &json!({ "sku": "ab" })).is_err());
 /// ```
 pub fn validate_schema(schema: &Value, value: &Value) -> Result<(), Vec<String>> {
-    let mut issues = Vec::new();
-    check(schema, schema, value, "", &mut issues, 0);
-    if issues.is_empty() {
+    let issues = issues(schema, schema, value, usize::MAX);
+    if issues.count == 0 {
         Ok(())
     } else {
-        Err(issues)
+        Err(issues.list)
     }
 }
 
@@ -81,32 +81,173 @@ fn json_type(v: &Value) -> &'static str {
     }
 }
 
+/// How far a value may nest: past any request body (128) or document (256), and short of the end of a stack.
+const MAX_DEPTH: u32 = 256;
+
+/// The most an error message says about what failed a schema: a small request can have an issue per item it sends.
+pub(crate) const MAX_ISSUES: usize = 20;
+pub(crate) const MAX_ISSUES_CHARS: usize = 4096;
+
+/// What is wrong with a value.
+pub(crate) struct Issues {
+    list: Vec<String>,
+    pub(crate) count: usize,
+    /// How many of them to write down.
+    most: usize,
+}
+
+impl Issues {
+    fn new(most: usize) -> Issues {
+        Issues {
+            list: Vec::new(),
+            count: 0,
+            most,
+        }
+    }
+
+    /// For an error message: `items[0].qty: expected >= 1; missing sku; and 3 more`.
+    pub(crate) fn text(&self) -> String {
+        let text = cut(&self.list.join("; "), MAX_ISSUES_CHARS).into_owned();
+        match self.count - self.list.len() {
+            0 => text,
+            more => format!("{text}; and {more} more"),
+        }
+    }
+
+    fn add(&mut self, at: Option<&Path<'_>>, what: std::fmt::Arguments<'_>) {
+        self.count += 1;
+        if self.list.len() < self.most {
+            self.list.push(match at {
+                Some(at) => format!("{at}: {what}"),
+                None => what.to_string(),
+            });
+        }
+    }
+}
+
+/// Everything wrong with `value` by `schema`, whose `$ref`s point into `root`; the first `most` written down.
+pub(crate) fn issues(root: &Value, schema: &Value, value: &Value, most: usize) -> Issues {
+    let mut out = Issues::new(most);
+    let here = At {
+        root,
+        tried: &RefCell::default(),
+        path: None,
+        depth: 0,
+        refs: None,
+    };
+    check(here, schema, value, &mut out);
+    out
+}
+
+/// Whether an array or object matches a branch of an `anyOf` or `oneOf`, by their addresses.
+type Tried = RefCell<HashMap<(*const Value, *const Value), bool>>;
+
+/// Where a check is.
+#[derive(Clone, Copy)]
+struct At<'a> {
+    /// The schema `$ref`s point into.
+    root: &'a Value,
+    /// Branches of a recursive type each look at everything inside a value: without this, a deep one would take
+    /// time exponential in its depth.
+    tried: &'a Tried,
+    path: Option<&'a Path<'a>>,
+    /// How many arrays and objects enclose the value.
+    depth: u32,
+    /// The `$ref`s followed for this very value: one that comes again would do so forever.
+    refs: Option<&'a Followed<'a>>,
+}
+
+/// Where a value is: `items[0].qty`. Written out only for an issue.
+struct Path<'a> {
+    before: Option<&'a Path<'a>>,
+    last: Step<'a>,
+}
+
+enum Step<'a> {
+    Key(&'a str),
+    Item(usize),
+}
+
+impl std::fmt::Display for Path<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(before) = self.before {
+            before.fmt(f)?;
+        }
+        match self.last {
+            Step::Item(i) => write!(f, "[{i}]"),
+            Step::Key(k) if self.before.is_none() => f.write_str(k),
+            Step::Key(k) => write!(f, ".{k}"),
+        }
+    }
+}
+
+struct Followed<'a> {
+    target: &'a Value,
+    before: Option<&'a Followed<'a>>,
+}
+
+impl<'a> At<'a> {
+    /// Checks an item or a member of the value.
+    fn inside(self, last: Step<'_>, s: &Value, v: &Value, out: &mut Issues) {
+        let path = Path {
+            before: self.path,
+            last,
+        };
+        let here = At {
+            path: Some(&path),
+            depth: self.depth + 1,
+            refs: None,
+            ..self
+        };
+        check(here, s, v, out);
+    }
+
+    fn followed(self, target: &Value) -> bool {
+        std::iter::successors(self.refs, |f| f.before).any(|f| std::ptr::eq(f.target, target))
+    }
+
+    /// Whether `v` matches `branch`.
+    fn matches(self, branch: &Value, v: &Value) -> bool {
+        let key = (std::ptr::from_ref(branch), std::ptr::from_ref(v));
+        if let Some(ok) = self.tried.borrow().get(&key) {
+            return *ok;
+        }
+        let mut found = Issues::new(0);
+        check(self, branch, v, &mut found);
+        let ok = found.count == 0;
+        // Anything else is quick to check again, and the text of a property's name has no address of its own.
+        if v.is_array() || v.is_object() {
+            self.tried.borrow_mut().insert(key, ok);
+        }
+        ok
+    }
+}
+
 /// A JSON Schema 2020-12 subset: $ref, type, enum, const, properties,
 /// required, additionalProperties, propertyNames, items, numeric and length bounds,
 /// anyOf/oneOf/allOf, `pattern`, and `format`. Other keywords are ignored.
-pub(crate) fn check(
-    root: &Value,
-    s: &Value,
-    v: &Value,
-    at: &str,
-    out: &mut Vec<String>,
-    depth: u32,
-) {
+fn check(here: At<'_>, s: &Value, v: &Value, out: &mut Issues) {
     let Value::Object(s) = s else { return };
-    if depth > 32 {
+    let at = here.path;
+    if here.depth >= MAX_DEPTH && (v.is_array() || v.is_object()) {
+        out.add(at, format_args!("nested too deeply"));
         return;
     }
-    let here = |m: String| {
-        if at.is_empty() {
-            m
-        } else {
-            format!("{at}: {m}")
-        }
-    };
     if let Some(r) = s.get("$ref").and_then(Value::as_str) {
-        match r.strip_prefix('#').and_then(|p| root.pointer(p)) {
-            Some(target) => check(root, target, v, at, out, depth + 1),
-            None => out.push(here(format!("unresolvable $ref {r}"))),
+        match r.strip_prefix('#').and_then(|p| here.root.pointer(p)) {
+            Some(target) if here.followed(target) => out.add(at, format_args!("nested too deeply")),
+            Some(target) => {
+                let followed = Followed {
+                    target,
+                    before: here.refs,
+                };
+                let here = At {
+                    refs: Some(&followed),
+                    ..here
+                };
+                check(here, target, v, out);
+            }
+            None => out.add(at, format_args!("unresolvable $ref {r}")),
         }
     }
     if let Some(t) = s.get("type") {
@@ -116,37 +257,37 @@ pub(crate) fn check(
             _ => true,
         };
         if !ok {
-            out.push(here(format!(
-                "expected {}, got {}",
-                type_name(t),
-                json_type(v)
-            )));
+            out.add(
+                at,
+                format_args!("expected {}, got {}", type_name(t), json_type(v)),
+            );
             return;
         }
     }
-    if let Some(Value::Array(e)) = s.get("enum")
+    if let Some(list) = s.get("enum")
+        && let Value::Array(e) = list
         && !e.iter().any(|x| json_eq(x, v))
     {
-        out.push(here(format!("expected one of {}", Value::Array(e.clone()))));
+        out.add(at, format_args!("expected one of {}", list));
     }
     if let Some(c) = s.get("const")
         && !json_eq(c, v)
     {
-        out.push(here(format!("expected {c}")));
+        out.add(at, format_args!("expected {c}"));
     }
     if let Some(n) = v.as_f64() {
         let num = |k: &str| s.get(k).and_then(Value::as_f64);
         if let Some(m) = num("minimum").filter(|m| n < *m) {
-            out.push(here(format!("expected >= {m}")));
+            out.add(at, format_args!("expected >= {m}"));
         }
         if let Some(m) = num("maximum").filter(|m| n > *m) {
-            out.push(here(format!("expected <= {m}")));
+            out.add(at, format_args!("expected <= {m}"));
         }
         if let Some(m) = num("exclusiveMinimum").filter(|m| n <= *m) {
-            out.push(here(format!("expected > {m}")));
+            out.add(at, format_args!("expected > {m}"));
         }
         if let Some(m) = num("exclusiveMaximum").filter(|m| n >= *m) {
-            out.push(here(format!("expected < {m}")));
+            out.add(at, format_args!("expected < {m}"));
         }
     }
     if let Value::String(st) = v {
@@ -156,30 +297,30 @@ pub(crate) fn check(
             .and_then(Value::as_u64)
             .filter(|m| len < *m)
         {
-            out.push(here(format!("expected at least {m} characters")));
+            out.add(at, format_args!("expected at least {m} characters"));
         }
         if let Some(m) = s
             .get("maxLength")
             .and_then(Value::as_u64)
             .filter(|m| len > *m)
         {
-            out.push(here(format!("expected at most {m} characters")));
+            out.add(at, format_args!("expected at most {m} characters"));
         }
         if let Some(Value::String(p)) = s.get("pattern")
             && !pattern_ok(p, st)
         {
-            out.push(here(format!("doesn't match pattern {p}")));
+            out.add(at, format_args!("doesn't match pattern {p}"));
         }
         if let Some(Value::String(f)) = s.get("format")
             && !format_ok(f, st)
         {
-            out.push(here(format!("expected a valid {f}")));
+            out.add(at, format_args!("expected a valid {f}"));
         }
     }
     if let Value::Array(items) = v {
         if let Some(is) = s.get("items") {
             for (i, x) in items.iter().enumerate() {
-                check(root, is, x, &format!("{at}[{i}]"), out, depth + 1);
+                here.inside(Step::Item(i), is, x, out);
             }
         }
         if let Some(m) = s
@@ -187,14 +328,14 @@ pub(crate) fn check(
             .and_then(Value::as_u64)
             .filter(|m| (items.len() as u64) < *m)
         {
-            out.push(here(format!("expected at least {m} items")));
+            out.add(at, format_args!("expected at least {m} items"));
         }
         if let Some(m) = s
             .get("maxItems")
             .and_then(Value::as_u64)
             .filter(|m| (items.len() as u64) > *m)
         {
-            out.push(here(format!("expected at most {m} items")));
+            out.add(at, format_args!("expected at most {m} items"));
         }
     }
     if let Value::Object(obj) = v {
@@ -202,29 +343,22 @@ pub(crate) fn check(
         if let Some(Value::Array(req)) = s.get("required") {
             for k in req.iter().filter_map(Value::as_str) {
                 if !obj.contains_key(k) {
-                    out.push(here(format!("missing {k}")));
+                    out.add(at, format_args!("missing {k}"));
                 }
             }
         }
         for (k, x) in obj {
-            if let Some(pn) = s.get("propertyNames") {
-                let mut tmp = Vec::new();
-                check(root, pn, &Value::String(k.clone()), at, &mut tmp, depth + 1);
-                if !tmp.is_empty() {
-                    out.push(here(format!("unexpected key {k}")));
-                }
+            if let Some(pn) = s.get("propertyNames")
+                && !here.matches(pn, &Value::String(k.clone()))
+            {
+                out.add(at, format_args!("unexpected key {k}"));
             }
-            let sub = if at.is_empty() {
-                k.clone()
-            } else {
-                format!("{at}.{k}")
-            };
             if let Some(ps) = props.and_then(|p| p.get(k)) {
-                check(root, ps, x, &sub, out, depth + 1);
+                here.inside(Step::Key(k), ps, x, out);
             } else {
                 match s.get("additionalProperties") {
-                    Some(Value::Bool(false)) => out.push(here(format!("unexpected key {k}"))),
-                    Some(ap @ Value::Object(_)) => check(root, ap, x, &sub, out, depth + 1),
+                    Some(Value::Bool(false)) => out.add(at, format_args!("unexpected key {k}")),
+                    Some(ap @ Value::Object(_)) => here.inside(Step::Key(k), ap, x, out),
                     _ => {}
                 }
             }
@@ -232,26 +366,19 @@ pub(crate) fn check(
     }
     if let Some(Value::Array(all)) = s.get("allOf") {
         for sub in all {
-            check(root, sub, v, at, out, depth + 1);
+            check(here, sub, v, out);
         }
     }
     for key in ["anyOf", "oneOf"] {
         if let Some(Value::Array(any)) = s.get(key) {
-            let matches = any
-                .iter()
-                .filter(|sub| {
-                    let mut tmp = Vec::new();
-                    check(root, sub, v, at, &mut tmp, depth + 1);
-                    tmp.is_empty()
-                })
-                .count();
+            let matches = any.iter().filter(|sub| here.matches(sub, v)).count();
             let ok = if key == "anyOf" {
                 matches > 0
             } else {
                 matches == 1
             };
             if !ok {
-                out.push(here(format!("doesn't match {key}")));
+                out.add(at, format_args!("doesn't match {key}"));
             }
         }
     }
@@ -494,9 +621,15 @@ pub(crate) fn check_schema(
     code: &str,
     what: &str,
 ) -> crate::Result<()> {
-    validate_schema(schema, value).map_err(|issues| {
-        crate::Error::bad_request(code, format!("invalid {what}: {}", issues.join("; ")))
-    })
+    let issues = issues(schema, schema, value, MAX_ISSUES);
+    if issues.count == 0 {
+        return Ok(());
+    }
+    let text = issues.text();
+    Err(crate::Error::bad_request(
+        code,
+        format!("invalid {what}: {text}"),
+    ))
 }
 
 #[cfg(test)]
@@ -544,6 +677,80 @@ mod tests {
             "unknown formats are ignored"
         );
         assert!(format_ok("uri", "http://x/%41"));
+    }
+
+    #[test]
+    fn nesting_is_never_accepted_unchecked() {
+        // Three schemas per level: the `$ref`, the `anyOf`, and the `items`.
+        let schema = serde_json::json!({
+            "$ref": "#/$defs/node",
+            "$defs": { "node": {
+                "type": "object",
+                "required": ["n"],
+                "properties": {
+                    "n": { "type": "integer", "minimum": 1 },
+                    "in": { "type": "array", "items": {
+                        "anyOf": [{ "$ref": "#/$defs/node" }, { "type": "null" }]
+                    } }
+                }
+            } }
+        });
+        let nested = |n: i64, levels: usize| {
+            (0..levels).fold(
+                serde_json::json!({ "n": n }),
+                |v, _| serde_json::json!({ "n": 1, "in": [v] }),
+            )
+        };
+        for levels in [0, 11, 60, 127] {
+            assert_eq!(validate_schema(&schema, &nested(1, levels)), Ok(()));
+            assert!(validate_schema(&schema, &nested(0, levels)).is_err());
+        }
+        assert!(validate_schema(&schema, &nested(1, 128)).is_err());
+
+        let items = (0..256).fold(serde_json::json!(1), |v, _| serde_json::json!([v]));
+        let schema = serde_json::json!({ "items": { "$ref": "#" } });
+        assert_eq!(validate_schema(&schema, &items), Ok(()));
+        let issues = validate_schema(&schema, &serde_json::json!([items])).unwrap_err();
+        assert!(issues.len() == 1 && issues[0].ends_with("[0]: nested too deeply"));
+    }
+
+    #[test]
+    fn a_deep_value_of_a_type_with_variants_takes_no_time() {
+        let variant = |kind: &str| {
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "all": { "type": "array", "items": { "$ref": "#" } },
+                    "kind": { "const": kind }
+                }
+            })
+        };
+        let schema = serde_json::json!({ "oneOf": [variant("and"), variant("or")] });
+        let nested = |kind: &str| {
+            (0..60).fold(
+                serde_json::json!({ "kind": kind }),
+                |v, _| serde_json::json!({ "kind": "or", "all": [v] }),
+            )
+        };
+        assert_eq!(validate_schema(&schema, &nested("and")), Ok(()));
+        assert!(validate_schema(&schema, &nested("not")).is_err());
+    }
+
+    #[test]
+    fn a_schema_that_refers_to_itself_ends() {
+        for schema in [
+            serde_json::json!({ "$ref": "#" }),
+            serde_json::json!({ "allOf": [{ "$ref": "#" }, { "$ref": "#" }] }),
+        ] {
+            let issues = validate_schema(&schema, &Value::Null).unwrap_err();
+            assert!(issues.iter().all(|i| i == "nested too deeply"));
+        }
+        // Following one twice for the same value is fine when they aren't in each other.
+        let schema = serde_json::json!({
+            "allOf": [{ "$ref": "#/$defs/n" }, { "$ref": "#/$defs/n" }],
+            "$defs": { "n": { "type": "null" } }
+        });
+        assert_eq!(validate_schema(&schema, &Value::Null), Ok(()));
     }
 
     #[test]

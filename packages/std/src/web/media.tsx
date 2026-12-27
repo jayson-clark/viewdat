@@ -2,7 +2,7 @@ import { useContext, useLayoutEffect, useRef, useState, type CSSProperties, type
 import type { ThemeValues } from "@viewdat/catalog";
 import { a11yProps, useAppear, useEnv } from "@viewdat/react-dom";
 import type { PartProps } from "../components.js";
-import { anyAbove, at, gradientOf, mediaBox, ParentContext, surfaceOf, toneOf, useLook, type Props, type Style } from "../layout.js";
+import { anyAbove, at, glyphOf, gradientOf, mediaBox, ParentContext, surfaceOf, toneOf, useLook, type Props, type Style } from "../layout.js";
 import { useEmbedAllowed } from "../embed.js";
 import { focalPosition, pickSource, placeholderColor, placeholderImage, playback } from "../media.js";
 import { useLatest } from "@viewdat/react/internal";
@@ -262,7 +262,7 @@ export function Icon({ props, icons }: PartProps<"Icon"> & { icons: NonNullable<
   const size = props.size ?? 20;
   // A tone that changes with the breakpoint is the element's CSS color, which the glyph follows as `currentColor`.
   const box = useBox(props, null, (l) => ({ display: "inline-flex", flexShrink: 0, width: size, height: size, color: toneOf(theme, at(props.tone, l)).color }));
-  const Glyph = icons[props.name];
+  const Glyph = glyphOf(icons, props.name);
   if (!Glyph) return null;
   const color = isBreakpointMap(props.tone) ? "currentColor" : toneOf(theme, props.tone).color;
   const attrs = a11yProps(props);

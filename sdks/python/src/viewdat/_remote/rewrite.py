@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import reprlib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -11,13 +12,14 @@ from urllib.parse import quote
 from .._encode import OPTIMISTIC_OPS, sends_event
 from .._errors import ViewdatError
 from .._http import dumps
+from .._json import deeper_than
 from .._sse import valid_channel
 from .._walk import below
 from .errors import failed
 
 
 def _obj(v: Any) -> bool:
-    return isinstance(v, Mapping)
+    return isinstance(v, dict)  # parsed JSON; several times faster than asking for a Mapping
 
 
 #: The field an action of each built-in kind can't do without.
@@ -33,7 +35,8 @@ _REQUIRED = {
 
 
 def _malformed(what: str, got: Any) -> ViewdatError:
-    return failed(f"the platform's output is malformed ({what}): {got!r:.200}")
+    # reprlib: repr() itself would walk all of a huge value, and overflow the stack on a deep one.
+    return failed(f"the platform's output is malformed ({what}): {reprlib.repr(got):.200}")
 
 
 #: How far a document or an op may nest (its objects and lists): deeper ones would overflow a
@@ -120,14 +123,11 @@ def _typed(v: Any, types: type | tuple[type, ...], what: str) -> Any:
     return v
 
 
-def _check_depth(v: Any, what: str, left: int = MAX_DEPTH) -> None:
-    if isinstance(v, (dict, list)):
-        if left == 0:
-            raise failed(
-                f"the platform's output is malformed ({what} nested more than {MAX_DEPTH} deep)"
-            )
-        for x in v.values() if isinstance(v, dict) else v:
-            _check_depth(x, what, left - 1)
+def _check_depth(v: Any, what: str) -> None:
+    if deeper_than(v, MAX_DEPTH):
+        raise failed(
+            f"the platform's output is malformed ({what} nested more than {MAX_DEPTH} deep)"
+        )
 
 
 def _check_plain(v: Any) -> None:
@@ -160,13 +160,20 @@ class Rewriter:
     """Rewrites platform output into namespace ``ns``, for actions that post to platform path
     ``path``."""
 
-    __slots__ = ("ns", "path", "_added")
+    __slots__ = ("ns", "path", "_bytes")
 
     def __init__(self, ns: str, path: str) -> None:
         self.ns = ns
         self.path = path
-        #: What the path has added so far, so that a small answer can't be made into a huge one.
-        self._added = 0
+        #: The least the output so far comes to, so that the walk stops soon after a limit: a huge
+        #: answer mustn't hold up the event loop, nor a small one be made into a huge one (every
+        #: action gets the path).
+        self._bytes = 0
+
+    def _spend(self, n: int) -> None:
+        self._bytes += n
+        if self._bytes > MAX_BYTES:
+            raise _too_large(f"{MAX_BYTES} bytes")
 
     def _key(self, k: str) -> str:
         return f"{self.ns}/{k}"
@@ -179,10 +186,12 @@ class Rewriter:
         return self._key(v)
 
     def _keys(self, lst: Any, what: str) -> list[str]:
-        return [self._name(k, what) for k in _list(lst, what)]
+        self._spend(3 * len(_list(lst, what)))
+        return [self._name(k, what) for k in lst]
 
     def _props(self, v: Any) -> dict[str, Any]:
-        return {k: self.value(x) for k, x in _fields(v, "props").items()}
+        self._spend(5 * len(_fields(v, "props")))
+        return {k: self.value(x) for k, x in v.items()}
 
     def value(self, v: Any) -> Any:
         """A Value. Every ``$state`` in it is put in the namespace, and everything a component
@@ -195,9 +204,11 @@ class Rewriter:
         """``literal``: inside a ``$literal``, where other ``$`` keys are data. ``actions``:
         whether an object with a ``do`` is an action."""
         if isinstance(v, list):
+            self._spend(2 * len(v))  # an item is a character and a comma at least
             return [self._walk(x, literal, actions) for x in v]
         if not _obj(v):
             return v
+        self._spend(1 + 5 * len(v))  # and so is a member, with its quotes and colon
         reference = not literal and any(k.startswith("$") for k in v)
         if reference:
             if not _is_reference(v):
@@ -224,6 +235,7 @@ class Rewriter:
     def _values(self, m: Any) -> Any:
         if not _obj(m):
             raise _malformed("values", m)
+        self._spend(5 * len(m))
         return {self._key(k): self.value(v) for k, v in m.items()}
 
     def node(self, n: Any) -> dict[str, Any] | None:
@@ -233,6 +245,7 @@ class Rewriter:
         kept."""
         if not _obj(n) or not isinstance(n.get("type"), str):
             return None
+        self._spend(11)
         out: dict[str, Any] = {"type": n["type"]}
         if "id" in n:
             out["id"] = self._name(n["id"], "id")
@@ -246,6 +259,7 @@ class Rewriter:
             out["children"] = self._nodes(n["children"])
         if "slots" in n:
             slots = _fields(n["slots"], "slots")
+            self._spend(5 * len(slots))
             out["slots"] = {s: self._nodes(lst) for s, lst in slots.items()}
         if "fallback" in n:
             f = self.node(n["fallback"])
@@ -268,6 +282,7 @@ class Rewriter:
         """An action and everything in it."""
         if not _obj(a) or not isinstance(a.get("do"), str):
             raise _malformed("an action", a)
+        self._spend(5 * len(a))
         kind = a["do"]
         required = _REQUIRED.get(kind)
         if required is not None and required not in a:
@@ -282,9 +297,7 @@ class Rewriter:
         if kind == "server":
             sid = a.get("sectionId")
             out["sectionId"] = f"{self.path}#{sid}" if isinstance(sid, str) else self.path
-            self._added += len(self.path)
-            if self._added > MAX_BYTES:
-                raise _too_large(f"{MAX_BYTES} bytes")
+            self._spend(len(self.path))
         return out
 
     def _action_field(self, kind: str, k: str, v: Any) -> Any:
@@ -358,6 +371,7 @@ class Rewriter:
             return None
         if kind not in _OP_NAMES:
             raise _malformed("an op", o)
+        self._spend(9)
         out: dict[str, Any] = {"op": kind}
         for name in _OP_NAMES[kind]:
             v = o.get(name)
@@ -413,6 +427,8 @@ class Rewriter:
         for o in lst[:MAX_OPS]:
             with contextlib.suppress(ViewdatError):
                 ops += self.ops([o])
+        if self._bytes > MAX_BYTES:
+            return []
         try:
             return self._fits(ops)
         except ViewdatError:
@@ -445,7 +461,12 @@ class Rewriter:
                 _check_plain(v)
         channels: dict[str, None] = {}
         if "channels" in doc:
-            channels = dict.fromkeys(self._channel(c) for c in _list(doc["channels"], "channels"))
+            for c in _list(doc["channels"], "channels"):
+                if isinstance(c, str) and self._key(c) in channels:
+                    continue
+                channels[self._channel(c)] = None
+                if len(channels) > MAX_CHANNELS:
+                    break
             check_channels(channels)
         root = self.node(doc.get("root"))
         if root is not None:

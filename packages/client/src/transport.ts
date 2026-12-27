@@ -30,7 +30,7 @@ export interface HttpTransportOptions {
    * Bodies are read incrementally and abandoned as soon as they pass it. Default 1 MiB.
    */
   payloadBytes?: number;
-  /** How long a page load or event may take, in ms (default 60,000; 0: no limit). */
+  /** How long a page load or event may take, in ms (default 60,000; 0: no limit). After its first line, how long a progressive load may be silent, if over 45,000. */
   timeout?: number;
   /** Incremental body reads (progressive loads, channel stream). Default: `fetchTextStream(fetch)`. */
   streamFetch?: StreamFetch;
@@ -86,6 +86,12 @@ export function uuid(): string {
 /** The longest `Retry-After` the client honors; longer values are clamped to it. */
 const MAX_RETRY_AFTER_MS = 30_000;
 
+/**
+ * The least silence that ends a progressive load. Servers send nothing while their deferred parts render, each for up
+ * to 30 s by default (streaming §1.3), so a shorter `timeout` doesn't apply between lines.
+ */
+const MIN_QUIET_MS = 45_000;
+
 /** Parses Retry-After (seconds or HTTP date) into ms, clamped to [0, MAX_RETRY_AFTER_MS]. */
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
   if (!value) return undefined;
@@ -138,6 +144,12 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
     return h;
   }
 
+  /** The `timeout` option in ms, or 0 when it is off. */
+  private get timeout(): number {
+    const ms = this.opts.timeout ?? 60_000;
+    return ms > 0 && ms !== Infinity ? ms : 0;
+  }
+
   /**
    * Runs a request with a time limit for its response (for a progressive load, its first line). Past it the request is
    * aborted and fails like a lost connection. The controller given to `run` also follows `signal`.
@@ -146,8 +158,8 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
     const ctl = new AbortController();
     if (signal?.aborted) ctl.abort();
     else signal?.addEventListener("abort", () => ctl.abort(), { once: true });
-    const ms = this.opts.timeout ?? 60_000;
-    if (ms <= 0 || ms === Infinity) return run(ctl);
+    const ms = this.timeout;
+    if (!ms) return run(ctl);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         resolve(late(`no response within ${ms / 1000} s`));
@@ -184,7 +196,8 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
 
   /**
    * A progressive load (streaming §1.1): NDJSON `Accept`, body read
-   * incrementally. Returns after line 1; the parser is chosen by `Content-Type`.
+   * incrementally. Returns after line 1; the parser is chosen by `Content-Type`. The lines after it end like a lost
+   * connection when nothing arrives for too long.
    */
   private async loadProgressive(path: string, etag: string | undefined, ctl: AbortController): Promise<LoadResult> {
     try {
@@ -196,7 +209,8 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
         return loadResult(res, EMPTY_BODY);
       }
       if (isOk(res.status) && res.headers.get("Content-Type")?.includes(NDJSON_MEDIA_TYPE)) {
-        const lines = ndjsonLines(res.body, this.maxBytes);
+        const ms = this.timeout;
+        const lines = ndjsonLines(ms ? untilQuiet(res.body, Math.max(ms, MIN_QUIET_MS), ctl) : res.body, this.maxBytes);
         const first = await lines.next();
         if (first.done) return { kind: "invalid", message: "empty progressive response" };
         if (!first.value.ok) ctl.abort();
@@ -283,6 +297,28 @@ export class HttpTransport implements EventSender, DocumentLoader, StreamingTran
       bytes = chunks.length === 1 ? chunks[0]! : concat(chunks, n);
     }
     return parseJson(new TextDecoder().decode(bytes));
+  }
+}
+
+/** `chunks`, until none arrives for `ms`: then the request is aborted, and the iteration throws as for a lost connection. */
+async function* untilQuiet(chunks: AsyncIterable<string>, ms: number, ctl: AbortController): AsyncGenerator<string> {
+  const it = chunks[Symbol.asyncIterator]();
+  try {
+    for (;;) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const quiet = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`nothing received for ${ms / 1000} s`));
+          ctl.abort();
+        }, ms);
+      });
+      const r = await Promise.race([it.next(), quiet]).finally(() => clearTimeout(timer));
+      if (r.done) return;
+      yield r.value;
+    }
+  } finally {
+    // Not awaited: a read that hangs would hold it up.
+    it.return?.().catch(() => {});
   }
 }
 

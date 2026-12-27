@@ -8,12 +8,13 @@
 
 use crate::channels::{BoxFuture, ChannelBackend, Deliver, PublishedBatch, Unlisten};
 use crate::error::{Error, Logger, Result, StderrLogger};
-use crate::util::lock;
+use crate::util::{lock, quoted};
 use futures::{FutureExt, StreamExt};
 use redis::aio::ConnectionManager;
 use redis::{Msg, Script, Value as Reply};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -29,6 +30,22 @@ const LOCK_MS: u32 = 5_000;
 /// How often the others look for the value, and how long before they render their own.
 const EXPANSION_POLL: Duration = Duration::from_millis(25);
 const EXPANSION_WAIT: Duration = Duration::from_secs(5);
+
+/// How long Redis may take to connect the subscriber or confirm a subscription. The command connection has limits
+/// of its own.
+const ANSWER: Duration = Duration::from_secs(5);
+
+/// What Redis answers, or an error when it takes the connection but doesn't answer.
+async fn answered<T>(reply: impl Future<Output = redis::RedisResult<T>>) -> Result<T> {
+    match tokio::time::timeout(ANSWER, reply).await {
+        Ok(r) => Ok(r?),
+        Err(_) => Err(no_answer()),
+    }
+}
+
+fn no_answer() -> Error {
+    Error::internal(format!("no answer from Redis after {ANSWER:?}"))
+}
 
 /// The publish script (Appendix A.3), verbatim.
 const PUBLISH: &str = r#"local t = redis.call('TIME')
@@ -279,7 +296,7 @@ impl Inner {
         format!("{}:ch:{channel}", self.p)
     }
     async fn subscriber(&self) -> Result<(redis::aio::PubSubSink, redis::aio::PubSubStream)> {
-        Ok(self.client.get_async_pubsub().await?.split())
+        Ok(answered(self.client.get_async_pubsub()).await?.split())
     }
 
     /// Runs the read script: the channel's current seq and, when `last` is known and within `max`, the batches after it.
@@ -414,16 +431,16 @@ async fn subscriber(
                                 lock(&this.last).insert(channel.clone(), None);
                             }
                             listeners.entry(channel.clone()).or_default().push((token, deliver));
-                            if fresh && let Err(e) = sink.subscribe(this.ch_key(&channel)).await {
+                            if fresh && let Err(e) = answered(sink.subscribe(this.ch_key(&channel))).await {
                                 forget(&this, &mut listeners, &channel, token);
-                                let _ = ack.send(Err(e.into()));
+                                let _ = ack.send(Err(e));
                                 break;
                             }
                             let _ = ack.send(Ok(()));
                         }
                         Cmd::Unlisten { channel, token } => {
                             if forget(&this, &mut listeners, &channel, token)
-                                && sink.unsubscribe(this.ch_key(&channel)).await.is_err()
+                                && answered(sink.unsubscribe(this.ch_key(&channel))).await.is_err()
                             {
                                 break;
                             }
@@ -435,7 +452,9 @@ async fn subscriber(
                         }
                         Cmd::Close { ack } => {
                             for channel in listeners.keys() {
-                                let _ = sink.unsubscribe(this.ch_key(channel)).await;
+                                if answered(sink.unsubscribe(this.ch_key(channel))).await.is_err() {
+                                    break; // the connection is dropped, which unsubscribes too
+                                }
                             }
                             lock(&this.last).clear();
                             let _ = ack.send(());
@@ -482,7 +501,7 @@ async fn resubscribe(
     listeners: &Listeners,
 ) -> Result<()> {
     for channel in listeners.keys() {
-        sink.subscribe(inner.ch_key(channel)).await?;
+        answered(sink.subscribe(inner.ch_key(channel))).await?;
     }
     // Reads run concurrently in chunks, so messages held on the new connection don't pile up behind them.
     let all: Vec<(&String, &Vec<(u64, Deliver)>)> = listeners.iter().collect();
@@ -493,12 +512,13 @@ async fn resubscribe(
         });
         for ((channel, list), r) in chunk.iter().zip(futures::future::join_all(reads).await) {
             let (cur, batches) = r.map_err(|e| {
-                Error::internal(format!("reading the missed batches of \"{channel}\": {e}"))
+                Error::internal(format!(
+                    "reading the missed batches of {}: {e}",
+                    quoted(channel)
+                ))
             })?;
             for b in batches {
-                for (_, d) in list.iter() {
-                    d(b.clone());
-                }
+                deliver(inner, list, &b);
             }
             inner.delivered(channel, cur);
         }
@@ -523,9 +543,20 @@ fn dispatch(inner: &Arc<Inner>, listeners: &Listeners, ch_prefix: &str, msg: Msg
     };
     let Ok(seq) = seq.parse::<u64>() else { return };
     inner.delivered(channel, seq);
-    let batch = PublishedBatch::new(channel, seq, ops);
+    deliver(inner, list, &PublishedBatch::new(channel, seq, ops));
+}
+
+/// Calls a channel's listeners. One that panics mustn't end the subscriber task, which nothing would restart.
+fn deliver(inner: &Inner, list: &[(u64, Deliver)], batch: &PublishedBatch) {
     for (_, d) in list {
-        d(batch.clone());
+        let call = AssertUnwindSafe(|| d(batch.clone()));
+        if std::panic::catch_unwind(call).is_err() {
+            inner.logger.error(&format!(
+                "redis: a listener of channel {} panicked on seq {}",
+                quoted(&batch.channel),
+                batch.seq
+            ));
+        }
     }
 }
 
@@ -602,12 +633,17 @@ impl ChannelBackend for RedisBackend {
                     ack,
                 })
                 .map_err(|_| closed())?;
-            // Resolves when Redis confirmed the SUBSCRIBE (after a reconnect, if it is down).
-            done.await.map_err(|_| closed())??;
             let (tx, channel) = (self.inner.tx.clone(), channel.to_owned());
-            Ok(Box::new(move || {
+            let unlisten = move || {
                 let _ = tx.send(Cmd::Unlisten { channel, token });
-            }) as Unlisten)
+            };
+            // Resolves when Redis confirmed the SUBSCRIBE, after a reconnect if it was down for a moment.
+            let Ok(ack) = tokio::time::timeout(ANSWER, done).await else {
+                unlisten(); // the subscriber may still get to it
+                return Err(no_answer());
+            };
+            ack.map_err(|_| closed())??;
+            Ok(Box::new(unlisten) as Unlisten)
         }
         .boxed()
     }

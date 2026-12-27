@@ -4,9 +4,10 @@
 
 | Version | Supported |
 |---|---|
-| 1.x | Yes |
+| The latest 0.x release (release candidates included, until 0.1.0) | Yes |
+| Older releases | No |
 
-Security fixes go to the latest minor release. Fixes ship as a patch release of every package at once (npm, PyPI, and crates.io share one version).
+Security fixes go to the latest release. Fixes ship as a patch release of every package at once (npm, PyPI, and crates.io share one version).
 
 ## Reporting a vulnerability
 

@@ -7,6 +7,7 @@ use crate::app::AppHandle;
 use crate::error::{Error, Result};
 use crate::ops::Op;
 use crate::seal::check_key;
+use crate::util::quoted;
 use bytes::Bytes;
 use futures::FutureExt;
 use http::header::CONTENT_TYPE;
@@ -172,7 +173,7 @@ impl AppHandle {
                 .0;
             let client =
                 crate::client::ParsedClient::from_headers(&HeaderMap::new(), &self.inner.catalog)?;
-            let label = format!("forwarding a batch of \"{channel}\"");
+            let label = format!("forwarding a batch of {}", quoted(channel));
             let ctx = self
                 .ctx_of(parts, "/".into(), Vec::new(), client, None)
                 .for_batch(label.into(), None);
@@ -182,9 +183,10 @@ impl AppHandle {
         match caught(encoded).await {
             Ok(e) => Some(e.into()),
             Err(e) => {
-                self.inner
-                    .logger
-                    .error(&format!("forwarding a batch of \"{channel}\" failed: {e}"));
+                self.inner.logger.error(&format!(
+                    "forwarding a batch of {} failed: {e}",
+                    quoted(channel)
+                ));
                 None
             }
         }
@@ -220,12 +222,14 @@ impl AppHandle {
         match caught(posted).await {
             Ok(r) if r.status().is_success() => {}
             Ok(r) => logger.error(&format!(
-                "forwarding a batch of \"{channel}\" to {}: {}",
+                "forwarding a batch of {} to {}: {}",
+                quoted(channel),
                 t.url,
                 r.status().as_u16()
             )),
             Err(e) => logger.error(&format!(
-                "forwarding a batch of \"{channel}\" to {} failed: {}",
+                "forwarding a batch of {} to {} failed: {}",
+                quoted(channel),
                 t.url,
                 e.message()
             )),

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { z } from "zod";
 import { ViewdatError, back, components, createApp, event, ops, refresh, section, server, state, type DedupeStore } from "@viewdat/server";
+import { MemoryBackend } from "../src/memory-backend.js";
 import { testClient } from "@viewdat/server/testing";
 import { logs, quiet, sleep } from "./helpers.js";
 import { shop } from "./shop.js";
@@ -516,12 +517,12 @@ describe("5xx messages", () => {
     const s = await app.fetch(new Request("http://x/s"));
     expect(s.status).toBe(500);
     expect(await s.json()).toEqual({ error: { code: "render_failed" } });
-    expect(lines.some((l) => l.includes("GET /s: 500 render_failed"))).toBe(true);
+    expect(lines.some((l) => l.includes('GET "/s": 500 render_failed'))).toBe(true);
     expect(lines.some((l) => l.includes(`section "boom" threw: password=hunter2`))).toBe(true);
 
     const e = await app.fetch(post("cart.crash"));
     expect(await e.json()).toEqual({ error: { code: "internal" } });
-    expect(lines.some((l) => l.startsWith(`error: POST /cart?q=1 event "cart.crash": 500 internal: secret detail`))).toBe(true);
+    expect(lines.some((l) => l.startsWith(`error: POST "/cart?q=1" event "cart.crash": 500 internal: secret detail`))).toBe(true);
     expect(errors.some((x) => (x as Error)?.message === "secret detail")).toBe(true);
 
     const u = await app.fetch(post("cart.unavailable"));
@@ -614,6 +615,20 @@ describe("app.serve()", () => {
     await expect(fetch(`http://127.0.0.1:${handle.port}/`)).rejects.toThrow();
     handle = undefined;
   });
+
+  it("closes within shutdownTimeout when the channel backend doesn't", async () => {
+    let closing = 0;
+    class Stuck extends MemoryBackend {
+      override close(): Promise<void> {
+        closing++;
+        return new Promise(() => {});
+      }
+    }
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet, stream: { backend: new Stuck() } });
+    const { close } = await app.serve({ port: 0, shutdownTimeout: 20 });
+    await close();
+    expect(closing).toBe(1);
+  });
 });
 
 describe("the dev-only varies check", () => {
@@ -644,6 +659,38 @@ describe("typed events", () => {
       },
     });
     expect(await testClient(app).event("/", "a.go", { args: { n: 2 }, state: { s: "x" } })).toEqual([{ op: "setState", values: { v: "x2" } }]);
+  });
+});
+
+describe("validation messages", () => {
+  const errorFor = async (args: Record<string, unknown>) => {
+    const app = createApp({ catalog: shop, mode: "production", logger: quiet });
+    app.event("bulk.add", event({ args: z.object({ items: z.array(z.enum(["a", "b"])).optional() }).strict(), handler: () => [] }));
+    const res = await app.fetch(
+      new Request("http://x/", {
+        method: "POST",
+        headers: { "Viewdat-Protocol": "1.0", "Content-Type": "application/json" },
+        body: JSON.stringify({ event: "bulk.add", args }),
+      }),
+    );
+    expect(res.status).toBe(400);
+    return (await res.json()).error.message as string;
+  };
+
+  it("lists 20 issues and counts the rest", async () => {
+    const all = await errorFor({ items: Array(20).fill("x") });
+    expect(all.match(/items\.\d+: /g)).toHaveLength(20);
+    expect(all).not.toContain("more");
+    const some = await errorFor({ items: Array(5000).fill("x") });
+    expect(some.match(/items\.\d+: /g)).toHaveLength(20);
+    expect(some).toMatch(/; and 4980 more$/);
+  });
+
+  it("cuts a long one after 4,096 characters, never in half of one", async () => {
+    const message = await errorFor(Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`😀${i}`, 1])));
+    expect(message.length).toBeLessThan(4200);
+    expect(message.endsWith("…")).toBe(true);
+    expect(message.isWellFormed()).toBe(true);
   });
 });
 

@@ -7,11 +7,11 @@ import { MEDIA_TYPE, type Json } from "@viewdat/protocol";
 import { partVersion } from "@viewdat/catalog/runtime";
 import { readStream } from "../body.js";
 import type { ClientInfo } from "../client.js";
-import { ViewdatError } from "../errors.js";
+import { PlatformError, ViewdatError } from "../errors.js";
 import { checkKeys } from "../keys.js";
 import { validChannel } from "../routes.js";
 import type { SourceNode, SourceOp } from "../types.js";
-import { isObject } from "../util.js";
+import { isObject, quoted, timerMs } from "../util.js";
 import { unguarded } from "../varies.js";
 import { Rewriter, failed } from "./rewrite.js";
 import { verifySignature, type RemoteKey } from "./signature.js";
@@ -77,20 +77,20 @@ export class Remote<C = any> {
     const res = await this.request(path, { method: "GET", headers: { ...headers, Accept: MEDIA_TYPE } });
     if (res.status !== 200 && res.status !== 204) {
       await res.body?.cancel();
-      throw failed(`GET ${path} answered ${res.status}`);
+      throw failed(`GET ${quoted(path)} answered ${res.status}`);
     }
     // Only an answer that is shown counts: a failure's fallback is the host's own.
     if (res.status === 204) {
       if (sink) noteCaching(sink, res.headers, headers);
       return null;
     }
-    const doc = await json(res, `GET ${path}`);
-    if (!isObject(doc) || !("root" in doc)) throw failed(`GET ${path} answered something that isn't a document`);
+    const doc = await json(res, `GET ${quoted(path)}`);
+    if (!isObject(doc) || !("root" in doc)) throw failed(`GET ${quoted(path)} answered something that isn't a document`);
     // Events post to the path the platform says the view is at, which must be a platform path too.
     const at = typeof doc.path === "string" ? doc.path : path;
-    if (!isPlatformPath(at)) throw failed(`GET ${path} answered a document whose path "${at}" isn't a platform path`);
+    if (!isPlatformPath(at)) throw failed(`GET ${quoted(path)} answered a document whose path ${quoted(at)} isn't a platform path`);
     const rewritten = new Rewriter(this.ns, at).document(doc);
-    if (doc.root !== null && rewritten.root === null) throw failed(`GET ${path} answered a document whose root isn't a node`);
+    if (doc.root !== null && rewritten.root === null) throw failed(`GET ${quoted(path)} answered a document whose root isn't a node`);
     if (sink) {
       addDocument(sink, rewritten);
       noteCaching(sink, res.headers, headers);
@@ -115,9 +115,13 @@ export class Remote<C = any> {
   private async request(path: string, init: RequestInit): Promise<Response> {
     const url = this.baseUrl + path;
     try {
-      return await (this.options.fetch ?? fetch)(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(this.options.timeout ?? REMOTE_TIMEOUT_MS) });
+      return await (this.options.fetch ?? fetch)(url, {
+        ...init,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timerMs(this.options.timeout ?? REMOTE_TIMEOUT_MS)),
+      });
     } catch (e) {
-      throw failed(`${init.method} ${path} failed: ${(e as Error)?.message ?? e}`, e);
+      throw failed(`${init.method} ${quoted(path)} failed: ${(e as Error)?.message ?? e}`, e);
     }
   }
 
@@ -159,23 +163,23 @@ export class Remote<C = any> {
     });
     if (res.status === 401) {
       await res.body?.cancel();
-      throw failed(`POST ${where.path}: the platform refused the host's credentials (401)`);
+      throw failed(`POST ${quoted(where.path)}: the platform refused the host's credentials (401)`);
     }
     // Some runtimes answer a redirect that isn't followed with status 0.
     if (res.status < 200 || (res.status >= 300 && res.status < 400)) {
       await res.body?.cancel();
-      throw failed(`POST ${where.path} answered a redirect (${res.status}), which isn't followed`);
+      throw failed(`POST ${quoted(where.path)} answered a redirect (${res.status}), which isn't followed`);
     }
-    const answer = await json(res, `POST ${where.path} (${res.status})`);
+    const answer = await json(res, `POST ${quoted(where.path)} (${res.status})`);
     const list = isObject(answer) && Array.isArray(answer.ops) ? answer.ops : undefined;
     const rw = new Rewriter(this.ns, where.path);
     if (res.ok) {
-      if (!list) throw failed(`POST ${where.path} answered without ops`);
+      if (!list) throw failed(`POST ${quoted(where.path)} answered without ops`);
       return rw.batch(list);
     }
     // The platform's error is answered as it is, with those of its ops that can be shown.
     const error = isObject(answer) && isObject(answer.error) ? answer.error : {};
-    throw new ViewdatError(typeof error.code === "string" ? error.code : `http_${res.status}`, {
+    throw new PlatformError(typeof error.code === "string" ? error.code : `http_${res.status}`, {
       status: errorStatus(res.status),
       message: typeof error.message === "string" ? error.message : `the platform answered ${res.status}`,
       ...(list ? { ops: rw.salvage(list) } : {}),
@@ -221,8 +225,11 @@ function errorStatus(status: number): number {
 /** How long a request to a platform may take by default, in ms. */
 const REMOTE_TIMEOUT_MS = 10_000;
 
-/** The largest platform answer read: 16 MiB, as in the other SDKs. */
-const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
+/**
+ * The largest platform answer read, as in the other SDKs. Parsing holds up every other request, so it is only some times
+ * the 768 KiB of output a response may show (sections §8.2): enough for indentation, `\u` escapes, and members that are dropped.
+ */
+const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
 /** A platform answer's JSON body, read only up to `MAX_ANSWER_BYTES` (after decompression), or `remote_failed`. */
 async function json(res: Response, what: string): Promise<unknown> {

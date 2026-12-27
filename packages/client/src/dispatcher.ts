@@ -13,7 +13,7 @@ import type {
   Value,
 } from "@viewdat/protocol";
 import type { ApplyResult, Diagnostic, Preview, PreviewResult, ViewStore } from "./store.js";
-import { isExternalUrl, urlAllowed } from "./url.js";
+import { isExternalUrl, urlToOpen } from "./url.js";
 import { setKey, truthy } from "./values.js";
 
 // ── Host and transport contracts ──────────────────────────────────────────
@@ -58,7 +58,7 @@ export interface AppActionContext {
 /**
  * Everything the dispatcher hands to the outside world. Supplied by the view runtime.
  * The dispatcher checks `openUrl` against the URL allowlist before calling the host, so
- * the host only ever sees allowed URLs; `navigate` is in-app only and never carries an external URL.
+ * the host only ever sees allowed, absolute URLs; `navigate` is in-app only and never carries an external URL.
  */
 export interface DispatchHost {
   navigate(req: NavigateRequest): unknown;
@@ -126,8 +126,11 @@ export interface DispatcherOptions {
   transport: EventSender;
   host: DispatchHost;
   scheduler?: Scheduler;
-  /** The URL allowlist. Default: `DEFAULT_ALLOWED_URLS` (plus localhost `http:` in development builds). */
-  allowsUrl?: (url: string) => boolean;
+  /**
+   * The URL allowlist: the absolute URL to open for the one an `openUrl` names, or null to refuse it. Default:
+   * `DEFAULT_ALLOWED_URLS` (plus localhost `http:` in development builds).
+   */
+  urlToOpen?: (url: string) => string | null;
   /** Reports every batch the dispatcher applied, for `client.observe`. */
   onApply?: (ops: readonly Op[], source: BatchSource, result: ApplyResult | PreviewResult) => void;
 }
@@ -152,6 +155,11 @@ export class Dispatcher {
 
   get path(): string {
     return this.store.getPath();
+  }
+
+  /** The `pending` keys of the server events still outstanding (§7.3). */
+  pendingKeys(): Iterable<string> {
+    return this.pendingCounts.keys();
   }
 
   /** Dispatches an action. Resolves when it finishes (§7.4). */
@@ -183,8 +191,12 @@ export class Dispatcher {
       case "openUrl": {
         const url = this.store.resolve((action as { url: Value }).url);
         if (typeof url !== "string") return this.invalidParams(action, "`url` must resolve to a string");
-        if (!this.allow(url)) return "failed";
-        return this.host(() => this.opts.host.openUrl(url));
+        const target = this.opts.urlToOpen ? this.opts.urlToOpen(url) : urlToOpen(url, ".");
+        if (target === null) {
+          this.diag("url_blocked", `openUrl to ${JSON.stringify(url.slice(0, 200))} blocked by allowUrls`, { url, action: "openUrl" });
+          return "failed";
+        }
+        return this.host(() => this.opts.host.openUrl(target));
       }
       case "setState": {
         const values = (action as { values?: Record<string, Value> }).values;
@@ -278,13 +290,6 @@ export class Dispatcher {
         this.opts.host.subscriptionsChanged?.();
         return;
     }
-  }
-
-  /** The allowlist check: false, with a `url_blocked` diagnostic, when `url` may not be opened. */
-  private allow(url: string): boolean {
-    if (this.opts.allowsUrl ? this.opts.allowsUrl(url) : urlAllowed(url, ".")) return true;
-    this.diag("url_blocked", `openUrl to ${JSON.stringify(url.slice(0, 200))} blocked by allowUrls`, { url, action: "openUrl" });
-    return false;
   }
 
   private navigate(req: NavigateRequest): Promise<Outcome> {

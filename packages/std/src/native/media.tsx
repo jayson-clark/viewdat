@@ -4,7 +4,7 @@ import type { ThemeValues } from "@viewdat/catalog";
 import { a11yProps, useAppear, useEnv } from "@viewdat/react-native";
 import { useLatest } from "@viewdat/react/internal";
 import type { PartProps } from "../components.js";
-import { at, gradientOf, mediaBox, radiusStyle, surfaceOf, toneOf, useLook, type BoxSize, type Level, type Props } from "../layout.js";
+import { at, glyphOf, gradientOf, mediaBox, radiusStyle, surfaceOf, toneOf, useLook, type BoxSize, type Level, type Props } from "../layout.js";
 import { embedAllowed, useEmbedAllowed } from "../embed.js";
 import { videoModule, webViewModule, type VideoModule } from "../optional.js";
 import { focalCrop, pickSource, placeholderColor, placeholderImage, playback } from "../media.js";
@@ -281,7 +281,7 @@ export function Embed({ props, events = {}, embeds }: PartProps<"Embed"> & { emb
 export function Icon({ props, icons }: PartProps<"Icon"> & { icons: NonNullable<StdOptions["icons"]> }) {
   const theme = useLook();
   const level = useLevel(props, null);
-  const Glyph = icons[props.name];
+  const Glyph = glyphOf(icons, props.name);
   if (!Glyph) return null;
   const size = props.size ?? 20;
   const color = toneOf(theme, at(props.tone, level)).color;

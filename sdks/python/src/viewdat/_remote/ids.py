@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Collection, Container, Sequence
 from typing import Any, TypeGuard
 
-from .._errors import Logger
+from .._errors import Logger, quoted
 from .._types import is_node
 from .._walk import below, map_children
 from .errors import failed
@@ -106,8 +106,8 @@ class RemoteIds:
         if self.is_remote(nid):
             if self._is_taken(nid):
                 self._logger.error(
-                    f'two nodes of one response have the remote id "{nid}": the second is sent '
-                    "without it"
+                    f"two nodes of one response have the remote id {quoted(nid)}: the "
+                    "second is sent without it"
                 )
                 n = {k: v for k, v in n.items() if k != "id"}
             else:

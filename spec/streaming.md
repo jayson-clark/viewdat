@@ -45,6 +45,7 @@ The first line is a document with one extra field, allowed only there:
 - A line that isn't valid JSON, isn't a batch, or exceeds the payload limit ends the stream as broken.
 - The server sends one line per deferred part, in completion order, and ends the response after the last one. Deferred parts render concurrently.
 - The stream is **incomplete** if it ends, cleanly or not, while deferred ids are unresolved. The client keeps what it has, exposes the remaining ids to the app (so a placeholder component can show an inline error and a retry), and calls the app's `onIncomplete` hook if configured. Retrying is a recovery refresh ([protocol §6.10](protocol.md#610-refresh)): bound input is kept.
+- A client SHOULD end a stream on which nothing arrives for a long time, as if the connection had broken. Servers send nothing while deferred parts render, so the limit MUST be longer than the default defer timeout (§1.3) and configurable. Any bytes count as an arrival, blank lines included, which a client skips.
 - Progressive batches are applied with the channel rule for missing targets ([§2.4](#24-mapping-batches-to-views)): an op whose target an event already removed is skipped, not a recovery. Every other batch rule applies.
 - A refresh performed while a progressive load is still streaming cancels that stream when the refresh starts. The refresh is itself progressive when the client supports it. If the refresh fails or returns `304`, the cancelled stream's remaining ids are incomplete. A view with unresolved deferred ids never sends `If-None-Match`.
 
@@ -153,7 +154,7 @@ Views subscribe and unsubscribe as the user navigates, but a connection's channe
 
 Expanding a published batch for one variant can fail: a section throws or takes too long, or the result is too new for that subscriber's catalog. The server still sends that `seq`, so the client's ordering stays intact:
 
-- Section failures follow [sections §3](sections.md#3-expansion-rules): the fallback if there is one, otherwise the reference is removed. A channel's batches are sent in order, so servers MUST limit how long a section may take (the official SDKs: 10 s). Past it the section has failed. Development mode doesn't fail the message, but logs the error with the channel, `seq`, and variant.
+- Section failures follow [sections §3](sections.md#3-expansion-rules): the fallback if there is one, otherwise the reference is removed. A channel's batches are sent in order, so servers MUST limit how long a section may take (the official SDKs: 10 s, counted from when it starts running, not while it waits for its turn or a thread). Past it the section has failed. Development mode doesn't fail the message, but logs the error with the channel, `seq`, and variant.
 - Catalog-version handling follows the production rules for every subscriber ([catalog-format §3](catalog-format.md#3-compatibility-rules)). An op that can't be made compatible is dropped from that subscriber's batch.
 - If nothing usable remains, the subscriber gets `{ "channel": "...", "seq": N, "ops": [] }`.
 
@@ -222,9 +223,11 @@ A stream connection holds server resources for hours, so servers MUST bound them
 | Connections per user identity, per instance | `maxConnectionsPerUser` | 10 | A new connect gets `429 too_many_connections`. Anonymous connections count only toward the per-process limit. |
 | Connections per instance | `maxConnections` | 10,000 | A new connect gets `503 overloaded` with `Retry-After: 5`. |
 | Concurrent `authorize` calls per request | (fixed) | 16 | Later calls wait their turn. |
+| Time one `authorize` call may take | (fixed) | 10 s, from when it starts | The channel is `forbidden`, as when it throws. |
+| Channel renders running at once, per instance | `maxConcurrentRenders` | 100 | Later renders wait their turn. The wait doesn't count toward a section's own limit (§2.2.2). |
 | Batches replayed per channel on a reconnect | `maxReplay` | 1,000 | A channel that missed more gets its baseline instead (§2.3), and the client recovers. A replay's batches are rendered a few at a time, and not after the connection closes. |
 | Connection age | `maxConnectionAge` | 1 h | The connection is closed after its age times a random factor between 0.9 and 1, so connections opened together don't all close together. The client reconnects with `Last-Event-ID`, which runs authentication and channel authorization again, so a revoked session stops streaming. |
-| Unread bytes per connection | `maxBufferedBytes` | 1 MiB | The connection is closed at once (§2.2, slow clients). |
+| Unread bytes per connection | `maxBufferedBytes` | 1 MiB | The connection is closed at once (§2.2, slow clients). Batches queued behind its initial messages count too, with the size they were published in, unless there is only one. |
 
 - **Channels per connection.** The cap counts the channels a connection holds, and slots are counted **before** authorization, so a request can never make the server authorize more than the cap. On connect, the channel list (with duplicates and empty items removed, §2.2) is taken in request order: the first `maxChannelsPerConnection` are handled as usual (forbidden, baseline, or replay), and each later one gets the message `{ "channel": "...", "error": { "code": "too_many_channels" } }`, in request order, after the messages of the channels handled. A rejected channel isn't held, and the client drops it (it is reported like any channel error).
 - **Shutting down.** A server that is draining (closing its stream connections for a restart or deploy) answers new stream connects with `503 shutting_down` and `Retry-After: 1`, and closes the open connections, whose clients reconnect to another instance.

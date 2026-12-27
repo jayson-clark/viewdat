@@ -54,6 +54,22 @@ def loads(data: bytes | bytearray | memoryview | str) -> Any:
         raise JSONDecodeError(str(e), "", 0) from None
 
 
+def deeper_than(v: Any, most: int) -> bool:
+    """Whether parsed JSON nests more than ``most`` objects and lists. Walks that recurse, here and
+    in pydantic, run out of stack somewhere past a few hundred."""
+    level = [v] if type(v) is dict or type(v) is list else []
+    for _ in range(most):
+        if not level:
+            return False
+        level = [
+            x
+            for c in level
+            for x in (c.values() if type(c) is dict else c)
+            if type(x) is dict or type(x) is list
+        ]
+    return bool(level)
+
+
 def _base_default(v: Any) -> Any:
     # The types orjson takes besides JSON's own, in the form it writes them.
     if isinstance(v, enum.Enum):

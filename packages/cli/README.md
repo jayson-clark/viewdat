@@ -21,7 +21,7 @@ viewdat snapshot --base-url $API --catalog catalog.json --locale en /home   # sn
 - `<catalog>` is a `catalog.json` or a module (`.ts`, `.js`) that exports a catalog. `--export <name>` picks the export (default `catalog`, then `default`, then the only export that is a catalog).
 - `check` and `compat` exit 1 on a violation. Wrong usage exits 2. `viewdat --help` lists every flag.
 - `gen --sdk <module>` sets the module or crate path the generated code imports the SDK from (default `viewdat`), for code that vendors the SDK under another path.
-- `gen` writes deterministic builders for the Python and Rust server SDKs. The TypeScript SDK imports the catalog directly and needs no generation.
+- `gen` writes deterministic builders for the Python and Rust server SDKs. The TypeScript SDK imports the catalog directly and needs no generation. Code blocks in descriptions reach the Rust doc comments labelled `text` unless they name another language, so `cargo test` never runs them.
 - `devtools` also needs `@viewdat/devtools` installed. See the [devtools guide](https://jayson-clark.github.io/viewdat/guide/devtools).
 
 Requires Node.js 22 or later. MIT licensed.

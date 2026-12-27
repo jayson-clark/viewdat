@@ -92,6 +92,38 @@ describe("viewdat gen --lang rust", () => {
     expect(out).toContain("/// One\n/// two");
   });
 
+  it("never turns a description into a doctest", () => {
+    const description = [
+      ...["```", "bare()", "```"],
+      ...["```rust,no_run", "rust()", "```"],
+      ...["~~~ignore", "tilde()", "~~~"],
+      ...["```jsx title", "<Card />", "```"],
+      ...["> ```", "-     indented()", "1. ~~~", "- [ ] ```", "<!--"],
+      ...["````", "```", "still inside", "````"],
+      ...["```", "never closed"],
+    ].join("\n");
+    const out = generateRust({ name: "x", version: 1, minProtocol: "1.0", tokens: {}, components: { Box: { since: 1, description } } } as never, {});
+    const docs = out.split("\n").filter((l) => l.startsWith("///"));
+    const written = docs.slice(docs.indexOf("/// ```text"), docs.indexOf("/// Component `Box`, since catalog version 1."));
+    expect(written.map((l) => l.slice(4))).toEqual([
+      ...["```text", "bare()", "```"],
+      ...["```text", "rust()", "```"],
+      ...["~~~text", "tilde()", "~~~"],
+      ...["```jsx", "<Card />", "```"],
+      ...["> \\```", "- indented()", "1. \\~~~", "- [ ] \\```", "\\<!--"],
+      ...["````text", "```", "still inside", "````"],
+      ...["```text", "never closed", "```"],
+      "",
+    ]);
+  });
+
+  it("keeps a catalog's name from starting a code block, or leaving the module's doc comment", () => {
+    const catalog = { name: "x\npub fn injected() {}", version: 1, minProtocol: "1.0", tokens: { space: { "```": 1 } }, components: {} };
+    const out = generateRust(catalog as never, {});
+    expect(out).not.toMatch(/^pub fn injected/m);
+    expect(out).not.toMatch(/\/\/\/ ````/);
+  });
+
   it("generates the committed example components (stable output)", () => {
     expect(generateRust(example, {})).toBe(read("examples/server-rust/src/components.rs"));
   });

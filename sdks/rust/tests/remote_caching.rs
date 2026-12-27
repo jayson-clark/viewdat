@@ -9,10 +9,10 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use support::remote::{
-    always, get, get_home, host, host_answered, host_varying, platform, remote_views,
+    always, get, get_home, host, host_answered, host_varying, host_with, platform, remote_views,
 };
 use support::{HandleBytes, header, json_of};
-use viewdat::{Ctx, Document, Error, Mode, Remote, Route, node, ops, section};
+use viewdat::{Ctx, Dimension, Document, Error, Mode, Remote, Route, node, ops, section};
 
 #[tokio::test]
 async fn is_no_more_shareable_than_the_platforms_answer() {
@@ -37,6 +37,35 @@ async fn reading_the_visitors_context_for_the_platform_is_not_an_undeclared_read
             .unwrap()
             .to_ascii_lowercase()
             .contains("viewdat-locale")
+    );
+}
+
+#[tokio::test]
+async fn a_304_before_the_render_doesnt_repeat_the_views_own_caching() {
+    let app = host_with(&platform(Some("private, max-age=5"), false), |app| {
+        app.view(
+            "/versioned",
+            Route::new(|_ctx: Ctx| async {
+                Document::new(section("menu", json!({ "store": "5" })))
+            })
+            .varies([Dimension::Catalog])
+            .cache("public, max-age=600")
+            .version(|_ctx: Ctx| async { 1u32 }),
+        )
+    });
+    let first = app.handle_bytes(get("/versioned", "shop@5")).await;
+    assert_eq!(header(&first, "cache-control"), Some("private, max-age=5"));
+    let mut again = get("/versioned", "shop@5");
+    let etag = first.headers()["etag"].clone();
+    again.headers_mut().insert("if-none-match", etag);
+    let again = app.handle_bytes(again).await;
+    assert_eq!(again.status(), 304);
+    assert_eq!(header(&again, "cache-control"), None);
+    assert_eq!(
+        header(&again, "vary"),
+        Some(
+            "Accept, Viewdat-Protocol, Accept-Encoding, Viewdat-Locale, Viewdat-Timezone, Viewdat-Platform, Viewdat-Catalog"
+        )
     );
 }
 
