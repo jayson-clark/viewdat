@@ -4,6 +4,49 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Security
+
+- **Published sections no longer see the publisher's request context.** A section rendered for a subscriber ran in the async context of whoever published, so an app that keeps its user, tenant or database session in an `AsyncLocalStorage` (TypeScript), a `ContextVar` (Python) or a task-local (Rust, with the in-memory backend) rendered one user's content with another's. It now runs in the context the subscriber's stream was opened in. `ctx.user` was always right.
+- **Rust: schema validation** accepted anything nested past a depth of 32, about 11 levels of a recursive type, without checking it: ranges, lengths, patterns and formats could be passed by. What nests too deep is now an error.
+- **Remote section caching:** a `304` answered from a view's `version` function repeated the view's own `Cache-Control`, which could make a platform's private answer shareable. In an app with remote sections it now has none (http §3.1).
+- **Logs:** event names, paths, channel names and headers that clients send are quoted and cut, so a client can't forge or flood log lines. Request paths in error logs are now in quotes.
+- **Validation errors** list at most 20 issues and about 4 KB. A small request could get a response many times its size.
+- **Remote sections:** at most 4 MiB of a platform's answer is read (was 16), and Python and Rust stop rewriting one as soon as it is past a limit. In Python a huge answer blocked the server for seconds.
+- **Slow `authorize`:** a call that takes over 10 seconds counts as forbidden. Updates queued behind a stream's first messages count toward `maxBufferedBytes`; they had no limit.
+- **`viewdat gen --lang rust`:** a code block in a catalog description no longer becomes a doctest that `cargo test` runs, and a catalog name with a line break can't put code into the file.
+- **Node adapter:** a client that stops reading a document is cut off after 10 seconds.
+- **Rust:** a stream refused at `max_connections` no longer runs `auth` first.
+
+### Added
+
+- **`maxConcurrentRenders`** (`max_concurrent_renders`), a stream option: how many published batches an instance renders at once, 100 by default. There was no limit. Waiting for a turn doesn't count toward the 10 seconds a section may take.
+
+### Changed
+
+- **Events belong to the most specific view pattern that matches the path** (http §4), as in TypeScript. In Python and Rust, `POST /items/new` could run a handler of `/items/:id` when the view at `/items/new` didn't have the event.
+- **Saved views and themes are kept per server and catalog,** so clients that share a storage no longer show or delete each other's. `clearPersisted()` clears only its own client's. Views saved by earlier versions are deleted, and saved again when they next load.
+- **Progressive loads** that go silent end as incomplete, so `onIncomplete` and retry work: after the client's `timeout`, or 45 seconds if that is longer. If your server's `deferTimeout` is 60 seconds or more, raise the client's `timeout`.
+- **The `viewdat-hide-*` classes** name breakpoint widths, not numbers: providers with other widths on one page hid each other's nodes.
+- **Redis backend types (TypeScript):** `RedisCommands` and `RedisSubscriber` have `destroy()`, and `RedisSubscriber` has `isOpen`.
+- **Python:** published sections that are plain functions have threads of their own, so `auth`, views and events don't wait behind them. Give blocking calls in them a timeout: one that never returns keeps its thread.
+- **Python** is classified as Beta on PyPI, not Production/Stable.
+
+### Fixed
+
+- **std on the web:** a date can be typed into a `DateField`. It went blank at the first digit of the year.
+- **Redis (TypeScript):** a start that failed, such as while Redis was loading, is tried again instead of failing every call until a restart, and calls fail after 5 seconds without a connection instead of hanging. `app.serve()` stops within `shutdownTimeout` when Redis is down.
+- **Redis (Python):** a channel could go silent on an instance when a subscribe failed while another waited for it.
+- **Redis (Rust):** a panic in `on_delivered` stopped all live updates on the instance. It is caught and logged.
+- **Python:** a published section that waited more than 10 seconds for a thread was removed, and its subscribers got an empty batch.
+- **A refresh** no longer makes an optimistic value permanent, which lost what the user had typed when the event then failed, and it keeps the `pending` keys of events still running. A view saved meanwhile opens with them false.
+- **A relative `openUrl`** opens the URL that the allowlist checked, resolved against `baseUrl`. It opened on the page's own origin, and not at all on React Native.
+- **Rust:** a published tree that took more than 128 levels of JSON reached subscribers as an empty batch. Trees of up to the protocol's 64 levels are delivered, and `publish` fails for what can't be.
+- **Rust:** a deferred part of a section that uses the request's `Ctx` is cancelled when the client leaves, and a batch replayed to many connections is parsed once.
+- **Python:** `ForwardTarget.timeout` may be over 10 seconds, shutdown waits for batches still being forwarded and logs what it drops, platform paths with spaces or non-ASCII characters work, a remote's plain `headers` function runs in a thread, and an event nested deeper than 128 levels is a `400`, not a `500`.
+- **TypeScript:** `maxConnectionAge`, defer timeouts and other durations over 24.8 days no longer end at once.
+- **Names like `constructor`** for an icon, slot, token or animation are treated as any other name. Some threw while rendering.
+- **std on the web:** the `Button` spinner and the `Switch` respect reduced motion.
+
 ## [0.1.0-rc.5] - 2026-12-22
 
 ### Security

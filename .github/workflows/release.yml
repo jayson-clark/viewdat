@@ -222,7 +222,7 @@ jobs:
         # A version already published (a rerun after a failure) is skipped; `cargo publish` would fail on it.
         run: |
           version="${RELEASE_TAG#v}"
-          status="$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -A 'viewdat-release (github.com/jayson-clark/viewdat)' \
+          status="$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -A 'release-check' \
             "https://crates.io/api/v1/crates/viewdat/$version")"
           case "$status" in
             200) echo "viewdat@$version is already published" ;;
