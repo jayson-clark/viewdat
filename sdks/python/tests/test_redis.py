@@ -276,6 +276,29 @@ def test_a_dropped_subscriber_connection_comes_back_without_losing_order() -> No
     run(main())
 
 
+def test_a_message_that_a_reread_covered_is_not_delivered_again() -> None:
+    async def main() -> None:
+        async with tier() as (b,):
+            got: list[int] = []
+            await b.listen("c", lambda x: got.append(x.seq))
+            await b.seq("c")
+            seq = await b.publish("c", "[]")
+            async with asyncio.timeout(5):
+                while not got:
+                    await asyncio.sleep(0.005)
+            # A re-read ends before the subscriber gets to the message of the batch it read.
+            st = b._chans["c"]
+            got.clear()
+            st.last, st.reading = seq - 1, True
+            await b._reread("c", st)
+            late = {"type": "message", "channel": b._ch("c"), "data": f"{seq}\n[]"}
+            b._on_message(late)
+            b._on_message(late | {"data": f"{seq + 1}\n[]"})
+            assert got == [seq, seq + 1]
+
+    run(main())
+
+
 def test_reconnects_under_load_lose_nothing_and_keep_order() -> None:
     async def main() -> None:
         async with tier(2) as (a, b):

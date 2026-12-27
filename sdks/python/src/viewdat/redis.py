@@ -115,13 +115,15 @@ def _hash(s: str) -> str:
 class _Channel:
     """A channel this instance listens to."""
 
-    __slots__ = ("delivers", "last", "reading", "held")
+    __slots__ = ("delivers", "last", "covered", "reading", "held")
 
     def __init__(self) -> None:
         self.delivers: dict[Callable[[PublishedBatch], None], None] = {}
         #: The highest seq delivered, at first the first one read (the ``last`` of a re-read after
         #: a reconnect).
         self.last = -1
+        #: The seq the last re-read went up to: a message up to it that arrives later was delivered.
+        self.covered = -1
         #: While a re-read is pending, the messages that arrive are held (A.4).
         self.reading = False
         self.held: list[PublishedBatch] = []
@@ -523,7 +525,7 @@ class RedisBackend:
             batch = PublishedBatch(channel, int(seq), ops)
             if st.reading:
                 st.held.append(batch)
-            else:
+            elif batch.seq > st.covered:
                 self._emit(st, batch)
         elif kind == "subscribe":
             pending = self._confirm.pop(name, None)
@@ -578,6 +580,7 @@ class RedisBackend:
                 if batch.seq > st.last:
                     self._emit(st, batch)
             st.last = max(st.last, cur)
+            st.covered = cur
         finally:
             held, st.held = st.held, []
             st.reading = False

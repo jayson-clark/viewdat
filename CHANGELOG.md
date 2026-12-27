@@ -37,6 +37,7 @@ All notable changes to Viewdat are recorded here. The format follows [Keep a Cha
 - **Redis (TypeScript):** a start that failed, such as while Redis was loading, is tried again instead of failing every call until a restart, and calls fail after 5 seconds without a connection instead of hanging. `app.serve()` stops within `shutdownTimeout` when Redis is down.
 - **A Redis that takes connections but doesn't answer** no longer hangs callers: `publish` (TypeScript) and subscribing to a channel (all three SDKs) fail after 5 seconds, and work again once it answers. In Rust, subscribing while Redis is down fails after 5 seconds too; it waited.
 - **Redis (Python):** a connection that closed while it subscribed to a channel cancelled the others waiting for that channel.
+- **Redis (Python):** after a reconnect, the backend could deliver a batch twice. Clients didn't see it: their connections drop what they already have.
 - **Redis (Python):** a channel could go silent on an instance when a subscribe failed while another waited for it.
 - **Redis (Rust):** a panic in `on_delivered` stopped all live updates on the instance. It is caught and logged.
 - **Python:** a published section that waited more than 10 seconds for a thread was removed, and its subscribers got an empty batch.
