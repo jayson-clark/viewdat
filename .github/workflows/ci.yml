@@ -220,6 +220,7 @@ jobs:
           workspaces: |
             sdks/rust
             examples/server-rust
+            packages/bench/servers/rust
       - name: SDK tests (unit + conformance, with the Redis backend against a real Redis)
         working-directory: sdks/rust
         run: cargo test --all-features --locked
@@ -235,6 +236,9 @@ jobs:
           cargo test --locked
           cargo clippy --all-targets --locked -- -D warnings
           cargo fmt --check
+      - name: Bench server compiles
+        working-directory: packages/bench/servers/rust
+        run: cargo check --locked
 
   rust-minimal:
     name: Rust (no default features)
@@ -449,6 +453,12 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: examples/server-rust/Cargo.toml
+          command: check
+          command-arguments: advisories bans sources
+      - name: Rust bench server (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: packages/bench/servers/rust/Cargo.toml
           command: check
           command-arguments: advisories bans sources
 

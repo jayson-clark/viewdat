@@ -1,6 +1,6 @@
 # @viewdat/bench
 
-The benchmark suite: the budget table in [docs/guide/performance.md](../../docs/guide/performance.md) measured against **server processes over real TCP sockets**, plus the wire encoding study. Private (not published), and run by hand; CI enforces the in-process budgets (`pnpm bench:budgets`). Latest results: [docs/guide/benchmarks.md](../../docs/guide/benchmarks.md).
+The benchmark suite: the budget table in [docs/guide/performance.md](../../docs/guide/performance.md) measured against **server processes over real TCP sockets**, plus the wire encoding study. Private (not published), and run by hand; CI only compiles the Rust server, and enforces the in-process budgets (`pnpm bench:budgets`). Latest results: [docs/guide/benchmarks.md](../../docs/guide/benchmarks.md).
 
 ```sh
 pnpm install && pnpm build                      # at the repo root
