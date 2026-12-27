@@ -28,6 +28,8 @@ pub(crate) struct ErrorInner {
     /// Recovery ops already encoded for the client (set by the event pipeline).
     pub(crate) encoded_ops: Option<String>,
     pub(crate) headers: Vec<(String, String)>,
+    /// A platform's answer to an event (sections §8.3): its code and message are quoted in the log.
+    pub(crate) from_platform: bool,
     pub(crate) source: Option<Box<dyn std::error::Error + Send + Sync>>,
 }
 
@@ -41,6 +43,7 @@ impl Error {
             ops: Vec::new(),
             encoded_ops: None,
             headers: Vec::new(),
+            from_platform: false,
             source: None,
         }))
     }
@@ -111,6 +114,7 @@ impl Error {
             ops: self.0.ops.clone(),
             encoded_ops: self.0.encoded_ops.clone(),
             headers: self.0.headers.clone(),
+            from_platform: self.0.from_platform,
             source: self.0.source.as_ref().map(|s| s.to_string().into()),
         }))
     }

@@ -7,7 +7,7 @@ import { MEDIA_TYPE, type Json } from "@viewdat/protocol";
 import { partVersion } from "@viewdat/catalog/runtime";
 import { readStream } from "../body.js";
 import type { ClientInfo } from "../client.js";
-import { ViewdatError } from "../errors.js";
+import { PlatformError, ViewdatError } from "../errors.js";
 import { checkKeys } from "../keys.js";
 import { validChannel } from "../routes.js";
 import type { SourceNode, SourceOp } from "../types.js";
@@ -179,7 +179,7 @@ export class Remote<C = any> {
     }
     // The platform's error is answered as it is, with those of its ops that can be shown.
     const error = isObject(answer) && isObject(answer.error) ? answer.error : {};
-    throw new ViewdatError(typeof error.code === "string" ? error.code : `http_${res.status}`, {
+    throw new PlatformError(typeof error.code === "string" ? error.code : `http_${res.status}`, {
       status: errorStatus(res.status),
       message: typeof error.message === "string" ? error.message : `the platform answered ${res.status}`,
       ...(list ? { ops: rw.salvage(list) } : {}),

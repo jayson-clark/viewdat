@@ -41,6 +41,11 @@ class ViewdatError(Exception):
         return f"ViewdatError({self.code!r}, {self.message!r}, status={self.status})"
 
 
+class PlatformError(ViewdatError):
+    """An error a platform answered an event with (sections §8.3): its code and message are
+    quoted in the log."""
+
+
 def cut(s: str, most: int) -> str:
     """``s``, cut off after ``most`` characters."""
     return s if len(s) <= most else f"{s[:most]}…"

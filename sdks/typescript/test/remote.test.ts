@@ -465,6 +465,19 @@ describe("remote sections: what a platform can't make the host do", () => {
     }
   });
 
+  it("keeps a platform's error on one line of the log, and answers it as it is", async () => {
+    const { lines, logger } = logs();
+    const error = { code: "down\n[viewdat] a", message: `b\n[viewdat] mode: development ${"y".repeat(10_000)}` };
+    const { app } = hostWith(() => new Response(JSON.stringify({ error }), { status: 503 }), { logger });
+    const res = await app.fetch(post({ event: "acme/x", sectionId: "/m" }));
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.code).toBe(error.code);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('503 "down\\n[viewdat] a": "b\\n[viewdat] mode: development yyy');
+    expect(lines[0]!.length).toBeLessThan(500);
+    expect(lines[0]).not.toContain("\n");
+  });
+
   it("takes a timeout longer than a timer can be", async () => {
     const app = createApp({ catalog: shop, mode: "production", logger: quiet });
     const acme = app.remote("acme", {

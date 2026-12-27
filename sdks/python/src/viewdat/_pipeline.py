@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from . import _json
 from ._client import ClientInfo, parse_client
 from ._encode import PROTOCOL_VERSION, Encoder
-from ._errors import Logger, PrefixedLogger, ViewdatError, quoted
+from ._errors import Logger, PlatformError, PrefixedLogger, ViewdatError, quoted
 from ._expand import (
     DeferEnv,
     ExpandEnv,
@@ -322,8 +322,9 @@ class Pipeline:
         err = e if isinstance(e, ViewdatError) else ViewdatError("internal", str(e), status=500)
         if err.status >= 500:
             where = f"{request.method} {quoted(request.path)}" + (f" ({label})" if label else "")
+            said = quoted if isinstance(err, PlatformError) else str
             self.app.logger.error(
-                f"{where}: {err.code}: {err.message}",
+                f"{where}: {said(err.code)}: {said(err.message)}",
                 exc_info=e if err is not e else (e.__cause__ or None),
             )
         return err

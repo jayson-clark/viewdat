@@ -422,10 +422,12 @@ impl Remote {
             Value::String(m) => m.clone(),
             _ => format!("the platform answered {}", status.as_u16()),
         };
-        Err(Error::new(code)
+        let mut error = Error::new(code)
             .with_status(error_status(status.as_u16()))
             .with_message(message)
-            .with_ops(ops))
+            .with_ops(ops);
+        error.0.from_platform = true;
+        Err(error)
     }
 
     /// Checks a forwarded batch's signature and rewrites it (sections §8.4): the host's channel and ops to

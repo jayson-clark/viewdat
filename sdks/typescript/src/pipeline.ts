@@ -15,7 +15,7 @@ import { parseClient, type ClientInfo } from "./client.js";
 import { identityOf } from "./config.js";
 import { CorsPolicy } from "./cors.js";
 import { Encoder, type EncoderOptions, type SealContext } from "./encode.js";
-import { ViewdatError, type Logger } from "./errors.js";
+import { PlatformError, ViewdatError, type Logger } from "./errors.js";
 import { expandDocument, expandOne, expandOps, type ExpandEnv } from "./expand.js";
 import { cacheHeaders, methodNotAllowed, respond } from "./http.js";
 import { etagOf, matchesEtag } from "./etag.js";
@@ -155,7 +155,8 @@ export class Pipeline {
         /* keep the raw URL */
       }
       const what = `${request.method} ${quoted(path)}${event !== undefined ? ` event ${quoted(event)}` : ""}`;
-      this.app.logger.error(`${what}: ${err.status} ${err.code}: ${err.message}`, err.cause);
+      const said = err instanceof PlatformError ? quoted : String;
+      this.app.logger.error(`${what}: ${err.status} ${said(err.code)}: ${said(err.message)}`, err.cause);
     }
     return err;
   }

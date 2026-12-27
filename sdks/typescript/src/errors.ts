@@ -24,6 +24,9 @@ export class ViewdatError extends Error {
   }
 }
 
+/** An error a platform answered an event with (sections §8.3): its code and message are quoted in the log. @internal */
+export class PlatformError extends ViewdatError {}
+
 /** Where the SDK writes its log lines; `console` fits. */
 export interface Logger {
   /** Informational lines (the resolved mode at startup). Optional: loggers without it skip them. */

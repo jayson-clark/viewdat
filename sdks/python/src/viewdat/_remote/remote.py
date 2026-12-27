@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from .. import _json
-from .._errors import ViewdatError, quoted
+from .._errors import PlatformError, ViewdatError, quoted
 from .._http import CONTENT_TYPE, decode_component, dumps
 from .._keys import check_keys
 from .._probe import unguarded
@@ -265,7 +265,7 @@ def _event_error(status: int, answer: Any, rewriter: Rewriter) -> ViewdatError:
     error = answer.get("error")
     error = error if isinstance(error, dict) else {}
     code, message, ops = error.get("code"), error.get("message"), answer.get("ops")
-    return ViewdatError(
+    return PlatformError(
         code if isinstance(code, str) else f"http_{status}",
         message if isinstance(message, str) else f"the platform answered {status}",
         status=_error_status(status),

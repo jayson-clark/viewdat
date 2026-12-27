@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from conftest import Lines
 from remote_host import Platform, answering, fallback_host, get, host, host_of, host_with, post
 
 from viewdat import _json, ops
@@ -120,3 +121,17 @@ async def test_an_events_error_never_has_a_status_about_the_host(status: int, wa
     # Production never sends the message of a 5xx.
     error = answer["error"] if want < 500 else {"code": "menu.no"}
     assert _json.loads(res.body) == {"error": error, "ops": ops}
+
+
+@pytest.mark.anyio
+async def test_a_platforms_error_stays_on_one_log_line_and_is_answered_as_it_is() -> None:
+    code = "down\n[viewdat] a"
+    message = f"b\n[viewdat] mode: development {'y' * 10_000}"
+    app = fallback_host(answering(503, {"error": {"code": code, "message": message}}))
+    app.logger = lines = Lines()  # type: ignore[assignment]
+    res = await post(app, {"event": "acme/x", "sectionId": "/menu/5"})
+    assert res.status == 503
+    assert _json.loads(res.body)["error"]["code"] == code
+    (line,) = [str(x) for x in lines if "POST" in str(x)]
+    assert r'"down\n[viewdat] a": "b\n[viewdat] mode: development yyy' in line
+    assert "\n" not in line and len(line) < 500
